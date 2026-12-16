@@ -190,11 +190,11 @@ class ManagerTests(unittest.TestCase):
         folder = self.base/"Evidence"
         sample.generate(folder)
         inspected = self.gui.inspect(str(folder), "folder")
-        self.assertEqual(inspected["count"], 13)
+        self.assertEqual(inspected["count"], 14)
         with self.assertRaisesRegex(ValueError, "outside"):
             self.gui.start(inspected["key"], "Test", str(folder))
         self.submit(inspected, "Case 42")
-        self.assertEqual(self.result()["records"], 40)
+        self.assertEqual(self.result()["records"], 44)
 
     def test_bad_input_and_source_changes(self):
         for invalid in ("", "..", "../Test", "A/B", "NUL", "One:Two", "A"*101):

@@ -47,7 +47,8 @@ class TimelineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.page(family="invalid")
         log, = (s for s in case.summary(self.db)["sources"] if s["kind"] == case.EVENTS)
-        self.assertEqual(log["log_range"]["decoded"], 1)
+        self.assertEqual(log["log_range"]["decoded"], 2)
+        self.assertEqual(self.page(event_id="4688", activity="launch")["total"], 1)
         self.assertEqual(log["log_range"]["earliest"], log["first"])
         self.db.execute("DROP TABLE log_ranges")
         self.assertNotIn("log_range", next(s for s in case.summary(self.db)["sources"] if s["kind"] == case.EVENTS))
@@ -163,7 +164,7 @@ class TimelineTests(unittest.TestCase):
         report = self.report(reference="08:03", activity="rename")
         self.assertEqual(report["strata"], __version__)
         self.assertEqual(report["filters"], {"reference": "8:3", "activity": "rename"})
-        self.assertEqual(len(report["case"]["sources"]), 16)
+        self.assertEqual(len(report["case"]["sources"]), 18)
         a, b = report["records"]
         self.assertEqual(a["name"], ' =1+1,"abc"\n')
         self.assertIsInstance(a["details"], dict)

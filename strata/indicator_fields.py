@@ -8,7 +8,7 @@ import re
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from . import case
+from . import case, observables
 from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
@@ -150,19 +150,38 @@ def _file(kinds, value, field):
     yield from _path(kinds, value, field)
 
 
-def _registry(kinds, source, d):
+def _registry(kinds, source, path, d):
     # Registry keys are stored relative to the hive actually parsed. Keep
     # numbered control sets and per-user roots distinct.
     if "registry" in kinds and (key := _text(d, "Registry key")):
         root = ""
-        if source == case.SERVICES:
+        if source in (case.SERVICES, case.BAM):
             root = "HKLM\\SYSTEM\\"
+        elif source == case.AMCACHE:
+            root = "Amcache\\"
         elif source == case.PROFILES or d.get("Scope") == "Machine":
             root = "HKLM\\SOFTWARE\\"
         elif d.get("Scope") == "User":
             root = "HKCU\\"
         if root:
             yield "registry", root + key, "Registry key"
+    if source in (case.BAM, case.AMCACHE):
+        if source == case.BAM and "account" in kinds and observables.sid(d.get("User SID")):
+            yield "account", d["User SID"], "User SID"
+        # A package identifier can look like a filename. Only derive a name
+        # from a complete, recorded path. Never treat a share as a connection.
+        if (not ("filename" in kinds or "path" in kinds) or d.get("Target type", "Path") != "Path"
+                or not isinstance(path, str) or not ntpath.basename(path)):
+            return
+        try:
+            observables.key("path", path)
+        except ValueError:
+            return
+        if "filename" in kinds:
+            yield "filename", ntpath.basename(path), "Path"
+        if "path" in kinds:
+            yield "path", path, "Path"
+        return
     if source == case.PROFILES:
         sid = _text(d, "Profile SID")
         if "account" in kinds and _SID.fullmatch(sid):
@@ -233,9 +252,9 @@ def _event(kinds, d):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details):
     """Read only fields with known semantics in each source's parser."""
-    if source_kind in case.REGISTRY:
+    if source_kind in case.REGISTRY_SOURCES:
         # The row's display target may be a value name, service name or folder.
-        yield from _registry(kinds, source_kind, details)
+        yield from _registry(kinds, source_kind, path, details)
         return
     if source_kind == case.EVENTS:
         # The event display name may be a user, task, share or generated label.

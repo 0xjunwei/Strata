@@ -119,12 +119,15 @@ def bundle(output, launcher, zig_root, runtime, wheels, notices):
                     if ".dist-info/" in name and PurePosixPath(name).name.startswith(("LICENSE", "COPYRIGHT")):
                         put("licenses/packages/" + name, data)
         package = ROOT / "strata"
-        for file in sorted(package.rglob("*")):
+        # Keep the same shallow application file list as the source archive.
+        files = sorted(package.glob("*.py")) + sorted((package / "static").glob("*"))
+        for file in files:
             path = file.relative_to(package)
-            if file.is_file() and not file.is_symlink() and "__pycache__" not in path.parts and (
-                file.suffix == ".py" or (path.parts[0] == "static" and not file.name.startswith("."))
-            ):
-                put(f"{SITE}/strata/{path.as_posix()}", file.read_bytes())
+            if path.parent.name == "static" and file.suffix not in {".css", ".js", ".html", ".svg"}:
+                continue
+            if not file.is_file() or file.resolve() != file:
+                raise ValueError(f"Unexpected application file or symbolic link: {file}")
+            put(f"{SITE}/strata/{path.as_posix()}", file.read_bytes())
 
 
 def verify(archive, arch):

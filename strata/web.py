@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import bridge, case, connections, indicators, jobs, leads, lineage, notebook, relationships, report, timeline
 from .assistant import Assistant
+from . import programs
 from .manager import readonly
 
 STATIC = Path(__file__).with_name("static")
@@ -24,6 +25,8 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "lineage.js": ("lineage.js", "text/javascript"),
         "registry.js": ("registry.js", "text/javascript"),
         "registry.css": ("registry.css", "text/css"),
+        "programs.js": ("programs.js", "text/javascript"),
+        "programs.css": ("programs.css", "text/css"),
         "lineage.css": ("lineage.css", "text/css"),
         "connections.js": ("connections.js", "text/javascript"),
         "connections.css": ("connections.css", "text/css"),
@@ -57,6 +60,8 @@ def query(db, route, args):
         return timeline.histogram(db, args)
     if route == "timeline":
         return timeline.page(db, args)
+    if route == "programs":
+        return programs.page(db, args)
     if route == "lineage":
         return lineage.page(db, args)
     if route == "record":
@@ -260,10 +265,13 @@ def server(path=None, port=0, *, manager=None):
                     body = report.render(data) if route.endswith(".html") else json.dumps(data, indent=2).encode()
                     return self.download((body,), route)
                 if not source or route not in ("summary", "files", "history", "related", "timeline", "lineage", "file", "record",
-                                               "timeline.csv", "timeline.json", "histogram"):
+                                               "timeline.csv", "timeline.json", "histogram",
+                                               "programs", "programs.csv", "programs.json"):
                     raise KeyError(route)
                 args = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query, max_num_fields=20).items()}
                 with closing(readonly(source)) as db:
+                    if route in ("programs.csv", "programs.json"):
+                        return self.download(programs.export(db, args, route.split(".")[1]), route)
                     if route in ("timeline.csv", "timeline.json"):
                         return self.download(timeline.export(db, args, route.split(".")[1]), route)
                     return self.respond(query(db, route, args))

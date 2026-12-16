@@ -17,6 +17,8 @@ const fileIcon = name => {
     (type==="sheet"?'<path d="M7 12h9v8H7z M7 16h9 M11.5 12v8"/>':'<path d="M7 13h9M7 17h7"/>')+'</svg></span>';
 };
 const hints = {
+  "BAM/DAM":"Activity is associated with a SID. The recorded time can reflect a start or exit. Keep device paths and package identifiers separate from verified filenames.",
+  "Amcache":"File inventory can establish recorded presence. Check process and launch records separately. The key timestamp cannot date a run, and a large file’s SHA-1 may cover only a prefix.",
   "Registry startup":"A Run or RunOnce value was present at acquisition. Check execution records separately. The key timestamp applies to the whole key. Program arguments are omitted.",
   "Registry services":"Service and driver settings in the control set selected by SYSTEM. Start mode describes configuration. Look for separate evidence of installation and execution.",
   "Registry profiles":"ProfileList links a SID to a recorded directory. A folder name alone cannot identify the signed-in user. The key timestamp does not date a logon.",
@@ -90,7 +92,7 @@ function eventLabel(e, related) {
     const a=JSON.parse(e.details);
     if(a["Registry view"]) context.push(esc(a["Registry view"]));
     if(a["Hive comparison"]) context.push(esc(a["Hive comparison"]));
-    for(const key of ["Value name","Scope","Service name","Start mode","Profile SID"]){
+    for(const key of ["Value name","Scope","Service name","Start mode","Profile SID","Manager","User SID","Target type","Publisher"]){
       if(a[key] && a[key]!==e.path) context.push(esc(a[key]));
     }
   }
@@ -169,7 +171,7 @@ async function loadEvents(append=false){
   const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const explanation=memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"Same filename as this record or a former name. Verify the path, volume and file reference before linking these observations.":
-    f.entity.startsWith("registry:")?"Configuration at acquisition. Check the original hive and corroborate execution independently.":
+    f.entity.startsWith("registry:")?(hints[batch[0]?.kind] || "Check the original Registry key and corroborate activity independently."):
     ntfs?"":"Grouped by matching path or name only. Different files may have used this location.";
   let html='<div class="subject">'+fileIcon(f.name)+'<div><h2>'+esc(f.name)+'</h2><p>'+subtitle+'</p></div></div>'+
     '<div class="tabs"><button data-mode="history" class="'+(!related?"active":"")+'">Timeline</button>'+
@@ -228,6 +230,9 @@ function evidenceDetails(container, row, data, caseLabel) {
     }
   }
   const subject = registry ? [
+    ["Recorded target",["BAM/DAM","Amcache"].includes(row.kind)?row.path:null],
+    ["Manager",data.Manager],["User SID",data["User SID"]],["Target type",data["Target type"]],
+    ["Amcache SHA-1",data["Amcache SHA-1"]],["Hash scope",data["Hash scope"]],
     ["Registry key",data["Registry key"]], ["Key last write (UTC)",data["Key last write (UTC)"]],
     ["Value name",data["Value name"]], ["Scope",data.Scope],
     ["Service name",data["Service name"]], ["Start mode",data["Start mode"]], ["Account",data.Account],
@@ -297,6 +302,17 @@ function show(e){
   findingTools(e);
   window.relationshipTools?.(e.id);
   const details=JSON.parse(e.details);
+  let program=e.path;
+  if(e.kind==="Windows events" && e.action==="Process created")
+    program=details.NewProcessName || details.Image;
+  else if(e.kind==="Registry services" || e.kind==="Registry startup")
+    program=details["Image path"] || details["Service DLL"];
+  else if(!["Prefetch","PCA launches","UserAssist","BAM/DAM","Amcache"].includes(e.kind) &&
+          !["Memory process observed","Memory session context"].includes(e.action) &&
+          !/\.(exe|com|scr|dll|sys)$/i.test(e.name || "")) program=null;
+  const name=typeof program==="string"?program.split(/[\\/]/).pop():"";
+  $("programPivot").hidden=!name || name.length>512 || !$("programView").hidden || !window.openPrograms;
+  $("programPivot").onclick=()=>window.openPrograms(name);
   const canShowProcess=e.kind==="Windows events" && String(details.Provider).toLowerCase()==="microsoft-windows-sysmon"
     && Number(details["Event ID"])===1 && details.Computer;
   $("processPivot").hidden=!canShowProcess;
@@ -420,7 +436,7 @@ function assess(){
     }).join("")+'</tbody></table></div>';
 }
 function page(name){
-  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["relationships","relationshipReview"],["processes","ancestry"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
+  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
     $(tab).classList.toggle("active",name===tab);
     if(name===tab) $(tab).setAttribute("aria-current","page");
     else $(tab).removeAttribute("aria-current");

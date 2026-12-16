@@ -100,7 +100,7 @@ def pack(temp, python, notices, wheels):
             out.writestr(info, payload)
 
         add("STRATA.exe", (BUILD / "STRATA.exe").read_bytes())
-        for name in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png"):
+        for name in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png"):
             add(name, (ROOT / name).read_bytes())
         add("Start here.txt", (HERE / "Start here.txt").read_bytes())
         for name in ("launcher.c", "STRATA.rc", "STRATA.ico", "build.py", "Start here.txt",
@@ -139,8 +139,11 @@ def pack(temp, python, notices, wheels):
             app = ROOT / site / "strata"  # rebuilding inside a previously extracted bundle
         allowed = sorted(app.glob("*.py")) + sorted((app / "static").glob("*"))
         for path in allowed:
-            if path.is_file() and path.suffix in {".py", ".css", ".js", ".html", ".svg"}:
-                add(site + path.relative_to(app.parent).as_posix(), path.read_bytes())
+            if path.parent.name == "static" and path.suffix not in {".css", ".js", ".html", ".svg"}:
+                continue
+            if not path.is_file() or path.resolve() != path:
+                raise ValueError(f"Unexpected application file or symbolic link: {path}")
+            add(site + path.relative_to(app.parent).as_posix(), path.read_bytes())
 
 
 def verify(archive):

@@ -6,6 +6,8 @@ from html import escape
 
 
 _LIMITS = {
+    "BAM/DAM": "SID-associated activity can reflect process start or exit. A package identifier cannot establish a file path.",
+    "Amcache": "Inventory supports recorded file presence. The key time cannot date a launch. Large-file hashes may cover only a prefix.",
     "SRUM network usage": "Intervals aggregate traffic. They cannot identify the files or prove receipt. ESE logs were not replayed.",
     "UserAssist": "Explorer activity in a profile. Check for corroborating process creation records.",
     "Prefetch": "Limited execution slots. A referenced path requires corroboration. A Prefetch hash is not a file digest.",

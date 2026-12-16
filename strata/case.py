@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import NamedTuple
 
-from . import __version__, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
+from . import __version__, amcache, bam, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
 from . import registry_comparison, registry_recovery, registry_services, registry_startup
 from .images import open_image
 from .paths import build_paths
@@ -25,14 +25,17 @@ SRUM = "SRUM network usage"
 PCA = "PCA launches"
 PREFETCH = "Prefetch"
 USERASSIST = "UserAssist"
+BAM = "BAM/DAM"
+AMCACHE = "Amcache"
 SERVICES = "Registry services"
 STARTUP = "Registry startup"
 PROFILES = "Registry profiles"
 REGISTRY = (STARTUP, SERVICES, PROFILES)
+REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE)
 # One physical hive can support several independent artifact inventories.
-HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP,)}
-HIVES = ("RecentDocs", SERVICES, PROFILES)
-HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat")
+HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP,), SERVICES: (BAM,)}
+HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
+HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
 HISTORY_SIDECARS = ("history-wal", "history-journal")
 READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
@@ -40,7 +43,7 @@ READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": reader
            BROWSER: downloads.read, EVENTS: evtx.read, MEMORY: memory.read,
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
-           PROFILES: registry_startup.read_profiles}
+           PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read}
 
 SCHEMA = """
 CREATE TABLE provenance (image TEXT);
@@ -163,6 +166,8 @@ def identify(p):
         return SERVICES
     if name == "software":
         return PROFILES
+    if name == "amcache.hve":
+        return AMCACHE
     if name == "history":
         return BROWSER
 
@@ -320,7 +325,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
         entity = "ntfs:" + identity if identity else "path:" + path.casefold()
         if kind == EVENTS:
             entity = "event:" + meta["Category"] + ":" + path.casefold()
-        elif kind in REGISTRY:
+        elif kind in REGISTRY_SOURCES:
             # A program may be configured by multiple users, values or services.
             # Keep each observation independent even with duplicate locators.
             entity = f"registry:{sid}:{count}"
@@ -363,7 +368,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["coverage"] = {}
             if kind == PREFETCH:
                 options["filename"] = ntpath.basename(label)
-            if kind in ("MFT", "USN Journal", BROWSER, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST, *REGISTRY):
+            if kind in ("MFT", "USN Journal", BROWSER, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST,
+                        *REGISTRY_SOURCES):
                 options["check"] = progress.check
             progress(f"Reading {kind}", force=size >= 4 * 1024 * 1024)
             reader = READERS[kind]
@@ -478,7 +484,7 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True):
         SELECT e.entity, e.name, e.details, h.path, h.status
         FROM events e JOIN historical h ON h.event_id=e.id
         WHERE e.action='File record snapshot' AND
-        (e.folded IN ('ntuser.dat','software','system') OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
+        (e.folded IN ('ntuser.dat','software','system','amcache.hve') OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
          OR e.folded LIKE '$i%' OR e.folded LIKE '$r%' OR e.folded LIKE '%.evtx'
          OR e.folded LIKE '%.pf' OR e.folded IN ({','.join('?' for _ in HIVE_LOGS)})
          OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt'))
@@ -510,6 +516,9 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True):
         ancestors = full.casefold().split("\\")[:-1] if full else []
         if kind in (SERVICES, PROFILES) and (
                 status != "snapshot" or ancestors[-2:] != ["system32", "config"]):
+            continue
+        if kind == AMCACHE and (
+                status != "snapshot" or ancestors[-3:] != ["windows", "appcompat", "programs"]):
             continue
         if "$recycle.bin" in ancestors and any(part.startswith("$r") and part != "$recycle.bin"
                                                for part in ancestors):
@@ -641,6 +650,9 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
             db.create_function("fold", 1, str.casefold, deterministic=True)
             db.executescript(INDEXES)
             db.execute("CREATE INDEX path_status ON historical(status)")
+            from . import programs
+            progress("Indexing program observations")
+            programs.build_index(db, progress.check)
             db.commit()
             result = summary(db)
         _publish(staging, output, progress)

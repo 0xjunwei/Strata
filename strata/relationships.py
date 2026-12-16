@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from . import __version__, case, indicators, jobs, notebook
 from .manager import readonly
-from .relationship_keys import extract
+from .relationship_keys import caution, extract
 
 MAX_STEPS = 24
 PAGE = 30
@@ -94,10 +94,9 @@ class PathReview:
                 if not match:
                     raise ValueError("The records do not share this field value and scope.")
                 scope = key.scope if key.scope == match.scope else ""
-                caution = match.caution if row["kind"] in case.REGISTRY else key.caution
                 links.append(dict(kind=key.kind, label=key.label, value=key.value, scope=scope,
                                   to_value=match.value, canonical=key.key, from_fields=list(key.fields),
-                                  to_fields=list(match.fields), caution=caution))
+                                  to_fields=list(match.fields), caution=caution(key.kind, prior["kind"], row["kind"])))
             keys = current
             records.append(_ref(row, side))
         self.check()
@@ -111,13 +110,13 @@ def _candidates(db, key):
         yield ("Checking NTFS references", "SELECT " + cols +
                "FROM events e JOIN sources s ON e.source_id=s.id WHERE e.entity=?", ("ntfs:" + key.key,))
     elif key.kind in ("process", "activity", "session", "service", "task", "sid", "account", "tcp", "registry"):
-        kinds = list(case.REGISTRY) if key.kind == "registry" else [case.EVENTS]
+        kinds = list(case.REGISTRY_SOURCES) if key.kind == "registry" else [case.EVENTS]
         if key.kind in ("sid", "account", "tcp"):
             kinds.append(case.MEMORY)
         if key.kind in ("service", "account", "sid"):
             kinds.append(case.SERVICES)
         if key.kind == "sid":
-            kinds.extend((case.SRUM, case.PROFILES))
+            kinds.extend((case.SRUM, case.PROFILES, case.BAM))
         yield ("Checking structured fields", "SELECT " + cols +
                "FROM sources s CROSS JOIN events e ON e.source_id=s.id WHERE s.kind IN (" +
                ",".join("?" for _ in kinds) + ")", kinds)

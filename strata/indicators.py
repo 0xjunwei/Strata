@@ -120,9 +120,16 @@ def _search(db, wanted, progress, stopped):
         warnings.append("No Windows events are present.")
     if any(sources.get(kind) for kind in case.REGISTRY):
         if kinds.intersection(("service", "registry", "account", "path", "filename", "ip", "domain")):
-            warnings.append("Registry snapshots show configuration only. They cannot establish execution, "
-                            "a connection or account use. Key timestamps apply to all values in a key.")
-    elif "registry" in kinds:
+            warnings.append("Registry service, startup and profile entries show configuration only. "
+                            "They cannot establish execution, a connection or account use. "
+                            "Key timestamps apply to all values in a key.")
+    if sources.get(case.BAM) and kinds.intersection(("registry", "account", "path", "filename")):
+        warnings.append("BAM/DAM activity is associated with a SID. It cannot identify the person who "
+                        "initiated the activity or establish a process start time.")
+    if sources.get(case.AMCACHE) and kinds.intersection(("registry", "path", "filename", "sha256")):
+        warnings.append("Amcache file inventory does not establish execution or identify a user. "
+                        "Amcache SHA-1 values are excluded from SHA-256 matching.")
+    if "registry" in kinds and not any(sources.get(kind) for kind in case.REGISTRY_SOURCES):
         warnings.append("No registry snapshots are present.")
 
     @lru_cache(maxsize=2048)

@@ -101,7 +101,13 @@ def generate(root):
     (config / "SYSTEM").write_bytes(system)
     (config / "SYSTEM.LOG1").write_bytes(log)
     (config / "SOFTWARE").write_bytes(sample_registry.software())
-    (root / "Security.evtx").write_bytes(sample_evtx.generate())
+    inventory = root / "Windows" / "appcompat" / "Programs"
+    inventory.mkdir(parents=True)
+    (inventory / "Amcache.hve").write_bytes(sample_registry.amcache())
+    created = (51, 4688, (("NewProcessName", sample_registry.EXAMPLE),
+                          ("NewProcessId", "0x970"), ("SubjectUserName", "Casey"),
+                          ("SubjectDomainName", "NORTHWIND")), "2026-03-12T09:10:00.2120000Z")
+    (root / "Security.evtx").write_bytes(sample_evtx.generate((*sample_evtx.DEMO, created)))
     (root / "demo-pslist.csv").write_bytes(memory.sample())
     browser = profile / "AppData/Local/Microsoft/Edge/User Data/Default"
     browser.mkdir(parents=True)

@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import (__version__, case, indicator_report, indicators, lead_report, leads,
-               observables, relationship_report, relationships, sample, timeline)
+               observables, programs, relationship_report, relationships, sample, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
 from .web import HOME, STATIC, VIEW
@@ -46,6 +46,17 @@ def run():
             service, = services["records"]
             check(service["time"] is None and json.loads(service["details"])["Image path"] == r"C:\Tools\example.exe",
                   "service snapshot")
+            name = {"program": "example.exe"}
+            rows = programs.page(db, name)["records"]
+            by_source = {r["source"]: r for r in rows}
+            check(len(rows) == len(by_source) == 9
+                  and by_source["Security"]["identity"] == r"NORTHWIND\Casey"
+                  and by_source["BAM"]["program"].startswith("\\Device\\")
+                  and by_source["Amcache"]["time"] is None and by_source["Services"]["time"] is None,
+                  "program observations and source context")
+            cited = json.loads(b"".join(programs.export(db, name, "json")))["records"]
+            check(len(cited) == 9 and all(r["artifact_path"] and r["locator"] and r["sha256"] for r in cited),
+                  "program export citations")
             check(timeline.page(db, {"kind": case.STARTUP, "registry_filter": "User"})["total"] == 1
                   and timeline.page(db, {"kind": case.PROFILES, "registry_q": "Casey"})["total"] == 1,
                   "Registry startup and profile mappings")

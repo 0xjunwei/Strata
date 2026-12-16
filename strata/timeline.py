@@ -19,7 +19,8 @@ ACTIONS = {
     "delete": ("File deleted",),
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download",),
-    "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created"),
+    "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
+               "BAM activity", "DAM activity"),
     "network": ("Network usage interval", "Network connection recorded"),
     "references": ("Shortcut reference", "Jump List reference", "RecentDocs reference"),
     "snapshot": ("File record snapshot",),
@@ -29,7 +30,7 @@ STATUSES = ("snapshot", "reconstructed", "partial", "unresolved")
 USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "UserName", "ParentUser",
                "MemberName", "ServiceAccount", "TargetAccount", "SubjectUserSid", "TargetUserSid",
                "MemberSid", "TargetSid", "UserID", "Security_UserID", "Detection User", "User name",
-               "Account", "Profile SID")
+               "Account", "Profile SID", "User SID")
 ADDRESS_FIELDS = ("IpAddress", "SourceIp", "DestinationIp", "ClientAddress", "Address",
                   "Local address", "Foreign address")
 FIELDS = ("id", "time", "kind", "action", "name", "path", "entity", "historical_path",
@@ -129,8 +130,8 @@ def _filter(db, args, *, times_only=False):
         clauses.append("s.kind=?")
         params.append(case.EVENTS)
     elif args.get("principal") or args.get("ip"):
-        clauses.append("s.kind IN (?,?,?,?,?)")
-        params.extend((case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES))
+        clauses.append("s.kind IN (?,?,?,?,?,?)")
+        params.extend((case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM))
     if args.get("principal") or args.get("ip"):
         db.create_function("log_match", 3, _log_match, deterministic=True)
     for key in ("kind", "activity", "status", "start", "end", "q", "file", "reference",

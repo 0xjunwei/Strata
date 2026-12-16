@@ -4,7 +4,7 @@
 
 STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.9.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.10.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -74,6 +74,22 @@ Select **Explore demo case** in the case manager. The command-line demo also rem
 4. Under **Evidence coverage**, enter 12 March 2026 from 08:00 to 10:00 UTC. Both boundaries exceed the observed journal range. Expand a source to see hashes, warnings and counts. Click **View in timeline** to review dated records in that window.
 5. In **Case timeline**, choose **Renamed or moved** and apply the filter. The four records show both sides of two renames. Enter `8:3` in **NTFS reference** and apply again to isolate the two spreadsheet records.
 
+## Compare program evidence
+
+**Did this file run, and under which account?** Open **Programs** in a new demo. A program name groups observations for review. The same name can refer to different binaries, users or hosts. Several records can describe one launch.
+
+![Synthetic program observations with UTC times, recorded paths, identities and interpretation](docs/programs.png)
+
+1. Open **EXAMPLE.EXE**. Nine sources describe this name. Choose **Evidence class → Process creation**. Open the single Security record and check the child image, host, UTC time and account role. [Security 4688](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4688) can distinguish the creator from the target account. For [Sysmon event 1](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon), follow the process GUID in **Processes**.
+2. **Clear filters** and compare the recorded locations. The drive path, lowercase spelling and NT device path stay separate. Verify volume mappings independently. Prefetch supplies a filename and retained run slots. Its candidate path remains in the original record. Memory can supply a PID or session context. Check process start times before joining on a PID.
+3. Select **BAM** under **Source**. Check the SID and the original SYSTEM value. [BAM can update at process creation or termination](https://dfir.ru/2020/04/08/bam-internals/). Use a nearby process record to establish a start time. Check which profile supplied a UserAssist entry and corroborate it separately.
+4. Return to **Program names** and compare `archive.exe`. Its only observation is inventory. [Amcache records file presence and may hash only a prefix](https://cdn-dynmedia-1.microsoft.com/is/content/microsoftcorp/microsoft/final/en-us/microsoft-brand/documents/IR-Guidebook-Final.pdf#page=3). Configuration describes startup and service targets. A host executable and its service DLL can point to the same case row. Neither inventory nor configuration establishes execution.
+5. Open **Coverage** before interpreting missing results. Check artifact warnings, partial replay and omitted records. A UTC range includes both boundary seconds and hides undated rows. CSV and JSON export all filtered observations, including case row IDs, source paths, locators and source SHA-256 digests. A source digest identifies the artifact supplying the record.
+
+For an independent check on Windows, work from copies with [Eric Zimmerman's tools](https://ericzimmerman.github.io/). Compare event record IDs in EvtxECmd, Prefetch slots in PECmd, file inventory in AmcacheParser and SID-specific values in Registry Explorer. Match the hive replay setting and UTC display before comparing outputs in Timeline Explorer.
+
+Cases created before 0.10 can review existing records using a temporary in-memory index rebuilt for each query. Import the originals into a fresh case for the persistent index and new BAM, DAM and Amcache readers. Opening a case leaves its existing index unchanged.
+
 ## Review Registry configuration
 
 Open **Registry** in the demo. For a real investigation, import a disk or an extracted collection with the original hive filenames. Cases indexed before 0.8 still open. Import the original evidence into a new case to populate this view. Reopening an older index cannot recover missing fields.
@@ -89,7 +105,7 @@ Open **Registry** in the demo. For a real investigation, import a disk or an ext
 
 Try **Registry → Services & drivers → ExampleService** in a fresh demo. Open the record and find **Main hive and replay**. The main hive shows Manual, while the copy rebuilt from the adjacent log shows Automatic. Both observations describe configuration. Look for separate evidence to establish whether the service started.
 
-1. Keep the original SYSTEM, SOFTWARE or NTUSER.DAT with its matching transaction logs in the same directory. Keep each user profile separate. For disk images, STRATA uses allocated NTFS entries under the same parent reference. Choose **New case** and leave **Recover pending Registry changes** checked. To preserve a second main-only index, clear the option when creating another case, or add `--no-registry-replay` to `strata ingest`.
+1. Keep each SYSTEM, SOFTWARE, NTUSER.DAT or Amcache.hve with its matching transaction logs in the same directory. Keep each user profile separate. For disk images, STRATA uses allocated NTFS entries under the same parent reference. Choose **New case** and leave **Recover pending Registry changes** checked. To preserve a second main-only index, clear the option when creating another case, or add `--no-registry-replay` to `strata ingest`.
 2. Open **Registry → Recovery details** or expand the artifact family in **Evidence coverage**. Check source paths, sequence ranges, warnings and SHA-256 digests. The source digest identifies the main hive. STRATA builds a separate in-memory copy when replay succeeds. Replayed records and their exports cite the derived digest and the applied logs. One physical hive may supply several artifact families. Count its transactions once.
 3. Compare records by their exact locator within each source and artifact family. STRATA separates field differences, differences confined to a shared key timestamp, and records seen in just one view. The first 20 main-only locators are listed. Use a main-only import for all original rows. A locator appearing in one view alone cannot date creation or deletion. Changes to unparsed values or omitted arguments are outside the comparison.
 4. **Partial replay** means the earliest retained transaction starts ahead of the main hive's secondary counter. The two available runs agree at their boundary, but earlier updates may be missing or already present in the main hive. Replay can replace newer data. Review both views before relying on a result. A continuous replay also cannot establish completeness of history.
@@ -301,6 +317,7 @@ evidence/
   $Recycle.Bin/S-1-5-21-…/$RABC123.pdf
   Windows/System32/config/SYSTEM
   Windows/System32/config/SOFTWARE
+  Windows/AppCompat/Programs/Amcache.hve
   Users/Casey/NTUSER.DAT
   Users/Casey/AppData/Local/Microsoft/Edge/User Data/Default/History
   Users/Casey/AppData/Roaming/Microsoft/Windows/Recent/
@@ -336,8 +353,10 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. |
 | SYSTEM | Services and drivers in the selected control set, start mode, service type, account and supported image or DLL paths | No guessing when Select\\Current is missing or ambiguous. |
 | SOFTWARE | Machine Run and RunOnce entries and ProfileList SID mappings | Includes supported 32-bit startup keys and optional transaction replay. |
+| SYSTEM, BAM and DAM | Classic and State UserSettings in the selected control set, SID, device path or identifier and UTC activity time | Supports 24-byte records. Activity alone cannot establish a precise start time or a complete launch history. |
+| Amcache.hve | Modern InventoryApplicationFile entries with recorded path, available metadata and supported FileId SHA-1 | Inventory stays undated in Programs. The key timestamp and PE link date cannot establish a launch. Older layouts are unsupported. |
 
-Disk import looks for machine hives in resolved System32\\config directories and active NTUSER.DAT files by filename. Check the full hive path for copies and alternate installations. Extracted collections use filenames for all three. Independent readers can report the same source hash for a single hive.
+Disk import looks for machine hives in resolved System32\\config directories, Amcache.hve under Windows\\AppCompat\\Programs and active NTUSER.DAT files by filename. Check the full hive path for copies and alternate installations. Extracted collections use filenames. Independent readers can report the same source hash for a single hive.
 
 To load a browser database on its own, choose **Artifact folder** and point to the directory containing the file named **History**. Keep the profile path for attribution. Image imports discover available History databases through active MFT records. STRATA uses a temporary private copy for SQLite and needs enough free space for the main file. Warnings flag detected sidecars and oversized fields. URLs are inert text. The demo shows a browser download for Travel.pdf, a file record and a Recycle Bin entry. A matching name or path requires corroboration.
 

@@ -97,12 +97,27 @@ def hive(keys, *, timestamp=None):
     return bytes(header + page)
 
 
-def system(start=2):
-    return hive({
+def system(start=2, *, activity=False):
+    keys = {
         "Select": {"Current": 1},
         SERVICE: {"DisplayName": "Example Service", "ImagePath": EXAMPLE,
                   "Start": start, "Type": 16, "ObjectName": "LocalSystem"},
-    }, timestamp=_time(8, 45, 0))
+    }
+    if activity:
+        keys[r"ControlSet001\Services\bam\State\UserSettings" + "\\" + SID] = {
+            r"\Device\HarddiskVolume3\Tools\example.exe": pack("<Q16x", _time(9, 10, 4)),
+        }
+    return hive(keys, timestamp=_time(9, 11, 0) if activity else _time(8, 45, 0))
+
+
+def amcache():
+    return hive({
+        r"InventoryApplicationFile\example.exe|001": {
+            "LowerCaseLongPath": EXAMPLE.lower(), "FileId": "0000" + "12" * 20,
+            "Publisher": "Northwind", "Size": 8192},
+        r"InventoryApplicationFile\archive.exe|002": {
+            "LowerCaseLongPath": r"c:\packages\archive.exe", "Size": 4096},
+    }, timestamp=_time(9, 15, 0))
 
 
 def software():
@@ -158,6 +173,6 @@ def transaction_log(name, before, after, sequence):
 
 def pending_service():
     """One synthetic service switches from manual to automatic start."""
-    before, after = system(start=3), system()
+    before, after = system(start=3, activity=True), system(activity=True)
     main = transaction_header(before, "SYSTEM", 61, 60) + before[512:]
     return main, transaction_log("SYSTEM", before, after, 60)

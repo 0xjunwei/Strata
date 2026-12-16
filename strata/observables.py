@@ -1,8 +1,8 @@
 """Validate local indicator lists and canonicalize keys for exact comparisons.
 
 One indicator per line, mixed plain and type,value rows, or a Type,Observable
-CSV. Bare accounts use an explicit account row. An untyped basename is a
-filename. No network requests, filesystem access, wildcard or suffix searches.
+CSV. Bare account names use an explicit account row. Valid SIDs are recognized
+as accounts. No network requests, filesystem access, wildcard or suffix searches.
 """
 import csv
 import io
@@ -19,7 +19,9 @@ HASH = re.compile("[a-fA-F0-9]{64}")
 DRIVE = re.compile(r"^[a-zA-Z]:[\\/]")
 VARIABLE = re.compile(r"^%[a-zA-Z_][a-zA-Z_0-9() -]{0,127}%[\\/]")
 NT_DRIVE = re.compile(r"^(?:\\\?\?\\|\\\\\?\\)[a-zA-Z]:\\")
-HIVES = {"hkey_local_machine": "hklm", "hkey_current_user": "hkcu", "hklm": "hklm", "hkcu": "hkcu"}
+HIVES = {"hkey_local_machine": "hklm", "hkey_current_user": "hkcu", "hklm": "hklm", "hkcu": "hkcu",
+         "amcache": "amcache", "amcache.hve": "amcache"}
+_SID = re.compile(r"S-1-([0-9]{1,15})((?:-[0-9]{1,10}){1,15})", re.I)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 INVALID_NAME = frozenset('<>:"/\\|?*')
 
@@ -80,6 +82,18 @@ def _name(value):
     return value.casefold()
 
 
+def sid(value):
+    """Return a canonical principal SID, excluding the null SID and invalid widths."""
+    match = _SID.fullmatch(value) if isinstance(value, str) else None
+    if not match or int(match[1]) >= 1 << 48:
+        return ""
+    parts = [int(part) for part in match[2][1:].split("-")]
+    if max(parts) >= 1 << 32:
+        return ""
+    canonical = "s-1-" + str(int(match[1])) + "-" + "-".join(map(str, parts))
+    return "" if canonical == "s-1-0-0" else canonical
+
+
 def _account(value):
     if "\\" in value:
         domain, user = value.split("\\", 1)
@@ -89,7 +103,7 @@ def _account(value):
     if "@" in value:
         user, domain = value.split("@", 1)
         return _name(user) + "@" + _domain(domain)
-    return _name(value)
+    return sid(value) or _name(value)
 
 
 def _path(value, task=False):
@@ -123,7 +137,7 @@ def _registry(value):
     root = HIVES.get(parts[0].casefold())
     if (len(parts) < 2 or not root or
             any(not p or p != p.strip() or p in (".", "..") or "/" in p or len(p) > 255 for p in parts[1:])):
-        raise ValueError(r"Use an exact registry key rooted at HKLM\ or HKCU\ with backslashes.")
+        raise ValueError("Use backslashes and an exact registry key rooted at HKLM, HKCU or Amcache.")
     return "\\".join([root, *(part.casefold() for part in parts[1:])])
 
 
@@ -171,7 +185,7 @@ def _infer(value):
         return "ip"
     if HASH.fullmatch(value):
         return "sha256"
-    if "\\" in value or "@" in value:
+    if "\\" in value or "@" in value or sid(value):
         return "account"
     return "filename"
 

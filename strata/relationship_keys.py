@@ -53,7 +53,6 @@ _PORTABLE = frozenset(("sha256", "sid", "account", "ip", "tcp", "domain", "filen
 _SCOPED = frozenset(("process", "session", "activity", "task", "service"))
 _PROCESS = ("ProcessGuid", "ParentProcessGuid", "SourceProcessGuid", "TargetProcessGuid")
 _LOGON = ("LogonId", "SubjectLogonId", "TargetLogonId", "TargetLinkedLogonId")
-_SID = re.compile(r"S-1-([0-9]{1,15})((?:-[0-9]{1,10}){1,15})", re.I)
 
 
 def _computer(value):
@@ -91,17 +90,6 @@ def _identifiers(kinds, details):
             value = details.get(field)
             if logon := _logon(value):
                 yield "session", logon, str(value), field
-
-
-def _sid(value):
-    match = _SID.fullmatch(value)
-    if not match or int(match[1]) >= 1 << 48:
-        return ""
-    parts = [int(part) for part in match[2][1:].split("-")]
-    if max(parts) >= 1 << 32:
-        return ""
-    canonical = "s-1-" + str(int(match[1])) + "-" + "-".join(map(str, parts))
-    return "" if canonical == "s-1-0-0" else canonical  # The null SID identifies no principal.
 
 
 def _history(path, name):
@@ -155,7 +143,7 @@ def _observations(row, source, details, kinds):
         if kind == "account" and re.fullmatch(r"[Ss]-[0-9]+(?:-[0-9]+){2,18}", value):
             # The IOC reader includes named SIDs under account. Keep them
             # distinct here even during a filtered search for names alone.
-            if "sid" in kinds and (sid := _sid(value)):
+            if "sid" in kinds and (sid := observables.sid(value)):
                 yield "sid", sid, "", value, field
             continue
         if kind not in kinds:
@@ -170,6 +158,18 @@ def _observations(row, source, details, kinds):
                 yield kind, canonical, hive, value, field
         else:
             yield kind, canonical, scope if kind in _SCOPED else "", value, field
+
+
+def caution(kind, *sources):
+    """Explain the field and each relevant source once, in either pivot direction."""
+    note = _TYPES[kind][1]
+    if any(source in case.REGISTRY for source in sources):
+        note = _CONFIGURATION.get(kind, note)
+    if case.BAM in sources:
+        note += " BAM/DAM associates activity with a SID but cannot identify the person or prove a start time."
+    if case.AMCACHE in sources:
+        note += " Amcache file inventory does not establish execution or identify a user."
+    return note
 
 
 def extract(row, kinds=None) -> list[Key]:
@@ -191,11 +191,9 @@ def extract(row, kinds=None) -> list[Key]:
 
     result = []
     for kind, canonical, scope in sorted(groups, key=lambda k: (_ORDER[k[0]], k[1], k[2])):
-        label, caution = _TYPES[kind]
-        if source in case.REGISTRY:
-            caution = _CONFIGURATION.get(kind, caution)
+        label = _TYPES[kind][0]
         roles = groups[kind, canonical, scope]
         fields = tuple(sorted(roles))
         portable = kind in _PORTABLE and not (kind == "account" and canonical.startswith(".\\"))
-        result.append(Key(kind, canonical, scope, label, roles[fields[0]], fields, caution, portable))
+        result.append(Key(kind, canonical, scope, label, roles[fields[0]], fields, caution(kind, source), portable))
     return result
