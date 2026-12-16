@@ -1,0 +1,185 @@
+"""Exact field matches across immutable case indexes. No content or network lookups."""
+import json
+import ntpath
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+
+from . import __version__, case, observables
+from .indicator_fields import fields
+from .manager import readonly
+from .jobs import Cancelled, identity
+
+LIMIT = 25
+
+
+def _matches():
+    return dict(count=0, first=None, last=None, undated=0, by_source={}, by_field={}, samples=[])
+
+
+def _record(bucket, kind, row, observed, field, details):
+    eid, _, name, path, action, time, locator, _, history, status, source, digest, _ = row
+    bucket["count"] += 1
+    if time:
+        bucket["first"] = min(bucket["first"] or time, time)
+        bucket["last"] = max(bucket["last"] or time, time)
+    else:
+        bucket["undated"] += 1
+    counts = bucket["by_source"]
+    counts[kind] = counts.get(kind, 0) + 1
+    fields_seen = bucket["by_field"]
+    fields_seen[field] = fields_seen.get(field, 0) + 1
+    samples = bucket["samples"]
+    if len(samples) >= LIMIT:
+        if counts[kind] > 1 and fields_seen[field] > 1:
+            return
+        # Preserve examples of field roles, e.g. a DNS query vs a destination IP.
+        represented = set()
+        for i, sample in enumerate(samples):
+            pair = (sample["kind"], sample["field"])
+            if pair in represented:
+                samples.pop(i)
+                break
+            represented.add(pair)
+        else:
+            return
+
+    def clip(value, size=768):
+        if value is None:
+            return None
+        s = str(value)
+        return s if len(s) <= size else s[:size] + "…"
+
+    samples.append(dict(id=eid, time=time, action=clip(action, 120), kind=kind, name=clip(name, 256),
+                        path=clip(history if history and status in ("snapshot", "reconstructed") else path),
+                        source=clip(source), sha256=digest, locator=clip(locator, 256),
+                        observed=clip(observed), field=field, record=clip(details.get("Record ID"), 64)))
+
+
+def _queries(db, wanted):
+    # STRATA stores folded NTFS basenames at import. A resolved historical
+    # path uses that same leaf, so a basename lookup can skip millions of USNs.
+    leaves = sorted({ntpath.basename(value.rstrip("\\")) for kind, value in wanted
+                     if kind in ("filename", "path")})
+    hashes = any(k == "sha256" for k, _ in wanted)
+    history = case._has_paths(db)
+    columns = """e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,e.details,"""
+    suffix = ",s.path,s.sha256,e.entity "
+    yield ("Reading artifacts", "SELECT " + columns + "NULL,NULL" + suffix +
+           """FROM sources s CROSS JOIN events e ON e.source_id=s.id
+              WHERE s.kind NOT IN ('MFT','USN Journal') ORDER BY s.id,e.id""", ())
+    if not leaves and not hashes:
+        return
+    base = ("SELECT " + columns + ("h.path,h.status" if history else "NULL,NULL") + suffix +
+            "FROM events e JOIN sources s ON s.id=e.source_id " +
+            ("LEFT JOIN historical h ON h.event_id=e.id " if history else ""))
+    # A single MFT record may contain both a requested name and hash. Keep
+    # these two query streams disjoint even when the two fields both match.
+    if leaves:
+        condition = "e.folded IN (" + ",".join("?" for _ in leaves) + ")"
+        yield ("Checking NTFS names", base + "WHERE " + condition +
+               " AND s.kind IN ('MFT','USN Journal')", leaves)
+    if hashes:
+        query = base + """WHERE s.kind='MFT' AND instr(e.details,'"File SHA-256"')>0"""
+        if leaves:
+            query += " AND NOT " + condition
+        yield ("Checking file hashes", query, leaves)
+
+
+def _search(db, wanted, progress, stopped):
+    result = [_matches() for _ in wanted]
+    title = db.execute("SELECT title FROM info").fetchone()
+    if not title:
+        raise ValueError("Missing case information.")
+    warnings = []
+    sources = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_totals'").fetchone():
+        counts = "source_totals"
+    else:
+        counts = "(SELECT source_id,count(*) AS n FROM events GROUP BY source_id)"
+    issues = 0
+    for kind, n, count in db.execute(
+            f"SELECT s.kind,sum(coalesce(t.n,0)),sum(s.issues) FROM sources s "
+            f"LEFT JOIN {counts} t ON s.id=t.source_id GROUP BY s.kind"):
+        sources[kind] = n
+        issues += count or 0
+    if issues:
+        warnings.append(f"{issues:,} source issues were recorded during import. Review Evidence coverage.")
+    kinds = frozenset(k for k, _ in wanted)
+    if "sha256" in kinds:
+        warnings.append("Only recorded file hashes are searchable. Source artifact digests are excluded.")
+    if "path" in kinds:
+        warnings.append("Paths are exact. Drive letters are not inferred for volume-relative NTFS paths.")
+    if not case._has_paths(db) and "path" in kinds:
+        warnings.append("This case has no historical path index.")
+    if ("tcp" in kinds or "ip" in kinds) and not any(sources.get(key) for key in (case.EVENTS, case.MEMORY)):
+        warnings.append("No Windows events or memory observations are present.")
+    if not sources.get(case.EVENTS) and kinds.intersection(("service", "task", "account", "domain")):
+        warnings.append("No Windows events are present.")
+
+    @lru_cache(maxsize=2048)
+    def identify(k, value):
+        try:
+            return wanted.get((k, observables.key(k, value)))
+        except ValueError:
+            return None
+
+    seen = 0
+    for phase, statement, parameters in _queries(db, wanted):
+        progress(phase, seen)
+        for row in db.execute(statement, parameters):
+            if seen % 2048 == 0:
+                if stopped():
+                    raise Cancelled
+                progress(phase, seen)
+            seen += 1
+            _, kind, name, path, _, _, _, raw, historical_path, status, _, _, _ = row
+            info = json.loads(raw) if raw else {}
+            if not isinstance(info, dict):
+                raise ValueError("Invalid record metadata.")
+            matched = set()
+            for k, value, field in fields(kinds, kind, name, path, historical_path, status, info):
+                index = identify(k, value)
+                if index is not None and index not in matched:
+                    _record(result[index], kind, row, value, field, info)
+                    matched.add(index)
+    for bucket in result:
+        bucket["samples"].sort(key=lambda r: (not r["time"], r["time"] or "", r["id"]))
+    return dict(title=title[0], total=sum(sources.values()), coverage=sources,
+                candidates=seen, warnings=warnings, results=result)
+
+
+def scan(paths, indicators, *, progress=lambda *args: None, stopped=lambda: False):
+    """Return full counts and bounded, traceable examples for one or two cases."""
+    paths = [Path(p).resolve(strict=True) for p in paths]
+    if not 1 <= len(paths) <= 2:
+        raise ValueError("Choose one or two STRATA cases.")
+    before = [identity(p) for p in paths]
+    if len(paths) == 2 and before[0][:2] == before[1][:2]:
+        raise ValueError("Select a different second case.")
+    wanted = {(item["kind"], item["key"]): i for i, item in enumerate(indicators)}
+    if not wanted or len(wanted) != len(indicators):
+        raise ValueError("Supply one or more distinct indicators.")
+    cases = []
+    for number, path in enumerate(paths, 1):
+        if stopped():
+            raise Cancelled
+        progress(number, "Checking case", 0)
+        with closing(readonly(path)) as db:
+            db.set_progress_handler(lambda: int(stopped()), 5000)
+            try:
+                db.execute("BEGIN")
+                cases.append(_search(db, wanted, lambda *args: progress(number, *args), stopped))
+            except sqlite3.OperationalError:
+                if stopped():
+                    raise Cancelled from None
+                raise
+    if stopped():
+        raise Cancelled
+    if before != [identity(p) for p in paths]:
+        raise ValueError("The case changed during the search. Reopen it and try again.")
+    return dict(version=__version__, generated=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                indicators=[{k: item[k] for k in ("kind", "value", "label")} for item in indicators],
+                cases=cases, limit=LIMIT)

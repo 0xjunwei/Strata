@@ -1,0 +1,510 @@
+"""Read Windows EVTX records from a seekable file or NTFS data stream."""
+import math
+import ntpath
+import re
+import struct
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from uuid import UUID
+from zlib import crc32
+
+from dissect.eventlog.bxml import (
+    Bxml, BxmlSub, BxmlTemplateDescriptor, BxmlType, EvtxNameReader, parse_bxml, read_value,
+)
+from dissect.eventlog.exceptions import BxmlException
+
+
+HEADER = 4096
+CHUNK = 65536
+SYSTEM = {"TimeCreated_SystemTime", "Provider_Name", "Channel", "EventID", "EventRecordID", "Computer"}
+EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
+RDP_CLIENT_PROVIDERS = {
+    "microsoft-windows-terminalservices-clientactivexcore",
+    "microsoft-windows-terminalservices-rdpclient",
+}
+CLIENT_CONTEXT = {"Execution_ProcessID", "Execution_ThreadID", "Correlation_ActivityID", "Level"}
+
+
+def _filetime(stream):
+    ticks, = struct.unpack("<Q", stream.read(8))
+    moment = EPOCH + timedelta(microseconds=ticks // 10)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.%f") + str(ticks % 10) + "Z"
+
+
+def _guid(stream):
+    # Windows stores the first three GUID components in little-endian order.
+    return "{" + str(UUID(bytes_le=stream.read(16))).upper() + "}"
+
+
+class _EventXML(Bxml):
+    """Preserve FILETIME ticks and bound array decoding to each descriptor."""
+
+    DECODERS = {BxmlType.FILETIME: _filetime, BxmlType.GUID: _guid}
+
+    def _field(self, descriptor):
+        decoder = self.DECODERS.get(descriptor.type_id)
+        if descriptor.is_array:
+            if not descriptor.has_type_reader:
+                raise BxmlException("Unknown array type")
+            data = BytesIO(self.bxml_stream.read(descriptor.size))
+            values = []
+            reader = decoder or descriptor.value_type
+            while data.tell() < descriptor.size:
+                previous = data.tell()
+                values.append(reader(data))
+                if data.tell() <= previous:
+                    raise BxmlException("Invalid array element size")
+            return values
+        if decoder:
+            return decoder(BytesIO(self.bxml_stream.read(descriptor.size)))
+        return read_value(self, descriptor, None)
+
+    def read_template_instance(self):
+        template = self._read_template_reference_and_data()
+        fields = list(BxmlTemplateDescriptor.read_descriptors_from_stream(self.bxml_stream))
+        if self.bxml_stream.tell() + sum(d.size for d in fields) > len(self.bxml_stream.getvalue()):
+            raise BxmlException("Truncated EVTX substitution values")
+        for sub in template.subs.values():
+            sub.set(None)
+        for index, field in enumerate(fields):
+            end = self.bxml_stream.tell() + field.size
+            try:
+                value = self._field(field)
+            except BxmlException:
+                self.incomplete = True
+                value = None
+            self.bxml_stream.seek(end)
+            if index in template.subs:
+                template.subs[index].set(value)
+        return template
+
+
+def _plain(value):
+    """Detach template substitutions before Dissect reuses them on the next record."""
+    if isinstance(value, BxmlSub):
+        value = value.get()
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace").rstrip("\0")
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if isinstance(value, (int, float)):
+        return str(value) if isinstance(value, float) and not math.isfinite(value) else value
+    return str(value).rstrip("\0")
+
+
+def _time(value):
+    if isinstance(value, BxmlSub):
+        value = value.get()
+    seventh = "0"
+    if not isinstance(value, datetime):
+        raw = str(value)
+        fraction = re.search(r"\.(\d{7})", raw)
+        if fraction:
+            seventh = fraction.group(1)[6]
+        value = datetime.fromisoformat(raw)
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + seventh + "Z"
+
+
+def _normalize(row):
+    provider = str(_plain(row.get("Provider_Name")) or "")
+    event_id = int(_plain(row["EventID"]))
+    # Client event 1029 contains an account-derived fingerprint. Even the
+    # low-level iterator returns only the record context for this event.
+    private = event_id == 1029 and provider.casefold() in RDP_CLIENT_PROVIDERS
+    fields = _activity_fields(provider.casefold(), event_id, row)
+    if fields is None:
+        fields = {str(key): _plain(value) for key, value in row.items()
+                  if key not in SYSTEM and (not private or key in CLIENT_CONTEXT)}
+    return {
+        "time": _time(row["TimeCreated_SystemTime"]),
+        "provider": provider,
+        "channel": str(_plain(row.get("Channel")) or ""),
+        "event_id": event_id,
+        "record_id": int(_plain(row["EventRecordID"])),
+        "computer": str(_plain(row.get("Computer")) or ""),
+        "data": {key: value for key, value in fields.items() if value is not None},
+    }
+
+
+def _records(block, offset, warn, check):
+    """Constrain BinXML to the current record. Templates use chunk-relative offsets."""
+    chunk = BytesIO(block)
+    templates = {}
+    pos = 512
+    while pos < len(block):
+        check()
+        location = offset + pos
+        if pos + 28 > len(block):
+            warn(f"Truncated EVTX record at offset {location}")
+            return
+        signature, size = struct.unpack_from("<II", block, pos)
+        if signature != 0x2a2a or size < 28 or pos + size > len(block):
+            warn(f"Invalid EVTX record boundary at offset {location}. Remaining chunk skipped")
+            return
+        end = pos + size
+        if struct.unpack_from("<I", block, end - 4)[0] != size:
+            warn(f"EVTX record length mismatch at offset {location}")
+            pos = end
+            continue
+        xml = _EventXML(BytesIO(block[pos + 24:end - 4]), chunk)
+        xml.data_offset = pos + 24
+        xml.templates = templates
+        xml.incomplete = False
+        xml.set_name_reader(EvtxNameReader(xml))
+        try:
+            event = _normalize(parse_bxml(xml))
+        except Exception as exc:
+            # Some parser errors contain raw event text. Keep it out of warnings.
+            warn(f"Unreadable EVTX record at offset {location} ({type(exc).__name__})")
+        else:
+            if xml.incomplete:
+                warn(f"Unsupported EVTX field at offset {location}")
+            yield event
+        pos = end
+
+
+def events(stream, warn=lambda message: None, check=lambda: None):
+    """Yield JSON-ready event data in physical chunk order. No message DLLs or scripts are run."""
+    stream.seek(0)
+    header = stream.read(HEADER)
+    if len(header) != HEADER or header[:8] != b"ElfFile\0" or struct.unpack_from("<H", header, 40)[0] != HEADER:
+        raise ValueError("Expected an EVTX log with a 4096-byte file header")
+    checksum, = struct.unpack_from("<I", header, 124)
+    if checksum and checksum != crc32(header[:120]):
+        warn("EVTX header checksum mismatch")
+    while True:
+        check()
+        offset = stream.tell()
+        block = stream.read(CHUNK)
+        if not block:
+            return
+        if len(block) != CHUNK:
+            warn(f"Truncated EVTX chunk at offset {offset}")
+            return
+        if block[:8] == bytes(8) and not any(block):
+            continue
+        if block[:8] != b"ElfChnk\0":
+            warn(f"Invalid EVTX chunk at offset {offset}")
+            continue
+        used = struct.unpack_from("<I", block, 48)[0]
+        if not 512 <= used <= CHUNK:
+            warn(f"Invalid EVTX free-space boundary at offset {offset}")
+            continue
+        if used == 512:
+            continue
+        records_crc, = struct.unpack_from("<I", block, 52)
+        header_crc, = struct.unpack_from("<I", block, 124)
+        if header_crc and header_crc != crc32(block[:120] + block[128:512]):
+            warn(f"EVTX chunk header checksum mismatch at offset {offset}")
+        if records_crc and records_crc != crc32(block[512:used]):
+            warn(f"EVTX record area checksum mismatch at offset {offset}")
+        yield from _records(block[:used], offset, warn, check)
+
+
+# Provider and ID both matter. A matching number from an unrelated source is
+# not equivalent evidence. A recorded attempt does not establish success.
+SECURITY = {
+    4624: ("Logon", "Logon succeeded"), 4625: ("Logon", "Logon failed"),
+    4634: ("Logon", "Logon session ended"), 4647: ("Logon", "Logoff initiated"),
+    4648: ("Logon", "Explicit-credential logon attempted"),
+    4672: ("Logon", "Special privileges assigned"), 4688: ("Process", "Process created"),
+    4689: ("Process", "Process exited"), 4697: ("Service", "Service installed"),
+    4698: ("Task", "Scheduled task created"), 4699: ("Task", "Scheduled task deleted"),
+    4700: ("Task", "Scheduled task enabled"), 4701: ("Task", "Scheduled task disabled"),
+    4702: ("Task", "Scheduled task updated"), 4719: ("Audit", "Audit policy changed"),
+    4720: ("Audit", "Account created"), 4726: ("Audit", "Account deleted"),
+    4728: ("Audit", "Global group member added"), 4732: ("Audit", "Local group member added"),
+    4756: ("Audit", "Universal group member added"), 4768: ("Logon", "Kerberos TGT requested"),
+    4769: ("Logon", "Kerberos service ticket requested"),
+    4771: ("Logon", "Kerberos pre-authentication failed"),
+    4776: ("Logon", "Account validation attempted"),
+    4778: ("RDP", "Window station session reconnected"), 4779: ("RDP", "Window station session disconnected"),
+    5140: ("Share", "Network share accessed"), 5145: ("Share", "Share access checked"),
+}
+SYSMON = {
+    1: ("Process", "Process created"), 2: ("Sysmon", "File creation time changed"),
+    3: ("Sysmon", "Network connection recorded"), 5: ("Process", "Process terminated"),
+    6: ("Sysmon", "Driver loaded"), 7: ("Sysmon", "Image loaded"),
+    8: ("Sysmon", "Remote thread creation recorded"),
+    10: ("Sysmon", "Process access recorded"),
+    11: ("Sysmon", "File creation or overwrite recorded"),
+    12: ("Sysmon", "Registry object created or deleted"), 13: ("Sysmon", "Registry value set"),
+    14: ("Sysmon", "Registry object renamed"), 15: ("Sysmon", "File stream created"),
+    17: ("Sysmon", "Named pipe created"), 18: ("Sysmon", "Named pipe connected"),
+    19: ("WMI", "WMI filter registered"), 20: ("WMI", "WMI consumer registered"),
+    21: ("WMI", "WMI subscription binding recorded"), 22: ("Sysmon", "DNS query recorded"),
+    23: ("Sysmon", "File deleted and archived"),
+    25: ("Sysmon", "Process tampering reported"), 26: ("Sysmon", "File deleted"),
+}
+POWERSHELL = {4103: ("PowerShell", "PowerShell module event"),
+              4104: ("PowerShell", "PowerShell script block logged")}
+RDP_CLIENT = {
+    1024: ("RDP", "RDP client connection attempted"),
+    1025: ("RDP", "RDP client connected"),
+    1026: ("RDP", "RDP client disconnected"),
+    1029: ("RDP", "RDP client identity marker recorded"),
+    1102: ("RDP", "RDP multi-transport connection initiated"),
+    1105: ("RDP", "RDP multi-transport disconnected"),
+}
+PROVIDERS = {
+    **dict.fromkeys(RDP_CLIENT_PROVIDERS, RDP_CLIENT),
+    "microsoft-windows-security-auditing": SECURITY,
+    "microsoft-windows-eventlog": {1102: ("Audit", "Security log cleared"), 104: ("Audit", "Log cleared")},
+    "service control manager": {
+        7000: ("Service", "Service failed to start"),
+        7009: ("Service", "Service connection timed out"),
+        7011: ("Service", "Service transaction timed out"),
+        7045: ("Service", "Service installed")},
+    "microsoft-windows-sysmon": SYSMON,
+    "microsoft-windows-winrm": {
+        6: ("WinRM", "WinRM client session initialization"),
+        91: ("WinRM", "WinRM shell creation recorded")},
+    "microsoft-windows-powershell": POWERSHELL, "powershellcore": POWERSHELL,
+    "powershell": {400: ("PowerShell", "PowerShell engine state recorded"),
+                   403: ("PowerShell", "PowerShell engine state recorded"),
+                   800: ("PowerShell", "PowerShell pipeline event")},
+    "microsoft-windows-windows defender": {
+        1006: ("Defender", "Threat detected"), 1007: ("Defender", "Threat action recorded"),
+        1116: ("Defender", "Threat detected"), 1117: ("Defender", "Threat action recorded"),
+        1118: ("Defender", "Threat action error"), 1119: ("Defender", "Critical threat action error"),
+        5007: ("Defender", "Defender configuration changed")},
+    "microsoft-windows-terminalservices-remoteconnectionmanager": {
+        1149: ("RDP", "Remote Desktop authentication recorded")},
+    "microsoft-windows-terminalservices-localsessionmanager": {
+        21: ("RDP", "Terminal session logon"), 22: ("RDP", "Terminal shell start"),
+        23: ("RDP", "Terminal session logoff"), 24: ("RDP", "Terminal session disconnected"),
+        25: ("RDP", "Terminal session reconnected")},
+    "microsoft-windows-wmi-activity": {i: ("WMI", "WMI activity recorded") for i in range(5857, 5862)},
+    "microsoft-windows-taskscheduler": {
+        100: ("Task", "Task started"), 102: ("Task", "Task completed"),
+        106: ("Task", "Task registered"), 140: ("Task", "Task updated"),
+        141: ("Task", "Task deleted"), 200: ("Task", "Task action started"),
+        201: ("Task", "Task action completed")},
+}
+LOGS = {"security", "system", "windows powershell"} | {
+    name + "%4operational" for name in PROVIDERS
+    if name.startswith("microsoft-windows-") or name == "powershellcore"
+}
+
+
+def supported_log(name):
+    """Select original and date-stamped archive names from the NTFS event log directory."""
+    filename = ntpath.basename(str(name)).casefold()
+    if not filename.endswith(".evtx"):
+        return False
+    stem = filename[:-5]
+    return stem in LOGS or (stem.startswith("archive-") and any(
+        stem.startswith("archive-" + log + "-") for log in LOGS))
+
+
+# Only include selected forensic identifiers. In particular, scripts, command
+# lines, TaskContent XML, WMI queries and arbitrary event messages stay in the log.
+FIELDS = frozenset("""
+    Level Execution_ProcessID Execution_ThreadID Security_UserID Correlation_ActivityID
+    SubjectUserSid SubjectUserName SubjectDomainName SubjectLogonId SubjectLogonGuid
+    TargetUserSid TargetUserName TargetDomainName TargetLogonId TargetLogonGuid TargetServerName
+    LogonGuid LogonType LogonProcessName AuthenticationPackageName LmPackageName LogonId
+    TargetLinkedLogonId WorkstationName Workstation IpAddress IpPort Status SubStatus
+    MemberName MemberSid TargetSid User UserID UserName DomainName AccountName AccountDomain
+    ClientName ClientAddress ClientMachine SessionName SessionID Address
+    ProcessId ProcessID ProcessName ProcessGuid ParentProcessId ParentProcessName ParentProcessGuid
+    ClientProcessId ParentProcessID NewProcessId NewProcessName
+    Image ParentImage ParentUser ImageLoaded Hashes Hash Signed Signature SignatureStatus
+    OriginalFileName Company UtcTime CreationUtcTime PreviousCreationUtcTime TargetFilename
+    TargetObject PipeName EventType QueryName QueryStatus DestinationIp DestinationPort
+    DestinationHostname SourceIp SourcePort SourceHostname Protocol Initiated
+    TaskName TaskInstanceId InstanceId UserContext ResultCode ServiceName ServiceType
+    StartType ServiceStartType ServiceAccount ShareName ShareLocalPath RelativeTargetName AccessMask
+    ScriptBlockId MessageNumber MessageTotal Path RunspaceId HostId
+    GroupOperationId ProviderName NamespaceName OperationId
+""".split()) | {
+    "Threat Name", "Threat ID", "Detection ID", "Detection Time", "Detection User", "Process Name",
+    "Severity Name", "Category Name", "Action Name", "Error Code", "Source Name", "Product Name",
+}
+# UserData fields are prefixed by a nested XML element, e.g. EventXML_User.
+USER_FIELDS = {"Address", "User", "SessionID", "ClientMachine", "ClientProcessId", "ProcessID",
+               "GroupOperationId", "ProviderName", "ResultCode", "OperationId", "SubjectUserName",
+               "SubjectUserSid", "SubjectDomainName", "SubjectLogonId"}
+PROGRAM = re.compile(r'^\s*"?([^"\r\n]+?\.(?:exe|sys|com|dll|bat|cmd|ps1))(?="|\s|$)', re.I)
+NUMBER = re.compile(r"0[xX][0-9a-fA-F]{1,8}|[0-9]{1,10}")
+GUID = re.compile(r"(\{)?[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?(1)\})")
+IDENTITY = re.compile(r"[\w.$@' ()-]{1,128}(?:\\[\w.$@' ()-]{1,128})?")
+SERVICE_NAME = re.compile(r"[\w.$@' ()+,-]{1,256}")
+TOKEN_FIELDS = {
+    ("microsoft-windows-sysmon", 1): {
+        "IntegrityLevel": r"(?:Untrusted|Low|Medium(?: ?\+| Plus)?|High|System|Protected(?: Process)?|AppContainer|Unknown)"},
+    ("microsoft-windows-security-auditing", 4624): {
+        "ElevatedToken": r"%%\d{1,6}|Yes|No", "VirtualAccount": r"%%\d{1,6}|Yes|No",
+        "RestrictedAdminMode": r"%%\d{1,6}|Yes|No",
+        "ImpersonationLevel": r"%%\d{1,6}|Anonymous|Identification|Impersonation|Delegation"},
+    ("microsoft-windows-security-auditing", 4688): {
+        "MandatoryLabel": r"S-1-16-\d{1,10}",
+        "TokenElevationType": r"%%\d{1,6}|[123]|TokenElevationType(?:Default|Full|Limited)"},
+}
+
+
+def _image_name(value):
+    """Return only the program portion of an image/action field."""
+    if not isinstance(value, str) or len(value) > 1024 or re.search(r"[\x00-\x1f<>|;&]", value):
+        return None
+    if match := PROGRAM.match(value):
+        name = match[1]
+        if re.fullmatch(r"(?:[A-Za-z]:\\|\\\\|\\Device\\|%[\w()]+%\\)[^:=\"]+|[\w.-]+", name, re.I):
+            return name
+    return None
+
+
+def _activity_fields(provider, code, data):
+    """Strict allowlists for process relationships and service/task actions.
+
+    Applied to new BinXML records and direct compact() callers. Keep the same
+    output keys on a second pass, including normalized SCM insertion strings.
+    """
+    out = {}
+
+    def keep(key, pattern, *aliases):
+        for source in (key, *aliases):
+            value = _plain(data.get(source))
+            if isinstance(value, (str, int)) and value != "-" and pattern.fullmatch(str(value)):
+                out[key] = value
+                return
+
+    if provider == "microsoft-windows-sysmon" and code in (8, 10, 25):
+        for prefix in (("",) if code == 25 else ("Source", "Target")):
+            keep(prefix + "ProcessId", NUMBER, prefix + "ProcessID")
+            keep(prefix + "ProcessGuid", GUID, prefix + "ProcessGUID")
+            keep(prefix + "User", IDENTITY)
+            image = prefix + "Image"
+            value = _plain(data.get(image))
+            if value == "System" or (value := _image_name(value)):
+                out[image] = value
+        if code == 10:
+            keep("GrantedAccess", NUMBER)
+        if code == 25:
+            keep("Type", re.compile(r"[a-zA-Z][a-zA-Z -]{0,63}"))
+        return out
+    if provider == "service control manager" and code in (7000, 7009, 7011):
+        if code == 7000:
+            keep("ServiceName", SERVICE_NAME, "param1")
+            keep("ServiceErrorCode", re.compile(r"(?:%%)?[0-9]{1,10}|0[xX][a-fA-F0-9]{1,8}"), "param2")
+        else:
+            keep("ServiceTimeoutMs", re.compile(r"[0-9]{1,10}"), "param1")
+            keep("ServiceName", SERVICE_NAME, "param2")
+        return out
+    if provider == "microsoft-windows-taskscheduler" and code in (200, 201):
+        out.update(_selected({k: _plain(data[k]) for k in (
+            "Level", "Execution_ProcessID", "Execution_ThreadID", "Security_UserID", "Correlation_ActivityID",
+            "TaskName", "TaskInstanceId", "InstanceId", "UserContext"
+        ) if k in data}, "Task"))
+        value = _plain(data.get("ActionName"))
+        if isinstance(value, str) and GUID.fullmatch(value):
+            out["ActionName"] = value
+        elif program := _image_name(value):
+            out["ActionName"] = program
+        keep("ResultCode", re.compile(r"0[xX][0-9a-fA-F]{1,8}|-?[0-9]{1,10}"))
+        return out
+    return None
+
+
+def _selected(data, category):
+    meta = {}
+    for key, value in data.items():
+        if not isinstance(value, (str, int)) or value in ("", "-"):
+            continue
+        if key in {"ServiceFileName", "ImagePath"}:
+            # Service executable strings can include private command arguments.
+            match = PROGRAM.match(str(value))
+            if not match:
+                continue
+            value = match.group(1)
+            key = "Service executable"
+        elif category == "RDP" and key.rsplit("_", 1)[-1] in {"Param1", "Param2", "Param3"}:
+            key = {"Param1": "User", "Param2": "DomainName", "Param3": "Address"}[key.rsplit("_", 1)[-1]]
+        elif key not in FIELDS:
+            if key.rsplit("_", 1)[-1] not in USER_FIELDS:
+                continue
+            key = key.rsplit("_", 1)[-1]
+        if isinstance(value, str):
+            if "\0" in value or "\n" in value or "\r" in value or "://" in value or len(value) > 4096:
+                continue
+            if category == "Defender" and key == "Path":
+                value = value.split(";", 1)[0].removeprefix("file:_").removeprefix("containerfile:_")
+                if not re.match(r"^[A-Za-z]:\\", value):
+                    continue
+        meta.setdefault(key, value)
+    return meta
+
+
+def _client_details(data, event_id):
+    """RDP ClientActiveX uses a generic Value field with event-specific meaning."""
+    details = _selected({k: v for k, v in data.items() if k in CLIENT_CONTEXT}, "RDP")
+    if event_id in (1024, 1102):
+        for key in ("ServerName", "ServerAddress", "TargetServerName", "Address", "Value"):
+            target = data.get(key)
+            # Only a host/address, optionally with a port, belongs in the timeline.
+            if isinstance(target, str) and re.fullmatch(r"[\w.:\[\]%-]{1,260}", target) and target != "-":
+                details["TargetServerName"] = target
+                break
+    elif event_id == 1026:
+        for key in ("DisconnectReason", "ReasonCode", "Reason", "Value"):
+            reason = data.get(key)
+            if re.fullmatch(r"(?:0[xX][0-9a-fA-F]{1,8}|\d{1,10})", str(reason)):
+                details["DisconnectReason"] = reason
+                break
+    return details
+
+
+def compact(event):
+    """Return a targeted STRATA observation with an allowlisted metadata subset."""
+    provider = event["provider"].casefold()
+    activity = PROVIDERS.get(provider, {}).get(event["event_id"])
+    if not activity:
+        return None
+    category, action = activity
+    meta = {
+        "Provider": event["provider"], "Channel": event["channel"], "Event ID": event["event_id"],
+        "Record ID": event["record_id"], "Computer": event["computer"], "Category": category,
+    }
+    focused = _activity_fields(provider, event["event_id"], event["data"])
+    if focused is not None:
+        meta.update(focused)
+    elif provider in RDP_CLIENT_PROVIDERS:
+        meta.update(_client_details(event["data"], event["event_id"]))
+    else:
+        meta.update(_selected(event["data"], category))
+        for key, pattern in TOKEN_FIELDS.get((provider, event["event_id"]), {}).items():
+            value = event["data"].get(key)
+            if isinstance(value, (int, str)) and re.fullmatch(pattern, str(value), re.I):
+                meta[key] = value
+    preferred = {
+        "Logon": ("TargetUserName", "SubjectUserName", "AccountName"),
+        "RDP": ("TargetServerName", "User", "AccountName", "Address"),
+        "Share": ("RelativeTargetName", "ShareName"),
+        "Service": ("Service executable", "ServiceName"),
+        "Task": ("TaskName", "ActionName"), "WMI": ("ClientMachine", "User", "ProviderName"),
+        "Audit": ("TargetUserName", "SubjectUserName"),
+    }.get(category, ("TargetFilename", "ImageLoaded", "Path", "NewProcessName", "Image",
+                     "TargetImage", "SourceImage", "ProcessName", "Process Name", "QueryName", "Threat Name"))
+    path = next((meta[key] for key in preferred if isinstance(meta.get(key), str)
+                 and ntpath.basename(meta[key].rstrip("\\/"))), f"{category} event {event['event_id']}")
+    return {"path": path, "action": action, "locator": f"EVTX record {event['record_id']} · event {event['event_id']}",
+            "meta": meta, "time": event["time"]}
+
+
+def read(stream, emit, warn, *, check=lambda: None, coverage=None):
+    for event in events(stream, warn, check):
+        # Count decoded records before selecting providers and IDs. A quiet
+        # timeline can still have a log spanning the investigation window.
+        if coverage is not None:
+            coverage["decoded"] = coverage.get("decoded", 0) + 1
+            when = event["time"]
+            if when:
+                coverage["first"] = min(coverage.get("first", when), when)
+                coverage["last"] = max(coverage.get("last", when), when)
+        observation = compact(event)
+        if observation:
+            emit(**observation)

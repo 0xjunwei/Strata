@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" role="img" aria-label="STRATA">
+  <rect width="40" height="40" rx="8" fill="#172c40"/>
+  <g transform="translate(5 4)">
+    <path d="M8 4h22l-4 6H4z" fill="#f4f7fb"/>
+    <path d="M6 13h22l-4 6H2z" fill="#b4c6d9"/>
+    <path d="M4 22h22l-4 6H0z" fill="#819cb8"/>
+  </g>
+</svg>

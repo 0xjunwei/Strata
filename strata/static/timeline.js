@@ -1,0 +1,157 @@
+"use strict";
+let timelineResult=null, scopeId=null, timelineRequest=0;
+for(const [status,label] of pathLabels) $("status").add(new Option(label,status));
+
+function initTimeline(){
+  if($("kind").options.length===1 && info){
+    for(const kind of info.kinds) $("kind").add(new Option(kind,kind));
+  }
+  page("timeline");
+}
+
+function filterChanged(){
+  activity.clear();
+  ++timelineRequest;
+  $("exports").hidden=true;
+  $("pager").hidden=true;
+  $("results").replaceChildren();
+  $("matches").textContent="Apply filters to update results.";
+  $("filterWarning").hidden=true;
+  $("exportNote").textContent="";
+  timelineResult=null;
+}
+
+function warnTimeline(message){
+  $("filterWarning").hidden=!message;
+  $("filterWarning").textContent=message;
+}
+
+async function timelinePage(offset=0){
+  const request=++timelineRequest;
+  $("activityScale").hidden=true;
+  timelineResult=null;
+  $("pager").hidden=true;
+  $("exports").hidden=true;
+  $("matches").textContent="Searching…";
+  $("results").replaceChildren();
+  const filters=Object.fromEntries([...new FormData($("filters"))].filter(([,value])=>value));
+  if(filters.event_id){
+    const ids=filters.event_id.split(",").map(code=>code.trim());
+    if(ids.length>16 || ids.some(code=>!/^\d{1,5}$/.test(code)||Number(code)>65535)){
+      filterChanged();
+      warnTimeline("Use up to 16 comma-separated Windows event IDs, each from 0 to 65535.");
+      return;
+    }
+  }
+  if(scopeId!==null) filters.file=String(scopeId);
+  if(filters.reference){
+    const [record,sequence]=filters.reference.split(":").map(Number);
+    if(!Number.isInteger(record) || !Number.isInteger(sequence) || record>=2**48 || sequence>=2**16){
+      filterChanged();
+      warnTimeline("Use a valid NTFS record and sequence number, such as 8:3.");
+      return;
+    }
+  }
+  if(filters.start && filters.end && Date.parse(filters.start+"Z")>Date.parse(filters.end+"Z")){
+    filterChanged();
+    warnTimeline("Choose an end time at or after the start.");
+    return;
+  }
+  const dated=filters.start || filters.end;
+  $("exportNote").textContent="";
+  warnTimeline("");
+  try {
+    const result=await api("timeline",{...filters,offset});
+    if(request!==timelineRequest) return;
+    timelineResult={...result,filters:{...filters,offset}};
+    const {records,total,page_size:size}=result;
+    activity.draw(filters,total,request);
+    $("matches").textContent=num(total)+" matching record"+(total===1?"":"s");
+    $("results").innerHTML=records.length?eventHTML(records,true):
+      '<p class="empty">No matching records. Try a different window or remove a filter.</p>';
+    $("pager").hidden=total<=size;
+    $("pageCount").textContent=num(offset+1)+"–"+num(offset+records.length)+" of "+num(total);
+    $("prev").disabled=offset<=0;
+    $("more").disabled=offset+size>=total;
+    $("exports").hidden=!total;
+    $("exportNote").textContent=(dated?"UTC filters exclude undated records. ":"")+
+      (total?"Exports include all matches across pages.":"");
+    const params=new URLSearchParams(filters);
+    for(const fmt of ["csv","json"]) $(fmt).href="timeline."+fmt+"?"+params;
+    if(offset) $("matches").scrollIntoView({block:"center"});
+  } catch {
+    if(request!==timelineRequest) return;
+    $("matches").textContent="";
+    warnTimeline("Check the UTC range, event IDs, IP address and local case connection.");
+  }
+}
+function clearFilters(){
+  activity.clear();
+  $("filters").reset();
+  familyHint();
+  $("reference").disabled=false;
+  scopeId=null;
+  $("scope").hidden=true;
+}
+const generalHint=$("familyHint").textContent;
+function familyHint(){
+  $("familyHint").textContent=({
+    RDP:"Compare client attempts and connections with destination authentication (1149) and session logon, shell or reconnect (21, 22, 25). Check source IP and session ID.",
+    Logon:"For 4624, compare target account, source and logon type. A type 3 network logon alone cannot prove an interactive desktop.",
+    WinRM:"Compare the initiating client (6) with shell activity on the destination (91). Check the account SID, process ID and nearby logons.",
+    Process:"Use Sysmon 1 or Security 4688 for starts. Check image, parent and user, then clear the family and search Details for the process GUID.",
+    Defender:"Compare the detected path and detection ID in 1116 with an action in 1117. Check process records independently for later execution.",
+    Task:"Registration and execution are separate events. Compare 106 or 4698 with 100, 200 and a matching process.",
+    Share:"A 5145 access check alone cannot establish a completed copy. Check the destination journal and compare file hashes."
+  })[$("family").value]||generalHint;
+}
+$("family").onchange=familyHint;
+function focusFile(f){
+  initTimeline();
+  clearFilters();
+  scopeId=f.id;
+  $("reference").disabled=true;
+  $("scopeName").textContent=f.name+" · "+ident(f.entity);
+  $("scope").hidden=false;
+  timelinePage();
+}
+function openWindow(start,end){
+  initTimeline();
+  clearFilters();
+  $("start").value=start;
+  $("end").value=end;
+  timelinePage();
+}
+function eventContext(event){
+  $("record").close();
+  const t=Date.parse(event.time.slice(0,19)+"Z");
+  openWindow(new Date(t-300000).toISOString().slice(0,19),new Date(t+300000).toISOString().slice(0,19));
+}
+async function pivotFile(event){
+  const [file]=await api("file",{id:event.id});
+  if(!file) return;
+  $("record").close();
+  clearTimeout(delay);
+  ++listRequest;
+  $("search").value=file.name;
+  files=[file];more=false;
+  page("history");
+  select(file);
+}
+$("timeline").onclick=()=>{
+  initTimeline();
+  if(!timelineResult) timelinePage();
+};
+$("filters").addEventListener("input",filterChanged);
+$("filters").onsubmit=e=>{e.preventDefault();timelinePage();};
+$("resetFilters").onclick=()=>{clearFilters();timelinePage();};
+$("removeScope").onclick=()=>{scopeId=null;$("reference").disabled=false;$("scope").hidden=true;timelinePage();};
+$("viewWindow").onclick=()=>{
+  if($("from").reportValidity() && $("to").reportValidity()) openWindow($("from").value,$("to").value);
+};
+$("prev").onclick=()=>timelinePage(Math.max(0,timelineResult.offset-timelineResult.page_size));
+$("more").onclick=()=>timelinePage(timelineResult.offset+timelineResult.page_size);
+$("results").onclick=e=>{
+  const item=e.target.closest("button[data-record]");
+  if(item && timelineResult) show(timelineResult.records[Number(item.dataset.record)]);
+};

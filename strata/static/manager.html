@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="strata.svg">
+<title>STRATA · Case manager</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="manager.css">
+<script src="manager.js" defer></script>
+<link rel="stylesheet" href="workspace.css">
+<script src="workspace.js" defer></script>
+<link rel="stylesheet" href="bench.css">
+<script src="library.js" defer></script>
+</head>
+<body data-look="bench" class="ftShell ftLibrary">
+<svg class="symbols" aria-hidden="true" width="0" height="0"><defs>
+  <symbol id="folderIcon" viewBox="0 0 24 24"><path d="M2 18V5q0-2 2-2h5l3 3h7q2 0 2 2v2M2 19l3-8q.3-1 1.8-1H22l-3 9q-.3 1-2 1H4q-2 0-2-2"/></symbol>
+  <symbol id="diskIcon" viewBox="0 0 24 24"><path d="M2 15 5 5q.4-1 2-1h10q1.6 0 2 1l3 10M4 13h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2ZM6 16.5h.15M10 16.5h.15"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="doc" viewBox="0 0 24 24"><path d="M4 4q0-2 2-2h8l6 6v12q0 2-2 2H6q-2 0-2-2zM14 2v6h6M8 12h8M8 16h5"/></symbol>
+</defs></svg>
+<aside class="ftRail" id="ftRail" aria-label="Case library">
+  <div class="ftBrand">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M8 4h22l-4 6H4z" fill="#f4f7fb"/>
+      <path d="M6 13h22l-4 6H2z" fill="#b4c6d9"/>
+      <path d="M4 22h22l-4 6H0z" fill="#819cb8"/>
+    </svg>
+    <span>STRATA</span>
+  </div>
+  <div class="ftActions">
+    <button type="button" id="libTab"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v5H3zM14 15h7v5h-7z"/></svg>Case library</button>
+    <button type="button" id="newFocus" class="active"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New case</button>
+    <button id="open"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3zM3 11h18"/></svg>Open existing case</button>
+  </div>
+  <section class="ftRecent">
+    <h2 class="ftGroup">Recent cases</h2>
+    <div id="recent"></div>
+    <p id="empty">Cases opened on this device will appear here.</p>
+  </section>
+  <button id="demo" title="Follow a file through two renames in a sample case"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4zM12 6v14"/></svg>Explore demo case</button>
+  <div class="ftRailFoot">Digital Forensics Workbench</div>
+</aside>
+<header class="ftTop"><button type="button" id="ftToggle" aria-label="Toggle sidebar" aria-controls="ftRail" title="Toggle sidebar"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM9 4v16"/></svg></button>
+  <span class="ftCompactBrand"><img src="strata.svg" width="24" height="24" alt="STRATA"><span aria-hidden="true">STRATA</span></span>
+  <h1>Case manager</h1><span class="ftLocal"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10h14v10H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></svg><span>Read-only evidence</span></span><button id="quit" hidden><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6m-2-8h13m-5-5 5 5-5 5"/></svg>Quit STRATA</button></header><button id="ftScrim" type="button" aria-label="Close sidebar" hidden></button>
+<main class="wrap">
+  <div id="notice" role="status" hidden></div>
+  <div id="managerAgent" class="notice" hidden>An AI review link is active. <button id="stopAgent" class="text">Disconnect</button></div>
+  <div id="mainError" class="error" role="alert" hidden></div>
+  <section id="libraryPane" hidden>
+    <div class="libraryHead"><h2>Case library</h2><div><button id="libOpen" class="outline">Open existing case</button>
+      <button id="libNew" class="primary"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New case</button></div></div>
+    <div class="libraryBar"><label><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0"/></svg><input type="search" id="libSearch" placeholder="Filter by case name or path" aria-label="Filter recent cases" autocomplete="off"></label>
+      <span id="libCount" role="status"></span><button id="libRefresh" aria-label="Refresh cases" title="Refresh cases"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9a8 8 0 1 0 0 6M20 4v5h-5"/></svg></button>
+    </div>
+    <div id="caseGrid"></div><section id="caseInspector" aria-label="Selected case"></section>
+  </section>
+  <div class="workspace" id="intake">
+    <section class="editor">
+      <form id="newCase" autocomplete="off">
+        <h2>New case</h2>
+        <p class="intro">Index a disk image or an extracted artifact folder on this computer.</p>
+        <div class="caseSetup">
+        <label for="name">Case name</label>
+        <input id="name" type="text" maxlength="100" placeholder="e.g. Workstation 07" required spellcheck="false">
+        <div class="sourceHead">
+          <span>Evidence source</span>
+          <div class="toggle" role="group" aria-label="Evidence type">
+            <button type="button" id="disk" aria-pressed="true"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15 6 5h12l3 10M3 14h18v6H3zM6 17h1m3 0h1"/></svg>Disk image</button>
+            <button type="button" id="folder" aria-pressed="false"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3zM3 11h18"/></svg>Artifact folder</button>
+          </div>
+        </div>
+        <button id="choose" type="button">
+          <span class="drive"><svg class="line"><use id="driveGlyph" href="#diskIcon"/></svg></span>
+          <span class="choice"><strong id="sourceName">Choose a disk image</strong><small id="sourceHint">E01, raw (.dd, .img, .raw), VMDK or ZIP</small></span>
+          <span class="browse" id="chooseText">Browse…</span>
+        </button>
+        <div class="subline">
+          <p id="hint">For split images, choose the first E01 or the VMDK descriptor.</p>
+          <button class="text" id="typePath" type="button">Enter path</button>
+        </div>
+        <div class="inputRow" id="manual" hidden>
+          <input id="sourcePath" type="text" placeholder="Full local path" aria-label="Evidence path" spellcheck="false">
+          <button class="outline" type="button" id="inspect">Inspect</button>
+        </div>
+        <div id="checking" role="status" hidden>Inspecting evidence…</div>
+        <div class="error" id="sourceError" role="alert" hidden></div>
+        <div id="volumes" hidden></div>
+        <div id="memoryPanel" hidden>
+          <label><input type="checkbox" id="attachMemory">Add memory CSVs for this image <span>Optional</span></label>
+          <div id="memoryOptions" hidden>
+            <p>Select Volatility 3 exports from the same host as the disk image. STRATA checks this folder only.</p>
+            <div class="inputRow">
+              <input id="memoryPath" type="text" aria-label="Volatility CSV folder" placeholder="Full folder path" spellcheck="false">
+              <button type="button" class="outline" id="memoryBrowse">Browse…</button>
+              <button type="button" class="text" id="memoryInspect">Check folder</button>
+            </div>
+            <div class="error" id="memoryError" role="alert" hidden></div>
+            <div id="memoryFiles"></div>
+            <p id="memorySummary" role="status"></p>
+          </div>
+        </div>
+        <label for="destination">Save case in</label>
+        <div class="inputRow">
+          <input id="destination" required type="text" spellcheck="false">
+          <button class="outline" type="button" id="saveBrowse">Browse…</button>
+        </div>
+        <div class="error" role="alert" id="createError" hidden></div>
+        </div>
+        <div class="bottom">
+          <p id="filename">Evidence is opened read-only.</p>
+          <button type="submit" class="primary" id="create" disabled>Create case <svg class="line"><use href="#arrow"/></svg></button>
+        </div>
+      </form>
+      <section id="job" hidden aria-live="polite">
+        <span id="phase" class="label"></span>
+        <h2 id="jobTitle"></h2>
+        <p id="jobMessage"></p>
+        <progress id="progress" max="100" aria-label="Import progress"></progress>
+        <p id="jobPath"></p>
+        <div class="bottom">
+          <button id="cancel" class="outline">Cancel import</button>
+          <button id="reset" class="outline" hidden>Back to cases</button>
+          <button id="view" class="primary" hidden>View case <svg class="line"><use href="#arrow"/></svg></button>
+        </div>
+      </section>
+    </section>
+  </div>
+</main>
+<dialog id="existing">
+  <form id="openForm" autocomplete="off">
+    <div class="modalhead"><h2>Open existing case</h2><button type="button" aria-label="Close" id="close">✕</button></div>
+    <label for="database">STRATA database (.sqlite)</label>
+    <div class="inputRow"><input id="database" required placeholder="Full local path" spellcheck="false"><button class="outline" id="caseBrowse" type="button">Browse…</button></div>
+    <div id="openError" class="error" role="alert" hidden></div>
+    <div class="bottom"><p>Case data opens read-only.</p><button class="primary">Open case</button></div>
+  </form>
+</dialog>
+</body>
+</html>

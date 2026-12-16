@@ -1,0 +1,240 @@
+"""Yield typed observations from STRATA columns, never full-text metadata.
+
+Keep the original value and field for review. The scanner handles canonical
+comparison and coalesces multiple matches for one indicator on a single row.
+"""
+import ntpath
+import re
+from ipaddress import ip_address
+from urllib.parse import urlsplit
+
+from . import case
+from .observables import DRIVE, HASH
+
+
+_FILES = {"MFT", "USN Journal", "Recycle Bin", "Shortcuts", "Jump Lists", "RecentDocs",
+          case.BROWSER, case.PREFETCH, case.PCA, case.SRUM, case.USERASSIST}
+_EVENT_FILES = ("TargetFilename", "Image", "ParentImage", "ImageLoaded", "OriginalFileName",
+                "SourceImage", "TargetImage", "ActionName",
+                "NewProcessName", "ProcessName", "ParentProcessName", "Process Name", "Path",
+                "Service executable", "RelativeTargetName")
+_HOSTS = ("Computer", "ClientName", "ClientMachine", "Workstation", "WorkstationName",
+          "SourceHostname", "DestinationHostname", "TargetServerName", "QueryName")
+_ADDRESSES = (("SourceIp", "SourcePort"), ("DestinationIp", "DestinationPort"),
+              ("IpAddress", "IpPort"), ("Address", None), ("ClientAddress", None))
+_MEMORY_ADDRESSES = (("Local address", "Local port"), ("Foreign address", "Foreign port"))
+_USERS = (("TargetUserName", "TargetDomainName"), ("SubjectUserName", "SubjectDomainName"),
+          ("UserName", "DomainName"), ("User", "DomainName"), ("AccountName", "AccountDomain"),
+          ("SourceUser", None), ("TargetUser", None), ("ParentUser", None),
+          ("ServiceAccount", None), ("UserContext", None), ("Detection User", None))
+_URL = re.compile(r"URL(?: \[[0-9]+\])?|Referrer|Site URL|Tab URL|Tab referrer URL")
+_SID = re.compile(r"S-[0-9]+(?:-[0-9]+){2,18}", re.I)
+_PORT = re.compile(r"[0-9]{1,5}")
+_SHA = re.compile(r"SHA-?256\s*=\s*([0-9a-f]{64})", re.I)
+
+
+def _text(d, field):
+    value = d.get(field)
+    if isinstance(value, str) and value and value not in ("-", "*"):
+        return value
+    return ""
+
+
+def _accounts(d):
+    # In a group membership change, TargetUserName and TargetSid describe the group.
+    group = d.get("Event ID") in (4728, 4732, 4756, "4728", "4732", "4756")
+    for field, partner in _USERS:
+        value = _text(d, field)
+        if not value or (group and field == "TargetUserName"):
+            continue
+        yield "account", value, field
+        domain = partner and _text(d, partner)
+        if domain and "\\" not in value and "@" not in value and not _SID.fullmatch(value):
+            yield "account", domain + "\\" + value, partner + " + " + field
+    for field in ("UserID", "Security_UserID", "SubjectUserSid", "TargetUserSid", "TargetSid", "MemberSid"):
+        value = _text(d, field)
+        if _SID.fullmatch(value) and not (group and field == "TargetSid"):
+            yield "account", value, field
+
+
+def _ip(value):
+    if len(value) <= 45 and "%" not in value:
+        try:
+            return ip_address(value)
+        except ValueError:
+            pass
+
+
+def _addresses(kinds, d, pairs):
+    proto = _text(d, "Protocol").lower()
+    tcp = "tcp" in kinds and proto in ("tcp", "tcpv4", "tcpv6")
+    if not tcp and "ip" not in kinds:
+        return
+    for field, partner in pairs:
+        value = _text(d, field)
+        if not value:
+            continue
+        addr = _ip(value)
+        if addr is None:
+            continue
+        if "ip" in kinds:
+            yield "ip", value, field
+        if not tcp or not partner or (proto != "tcp" and not proto.endswith(str(addr.version))):
+            continue
+        port = d.get(partner)
+        if type(port) not in (str, int):
+            continue
+        port = str(port)
+        if _PORT.fullmatch(port) and 1 <= int(port) <= 65535:
+            endpoint = f"[{value}]:{port}" if addr.version == 6 else f"{value}:{port}"
+            yield "tcp", endpoint, field + " + " + partner
+
+
+def _host(kinds, value, field):
+    if not value or value in ("*", "-", "."):
+        return
+    if field == "TargetServerName":  # RDP can record a port without naming a transport.
+        if value.startswith("["):
+            match = re.fullmatch(r"\[([0-9a-fA-F:.]+)\](?::([0-9]{1,5}))?", value)
+            if not match or ":" not in match[1] or (match[2] and not 1 <= int(match[2]) <= 65535):
+                return
+            value = match[1]
+        elif value.count(":") == 1:
+            value, _, port = value.partition(":")
+            if not _PORT.fullmatch(port) or not 1 <= int(port) <= 65535:
+                return
+    if ":" in value or value.replace(".", "").isdigit():
+        if "ip" in kinds and _ip(value):
+            yield "ip", value, field
+    elif "domain" in kinds and value:
+        yield "domain", value, field
+
+
+def _urls(kinds, d):
+    for field, value in d.items():
+        if not isinstance(field, str) or not _URL.fullmatch(field) or not isinstance(value, str):
+            continue
+        if any(c in value for c in "\r\n\t"):
+            continue
+        try:
+            url = urlsplit(value)
+            if url.scheme not in ("http", "https", "ftp") or "\\" in url.netloc or not url.hostname:
+                continue
+            if url.port == 0:  # Access also validates out-of-range or nonnumeric ports.
+                continue
+        except ValueError:
+            continue
+        # Preserve the recorded host's spelling, excluding userinfo and port.
+        host = url.netloc.rpartition("@")[2]
+        host = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
+        yield from _host(kinds, host, field)
+
+
+def _path(kinds, value, field):
+    if "path" in kinds and (DRIVE.match(value) or value.startswith(("\\", "/"))):
+        yield "path", value, field
+    if ("domain" in kinds or "ip" in kinds) and value.startswith("\\\\"):
+        host, _, share = value[2:].partition("\\")
+        if share and host not in ("?", "."):
+            yield from _host(kinds, host, field)
+
+
+def _file(kinds, value, field):
+    if not value or "://" in value:
+        return
+    if "filename" in kinds:
+        leaf = ntpath.basename(value)
+        if leaf:
+            yield "filename", leaf, field
+    yield from _path(kinds, value, field)
+
+
+def _event(kinds, d):
+    category = d.get("Category")
+    if "account" in kinds:
+        yield from _accounts(d)
+    if "task" in kinds and category == "Task" and _text(d, "TaskName"):
+        yield "task", d["TaskName"], "TaskName"
+    # Kerberos ticket events also carry ServiceName.
+    if "service" in kinds and category == "Service" and _text(d, "ServiceName"):
+        yield "service", d["ServiceName"], "ServiceName"
+    if "sha256" in kinds:
+        for field in ("Hashes", "Hash"):
+            raw = _text(d, field)
+            if not raw:
+                continue
+            for part in raw.split(","):
+                match = _SHA.fullmatch(part.strip())
+                if match:
+                    yield "sha256", match[1], field
+    if "ip" in kinds or "tcp" in kinds:
+        yield from _addresses(kinds, d, _ADDRESSES)
+    if "domain" in kinds or "ip" in kinds:
+        for field in _HOSTS:
+            value = _text(d, field)
+            if value:
+                yield from _host(kinds, value, field)
+        share = _text(d, "ShareName")
+        if share.startswith("\\\\"):
+            yield from _host(kinds, share[2:].partition("\\")[0], "ShareName")
+    if "filename" in kinds or "path" in kinds or "domain" in kinds or "ip" in kinds:
+        for field in _EVENT_FILES:
+            value = _text(d, field)
+            if not value or (field == "Process Name" and value == "Unknown"):
+                continue
+            if field == "ActionName" and not DRIVE.match(value):
+                continue
+            if category == "Defender" and field == "Path":
+                # Mirrors evtx._selected for older rows with a tagged resource.
+                value = value.partition(";")[0].removeprefix("file:_").removeprefix("containerfile:_")
+                if not DRIVE.match(value):
+                    continue
+            yield from _file(kinds, value, field)
+        if _text(d, "ShareLocalPath"):
+            yield from _path(kinds, d["ShareLocalPath"], "ShareLocalPath")
+
+
+def fields(kinds, source_kind, name, path, historical_path, path_status, details):
+    """Read only fields with known semantics in each source's parser."""
+    if source_kind == case.EVENTS:
+        # The event display name may be a user, task, share or generated label.
+        yield from _event(kinds, details)
+        return
+    if source_kind == case.MEMORY:
+        yield from _addresses(kinds, details, _MEMORY_ADDRESSES)
+        user = _text(details, "User name")
+        if "account" in kinds and user:
+            yield "account", user, "User name"
+            # Volatility sessions can use DOMAIN/user instead of DOMAIN\user.
+            if user.count("/") == 1 and "\\" not in user and "@" not in user:
+                yield "account", user.replace("/", "\\"), "User name (DOMAIN/user)"
+        if "filename" in kinds:
+            for field in ("Owner", "Process"):
+                if _text(details, field):
+                    yield "filename", details[field], field
+        return
+    if source_kind not in _FILES:
+        return
+    # A URL used as a display target isn't a file path. Its separate browser
+    # hash and URL fields remain independently searchable.
+    file_target = not path or "://" not in path
+    if "filename" in kinds and name and file_target:
+        yield "filename", name, "Name"
+    if source_kind in ("MFT", "USN Journal"):
+        if "path" in kinds and historical_path and path_status in ("snapshot", "reconstructed"):
+            yield "path", historical_path, "Historical path"
+    elif path and file_target and ("path" in kinds or "domain" in kinds or "ip" in kinds):
+        yield from _path(kinds, path, "Path")
+    if "sha256" in kinds and source_kind in ("MFT", case.BROWSER):
+        field = "File SHA-256" if source_kind == "MFT" else "Browser SHA-256"
+        digest = _text(details, field)
+        if HASH.fullmatch(digest):
+            yield "sha256", digest, field
+    if source_kind == case.BROWSER:
+        yield from _file(kinds, _text(details, "Current path"), "Current path")
+        if "ip" in kinds or "domain" in kinds:
+            yield from _urls(kinds, details)
+    elif source_kind == case.PREFETCH and _text(details, "Candidate executable path"):
+        yield from _path(kinds, details["Candidate executable path"], "Candidate executable path")
+    elif source_kind == case.SRUM and "account" in kinds and _SID.fullmatch(_text(details, "UserID")):
+        yield "account", details["UserID"], "UserID"

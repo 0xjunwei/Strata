@@ -1,0 +1,11 @@
+defusedxml==0.7.1
+dissect.cstruct==4.7
+dissect.esedb==3.18
+dissect.eventlog==3.11
+dissect.evidence==3.13
+dissect.hypervisor==3.21
+dissect.ntfs==3.16
+dissect.regf==3.14
+dissect.util==3.24
+dissect.volume==3.18
+olefile==0.47

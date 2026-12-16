@@ -1,0 +1,233 @@
+/* The same shell surrounds case intake and the case viewer. */
+:root{--ink:#182b39;--muted:#586b79;--green:#076660;--line:#dce2e7;--soft:#f3f6f8;--field:#c3cbd1;--accent:#126c66;--rail:#162936;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace;color:var(--ink);background:var(--soft);font-size:14px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+.ftShell{--nav:204px;--bar:50px;--edge:clamp(16px,2.1vw,36px);padding-left:var(--nav);min-height:100vh}
+.ftLibrary{--nav:268px;background:#fff}
+.ftShell.railClosed{padding-left:0}
+.uiIcon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ftShell :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ftShell button:focus-visible,.ftShell summary:focus-visible{outline-offset:-2px}
+.ftRail{position:fixed;inset:0 auto 0 0;width:var(--nav);max-width:90vw;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:auto;padding:0 11px 16px;margin:0;background:var(--rail);z-index:40;color:#dfebf2;scrollbar-color:#466170 transparent;scrollbar-width:thin}
+.ftRail :focus-visible{outline:2px solid #78dcc3}
+.ftBrand{display:flex;align-items:center;gap:10px;color:white;font-size:20px;letter-spacing:-.48px;font-weight:650;padding:0 11px;min-height:66px}
+.ftBrand svg{width:29px;height:29px}
+.ftRail nav,.ftActions{display:flex;flex-direction:column;align-self:stretch;align-items:stretch;justify-content:flex-start;gap:3px;overflow:visible;margin:6px 0;width:auto}
+.ftGroup{margin:21px 11px 8px;display:block;color:#95acb9;letter-spacing:1.35px;font-size:10px;font-weight:650;line-height:1.45;text-transform:uppercase}
+.ftRail nav button,.ftRail .ftActions button,.ftRail #demo{display:flex;align-items:center;gap:11px;width:100%;height:auto;min-height:38px;padding:0 11px;border:0;border-radius:5px;color:#d2e0e8;font-size:13px;font-weight:510;text-align:left;white-space:nowrap;background:transparent}
+.ftRail .uiIcon{color:#a2bccb}
+.ftRail nav button:hover,.ftRail .ftActions button:hover,.ftRail #demo:hover,.ftRail .item:hover{background:#233e50;color:white}
+.ftRail nav button.active,.ftRail .ftActions button.active{color:#fff;background:#234a50;box-shadow:inset 3px 0 #65cdb9}
+.ftRail .active .uiIcon{color:#92e4ce}
+.ftRail #cases{padding-bottom:13px;border-radius:0;border-bottom:1px solid #314553;color:#c1d3dd}
+.ftRail #demo{margin-top:auto}
+.ftRecent{display:flex;flex-direction:column;flex:1;min-height:116px;margin:11px 0 12px;border-block:1px solid #314553}
+.ftRecent .ftGroup{margin-top:18px}
+#recent{max-height:none;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#466170 transparent}
+.ftRail .item{border:0;padding:0 5px 0 0;border-radius:5px}
+.ftRail .recent-link{padding:12px 0 12px 10px;gap:10px;background:transparent}
+.ftRail .recent-link .line{color:#8cabbc;width:17px;height:17px}
+.ftRail .recent-link strong{font-size:13px;letter-spacing:0;font-weight:540}
+.ftRail .recent-link small{margin-top:3px;font-size:11px;color:#9fb5c3}
+.ftRail .forget{color:#9fb5c3;font-size:17px;width:23px;height:26px}
+.ftRail .forget:hover{background:#34556b;color:white}
+.ftRail #empty{display:block;padding:5px 11px;text-align:left;color:#aec1ce;font-size:13px}
+.ftTop{position:sticky;top:0;min-height:var(--bar);border-bottom:1px solid var(--line);padding:0 var(--edge);display:flex;align-items:center;gap:12px;z-index:15;background:white}
+.ftTop h1{font-size:14px;font-weight:600;letter-spacing:0}
+.ftTop .ftCrumb{font-size:13px;color:var(--muted);border-left:1px solid var(--line);padding-left:14px}
+.ftTop .ftCrumb:after{content:"/";margin-left:10px;color:#9eacb3}
+.ftTop #case{min-width:0;margin-left:0;gap:10px;font-size:13px}
+.ftTop #case strong{max-width:none;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.ftTop .demo{white-space:nowrap}
+.ftTop #ftToggle{margin-left:-6px;width:30px;height:30px;display:grid;place-items:center;border-radius:4px;color:#435966;flex:none}
+.ftTop #ftToggle:hover{background:#edf2f5}
+.ftTop #quit,.ftLocal,.ftClock{display:flex;align-items:center;gap:7px;color:#4d616e;font-size:12px;white-space:nowrap}
+.ftLocal{margin-left:auto}
+.ftLocal svg{width:15px;height:15px;color:var(--accent)}
+.ftClock,.ftTop #quit{border-left:1px solid var(--line);padding-left:14px;margin-left:2px}
+.ftClock{font:12px var(--mono)}
+.ftTop #quit{color:var(--ink);font-weight:520}
+.ftTop #quit:hover{background:transparent;text-decoration:underline}
+#ftScrim{position:fixed;inset:0;z-index:39;background:#10243055}
+.ftShell main.wrap{width:100%;max-width:1640px;padding:0 var(--edge) 28px;margin:auto}
+.ftShell main .heading{margin:21px 0 17px;gap:12px}
+.ftShell h1,.ftShell h2{font-weight:630}
+.ftShell main h1{font-size:24px;letter-spacing:-.65px}
+.ftShell main .heading span,.ftShell #stats{font-size:13px;font-variant-numeric:tabular-nums}
+.ftShell .panel{border-radius:7px;box-shadow:none;border-color:#d6dfe5}
+.ftShell p{line-height:1.5}
+.ftShell input,.ftShell textarea,button{accent-color:var(--green)}
+.ftShell input::placeholder,.ftShell textarea::placeholder{color:#71818c}
+.ftShell input[type=text],.ftShell .inputRow input,.ftShell #filters input,.ftShell .dates input,.ftShell #comparison input,.ftShell .treeFilters input[type=search],.ftShell .aiLayout input:not([type=checkbox]),.ftShell .aiLayout textarea,.ftShell #noteTools textarea,.ftShell .find label{font-family:inherit;border-color:var(--field);border-radius:5px;color:var(--ink);box-shadow:inset 0 1px 2px #16293606}
+.ftShell input:focus,.ftShell textarea:focus,.ftShell .find label:focus-within{border-color:var(--accent);outline:2px solid #377ec340;outline-offset:0}
+.ftShell .find label input:focus{outline:0}
+.ftShell .outline,.ftShell .primary,.ftShell .browse,.ftShell .recordTools button,.ftShell .exports a,.ftShell .apply button,.ftShell #comparison #pairForm button,.ftShell #comparison #pairFilters button,.ftShell .pager button,.ftShell #reviewPage,.ftShell .treeFilters button,.ftShell .aiLayout button,.ftShell .findingActions button{border-radius:5px;min-height:34px;font-size:13px;box-shadow:none}
+.ftShell .exports,.ftShell .recordTools{gap:7px}
+.ftShell .exports a,.ftShell #reviewPage,.ftShell .recordTools button,.ftShell .pager button{padding:6px 11px;color:#244659;border-color:#ccd6dc}
+.ftShell button:hover:not(:disabled):not(.ftRail *):not(.primary):not([type=submit]):not(.chosen):not([aria-pressed=true]):not(#ftScrim):not(.ftChoiceOption),.ftShell summary:hover,.ftShell .exports a:hover{background-color:#edf3f6}
+.ftShell .primary:hover:not(:disabled),.ftShell .apply button[type=submit]:hover{background:#104777}
+.ftShell dialog{border:1px solid #b9c7cf;border-radius:9px;box-shadow:0 18px 70px #0d1b2840}
+.ftShell dialog::backdrop{background:#0e1b2780}
+.ftShell .modalhead{z-index:2}
+.ftShell .modalhead h2{font-size:19px}
+.ftShell #record{width:min(720px,95%);max-height:90vh}
+.ftShell #record .modalhead{padding:15px 20px 12px}
+.ftShell #record .recordTools{padding:0 20px 15px}
+.ftShell #record .notice{padding:12px 20px}
+.ftShell #record dl{grid-template-columns:minmax(120px,30%) minmax(0,1fr);margin:13px 20px 20px;gap:0}
+.ftShell #record dt,.ftShell #record dd{padding:8px 4px;border-bottom:1px solid #e6ecef}
+.ftShell #record dt{font-size:12px;font-weight:540}
+.ftShell #record dd{line-height:1.45}
+.ftShell .notice,.ftShell .retention,.ftShell .shareNotice{border-radius:4px;border:0;border-left:3px solid #cc933d;background:#fff6e6;color:#694519}
+.ftShell .notice{font-size:12.5px}
+.ftShell .retention p{max-width:110ch}
+.ftShell .aiLayout .subtle,.ftShell #aiText button{min-height:0}
+.ftLibrary main.wrap{max-width:890px;padding:clamp(23px,5vh,58px) clamp(22px,4vw,68px) 32px}
+.ftLibrary .workspace{display:block;margin:0}
+.ftLibrary .editor{padding:0}
+#newCase h2{font-size:27px;letter-spacing:-.7px}
+#newCase .intro{font-size:14px;margin-top:6px}
+.caseSetup{border-top:1px solid var(--line);margin-top:23px}
+.ftLibrary .outline,.ftLibrary .primary,.ftLibrary .browse{padding-inline:15px;min-height:38px}
+.ftLibrary .primary{min-height:40px;padding-inline:19px}
+.ftLibrary .primary:disabled{color:#687987;background:#e5ebee;border-color:#e5ebee}
+.ftLibrary input[type=text],.ftLibrary .inputRow input{height:40px}
+.ftLibrary #destination,.ftLibrary #database,.ftLibrary #sourcePath{font:12.5px var(--mono)}
+.ftLibrary #sourceName{font-size:14px}
+.ftLibrary #choose{padding:18px;min-height:86px;border:1px solid #c8d3da;border-radius:6px;background:#f6f9fa}
+.ftLibrary #choose:hover{border-color:var(--accent)}
+.ftLibrary .drive{width:37px;height:37px;background:transparent;color:var(--accent)}
+.ftLibrary .drive .line{width:30px;height:30px}
+.ftLibrary .toggle{padding:0;background:transparent;border:1px solid var(--field);border-radius:5px}
+.ftLibrary .toggle button{display:flex;align-items:center;gap:7px;min-height:33px;padding:7px 13px;border-radius:4px;box-shadow:none}
+.ftLibrary .toggle button[aria-pressed=true]{background:#e3f1ee;color:#085e57;box-shadow:0 0 0 1px #278b80}
+.ftLibrary .subline p{font-size:12.5px}
+.ftLibrary #typePath{font-size:13px}
+.ftLibrary .bottom{margin-top:23px;padding-top:18px}
+.ftLibrary #filename{font-size:13px}
+.ftLibrary #memoryOptions,.ftLibrary .selectedInfo{background:#f4f7f9;border-radius:4px}
+.ftLibrary #volumes{border-radius:5px}
+/* Investigation panes */
+.ftCase .layout{grid-template-columns:minmax(245px,28.5%) minmax(0,1fr);gap:14px}
+.ftCase aside.panel{top:calc(var(--bar) + 12px)}
+.ftCase .find{padding:13px}
+.ftCase .find label{padding:8px 10px;gap:7px}
+.ftCase .find input{font-size:13px}
+.ftCase .list-head{padding:3px 14px 11px;letter-spacing:.7px;color:var(--muted)}
+.ftCase #files{max-height:calc(100vh - 231px)}
+.ftCase .file{padding:10px 12px 10px 10px;gap:9px;border-color:transparent;border-top-color:#e8edf0}
+.ftCase .file.chosen{background:#e3f2ef;border-left-color:#168075;color:#095650}
+.ftCase .file .icon svg{width:17px;height:20px}
+.ftCase .file strong{font-size:12.5px;line-height:1.35;display:block;font-weight:560}
+.ftCase .file small{font-size:11.5px;line-height:1.35;margin-top:3px}
+.ftCase .file b{font-size:11px}
+.ftCase .subject{padding:17px 18px 7px;gap:12px}
+.ftCase .subject .icon{border-radius:5px;background:#ecf1f5;color:#526d7d;width:38px;height:38px}
+.ftCase .subject svg{width:20px;height:22px}
+.ftCase .subject h2{font-size:17px;letter-spacing:-.15px}
+.ftCase .subject p{font-size:12.5px}
+.ftCase .tabs{height:42px;padding:0 18px;font-size:13px;gap:18px}
+.ftCase .tabs button{border-width:2px}
+.ftCase .day{padding:8px 18px;background:#eef3f6;color:#4d6473;letter-spacing:.8px}
+.ftCase .event,.ftCase #chronology .event{min-height:56px;padding:0 16px;gap:12px;border-bottom:1px solid #e9edf0}
+.ftCase .event .action{padding:9px 0;border-top:0}
+.ftCase .event .action strong{font-size:13px;font-weight:570}
+.ftCase .event .action small{margin-top:3px;font-size:12px;line-height:1.45}
+.ftCase .event-path{font:11.8px/1.5 var(--mono)}
+.ftCase .event .tag,.ftCase .utc{background:transparent;color:#4e6575;padding:0;font-size:11.5px;font-weight:540}
+.ftCase .event time{font-size:12px;width:61px;color:#456071}
+.ftCase .track:after{width:7px;height:7px;top:calc(50% - 6px);border-width:2px}
+.ftCase .filters{padding:16px 18px}
+.ftCase #filters{gap:12px 14px;grid-template-columns:1.2fr 1fr 1fr 1fr}
+.ftCase #filters label{color:#3d5160}
+.ftCase #filters input{height:35px;margin-top:6px}
+.ftCase #filters .apply{gap:7px;flex-wrap:nowrap}
+.ftCase #filters .apply button{padding:6px 12px;min-height:35px;white-space:nowrap}
+.ftCase #eventFilters summary{padding:10px 0 0}
+.ftCase .resultBar{margin:16px 0 10px}
+.ftCase #chronology .day{top:var(--bar)}
+.ftCase #pairForm,.ftCase .aiLayout .panel,.ftCase .window,.ftCase .path-report,.ftCase #logWindows{padding:17px 19px}
+.ftCase #pairForm .pairInputs{gap:7px}
+.ftCase #pairForm button,.ftCase #comparison #pairSearch{height:35px}
+.ftCase .pairCaption h2{font-size:17px}
+.ftCase .pairRow summary{padding:13px 18px}
+.ftCase .pairProtocol{border-radius:3px}
+.ftCase .pairSide,.ftCase .pairGap{background:#f6f8fa;border-radius:5px}
+.ftCase .aiLayout,.ftCase .treeLayout{gap:14px}
+.ftCase .aiLayout h2,.ftCase #inventory h2{font-size:16px}
+.ftCase .aiLayout .subtle{padding-inline:0}
+.ftCase .path-counts strong{font-family:var(--mono);font-size:16px;font-weight:540}
+.ftCase .window,.ftCase .path-report,.ftCase .provenance,.ftCase #logWindows{margin:0 0 12px}
+.ftCase .window h2,.ftCase #logWindows h2{margin-bottom:4px}
+.ftCase .window p,.ftCase .path-report p{font-size:13px}
+.ftCase #inventory summary{padding:14px 19px}
+.ftCase .treeFilters{gap:12px}
+.ftCase #stats{font-size:12.5px}
+.ftCase .heading{flex-wrap:wrap}
+.ftCase #record .recordTools button{min-height:32px}
+.ftCase .file .icon{color:#627887}
+.ftCase .file .pdf{color:#a64d42}
+.ftCase .file .sheet{color:var(--green)}
+@media(max-width:1190px){
+  .ftShell{--edge:16px}
+  .ftCase{--nav:190px}
+  .ftLibrary{--nav:242px}
+  .ftCase #filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ftCase .layout{grid-template-columns:232px minmax(0,1fr)}
+  .ftCase .file{padding-inline:8px}
+  .ftCase .event,.ftCase #chronology .event{gap:8px;padding-inline:11px}
+  .ftCase .event .tag{font-size:11px}
+  .ftCase .tabs{gap:13px}
+  .ftCase #pairForm{grid-template-columns:minmax(0,1fr) auto}
+  .ftCase .pairClient,.ftCase .pairTarget{grid-column:1/-1}
+  .ftCase .pairArrow{display:none}
+  .ftCase .aiLayout{grid-template-columns:310px minmax(0,1fr)}
+  .ftCase .pairRow summary{grid-template-columns:68px 156px minmax(0,1fr) 140px 100px 10px;gap:10px;font-size:13px}
+  .ftCase .treeFilters{flex-wrap:wrap}
+}
+@media(max-width:920px){
+  .ftShell{padding-left:0}
+  .ftCase .pairRow summary{grid-template-columns:72px minmax(0,1fr) auto 12px}
+  .ftCase #pairForm{gap:9px 14px}
+  .ftCase .pairClient strong{padding-top:0}
+  .ftCase .ftRail{width:222px}
+  .ftLibrary .ftRail{width:268px}
+  .ftTop #ftToggle{background:#e9eff2;color:#173245}
+  .ftCase .path-counts{grid-template-columns:repeat(2,1fr)}
+  .ftCase .ftTop #case strong{max-width:48vw}
+}
+@media(max-width:760px){
+  .ftShell{--edge:12px}
+  .ftCase .aiLayout,.ftCase .layout{display:block}
+  .ftCase .aiRight{margin-top:14px}
+  .ftCase .layout aside{position:static}
+  .ftCase #files{max-height:162px;min-height:0}
+  .ftShell main .heading{margin:16px 0 12px}
+  .ftShell main h1{font-size:22px}
+  .ftCase .pairRow summary{grid-template-columns:minmax(0,1fr) auto 12px}
+  .ftCase .event .tag{grid-column:3;justify-self:start}
+  .ftCase .event,.ftCase #chronology .event{display:grid;grid-template-columns:60px 8px minmax(0,1fr);gap:0 7px;padding:6px 11px 8px}
+  .ftCase .event .action{padding:3px 0}
+  .ftCase .arrow{display:none}
+  .ftLibrary main.wrap{padding:22px 17px}
+  .ftCase .pairRow .pairDelta{grid-area:3/2}
+  .ftCase .pairRow summary time{grid-area:3/1}
+  .ftCase .pairRow summary:after{grid-area:1/3/4/4}
+  .ftCase .pairRow bdi{grid-area:2/1/3/3}
+}
+@media(max-width:575px){
+  .ftTop{gap:8px}
+  .ftTop .ftCrumb,.ftLocal span,.ftLibrary #quit svg{display:none}
+  .ftCase .ftTop #case strong{max-width:52vw}
+  .ftCase #filters{grid-template-columns:minmax(0,1fr)}
+  .ftLibrary .sourceHead{flex-direction:column;align-items:stretch}
+  .ftLibrary .toggle button{justify-content:center;flex:1;padding-inline:8px}
+  .ftLibrary #choose{padding:10px;gap:9px}
+  .ftLibrary .drive{display:none}
+  .ftLibrary .browse,.ftLibrary .outline{padding-inline:10px}
+  .ftCase .tabs{padding-inline:10px;gap:10px;font-size:12px}
+  .ftCase .tabs .toCase{font-size:12px}
+  .ftCase .tabs .utc{display:none}
+  .ftShell #record dl{grid-template-columns:32% minmax(0,1fr);margin:10px 12px}
+  .ftShell .recordTools,.ftCase .exports{gap:5px;flex-wrap:wrap}
+  .ftCase .exports a,.ftCase #reviewPage{font-size:12px;padding-inline:8px}
+  .ftCase #pairForm{padding:12px}
+}

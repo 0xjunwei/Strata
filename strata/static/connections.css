@@ -1,0 +1,86 @@
+header .top{gap:24px}
+header .top nav{gap:clamp(12px,1.35vw,22px)}
+header .top #case strong{max-width:14vw}
+@media(max-width:1250px){
+  header .top{flex-wrap:wrap;gap:6px;padding-top:13px}
+  header .top nav{order:3;width:100%;overflow:auto;gap:18px;justify-content:space-between}
+  header .top nav button{min-height:44px}
+  header .top #case strong{max-width:44vw}
+}
+#comparison{padding-bottom:48px}
+#comparison .panel{border:0;box-shadow:none}
+#comparison #pairForm{padding:20px 22px;background:#f5f7fa;row-gap:18px}
+#comparison .pairInputs{gap:10px}
+#comparison .heading,.pairCaption,.pairTools,.pairInputs,.pairRef>div:first-child{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+#pairForm{display:grid;align-items:start;grid-template-columns:minmax(140px,1fr) 26px minmax(210px,1.5fr) 108px auto;column-gap:16px}
+#pairForm .label{display:block;margin-bottom:9px}
+#pairForm p{font-size:13px;grid-column:1/-1}
+.pairClient strong{display:block;line-height:1.45;padding-top:8px;overflow-wrap:anywhere}
+.pairArrow{font-size:21px;color:var(--green);padding-top:26px}
+.pairInputs{flex-wrap:nowrap}
+#comparison input,#comparison select,#pairForm button,#pairFilters button{
+  font:inherit;font-size:13px;height:39px;border:1px solid var(--field);background:white;border-radius:7px;padding:6px 10px;min-width:0
+}
+#comparison select,#pairPath{width:100%;color:var(--ink)}
+#pairPath{margin-top:9px}
+#pairForm button,#pairFilters button{font-weight:600;color:var(--green);flex:none;cursor:pointer}
+#pairForm button:hover,#pairFilters button:hover{background:#edf3f8}
+#pairForm #pairRun{margin-top:22px;color:white;background:var(--green);padding-inline:16px}
+#pairForm #pairRun:hover{background:#173e63}
+#pairForm :disabled{opacity:.65;cursor:progress}
+#pairStatus:not(:empty){margin:24px 0;font-weight:550;color:#805216}
+.pairCaption{margin:30px 0 12px;overflow-wrap:anywhere}
+#pairSummary,.pairLimits p,.pairHelp,.pairWhy p{font-size:13px;line-height:1.6}
+#pairSummary{margin-bottom:18px}
+#pairFilters{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+#comparison #pairFilters button{border:0;background:transparent;padding-inline:12px}
+#comparison #pairFilters button:hover{background:#edf3f8}
+#comparison #pairFilters button[aria-pressed=true]{color:#153f66;background:var(--selection)}
+#comparison #pairSearch{width:230px;max-width:100%}
+#comparison time{color:var(--muted);width:auto;font:12px var(--mono);font-variant-numeric:tabular-nums}
+.pairRow summary{grid-template-columns:80px 185px minmax(0,1fr) 174px 120px 14px;gap:14px;padding:17px 22px}
+#comparison .pairRow summary{padding:17px 18px;line-height:1.5}
+#comparison .pairRow[open] summary{background:#eef4fa}
+.pairRow bdi,.pairProtocol{font-weight:610;overflow-wrap:anywhere}
+.pairProtocol{color:var(--green);background:#e8f1f8;justify-self:start;padding:4px 9px;font-size:12px;border-radius:6px}
+.pairDelta{font:12px var(--mono);color:var(--muted);text-align:right}
+.pairWhy,.pairHelp{padding:20px;overflow-wrap:anywhere}
+.pairWhy p{margin-top:6px}
+.pairSides{margin:4px 20px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+#comparison .pairSide,#comparison .pairGap{min-width:0;overflow-wrap:anywhere;background:none;border:0;padding:0;border-radius:0}
+#comparison .pairSide+.pairSide{border-left:1px solid var(--line);padding-left:28px}
+.pairSide>strong{display:block;margin-top:7px;font-size:15px}
+.pairRef{margin-top:16px;font-size:13px}
+.pairRef+.pairRef{border-top:1px solid var(--line);padding-top:16px}
+.pairRef button{font-weight:600;color:var(--green);text-decoration:underline;text-underline-offset:3px;padding:7px 0}
+.pairFields{font:12px/1.8 var(--mono);color:#415870}
+#comparison .pairLimits{margin-top:24px;background:#f6f8fb}
+.pairLimits summary{grid-template-columns:minmax(0,1fr) 16px;font-weight:600;padding:16px 22px}
+.pairLimits>div{padding:0 22px 20px}
+.pairGap{margin-top:18px}
+#comparison .pairGap+.pairGap{border-top:1px solid var(--line);padding-top:18px}
+@media(max-width:920px){
+  #pairForm{grid-template-columns:minmax(0,1fr) auto}
+  .pairArrow{display:none}
+  .pairClient,.pairTarget{grid-column:1/-1}
+  .pairRow summary{grid-template-columns:72px minmax(0,1fr) auto 12px;gap:8px 12px}
+  .pairRow bdi{grid-area:2/1/3/3}
+  .pairRow summary:after{grid-area:1/4/3/5}
+  .pairRow .pairDelta{grid-area:1/3}
+}
+@media(max-width:760px){
+  #comparison #pairForm{padding:16px;row-gap:14px}
+  #comparison .pairRow summary{padding:15px 12px}
+  .pairSides{grid-template-columns:minmax(0,1fr);margin:0 14px;gap:20px}
+  #comparison .pairSide+.pairSide{border:none;border-top:1px solid var(--line);padding:18px 0 0}
+  .pairLimits summary,.pairLimits>div{padding-inline:14px}
+  #comparison .pairTools{width:100%}
+  #comparison #pairSearch{flex:1 1 190px}
+  .pairRow summary{grid-template-columns:minmax(0,1fr) auto 12px;padding:14px}
+  .pairRow bdi{grid-area:2/1/3/3}
+  .pairRow summary:after{grid-area:1/3/4/4}
+  .pairRow .pairDelta{grid-area:3/2}
+  .pairRow summary time{grid-area:3/1}
+  .pairWhy,.pairHelp{padding:14px}
+  #pairForm{column-gap:10px}
+}

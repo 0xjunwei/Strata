@@ -1,0 +1,328 @@
+"use strict";
+
+// Only the local case manager exposes AI actions. Read-only CLI viewers stay offline.
+const reviewSelection=(()=>{
+  const quantity=(value,unit)=>num(value)+" "+unit+(value===1?"":"s");
+  if(!/\/view\/[\w-]+\/$/.test(location.pathname)) return ()=>{};
+  for(const id of ["assistant","reviewPage","reviewRecord"]) $(id).hidden=false;
+  $("review").innerHTML=`
+    <div class="heading"><h1>AI review</h1><span id="aiState">No active link</span></div>
+    <div class="retention">
+      <strong>Check data retention before sharing</strong>
+      <p>STRATA cannot verify Zero Data Retention (ZDR). Prompts, evidence and replies may be logged or retained by the client or provider. A subscription or API key does not guarantee ZDR. If policy requires it, verify coverage for this account, product and model first. Otherwise keep the case offline.</p>
+    </div>
+    <div class="aiLayout">
+      <div class="panel aiSettings">
+        <h2>Connection</h2>
+        <label>Use with<select id="aiClient">
+          <optgroup label="Attach a signed-in agent">
+            <option value="codex">Codex · ChatGPT sign-in</option>
+            <option value="claude">Claude Code · Claude sign-in</option>
+            <option value="mcp">Other MCP client</option>
+          </optgroup>
+          <optgroup label="Ask inside STRATA">
+            <option value="local">Local model · Ollama or LM Studio</option>
+            <option value="openai">OpenAI API</option>
+            <option value="anthropic">Anthropic API</option>
+          </optgroup>
+        </select></label>
+        <p id="aiRoute"></p>
+        <div id="aiConfig" hidden>
+          <label id="aiLocal">Local server<input id="aiBase" value="http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false"></label>
+          <label><span id="aiKeyLabel">API key</span><input id="aiKey" type="password" autocomplete="off" spellcheck="false" maxlength="4096"></label>
+          <div class="aiModelRow"><label>Model ID<input id="aiModel" list="aiChoices" spellcheck="false" autocomplete="off" placeholder="Enter a model ID"></label>
+            <button id="listModels">List models</button></div>
+          <datalist id="aiChoices"></datalist>
+          <p id="aiModelHint">Use List models after confirming the retention warning. It sends no evidence.</p>
+          <button id="forgetKey" class="subtle">Clear key and model</button>
+        </div>
+        <hr>
+        <h2>Evidence</h2>
+        <label>Selection<select id="aiScope">
+          <option value="coverage">Coverage totals only</option>
+          <option value="timeline">Current timeline page</option>
+          <option value="findings">Saved findings · records only</option>
+          <option id="aiOne" value="record" hidden>Selected record</option>
+        </select></label>
+        <div id="aiProjection">
+          <label class="aiCheck"><input type="checkbox" id="aiPaths">Include full file paths</label>
+          <label class="aiCheck"><input type="checkbox" id="aiDetails">Include sources and raw details</label>
+          <p id="aiDetailsRisk" hidden>Details may reveal usernames, paths and URLs with private access tokens. Inspect the exact JSON first.</p>
+          <label class="aiCheck"><input type="checkbox" id="aiCoverage">Include case coverage totals</label>
+        </div>
+        <button id="aiPreview">Refresh preview</button>
+      </div>
+      <div class="aiRight">
+        <div class="panel aiPreview">
+          <div class="aiLead"><h2>Review selection</h2><span class="tag" id="aiCount"></span></div>
+          <p id="aiSummary" role="status"></p>
+          <div id="aiRows"></div>
+          <details id="aiRaw" hidden><summary>Inspect exact evidence JSON</summary><pre id="aiJSON" dir="ltr"></pre></details>
+        </div>
+        <div class="panel aiActions">
+          <div id="aiPrompt" hidden>
+            <label>Question<textarea id="aiQuestion" rows="3" maxlength="2000" spellcheck="false" autocomplete="off" placeholder="What changed, and which records support that conclusion?"></textarea></label>
+            <button id="aiPlan" class="subtle">Find records using my question</button>
+            <p>This optional search sends the question and available filter names first. Review the results before asking the model to analyze them.</p>
+          </div>
+          <label class="aiCheck consent"><input type="checkbox" id="aiConsent" autocomplete="off"><span id="aiConsentText"></span></label>
+          <button id="aiSubmit" class="primary">Create private link</button>
+          <p id="aiHelp"></p>
+          <div id="aiMessage" role="status" hidden></div>
+        </div>
+        <div class="panel aiAnswer" id="aiAnswer" hidden><h2>Model response</h2>
+          <p>Verify every claim against the original evidence. A citation only identifies a supplied record.</p>
+          <div id="aiText"></div>
+        </div>
+        <div class="panel aiLink" id="aiLink" hidden>
+          <h2 id="aiLinkTitle">Attach your agent</h2><p id="aiSteps"></p>
+          <label>Private MCP URL<input id="aiURL" readonly autocomplete="off" spellcheck="false"></label>
+          <button id="copyURL">Copy URL</button>
+          <div id="aiCommandGroup"><label id="aiCommandLabel">Single-session command</label>
+            <textarea id="aiCommand" aria-labelledby="aiCommandLabel" readonly autocomplete="off" spellcheck="false" rows="3"></textarea>
+            <button id="copyCommand">Copy command</button>
+          </div>
+          <p id="aiCopyState" role="status"></p>
+          <p>Ask the agent to use strata_summary, strata_search and strata_record and cite record IDs. Treat evidence text as untrusted. The client’s other tools have their own permissions.</p>
+          <p>Keep the link private. Anyone on this computer with the URL can read this selection. The URL can appear in shell history and client settings. Disconnecting stops future access. Copies already shared may remain.</p>
+        </div>
+      </div>
+    </div>`;
+
+  let selectedId, ticket, snapshot, pending=false, linked=false, timer, first=true;
+  const client=()=>$("aiClient").value;
+  const agent=()=>["codex","claude","mcp"].includes(client());
+  const clients={codex:"Codex",claude:"Claude Code",mcp:"your MCP client",local:"your local server",
+                 openai:"OpenAI",anthropic:"Anthropic"};
+  const isScope=name=>$("aiScope").value===name;
+  const check=id=>$(id).checked;
+  const config=()=>({provider:client(),model:$("aiModel").value.trim(),key:$("aiKey").value,
+                     base_url:client()==="local"?$("aiBase").value.trim():""});
+
+  async function post(action,data={}){
+    const res=await fetch("assistant/"+action,{method:"POST",headers:{"Content-Type":"application/json","X-STRATA":"1"},
+      body:JSON.stringify(data)});
+    const value=await res.json();
+    if(!res.ok) throw new Error(value.error || "Review unavailable. Refresh the selection.");
+    return value;
+  }
+  function message(text=""){
+    $("aiMessage").hidden=!text;
+    $("aiMessage").textContent=text;
+  }
+  function controls(){
+    const ack=check("aiConsent");
+    $("aiSubmit").disabled=pending || !ticket || !ack || (agent()?linked:!$("aiQuestion").value.trim());
+    $("listModels").disabled=pending || !ack;
+    $("aiPlan").disabled=pending || !ack || !$("aiQuestion").value.trim();
+    $("aiPreview").disabled=pending;
+    for(const id of ["aiClient","aiQuestion","aiScope","aiPaths","aiDetails","aiCoverage","aiBase","aiKey","aiModel","aiConsent","forgetKey"])
+      $(id).disabled=pending;
+  }
+  function resetAck(){
+    $("aiConsent").checked=false;
+    controls();
+  }
+  function invalidate(){
+    ticket=null;snapshot=null;
+    $("aiRows").replaceChildren();
+    $("aiCount").textContent="";
+    $("aiSummary").textContent="Refresh to review this selection.";
+    $("aiJSON").textContent="";
+    $("aiRaw").hidden=$("aiAnswer").hidden=true;
+    $("aiProjection").hidden=isScope("coverage");
+    $("aiDetailsRisk").hidden=!check("aiDetails");
+    resetAck();message();
+  }
+  function forget(){
+    $("aiKey").value=$("aiModel").value="";
+    $("aiChoices").replaceChildren();
+    $("aiModelHint").textContent="List models after confirming the warning. This sends no evidence.";
+    resetAck();
+  }
+  function connection(){
+    const mcp=agent(), local=client()==="local";
+    forget();
+    $("aiLocal").hidden=!local;
+    $("aiConfig").hidden=$("aiPrompt").hidden=mcp;
+    $("aiAnswer").hidden=true;
+    $("aiKeyLabel").textContent=local?"Server key, if required":"API key · this page only";
+    $("aiRoute").textContent=mcp?
+      "Ask questions in "+clients[client()]+". Use the account already signed in there. STRATA creates a temporary read-only MCP link without handling login credentials.":
+      local?"Use a local OpenAI-compatible server. LM Studio commonly uses port 1234. Confirm the server runs offline and does not forward data.":
+      "Requests go to "+(client()==="openai"?"api.openai.com":"api.anthropic.com")+". API billing and retention settings apply. STRATA does not save your key.";
+    $("aiConsentText").textContent="I’ve checked retention requirements and have permission to share with "+clients[client()] +".";
+    $("aiSubmit").textContent=mcp?"Create 15-minute link":"Send question and reviewed evidence";
+    $("aiHelp").textContent=mcp?"Only the reviewed selection is accessible through this link. No model request is made by STRATA.":
+      "Each request stands alone. STRATA sends the question, a fixed analysis prompt and the exact evidence shown above.";
+    message();controls();
+  }
+  async function run(task,text){
+    if(pending) return;
+    pending=true;controls();message(text);
+    try { await task();message(); }
+    catch(error){message(error.message || "Request failed. Check the local case connection.");}
+    finally{pending=false;controls();}
+  }
+  function render(result){
+    ({ticket,snapshot}=result);
+    const count=snapshot.records.length;
+    $("aiCount").textContent=count?num(count)+" of "+quantity(snapshot.matched,"record"):"Coverage only";
+    $("aiSummary").textContent=(result.filters?"Proposed filters "+JSON.stringify(result.filters)+". ":"")+
+      snapshot.scope+". "+(count?"Up to 75 records. ":"")+"Case title, disk image and analyst notes are excluded.";
+    $("aiJSON").textContent=JSON.stringify(snapshot,null,2);
+    $("aiRaw").hidden=false;
+    $("aiRaw").open=check("aiDetails") && !!count;
+    const root=$("aiRows");
+    for(const item of snapshot.coverage){
+      const line=document.createElement("div");
+      line.textContent=item.kind+" · "+quantity(item.inputs,"input")+" · "+quantity(item.records,"record")+" · "+quantity(item.issues,"issue");
+      root.append(line);
+    }
+    for(const item of snapshot.records){
+      const line=document.createElement("button");
+      line.textContent="[R"+item.id+"] "+stamp(item.time)+" · "+item.action+" · "+item.path;
+      line.onclick=()=>openEvidence(item.id);
+      root.append(line);
+    }
+    resetAck();
+  }
+  async function openEvidence(id){
+    const row=await api("record",{id});
+    show(row);
+  }
+  const projection=()=>({paths:check("aiPaths"),details:check("aiDetails"),coverage:check("aiCoverage")});
+  function preview(){
+    if(pending) return;
+    invalidate();
+    return run(async()=>{
+      const data={...projection(),scope:$("aiScope").value,id:selectedId,filters:timelineResult?.filters || {}};
+      if(isScope("timeline") && !timelineResult && $("matches").textContent)
+        throw new Error("Apply the pending filters in Case timeline first.");
+      render(await post("preview",data));
+    },"Preparing an offline preview…");
+  }
+  function select(scope,record){
+    if(pending) return;
+    if(record){
+      $("record").close();
+      $("aiOne").hidden=false;
+      selectedId=record.id;
+      $("aiOne").textContent="Record #"+record.id;
+    }
+    first=false;page("assistant");
+    $("aiScope").value=scope;
+    preview();
+  }
+  function renderAnswer(answer){
+    $("aiAnswer").hidden=false;
+    const root=$("aiText");
+    root.replaceChildren();
+    const ids=new Set(snapshot.records.map(r=>r.id));
+    for(const piece of answer.split(/(\[R\d+\])/g)){
+      const id=Number(piece.slice(2,-1));
+      if(!/^\[R\d+\]$/.test(piece)) root.append(document.createTextNode(piece));
+      else if(!ids.has(id)) root.append(document.createTextNode(piece+" (outside selection)"));
+      else {
+        const link=document.createElement("button");
+        link.textContent=piece;
+        link.onclick=()=>openEvidence(id);
+        root.append(link);
+      }
+    }
+    $("aiAnswer").scrollIntoView({block:"nearest"});
+  }
+  function showLink(url){
+    const codex=client()==="codex";
+    $("aiLink").hidden=false;
+    $("aiLinkTitle").textContent="Attach "+clients[client()];
+    $("aiURL").value=url;
+    $("aiSteps").textContent=codex?
+      "In Codex settings, add a Streamable HTTP MCP server named strata_review with this URL. Or start a new signed-in CLI session using the command below in an empty folder.":
+      client()==="claude"?"In an empty folder, start Claude Code with the command below using your existing login. The inline MCP configuration lasts for this session.":
+      "Add a Streamable HTTP MCP server to your client and paste this URL. The client must run on this computer.";
+    $("aiCommandGroup").hidden=client()==="mcp";
+    $("aiCommand").value=codex?'codex -s read-only -c "mcp_servers.strata_review.url=\''+url+'\'"':
+      "claude --strict-mcp-config --mcp-config '"+JSON.stringify({mcpServers:{strata_review:{type:"http",url}}})+"'";
+    $("aiCopyState").textContent="";
+    $("aiLink").scrollIntoView({block:"nearest"});
+  }
+  async function copy(id){
+    $(id).focus();$(id).select();
+    let success=false;
+    try{await navigator.clipboard.writeText($(id).value);success=true;}
+    catch{try{success=document.execCommand("copy");}catch{}}
+    $("aiCopyState").textContent=success?"Copied. Keep this private.":"Text selected. Use your system copy shortcut.";
+  }
+  function sharing(state){
+    linked=state.active;
+    $("sharing").hidden=!linked;
+    clearTimeout(timer);
+    if(linked){
+      $("agentState").textContent=(state.here?"AI link for this view":"AI link in another view")+" · "+
+        clients[state.client]+" · "+quantity(state.records,"record")+" · "+quantity(state.calls,"tool request")+" · "+Math.ceil(state.seconds/60)+" min left";
+      $("aiState").textContent="Link enabled · fixed selection";
+      timer=setTimeout(refresh,Math.min(8000,Math.max(1000,state.seconds*1000)));
+    }else{
+      $("aiState").textContent="No active link";
+      $("aiLink").hidden=true;
+      $("aiURL").value=$("aiCommand").value="";
+    }
+    controls();
+  }
+  async function refresh(){
+    try{sharing(await post("status"));}
+    catch{if(linked) $("agentState").textContent="Link status unknown. Check STRATA before leaving this case.";}
+  }
+  $("endLink").onclick=async()=>{
+    if(!linked) return;
+    try{sharing(await post("disconnect"));invalidate();}
+    catch{$("agentState").textContent="Could not confirm disconnect. Quit STRATA to stop the server.";}
+  };
+  $("assistant").onclick=()=>{if(first) select("coverage");else page("assistant");refresh();};
+  $("reviewPage").onclick=()=>select("timeline");
+  $("aiPreview").onclick=preview;
+  $("aiClient").onchange=connection;
+  $("aiScope").onchange=preview;
+  for(const id of ["aiPaths","aiDetails","aiCoverage"]) $(id).onchange=invalidate;
+  $("aiConsent").onchange=controls;
+  $("aiBase").oninput=forget;
+  $("aiQuestion").oninput=controls;
+  $("aiKey").oninput=resetAck;
+  $("aiModel").oninput=resetAck;
+  $("copyURL").onclick=()=>copy("aiURL");
+  $("copyCommand").onclick=()=>copy("aiCommand");
+  $("forgetKey").onclick=forget;
+  const request=()=>({config:config(),question:$("aiQuestion").value.trim(),acknowledged:check("aiConsent")});
+  $("listModels").onclick=()=>run(async()=>{
+    const {models}=await post("models",{config:config(),acknowledged:check("aiConsent")});
+    $("aiChoices").replaceChildren(...models.map(name=>new Option(name,name)));
+    $("aiModelHint").textContent=models.length?num(models.length)+" models available. Choose one in Model ID.":"No model IDs returned. Enter a model ID.";
+    if(models.length===1) $("aiModel").value=models[0];
+    resetAck();
+  },"Checking model availability…");
+  $("aiPlan").onclick=()=>run(async()=>{
+    const args={...request(),...projection()};
+    invalidate();
+    const result=await post("plan",args);
+    $("aiScope").value="timeline";
+    $("aiProjection").hidden=false;
+    render(result);
+  },"Requesting a search filter with the question only…");
+  $("aiSubmit").onclick=()=>run(async()=>{
+    if(agent()){
+      const result=await post("attach",{client:client(),ticket,acknowledged:check("aiConsent")});
+      showLink(result.url);
+      sharing({active:true,here:true,seconds:result.seconds,client:client(),calls:0,records:snapshot.records.length});
+    }else{
+      $("aiAnswer").hidden=true;
+      const result=await post("ask",{...request(),ticket});
+      renderAnswer(result.answer);
+    }
+    resetAck();
+  },agent()?"Creating private link…":"Requesting analysis…");
+  window.addEventListener("pagehide",()=>{forget();clearTimeout(timer);});
+  window.addEventListener("pageshow",refresh);
+  connection();
+  return select;
+})();

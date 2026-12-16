@@ -1,0 +1,51 @@
+/* Only enhanced, single-value selects are replaced. */
+select.ftChoiceSource,.ftChoice[hidden],.ftChoiceMenu[hidden]{display:none!important}
+#filters label,.treeFilters label,.aiLayout label,.pairTarget,.pairInputs,.pairWindow{min-width:0}
+.ftChoice,.ftChoiceMenu{
+  box-sizing:border-box;background:#fff;border:1px solid #c3cbd1;color:#182b39;
+  font:400 13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  letter-spacing:normal;text-transform:none;text-align:left;user-select:none;-webkit-user-select:none
+}
+.ftChoice{
+  display:flex;align-items:center;gap:10px;justify-content:space-between;
+  width:100%;min-width:0;height:35px;margin-top:6px;padding:0 11px 0 10px;
+  border-radius:5px;cursor:pointer;touch-action:manipulation
+}
+#pairForm .ftChoice{margin-top:0}
+.pairInputs .ftChoice{flex:1 1 auto;width:auto}
+.ftChoice>span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ftChoice::after{
+  content:"";flex:none;width:6px;height:6px;margin:-3px 1px 0 0;
+  border:solid #51636f;border-width:0 1.6px 1.6px 0;transform:rotate(45deg)
+}
+.ftChoice:hover{border-color:#81949e}
+.ftChoice:focus,.ftChoice[aria-expanded=true]{
+  border-color:#076660;box-shadow:0 0 0 3px #07666021;outline:none
+}
+.ftChoice[aria-expanded=true]::after{border-color:var(--accent);transform:rotate(225deg);margin-top:3px}
+.ftChoice[aria-disabled=true]{background:#f4f6f7;border-color:#d7dfe3;color:#657681;cursor:default}
+.ftChoiceMenu{
+  position:fixed;z-index:10000;width:max-content;overflow-x:hidden;overflow-y:auto;
+  overscroll-behavior:contain;padding:4px;border-radius:7px;
+  box-shadow:0 10px 28px #182b3921,0 2px 6px #182b3912;
+  white-space:normal;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#bfd0d0 transparent
+}
+.ftChoiceGroup{
+  font-size:11px;line-height:1.35;letter-spacing:.04em;font-weight:600;
+  color:#526672;padding:7px 9px 4px;text-transform:uppercase
+}
+.ftChoiceMenu [role=group]+[role=group]{border-top:1px solid #e3e9ec;margin-top:4px}
+.ftChoiceOption{
+  position:relative;display:flex;align-items:center;box-sizing:border-box;
+  min-height:32px;padding:6px 32px 6px 9px;cursor:pointer;border-radius:4px
+}
+.ftChoiceOption[aria-selected=true]{color:#076660;font-weight:600}
+.ftChoiceOption[aria-selected=true]::after{
+  content:"";position:absolute;right:13px;top:calc(50% - 6px);
+  width:5px;height:10px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)
+}
+.ftChoiceOption.ftActive{background:#e5f2ef;color:#076660}
+.ftChoiceOption[aria-disabled=true]{color:#70818b;cursor:default}
+@media (forced-colors:active){
+  .ftChoice:focus,.ftChoiceOption.ftActive{outline:2px solid Highlight;outline-offset:-2px}
+}

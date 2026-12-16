@@ -1,0 +1,353 @@
+"""Loopback HTTP transport shared by the read-only viewer and the GUI."""
+import json
+import re
+import secrets
+import sqlite3
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from . import bridge, case, connections, indicators, jobs, leads, lineage, notebook, relationships, report, timeline
+from .assistant import Assistant
+from .manager import readonly
+
+STATIC = Path(__file__).with_name("static")
+VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
+        "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
+        "activity.js": ("activity.js", "text/javascript"),
+        "bench.css": ("bench.css", "text/css"),
+        "choices.js": ("choices.js", "text/javascript"),
+        "choices.css": ("choices.css", "text/css"),
+        "workspace.js": ("workspace.js", "text/javascript"),
+        "workspace.css": ("workspace.css", "text/css"),
+        "lineage.js": ("lineage.js", "text/javascript"),
+        "lineage.css": ("lineage.css", "text/css"),
+        "connections.js": ("connections.js", "text/javascript"),
+        "connections.css": ("connections.css", "text/css"),
+        "leads.js": ("leads.js", "text/javascript"),
+        "leads.css": ("leads.css", "text/css"),
+        "indicators.js": ("indicators.js", "text/javascript"),
+        "indicators.css": ("indicators.css", "text/css"),
+        "relationships.js": ("relationships.js", "text/javascript"),
+        "relationships.css": ("relationships.css", "text/css"),
+        "timeline.js": ("timeline.js", "text/javascript"),
+        "timeline.css": ("timeline.css", "text/css"),
+        "findings.js": ("findings.js", "text/javascript"),
+        "findings.css": ("findings.css", "text/css"),
+        "assistant.js": ("assistant.js", "text/javascript"),
+        "assistant.css": ("assistant.css", "text/css"),
+        "style.css": ("style.css", "text/css")}
+HOME = {"strata.svg": VIEW["strata.svg"],
+        "": ("manager.html", "text/html"), "manager.js": ("manager.js", "text/javascript"),
+        "library.js": ("library.js", "text/javascript"), "bench.css": VIEW["bench.css"],
+        "workspace.js": VIEW["workspace.js"], "workspace.css": VIEW["workspace.css"],
+        "manager.css": ("manager.css", "text/css"), "style.css": VIEW["style.css"]}
+
+
+def query(db, route, args):
+    offset = max(0, int(args.get("offset", 0)))
+    if route == "summary":
+        return case.summary(db)
+    if route == "files":
+        return case.search(db, args.get("q", ""), offset)
+    if route == "histogram":
+        return timeline.histogram(db, args)
+    if route == "timeline":
+        return timeline.page(db, args)
+    if route == "lineage":
+        return lineage.page(db, args)
+    if route == "record":
+        records = notebook.records(db, [int(args["id"])])
+        if not records:
+            raise KeyError("record")
+        record = records[0]
+        return dict(record, details=json.dumps(record["details"]))
+    if route == "file":
+        return case.rows(db, "SELECT * FROM files WHERE entity=(SELECT entity FROM events WHERE id=?)",
+                         (int(args["id"]),))
+    if route in ("history", "related"):
+        return case.history(db, int(args["id"]), route == "related", offset)
+    raise KeyError(route)
+
+
+def server(path=None, port=0, *, manager=None):
+    """In viewer-only mode the manager routes and all POSTs are disabled."""
+    token = "/" + secrets.token_urlsafe(24) + "/"
+    if manager:
+        assistant = Assistant()
+        explorer = relationships.Explorer()
+        reviews = {name: jobs.Searches() for name in ("indicators", "leads")}
+        library = notebook.Notebook(manager.library)
+        demo = notebook.Notebook(Path(manager.temp.name))
+
+    def book(source):
+        return demo if source.parent == Path(manager.temp.name) else library
+
+    if manager is None:
+        path = Path(path).resolve()
+        with closing(readonly(path)) as db:
+            db.execute("SELECT title FROM info").fetchone()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def respond(self, data, mime="application/json", status=200, *, allow=None):
+            body = data if isinstance(data, bytes) else json.dumps(data).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            if allow:
+                self.send_header("Allow", allow)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Content-Security-Policy",
+                "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def route(self):
+            address = f"127.0.0.1:{self.server.server_port}"
+            url = urlsplit(self.path)
+            if (self.headers.get("Host") != address or not url.path.startswith(token)
+                    or self.headers.get("Origin", "http://" + address) != "http://" + address):
+                raise PermissionError
+            return url.path[len(token):]
+
+        def mcp(self):
+            # The shared URL grants access only to a short-lived frozen selection.
+            # It contains neither the manager token nor the case's view token.
+            address = f"127.0.0.1:{self.server.server_port}"
+            match = re.fullmatch(r"/mcp/([A-Za-z0-9_-]{43})/?", self.path)
+            if not manager or not match or self.headers.get_all("Host") != [address]:
+                return self.respond({}, status=404)
+            if self.headers.get_all("Origin", []) not in ([], ["http://" + address]):
+                return self.respond({}, status=403)
+            try:
+                key = match[1]
+                assistant.access(key)
+                if self.command != "POST":
+                    return self.respond({}, status=405, allow="POST")
+                if self.headers.get_content_type() != "application/json":
+                    return self.respond({}, status=415)
+                size = int(self.headers.get("Content-Length", 0))
+                if not 1 <= size <= 32768:
+                    raise ValueError
+                payload = json.loads(self.rfile.read(size))
+                called = isinstance(payload, dict) and payload.get("method") == "tools/call"
+                snapshot = assistant.access(key, called=called)
+                status, result = bridge.dispatch(payload, snapshot, headers=self.headers)
+                return self.respond(result if result is not None else b"", status=status)
+            except PermissionError:
+                return self.respond({}, status=404)
+            except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
+                return self.respond({"jsonrpc": "2.0", "id": None, "error":
+                                     {"code": -32700, "message": "Invalid request"}}, status=400)
+
+        def do_DELETE(self):
+            self.mcp()
+
+        def download(self, chunks, filename):
+            # Distinguish successful completion from a truncated export, even if
+            # the app is closed while a large query is still being streamed.
+            chunked = self.request_version == "HTTP/1.1"
+            if chunked:
+                self.protocol_version = "HTTP/1.1"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="STRATA-{filename}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            if chunked:
+                self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            try:
+                for chunk in chunks:
+                    if chunk:
+                        self.wfile.write((b"%x\r\n" % len(chunk) + chunk + b"\r\n") if chunked else chunk)
+                if chunked:
+                    self.wfile.write(b"0\r\n\r\n")
+            except (OSError, sqlite3.Error, ValueError):
+                # Headers are already sent. Never append an error response to evidence.
+                self.close_connection = True
+
+        def do_GET(self):
+            if self.path.startswith("/mcp/"):
+                return self.mcp()
+            try:
+                route = self.route()
+                assets = VIEW
+                source = path
+                if manager:
+                    match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(.*)", route)
+                    if match:
+                        with manager.lock:
+                            source = manager.views[match[1]]
+                        route = match[2]
+                    elif route == "library":
+                        from .library import inventory
+                        return self.respond(inventory(manager.library, manager.recent()))
+                    elif route == "state":
+                        return self.respond(manager.state())
+                    else:
+                        assets = HOME
+                if route in assets:
+                    filename, mime = assets[route]
+                    return self.respond((STATIC / filename).read_bytes(), mime)
+                if manager and source and route == "findings":
+                    return self.respond(book(source).list(source))
+                if manager and source and route == "partners":
+                    return self.respond([r for r in manager.recent() if r["path"] != str(source)])
+                if manager and source and route in ("relationships.json", "relationships.html"):
+                    params = parse_qs(urlsplit(self.path).query, max_num_fields=1)
+                    try:
+                        data = explorer.report(match[1], params["reviewed"][0])
+                    except ValueError as error:
+                        return self.respond({"error": str(error)}, status=409)
+                    if route.endswith(".html"):
+                        from . import relationship_report
+                        body = relationship_report.render(data).encode("utf-8")
+                    else:
+                        body = json.dumps(data, indent=2).encode("utf-8")
+                    return self.download((body,), route)
+                if manager and source and route in ("indicators.json", "indicators.html", "leads.json", "leads.html"):
+                    kind = route.split(".")[0]
+                    params = parse_qs(urlsplit(self.path).query, max_num_fields=1)
+                    try:
+                        data = reviews[kind].report(match[1], params["job"][0])
+                    except ValueError as error:
+                        return self.respond({"error": str(error)}, status=409)
+                    if route.endswith(".html"):
+                        from . import indicator_report, lead_report
+                        renderer = indicator_report if kind == "indicators" else lead_report
+                        body = renderer.render(data).encode("utf-8")
+                    else:
+                        body = json.dumps(data, indent=2).encode("utf-8")
+                    return self.download((body,), route)
+                if manager and source and route in ("connections", "connections.json", "connections.html"):
+                    # Accept a previously registered local view only. Never interpret
+                    # an arbitrary filename or SQL fragment from a query string.
+                    params = parse_qs(urlsplit(self.path).query, max_num_fields=3)
+                    with manager.lock:
+                        peer = manager.views[params["peer"][0]]
+                    try:
+                        data = connections.compare(source, peer, int(params.get("window", ["3"])[0]))
+                    except ValueError as error:
+                        return self.respond({"error": str(error)[:300]}, status=400)
+                    fingerprint = connections.fingerprint(data)
+                    if route == "connections":
+                        return self.respond(dict(data, fingerprint=fingerprint))
+                    if params.get("reviewed") != [fingerprint]:
+                        return self.respond({"error": "Run the comparison again before exporting."}, status=409)
+                    if route.endswith(".html"):
+                        from . import connection_report
+                        body = connection_report.render(data)
+                    else:
+                        body = json.dumps(data, indent=2).encode()
+                    return self.download((body,), route)
+                if manager and source and route in ("findings.html", "findings.json"):
+                    data = book(source).report(source)
+                    body = report.render(data) if route.endswith(".html") else json.dumps(data, indent=2).encode()
+                    return self.download((body,), route)
+                if not source or route not in ("summary", "files", "history", "related", "timeline", "lineage", "file", "record",
+                                               "timeline.csv", "timeline.json", "histogram"):
+                    raise KeyError(route)
+                args = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query, max_num_fields=20).items()}
+                with closing(readonly(source)) as db:
+                    if route in ("timeline.csv", "timeline.json"):
+                        return self.download(timeline.export(db, args, route.split(".")[1]), route)
+                    return self.respond(query(db, route, args))
+            except (PermissionError, KeyError):
+                self.respond({}, status=404)
+            except (ValueError, OverflowError):
+                self.respond({}, status=400)
+            except (OSError, sqlite3.Error):
+                self.respond({"error": "Unable to read this case."}, status=500)
+
+        def do_POST(self):
+            if self.path.startswith("/mcp/"):
+                return self.mcp()
+            try:
+                route = self.route()
+                match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(findings|indicators|leads|relationships|assistant/[a-z]+)", route)
+                if not manager or not (match or route.startswith("api/")):
+                    raise PermissionError
+                # JSON + a custom header disallow cross-site form submissions.
+                if (self.headers.get("X-STRATA") != "1" or
+                        self.headers.get_content_type() != "application/json"):
+                    raise PermissionError
+                size = int(self.headers.get("Content-Length", 0))
+                # Pasted CSV is limited to 128 KiB after JSON unescaping.
+                maximum = 800000 if match and match[2] == "indicators" else 32768
+                if not 1 <= size <= maximum:
+                    raise ValueError("Invalid request size.")
+                args = json.loads(self.rfile.read(size))
+                if not isinstance(args, dict):
+                    raise TypeError
+                if match:
+                    view, operation = match.groups()
+                    with manager.lock:
+                        source = manager.views[view]
+                    if operation == "relationships":
+                        peer = None
+                        if args["action"] == "attach":
+                            with manager.lock:
+                                peer = manager.views[args["peer"]]
+                        return self.respond(explorer.action(view, source, args, peer))
+                    if operation in reviews:
+                        searches = reviews[operation]
+                        if args["action"] != "start":
+                            return self.respond(searches.action(view, args["job"], args["action"]))
+                        if operation == "leads":
+                            return self.respond(searches.start(view, leads.scan, source))
+                        from .observables import parse
+                        paths = [source]
+                        if args.get("peer"):
+                            with manager.lock:
+                                paths.append(manager.views[args["peer"]])
+                        return self.respond(searches.start(view, indicators.scan, paths, parse(args["text"]),
+                                                          cases=len(paths)))
+                    if operation == "findings":
+                        if args["action"] == "save":
+                            return self.respond(book(source).save(source, args["id"], args["note"]))
+                        if args["action"] == "remove":
+                            return self.respond(book(source).remove(source, args["id"]))
+                        raise ValueError("Unknown findings action.")
+                    result = assistant.action(view, source, book(source), operation.split("/")[1], args)
+                    if "token" in result:
+                        result["url"] = f"http://127.0.0.1:{self.server.server_port}/mcp/" + result.pop("token")
+                    return self.respond(result)
+                if route in ("api/assistant-status", "api/assistant-disconnect"):
+                    return self.respond(assistant.action(None, None, None, route.split("-")[1], {}))
+                if route == "api/quit":
+                    with manager.lock:
+                        if manager.worker and manager.worker.is_alive():
+                            raise ValueError("Finish or cancel the active import before quitting.")
+                        manager.closing = True
+                    for review in reviews.values():
+                        review.stop.set()
+                    explorer.searches.stop.set()
+                    self.respond({"closed": True})
+                    self.server.shutdown()
+                    return
+                self.respond(manager.action(route[4:], args))
+            except PermissionError as error:
+                if error.filename:
+                    self.respond({"error": f"Access denied for {error.filename}"}, status=403)
+                else:
+                    self.respond({}, status=403)
+            except (KeyError, TypeError, RecursionError):
+                self.respond({"error": "Invalid request."}, status=400)
+            except (OSError, sqlite3.Error, ValueError, OverflowError) as error:
+                self.respond({"error": str(error)[:512]}, status=400)
+
+    http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return http, f"http://127.0.0.1:{http.server_port}{token}"

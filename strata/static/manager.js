@@ -1,0 +1,349 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const host = window.webkit?.messageHandlers;
+const hidden = (id, value=true) => { $(id).hidden = value; };
+function message(id, value="") {
+  $(id).textContent=value;
+  hidden(id,!value);
+}
+async function api(action, data={}) {
+  const res=action==="state" ? await fetch("state") : await fetch("api/"+action,{
+    method:"POST",headers:{"Content-Type":"application/json","X-STRATA":"1"},body:JSON.stringify(data)
+  });
+  const result=await res.json();
+  if(!res.ok) throw new Error(result.error || "STRATA could not complete this request.");
+  return result;
+}
+window.addEventListener("unhandledrejection",event=>{
+  message("mainError", event.reason?.message || "The local server is unavailable.");
+});
+async function pick(mode){
+  if(host?.pick) return await host.pick.postMessage(mode);
+  return (await api("pick",{mode})).path;
+}
+function bytes(n) {
+  const units=["B","KiB","MiB","GiB","TiB","PiB"];
+  let i=0;
+  while(n>=1024 && i<units.length-1){n/=1024;i++;}
+  return n.toLocaleString("en-US",{maximumFractionDigits:2})+" "+units[i];
+}
+function go(url) {
+  if(!/^view\/[\w-]+\/$/.test(url)) throw new Error("Invalid local case link.");
+  location.assign(url);
+}
+let kind="image",inspected=null,revision=0,autoName="",busy=false,job=null,poll;
+let memorySelection=null, memoryRevision=0;
+function memoryFiles(){
+  return [...$("memoryFiles").querySelectorAll("input:checked")].map(input=>input.value);
+}
+function clearMemory(){
+  memorySelection=null;
+  ++memoryRevision;
+  $("memoryFiles").replaceChildren();
+  $("memorySummary").textContent="";
+  message("memoryError");
+  message("createError");
+  buttons();
+}
+async function inspectMemory(){
+  clearMemory();
+  const current=memoryRevision, directory=$("memoryPath").value.trim();
+  if(!inspected || !directory) return;
+  $("memorySummary").textContent="Checking CSV filenames…";
+  try {
+    const result=await api("inspect-memory",{key:inspected.key,directory});
+    if(current!==memoryRevision) return;
+    memorySelection=result;
+    for(const file of result.files){
+      const label=document.createElement("label"), input=document.createElement("input");
+      input.type="checkbox"; input.value=file; input.onchange=buttons;
+      const name=document.createElement("bdi");
+      name.textContent=file;
+      label.append(input,name);
+      $("memoryFiles").append(label);
+    }
+  } catch(error){
+    if(current===memoryRevision){$("memorySummary").textContent="";message("memoryError",error.message);}
+  }
+  buttons();
+}
+$("attachMemory").onchange=()=>{
+  hidden("memoryOptions",!$("attachMemory").checked);
+  $("memoryPath").value="";
+  clearMemory();
+};
+$("memoryPath").oninput=clearMemory;
+$("memoryPath").onkeydown=e=>{
+  if(e.key==="Enter"){e.preventDefault();inspectMemory();}
+};
+$("memoryInspect").onclick=inspectMemory;
+$("memoryBrowse").onclick=async()=>{
+  const current=memoryRevision;
+  try {
+    const path=await pick("folder");
+    if(path && current===memoryRevision){$("memoryPath").value=path;await inspectMemory();}
+  } catch(error){message("memoryError",error.message);}
+};
+function clearSelection(){
+  inspected=null;
+  hidden("memoryPanel");hidden("memoryOptions");
+  $("attachMemory").checked=false;
+  $("memoryPath").value="";
+  clearMemory();
+  ++revision;
+  ["checking","volumes","sourceError","createError"].forEach(id=>hidden(id));
+  $("sourceName").textContent=kind==="image"?"Choose a disk image":"Choose a folder";
+  $("sourceHint").textContent=kind==="image"?"E01, raw (.dd, .img, .raw), VMDK or ZIP":"Extracted evidence from one NTFS volume";
+  $("chooseText").textContent="Browse…";
+  $("choose").removeAttribute("title");
+  buttons();
+}
+function evidenceType(value){
+  const folder=value==="folder";
+  kind=value;
+  $("disk").setAttribute("aria-pressed",String(!folder));
+  $("folder").setAttribute("aria-pressed",String(folder));
+  $("driveGlyph").setAttribute("href",folder?"#folderIcon":"#diskIcon");
+  $("hint").textContent=folder?"Choose artifacts from a single volume.":"For split images, choose the first E01 or the VMDK descriptor.";
+  $("sourcePath").value="";
+  clearSelection();
+}
+function buttons(){
+  const title=$("name").value.trim();
+  const selected=inspected && (kind==="folder" || document.querySelector("input[name=volume]:checked"));
+  const count=memoryFiles().length;
+  if(memorySelection) $("memorySummary").textContent=count?
+    count+" of "+memorySelection.files.length+" selected. Check that all selected exports belong to this host.":
+    "Choose at least one same-host export.";
+  $("memoryInspect").disabled=!$("memoryPath").value.trim();
+  $("create").disabled=!!(busy || !selected || !title || !$("destination").value.trim() ||
+    ($("attachMemory").checked && (!memorySelection || !count)));
+  $("inspect").disabled=!$("sourcePath").value.trim();
+  $("filename").textContent=title?"Creates "+title+".sqlite":"Evidence is opened read-only.";
+}
+function showVolumes(data) {
+  const target=$("volumes");
+  const status=document.createElement("div");
+  status.className="selectedInfo";
+  const heading=document.createElement("strong");
+  heading.textContent=data.format;
+  status.append(heading,kind==="image"?
+    bytes(data.size)+" · "+data.count+" input file"+(data.count===1?"":"s")+
+    (data.volumes.length>1?" · Select one volume":""):
+    data.count+" artifact"+(data.count===1?"":"s")+" found");
+  target.replaceChildren(status);
+  const notes = [...(data.warnings || [])];
+  if (data.member) notes.unshift("ZIP member · "+data.member+" · STRATA verifies the disk during import without extracting a copy.");
+  for (const text of notes) {
+    const note=document.createElement("p");
+    note.className="sourceNote";
+    note.textContent=text;
+    target.append(note);
+  }
+  for(const v of data.volumes) {
+    const label=document.createElement("label");
+    label.className="volume";
+    const radio=document.createElement("input");
+    radio.type="radio"; radio.name="volume"; radio.value=v.number;
+    radio.checked=data.volumes.length===1;
+    radio.onchange=buttons;
+    const copy=document.createElement("span");
+    const caption=document.createElement("small");
+    caption.textContent="Offset "+v.offset.toLocaleString("en-US")+" bytes · Serial "+v.serial;
+    copy.append("NTFS volume "+v.number+" · "+v.scheme,caption);
+    const size=document.createElement("b");
+    size.textContent=bytes(v.size);
+    label.append(radio,copy,size);
+    target.append(label);
+  }
+  hidden("volumes",false);
+}
+async function inspectSource(path) {
+  clearSelection();
+  if(!path) return;
+  const current=revision;
+  $("sourcePath").value=path;
+  const filename=path.split(/[\\/]/).filter(Boolean).pop()||path;
+  $("sourceName").textContent=filename;
+  $("sourceHint").textContent=path;
+  $("choose").title=path;
+  $("chooseText").textContent="Change…";
+  $("checking").textContent=kind==="image" && /\.zip$/i.test(filename) ?
+    "Inspecting ZIP disk… Reading compressed partitions can take several minutes." : "Inspecting evidence…";
+  hidden("checking",false);
+  try {
+    const result=await api("inspect",{path,kind});
+    if(current!==revision) return;
+    inspected=result;
+    if(!$("name").value.trim() || $("name").value===autoName) {
+      autoName=(kind==="image"?filename.replace(/\.[^.]+$/,""):filename).slice(0,100);
+      $("name").value=autoName;
+    }
+    showVolumes(result);
+    hidden("memoryPanel",kind!=="image");
+    hidden("manual");
+  } catch(error) {
+    if(current===revision) message("sourceError",error.message);
+  } finally {
+    if(current===revision){hidden("checking"); buttons();}
+  }
+}
+function manual(show) {
+  hidden("manual",!show);
+  if(show){ $("sourcePath").focus(); $("sourcePath").select(); }
+}
+$("disk").onclick=()=>evidenceType("image");
+$("folder").onclick=()=>evidenceType("folder");
+$("typePath").onclick=()=>manual($("manual").hidden);
+$("sourcePath").oninput=clearSelection;
+$("sourcePath").onkeydown=e=>{
+  if(e.key==="Enter"){ e.preventDefault(); $("inspect").click(); }
+};
+$("inspect").onclick=()=>inspectSource($("sourcePath").value.trim());
+$("choose").onclick=async()=>{
+  $("choose").disabled=true;
+  try {
+    const chosenKind=kind;
+    const path=await pick(kind);
+    if(path && chosenKind===kind) await inspectSource(path);
+  } catch(error) { message("sourceError",error.message); manual(true); }
+  finally { $("choose").disabled=false; }
+};
+$("saveBrowse").onclick=async()=>{
+  try {
+    const folder=await pick("directory");
+    if(folder){$("destination").value=folder; message("createError"); buttons();}
+  } catch(error){message("createError",error.message); $("destination").focus();}
+};
+$("name").oninput=$("destination").oninput=()=>{buttons();message("createError");};
+async function openCase(path,errorId="mainError") {
+  message(errorId);
+  try {go((await api("open",{path})).url);}
+  catch(error) {message(errorId,error.message);}
+}
+$("open").onclick=()=>{
+  message("openError");
+  $("database").value="";
+  $("existing").showModal();
+};
+$("close").onclick=()=>$("existing").close();
+$("caseBrowse").onclick=async()=>{
+  try {
+    const path=await pick("case");
+    if(path){$("database").value=path;message("openError");}
+  } catch(error){message("openError",error.message);}
+};
+$("openForm").onsubmit=e=>{e.preventDefault();openCase($("database").value.trim(),"openError");};
+$("demo").onclick=async()=>{
+  $("demo").disabled=true;
+  try{go((await api("demo")).url);}finally{$("demo").disabled=false;}
+};
+function recent(data){
+  document.dispatchEvent(new CustomEvent("library-change",{detail:data}));
+  message("notice",data.notice);
+  hidden("empty",!!data.recent.length);
+  $("recent").replaceChildren();
+  for(const file of data.recent) {
+    const row=document.createElement("div");
+    row.className="item";
+    const link=document.createElement("button");
+    link.className="recent-link";
+    link.title=file.path;
+    link.innerHTML='<svg class="line"><use href="#doc"/></svg><span><strong></strong><small></small></span>';
+    link.querySelector("strong").textContent=file.title;
+    const path=document.createElement("bdi");
+    path.dir="ltr";
+    path.textContent=file.path;
+    link.querySelector("small").append(path);
+    link.onclick=()=>openCase(file.path);
+    const remove=document.createElement("button");
+    remove.className="forget"; remove.textContent="×";
+    remove.title="Remove from recents only";
+    remove.setAttribute("aria-label","Remove "+file.title+" from recents");
+    remove.onclick=async()=>recent(await api("forget",{path:file.path}));
+    row.append(link,remove);
+    $("recent").append(row);
+  }
+}
+function renderJob(entry){
+  job=entry;
+  $("newFocus").disabled=!!job;
+  $("libTab").disabled=!!job;
+  if(job) document.dispatchEvent(new Event("import-start"));
+  clearTimeout(poll);
+  const active=job?.state==="running";
+  host?.importing?.postMessage(Boolean(active));
+  hidden("newCase",!!job);
+  hidden("job",!job);
+  if(!job) return;
+  const done=job.state==="done";
+  message("phase",({running:"Creating case",done:"Case created",failed:"Import failed",cancelled:"Import stopped"})[job.state]);
+  message("jobTitle",job.title);
+  message("jobPath",job.path);
+  const issues=job.issues?" · "+job.issues+(job.issues===1?" issue":" issues")+". Review Evidence coverage.":"";
+  message("jobMessage",done?job.records.toLocaleString("en-US")+" records indexed"+issues:job.message);
+  hidden("progress",!active);
+  $("progress").removeAttribute("value");
+  const percent=job.message.match(/· (\d+)%/);
+  if(percent) $("progress").value=Number(percent[1]);
+  hidden("view",!done); hidden("reset",active); hidden("cancel",!active);
+  if(active) poll=setTimeout(refresh,500);
+}
+async function refresh(){
+  const state=await api("state");
+  if(!$("destination").value) $("destination").value=state.library;
+  if(!state.job || state.job.state!=="running") recent(state);
+  renderJob(state.job);
+  buttons();
+}
+$("newCase").onsubmit=async e=>{
+  e.preventDefault();
+  if(!inspected || busy || $("create").disabled) return;
+  busy=true;buttons();message("createError");
+  try {
+    const volume=kind==="folder"?null:Number(document.querySelector("input[name=volume]:checked")?.value);
+    const memory=$("attachMemory").checked?{memory_key:memorySelection.memory_key,memory_files:memoryFiles()}:{};
+    const result=await api("create",{key:inspected.key,volume,title:$("name").value.trim(),
+                                    directory:$("destination").value.trim(),...memory});
+    $("cancel").disabled=false;
+    renderJob(result);
+  } catch(error){message("createError",error.message);}
+  finally{busy=false;buttons();}
+};
+$("cancel").onclick=async()=>{
+  $("cancel").disabled=true;
+  try{await api("cancel",{id:job.id});}finally{$("cancel").disabled=false;}
+};
+async function dismiss(){
+  await api("dismiss",{id:job.id});
+  if(job.state==="done"){
+    $("name").value="";
+    evidenceType("image");
+  }
+  renderJob(null);
+}
+$("view").onclick=async()=>{const target=job.url;await dismiss();go(target);};
+$("reset").onclick=dismiss;
+async function sharingStatus(){
+  const state=await api("assistant-status");
+  hidden("managerAgent",!state.active);
+  if(state.active) setTimeout(sharingStatus,10000);
+}
+$("stopAgent").onclick=async()=>{await api("assistant-disconnect");hidden("managerAgent");};
+window.addEventListener("pageshow",e=>{if(e.persisted) refresh();sharingStatus();});
+if(!host?.pick){
+  hidden("quit",false);
+  $("quit").onclick=async()=>{
+    try {
+      await api("quit");
+      clearTimeout(poll);
+      $("ftRail").hidden=true;
+      $("ftToggle").hidden=true;
+      document.body.classList.add("railClosed");
+      document.querySelector("main").replaceChildren();
+      document.querySelector("main").innerHTML='<div class="heading"><h1>STRATA is closed</h1></div><p>You can close this tab. Launch STRATA again to open your cases.</p>';
+      hidden("quit");
+    } catch(error) { message("mainError", error.message); }
+  };
+}
+window.addEventListener("DOMContentLoaded",refresh);

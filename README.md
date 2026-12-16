@@ -1,1 +1,348 @@
-# Strata
+# <img src="strata/static/strata.svg" alt="" width="34"> STRATA
+
+**Digital Forensics Workbench** · Windows, Linux and macOS
+
+STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
+
+[Try the demo](#try-the-demo) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Build from source](#first-time-setup-for-a-new-checkout)
+
+![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
+
+This is an early investigative aid. Validate important findings against the original artifacts. Keep your evidence on read-only media, work from a verified copy and use an isolated environment for untrusted files. The parser process has the same permissions as the account running it.
+
+## Run the standalone app
+
+STRATA 0.7.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+
+Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
+
+| System | Package in `dist/` | Launch |
+| --- | --- | --- |
+| Windows x64 | `STRATA-Windows-x64.zip` | Extract all, then open `STRATA.exe` inside the STRATA folder. |
+| Linux x86-64 | `STRATA-Linux-x86_64.tar.gz` | Extract with permissions preserved and run the `STRATA` executable. |
+| Linux ARM64 | `STRATA-Linux-aarch64.tar.gz` | Extract with permissions preserved and run the `STRATA` executable. |
+| macOS 11.3+ on Apple Silicon | `STRATA-macOS-arm64.zip` | Extract with Archive Utility and open the enclosed `STRATA.app`. The same app is in `dist/macos/` after a local build. |
+
+Windows and Linux use your default browser for the local interface. Keep the runtime folder beside the launcher. Linux requires glibc 2.28+ and a desktop browser. The native chooser requires X11 or XWayland. **Enter path** works without it. Use **Cases** and **Quit STRATA** to stop the server before closing the browser tab. On macOS, quit the app normally. All three use a temporary loopback address. Keep that address private.
+
+These are test builds. The Windows executable is unsigned. The Mac app has an ad hoc signature and has not been notarized. The OS may block downloaded copies. Compare the archive with a trusted copy of `SHA256SUMS.txt` before use. Each case is stored locally, separately from the app. Back up the database before changing machines or upgrading.
+
+## Use the case manager
+
+1. Click **Choose a disk image**. Choose the first E01 segment, a raw file, a supported ZIP or a VMDK descriptor or monolithic image. Leave the remaining segments and extents beside it. Alternatively, select **Artifact folder** for an extracted collection. **Enter path** accepts a full local path.
+2. Review the detected format, size and NTFS volumes. A single volume is preselected. Select one explicitly if several are listed. To correlate memory, choose **Add memory CSVs for this image**, select the export folder and check only the files for that host and capture.
+3. Edit the suggested case name and choose **Save case in**. The standalone app proposes `STRATA Cases` inside your home folder. Running from a checkout defaults to the project's `cases` directory. Select **Create case** to start indexing. Existing cases are never overwritten. **Cancel import** stops processing once the current disk operation returns.
+4. Select **View case**. Open **Evidence coverage** to check source warnings and path completeness. Use **Cases** to go back. **Open existing case** accepts a STRATA SQLite database, even if the original image is no longer connected.
+
+In **Case library**, select a case name to review artifact counts and recorded date ranges, then select **Open case**. The date ranges show the earliest and latest observations. Gaps in collection can occur anywhere in between. Cases outside the library directory must be opened before inspection.
+
+The Workbench layout keeps case navigation beside the records. On narrow screens, use **Toggle sidebar** to open the case tools.
+
+On the timeline, select a bar in **Activity · UTC** to filter to that time interval. Both endpoints are inclusive. Select **Previous range** to step back. Undated records are counted separately and are excluded while a time range is applied.
+
+AI review starts disconnected. See [Connecting an AI client](#connecting-an-ai-client) before enabling access to case data.
+
+The local recent list stores up to 12 case names and paths in `.recent.json` inside the default library. Removing a recent entry leaves the database in place. The sample investigation uses temporary synthetic data and stays out of recents.
+
+## First-time setup for a new checkout
+
+Use Python 3.11 or later. Run from the project directory. On macOS or Linux, create the environment once with the following commands.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m strata gui
+```
+
+On Windows with PowerShell, use these commands.
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m strata gui
+```
+
+The `gui` command opens the same case manager in a browser. Stop its server with Ctrl+C. Browser-mode pickers use Tk where installed, or the Mac launcher on macOS. Manual path entry works without a picker. The Mac launcher can be rebuilt with `macos/build.sh` using Xcode Command Line Tools. It is locally signed and uses the project's Python environment.
+
+## Try the demo
+
+Select **Explore demo case** in the case manager. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+
+1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
+2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
+3. Open **Possible matches** to review three separate references from a shortcut, Jump List and RecentDocs.
+4. Under **Evidence coverage**, enter 12 March 2026 from 08:00 to 10:00 UTC. Both boundaries exceed the observed journal range. Expand a source to see hashes, warnings and counts. Click **View in timeline** to review dated records in that window.
+5. In **Case timeline**, choose **Renamed or moved** and apply the filter. The four records show both sides of two renames. Enter `8:3` in **NTFS reference** and apply again to isolate the two spreadsheet records.
+
+## Explore relationships
+
+In the demo, open **Relationships** and select **Explore** beside the browser download of `Travel.pdf`. Choose **Filename** to find matching filesystem and Recycle Bin records. Inspect the file creation row, click **Follow**, then choose **NTFS reference**. The second comparison requires the same file entry and sequence on this volume. Compare those results with the broader filename matches.
+
+![A filename comparison across three artifact types in the synthetic case](docs/relationships.png)
+
+1. For your own data, choose **Explore links** in a record or enter a case row ID under **Relationships**. The row ID belongs to this index and differs from an EVTX EventRecordID.
+2. Choose a value. Counts exclude the current record. Use the artifact and matching field filters to distinguish a process from its parent or target, and a local address from a remote address. Inspect the source row for full timestamp precision.
+3. Use **Compare another case** to attach a second index. Choose a case tab to search it. File hashes, account names, SIDs, hostnames, IP addresses, TCP endpoints, names and paths can span cases. Process GUIDs, logon IDs and activity IDs require the same case and recorded computer. NTFS references, task names and service names stay in one case. A PID alone never links processes.
+4. Click an earlier step to branch from it. **Path report** and **Export JSON** preserve the selected records, field roles and source citations in review order. Verify the timestamps separately. Export before leaving the case or starting a new path. The current path lives in memory and holds up to 24 records.
+
+Matching values are leads. An address can be shared, a name reused, or a browser hash computed on partial data. A match cannot establish transfer direction or prove that two machines shared one session. STRATA checks only supported indexed fields. Searches above 200,000 matching rows stop and ask for a more specific field. Review coverage and source warnings before interpreting an empty result.
+
+## Follow an incident in one case
+
+1. Check **Evidence coverage** before searching. Decoded includes all readable Windows log records. Indexed means STRATA recognized the provider and event ID. Warnings and gaps can restrict conclusions even within a log’s observed dates.
+2. In **Case timeline**, expand **Windows events, account, IP address and record details**. Try event ID 4624, account Casey and address 192.0.2.18 in the demo. Check the host and logon type. A Windows record ID is specific to its log. Combine with event ID and inspect provider and channel.
+3. Reset and search for example.exe. Compare the Prefetch, UserAssist, PCA and memory records. On a real case, search **Details contain** for a process GUID across process creation and network events or a SHA-256 across Sysmon and MFT snapshots. Clear restrictive filters between searches. Raw command lines and scripts are deliberately omitted.
+4. Open **Processes** to check the process ancestry and network activity on this host. If you also have evidence from the other endpoint, index it in a separate case and use **Connections** to test the proposed direction of remote access.
+5. Save supporting records in **Findings**. Explain what each one establishes and where you need independent verification.
+
+## Review leads without a list of indicators
+
+Open a case in the desktop app and select **Leads**. The local scan runs on the case index. It does not use the AI integration, an external reputation service, investigator notes or a preloaded list of suspicious names. Open **Event coverage** to check counts and UTC bounds for selected providers and IDs across the case. A zero may mean missing logs, an older parser or a quiet period. Check the log ranges and warnings in **Evidence coverage** before drawing conclusions.
+
+Choose a group, read the observation and its limits, then expand **Evidence sample**. Open a row to inspect the original locator and source SHA-256. Save a finding only after verifying the evidence. A single event can support several leads. The counts do not measure incident severity.
+
+| Review group | What to verify |
+| --- | --- |
+| Process activity | A recorded write followed within an hour by execution at the same path, a shell child, an outbound connection, or repeated connections with no retained start. Inspect host, process GUID, PID, path, time and hashes. A shared path alone does not identify file contents. |
+| Remote access | RDP client records, terminal session logons and reconnects, WinRM initialization, network logons linked to WMI or WinRM processes, and repeated failed logons followed by success. Check remote sessions on both hosts using **Connections**. |
+| Privilege changes | Linked logons for one identity, special privileges and a parent-child process transition. Legitimate elevation can produce the same sequence. Consent and bypass method remain open questions. |
+| Tasks, services and alerts | Task definitions and action starts, unusual service installations and associated process or failure records, and recorded Defender classifications and responses. The task check omits common platform and updater names. The service check concentrates on shell and atypical paths. Search the full indexed events separately. |
+| Collection and execution | Three distinct non-archive writes followed by an archive write in the same directory within five minutes, with a shared process identity. Also review remote-thread events, security process access and process tampering records. Backup software and management agents can trigger these checks. |
+| Staging and transfers | Selected Windows database and dump names or paired registry hive names in unusual locations. A dated placement can be paired with a later SRUM row within one hour, at least 10 MiB sent and more sent than received. These are review thresholds. File content, destination and receipt require independent evidence. |
+
+The scan shows up to 80 leads per group and up to 12 source references per lead. A resource limit can skip a group, which raises a coverage warning. Check the dated source records in **Case timeline** for the wider context. Older case databases remain readable. To acquire additional provider fields, index the original image or a folder containing the original EVTX files into a **new case**. Preserve existing cases and their findings. Row numbers can change between imports.
+
+## Check supplied indicators
+
+In **Indicators**, paste one value per line or import UTF-8 CSV/text. Select a second case if useful, then choose **Search indicators**. Click a value and switch between case A and B. The list counts each record once per indicator. Field totals use the first matching field. An address in a query or a path is distinct from a network connection. TCP endpoints require an address and port on the same side and a recorded TCP protocol. SHA-256 matching excludes source artifact digests.
+
+```csv
+Type,Observable,Label
+filename,Travel.pdf,Document mentioned by the reporter
+ip,192.0.2.18,Address to investigate
+tcp,192.0.2.25:443,Endpoint to investigate
+domain,example.org,Host name
+```
+
+Types include `filename`, `path`, `sha256`, `ip`, `tcp`, `domain`, `account`, `task` and `service`. Use explicit types for bare account names, domains, tasks and services. Use brackets around IPv6 addresses in TCP endpoints. Paths are exact after slash and case normalization. A volume-relative path does not imply a drive letter. Headered lists support optional **Assessment** or **Label** text. The limit is 128 input rows before deduplication and 128 KiB. Labels come from the list, never from evidence.
+
+The app retains the latest completed result for each review tool in memory. A new scan of that type replaces it. Export HTML or JSON before switching cases. Indicator reports include complete counts and up to 25 example records per indicator and case. Treat both report types as sensitive. Desktop review endpoints are disabled on the standalone `view` server. From a checkout, equivalent read-only commands are available.
+
+```sh
+python -m strata leads ./primary.sqlite --format html > review.html
+python -m strata indicators ./primary.sqlite ./observables.csv --peer ./second.sqlite > matches.json
+```
+
+## Trace a process
+
+Both **Processes** and **Connections** use the Windows events already indexed in a case. If an older import lacks fields such as process or activity GUIDs, re-import the original evidence into a new case and keep the earlier database and notes.
+
+1. Open **Processes** and choose a **Computer**. The tree uses Sysmon process creation (event 1) and network connection (event 3) records with a recorded computer name. You can also open a Sysmon event 1 in **Case timeline** and choose **Show process tree** in **Record details**.
+2. Search by executable path, account, process GUID, decimal PID, or a linked source IP, destination IP or destination hostname. A digits-only query matches the exact PID. **With connections** restricts the results to processes with linked network events.
+3. Select a process. Follow the **Ancestor chain** or **Direct children** to examine another process. **Open event 1** shows the creation record. Select a row in **Network activity** to inspect the underlying event 3. Check the computer, process GUID, time, endpoints, source hash and record ID. A connection alone cannot establish a file transfer.
+4. Expand **Unlinked network records on this computer** when present. This list covers the selected computer independently of the search. Check the reported reason and **Evidence coverage** before drawing conclusions from missing links.
+
+STRATA matches a parent GUID or connection's process GUID to one process creation on the same computer. Missing, invalid or duplicated GUIDs and conflicting PIDs leave the link unresolved. STRATA removes cyclic parent links. A recorded parent path or reused PID alone cannot establish ancestry. The tree shows up to 24 ancestors at once. Select the oldest visible ancestor to continue.
+
+The [process reader](strata/lineage.py) warns when the view is partial. It scans up to 500,000 indexed Windows events, prioritizing logs named for Sysmon in larger cases. Additional limits include 50,000 candidate rows and 256 computers. Treat links in a partial view as provisional because an omitted record can change which GUIDs are unique.
+
+## Compare remote sessions
+
+1. Create a separate case for each host. Check the relevant Windows logs, observed dates and parser warnings in **Evidence coverage** on both sides. Use the case manager to open the suspected **client** first. The single-case `view` command and demo cases do not support comparisons.
+2. Open **Connections**. Choose the **server** from recent cases, use **Browse…** or select **Enter a case path…** and enter an absolute path to its STRATA database. Start with the default **Tolerance** of ±3 seconds and click **Compare cases**. Both databases stay read-only. To reverse the direction, open the other case first.
+3. Filter by **RDP** or **WinRM**, or search matches by server account, host or IP. Expand a row to see both sets of records and the reason for the match. The signed difference in milliseconds is **server UTC minus client UTC**. Negative means the server timestamp was earlier. STRATA makes no clock correction.
+4. Click an event to inspect its source. A client record opens in place. A server record opens its own case so findings stay with the corresponding evidence. Verify the original EVTX file's SHA-256, computer, provider, event ID, EventRecordID, timestamp and supporting fields. A case row ID is local to its database.
+5. Review **Evidence checks** for skipped rows and unmatched client events. **HTML report** and **Export JSON** include the full comparison, including unmatched events, regardless of search or pagination. STRATA rechecks the comparison before download. If results changed, compare again and review the new output. Protect both reports as case material.
+
+### How to verify a match
+
+The tolerance applies to the two events in the middle column. Supporting evidence can occur outside that interval. A pair must be the sole eligible match in both directions within this comparison. Competing candidates remain ambiguous. STRATA skips pairs whose computer names have the same first DNS label.
+
+| Protocol | Client → server events | Supporting records to verify |
+| --- | --- | --- |
+| RDP | Client 1025 → LocalSessionManager 21 (logon) or 25 (reconnection) | Find a client target event 1024 or 1102 in the preceding 120 seconds with the same activity ID and PID. Check outbound Sysmon 3 within ±5 seconds for that PID, TCP 3389, a single matching destination IP and the client address observed by the server. Separate outbound traffic on the server within ±24 hours supports its IP association. Event 1149 can add authentication context. |
+| WinRM | Client 6 → server 91 | Within ±10 seconds of the server event, link its PID to a Sysmon 1 creation of `wsmprovhost.exe`. Match the process logon ID, shell SID and account to Security 4624 type 3. Confirm the source IP appears in outbound Sysmon traffic on the client within ±1 hour of event 6. A correlated credential attempt and service ticket, or a DNS query, can add context. |
+
+Separate traffic can precede or follow the session. Check clock differences, shared or reassigned addresses and short-name collisions. WinRM event 6 alone cannot identify a destination. A match cannot establish the human operator, authorization or commands run. Missing events, nonstandard ports and competing sessions can leave real activity unmatched. See the [comparison rules](strata/connections.py) for the exact conditions and processing limits.
+
+### Compare from the command line
+
+Use two distinct evidence databases without symbolic links. Supply the client first and the server second. The command writes JSON to standard output by default. `--format html` writes a self-contained report. Choose a fresh output filename for each run because shell redirection can replace an existing file.
+
+```sh
+.venv/bin/python -m strata compare ./client.sqlite ./server.sqlite --window 3 > ./sessions.json
+.venv/bin/python -m strata compare ./client.sqlite ./server.sqlite --window 3 --format html > ./sessions.html
+```
+
+`--window` accepts whole seconds from 1 through 60. Increasing it can produce more ambiguous candidates. Record the case identities, STRATA version, direction and tolerance with your results. Comparisons stop at processing limits, including 50,000 relevant records per case, 1,000 client events used as time anchors and 5,000 candidate pair checks. Narrow the tolerance for competing sessions or build separate cases from smaller, documented collections.
+
+## Review and export a timeline
+
+**Case timeline** combines all artifact families. Search for the path present at each observation, or filter by NTFS record and sequence number to follow the same file across names. The path filter accepts either slash direction. Use **Filter & export** in a file history to start from a single group. A path-only group may include different files with the same name or location.
+
+Select a record to inspect its source hash and locator. **View ±5 minutes** opens a new case-wide window around the selected second, clearing prior filters. **Open file history** pivots from a timeline record to its group. Use **Reset** to clear all filters. UTC ranges include the entire first and last seconds. Setting either time boundary excludes undated references and snapshots.
+
+Both export buttons include all matching records, across all pages. Allow the download to finish before quitting.
+
+* **CSV** includes UTC timestamps, paths, observations, group IDs, record locators, source SHA-256 hashes and parser details. It uses UTF-8 with a byte order mark. Potential spreadsheet formulas are prefixed with an apostrophe. Import columns as text to preserve timestamps and identifiers.
+* **JSON** preserves original strings and structured record details. It also includes the STRATA version, export time, applied filters and the complete case summary, including sources and parser warnings outside the filtered results. Use it when exact values matter.
+
+Exports and databases contain sensitive names and paths in plaintext. Keep them with the case. Local record IDs refer to that database. Refer back to source hashes and locators when validating findings.
+
+## Save a finding
+
+In the case manager, open a case and choose a record. **Bookmark or add note** keeps a record with an optional investigator note. **Findings** lets you revise the note, remove the bookmark or export a printable standalone HTML report and JSON. Reports distinguish the recorded observation from commentary, include case and source hashes and summarize coverage limitations. Reports may disclose sensitive paths and other metadata.
+
+STRATA hashes the case database on first notebook access. A library stores notes and record IDs in `.findings.sqlite` separately from the read-only case. Treat this plaintext file as sensitive. It contains the notes for **all cases in that library**. Identical database copies share notes within that library. A changed database has a different digest. Keep the library notebook with your case backups and export only the intended findings for review. The demo uses a separate temporary notebook. Each database supports up to 500 findings with 4,000 characters per note.
+
+## Connecting an AI client
+
+**Verify Zero Data Retention (ZDR) and your authority to disclose the evidence before sharing.** STRATA cannot verify the provider’s retention, account settings, residency, model routing or client logs. A subscription, API key or local endpoint alone guarantees none of these. If ZDR is required and cannot be confirmed for this exact workflow, keep the case offline. OpenAI describes [API data controls](https://developers.openai.com/api/docs/guides/your-data) separately from [Codex account access](https://developers.openai.com/codex/auth/). Review the [Claude Code data usage and retention guide](https://code.claude.com/docs/en/data-usage) for its client and service settings.
+
+AI review is optional. Opening or importing a case does not contact any provider. The CLI read-only viewer exposes no assistant endpoints. To try the feature in the case manager, start with **Explore demo case**.
+
+1. Select **AI review** to start with coverage totals. Alternatively, filter **Case timeline** and choose **Review with AI**, or choose that action on one record. You can also select saved findings. Investigator notes and case titles stay out of the evidence fields.
+2. Review the preview. A timeline selection contains only the current page. A findings selection includes up to the first 75 saved records in chronological order. Each preview has a 96 KiB size limit. Narrow the selection if needed. **Include full file paths** and **Include sources and raw details** start off. Details can expose usernames, paths, private URLs or tokens even when full paths are otherwise excluded. Filenames and timestamps can themselves be sensitive.
+3. Inspect the exact evidence JSON. Confirm permission to disclose it only after reviewing retention requirements. Treat evidence as untrusted input. Text from an artifact can try to misdirect a model. Verify every inference and record citation independently.
+
+### Use an existing Codex or Claude Code login
+
+Choose **Codex**, **Claude Code** or **Other MCP client** and create a 15-minute link. STRATA serves a frozen read-only selection through the [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) on the same computer. STRATA never handles your subscription token. You ask questions inside your signed-in client, subject to that client’s account permissions and usage limits.
+
+* For [Codex](https://developers.openai.com/codex/mcp/), add a Streamable HTTP server in MCP settings with the displayed URL, or copy the single-session CLI command. Use your own signed-in ChatGPT account.
+* For [Claude Code](https://code.claude.com/docs/en/mcp), copy the single-session command into a terminal in an empty directory. It supplies the link using the [inline MCP configuration option](https://code.claude.com/docs/en/cli-reference). Use a shell that preserves the quoted JSON.
+* Other local agents can use the same Streamable HTTP URL. Avoid cloud relays or public tunnels. Remove saved client entries after use.
+
+Ask the client to use `strata_summary`, `strata_search` and `strata_record`, cite each observation by ID and distinguish alternative explanations. For example, select the demo rename records and ask “Which renames affected the spreadsheet and which affected its parent directory? Cite each old and new record.” The search supports literal path or action text, artifact family, exact NTFS reference, ISO UTC boundaries and pagination. This interface cannot execute SQL, shell commands, open other files or change findings. The external agent’s own tools and permissions are independent. Use a separate empty directory and restrict unrelated tools in your client.
+
+**Protect the URL like a temporary password.** Anyone with the link on this computer can query the approved selection. Links can appear in shell history, clipboard history and client settings. The client name is a setup choice, not identity verification. Only one link per running STRATA instance can be active. A new preview never updates an active link. Click **Disconnect** or quit STRATA to revoke access. Closing a browser tab alone leaves the local server running. Revocation cannot retract data the client has already received.
+
+### Ask inside STRATA
+
+Choose a local [Ollama](https://docs.ollama.com/api/openai-compatibility), [LM Studio](https://lmstudio.ai/docs/developer/openai-compat) or compatible chat server, or choose OpenAI API or Anthropic API with a separate developer key. The local option accepts `http://127.0.0.1:PORT/v1` and localhost. Check that the chosen model is installed locally and that the server does not forward prompts. Enter a text model ID or use **List models**, which sends no evidence. Cloud providers require valid system CA certificates. STRATA keeps keys on the current page and in memory while processing a request. Avoid saving keys in browser autofill.
+
+**Find records using my question** sends your question and the fixed filter instructions, then runs the proposed filters locally. The question may itself contain case details. Check the resulting selection and confirm again before sending the evidence. Direct questions include only the question, fixed analysis instructions and the reviewed selection. Each request stands alone. OpenAI requests set `store: false`. This setting does not establish ZDR. STRATA renders answers as text and links recognized citations to local records. A citation does not validate a conclusion.
+
+## Import an image
+
+Run `inspect` to see NTFS volume numbers, offsets in bytes, sizes and serials. It reads headers without creating a case. For an image with one NTFS volume, omit `--volume`. For several, select the number printed by `inspect`. Use a new output path on your working drive for each volume.
+
+```sh
+.venv/bin/python -m strata inspect ./evidence/workstation.E01
+.venv/bin/python -m strata ingest ./evidence/workstation.E01 ./workstation.sqlite --volume 1
+.venv/bin/python -m strata view ./workstation.sqlite
+```
+
+The same commands accept raw images, VMDKs and supported ZIP disks. The importer detects the format automatically. Specify `--format raw`, `--format e01`, `--format zip` or `--format vmdk` to override detection.
+
+```sh
+.venv/bin/python -m strata ingest ./evidence/volume.dd ./raw-case.sqlite
+.venv/bin/python -m strata ingest ./evidence/windows.vmdk ./vm-case.sqlite
+```
+
+| Format | Select | Limits |
+| --- | --- | --- |
+| Raw | A single disk or volume file such as `.dd`, `.img` or `.raw` | No split raw sets or live devices |
+| E01 | The first `.E01` file with every subsequent segment in the same directory | EWF1 only. Missing, ambiguous and out-of-order segments fail the import. No Ex01 or L01 |
+| VMDK | The base descriptor or monolithic sparse file | Flat, VMFS flat, split flat/sparse, monolithic sparse and supported streamOptimized grains. Keep extents beside the UTF-8 descriptor. Parent chains, delta disks, linked files and external paths are rejected. Use a separately consolidated copy when necessary |
+| ZIP / ZIP64 | One stored or DEFLATE-compressed .dd, .raw, .img, .ima, .bin or detached *-flat.vmdk | No encryption, split sets, multiple disks or snapshots. Compressed seeks can be slow. Import checks the member CRC and records SHA-256 for both archive and uncompressed member without writing a disk copy. |
+
+A detached VMware *-flat.vmdk is treated as a single raw extent starting at sector zero. Confirm the layout and that the acquisition was complete. For a snapshot chain obtain a verified consolidated image.
+
+STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the selected MFT, the named USN stream when available and supported secondary artifacts found in allocated file records. It skips reparse points and does not attempt BitLocker decryption. Retain all original components. The disk is never mounted and the viewer does not send it anywhere.
+
+**Evidence coverage** records the image format, partition offset, volume size, NTFS serial and SHA-256 of each physical input, including descriptors and segments. Artifact hashes cover their logical streams. These hashes identify the files read. Use independent acquisition verification for original media hashes, EWF checksums and acquisition errors. Hashing an entire disk or a logically large sparse journal can take time. Allow working space for the SQLite indexes and temporary files.
+
+Disk imports also hash selected allocated executables, libraries, drivers, installers, scripts and archives under Users, Tools, Shares, ProgramData and Windows/Temp. See [the scope and byte limits](strata/filehash.py). The maximum is 64 MiB per file and 2 GiB or 10,000 files per case. **File SHA-256** covers the unnamed data stream of a file at acquisition. **SHA-256 of source** on a snapshot covers the MFT. Earlier file versions can have different contents.
+
+For a disk plus memory exports, use the optional GUI selection or the CLI. Supply a dedicated folder or select files explicitly. A raw memory capture needs prior processing with [Volatility 3](https://volatility3.readthedocs.io/en/latest/getting-started-windows-tutorial.html).
+
+```sh
+.venv/bin/python -m strata ingest ./disk.raw ./case.sqlite --volume 3 --memory-dir ./exports --memory-file ws-pslist.csv --memory-file ws-sessions.csv
+```
+
+## Import an extracted collection
+
+Use a directory of extracted files, preserving profile, volume and Recycle Bin folder context. Only supply artifacts from one volume and one acquisition. The importer rejects duplicate MFTs or journals but cannot independently verify that the remaining artifacts share a volume. It scans recursively by filename and skips symbolic links. Supply the journal's **named $J stream** as a separate file.
+
+```text
+evidence/
+  $MFT
+  $J
+  $Recycle.Bin/S-1-5-21-…/$IABC123.pdf
+  $Recycle.Bin/S-1-5-21-…/$RABC123.pdf
+  Users/Casey/NTUSER.DAT
+  Users/Casey/AppData/Local/Microsoft/Edge/User Data/Default/History
+  Users/Casey/AppData/Roaming/Microsoft/Windows/Recent/
+    Budget.lnk
+    AutomaticDestinations/example.automaticDestinations-ms
+    CustomDestinations/example.customDestinations-ms
+```
+
+Subsets are supported. Choose a new case filename outside the input tree. On Windows, replace `.venv/bin/python` with `.\.venv\Scripts\python.exe`.
+
+```sh
+.venv/bin/python -m strata ingest ./evidence ./case-001.sqlite
+.venv/bin/python -m strata view ./case-001.sqlite
+```
+
+The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically assigned port. Keep the printed URL private. The case database contains sensitive names, paths, timestamps and hashes in plaintext. Ingestion hashes the logical content of each parsed source file. Sparse journal exports can take time to hash. The database does not include full source binaries. Retain your originals. An interrupted import may leave a partial database, so use a fresh output filename for a retry.
+
+## Reading the results
+
+| Input | What is extracted | Limits |
+| --- | --- | --- |
+| `$MFT`, `$MFT.bin`, `mft.bin` | Non-DOS file names, parent references, allocation state, $SI and $FN timestamps | Starts at record zero. Supports common 1, 2 and 4 KiB records with 512-byte fixups. Metadata appears under undated snapshots. |
+| `$J`, `$J.bin`, `$UsnJrnl:$J`, `$UsnJrnl_$J`, `$UsnJrnl.$J` | USN v2 names, file and parent IDs, times, change flags and offsets | Expects 4 KiB journal pages. Unsupported versions and damaged pages generate warnings. One record may combine multiple reasons. |
+| Recycle Bin `$I` v1/v2 | Original path, size and time sent to the bin | A paired $R name is checked in the same folder only. Its contents are neither hashed nor recovered. |
+| `*.lnk` | LinkInfo local or network paths, relative paths and target times | No IDList-only targets. ANSI fallback uses Windows-1252. Target times cannot establish when the shortcut was used. |
+| Automatic and Custom Jump Lists | Embedded links in OLE streams or by signature in custom files | No DestList ranking or interaction times. Signature matches require verification. |
+| Chromium History (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | Main database only. No WAL or journal replay. Verify completion separately. The browser hash can describe partial content. |
+| EVTX | Selected Security, System, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
+| Prefetch | SCCA and MAM files up to 16 MiB. Run slots, count and candidate path | No reliable user attribution. Limited slots. An accessed path alone cannot establish execution. |
+| PcaAppLaunchDic.txt | Windows 11 application compatibility paths and last recorded times | No complete launch history or user identity. |
+| SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |
+| Volatility 3 CSV | pslist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
+| `NTUSER.DAT` | RecentDocs names plus modern 72-byte UserAssist activity, as separate sources | No LOG replay. Key last-write time is shared across entries. |
+
+To load a browser database on its own, choose **Artifact folder** and point to the directory containing the file named **History**. Keep the profile path for attribution. Image imports discover available History databases through active MFT records. STRATA uses a temporary private copy for SQLite and needs enough free space for the main file. Warnings flag detected sidecars and oversized fields. URLs are inert text. The demo shows a browser download for Travel.pdf, a file record and a Recycle Bin entry. A matching name or path requires corroboration.
+
+## Historical paths
+
+The timeline groups MFT and journal records by **record number plus sequence number**. The displayed name comes from the latest dated observation, or an undated snapshot when no timed entry exists. The resolver starts from allocated MFT directories and walks backward in numeric USN order, tracking parent references through directory renames, moves, creations and deletions. It isolates ambiguous or discontinuous journal intervals. The timeline itself displays timestamps in UTC.
+
+Click a row to see its original name, parent reference, volume-relative path, supporting directory observations and any uncertainty. Search accepts either slash direction. Reconstructed paths start at the NTFS root without assigning a drive letter.
+
+| Label | Interpretation |
+| --- | --- |
+| Reconstructed | The USN record identifies a root-level name or journal evidence supplies at least one directory. Details flag any ancestors taken from the snapshot. |
+| MFT snapshot | The available parent names come from the acquisition snapshot. Earlier names may differ. |
+| Partial path | Only a suffix is supported, or the file record was free. Treat the displayed path as tentative. |
+| Unresolved | The parent chain or journal order cannot support a path. The original name remains searchable. |
+
+Counts refer to observations, not distinct files. A directory rename can change the path of a child without generating a rename record for the child. Gaps, duplicate USNs, missing rename pairs, hard links and record reuse can limit reconstruction. Earlier STRATA databases still open. Re-import the original evidence into a new case to populate historical paths.
+
+Other records group by path or name and may be separated by source or category. A memory row always stands alone. Separate groups with a common basename appear under **Possible matches**. Same-name records can describe unrelated files. No shortcut or Registry entry by itself establishes that a document was opened, edited or copied by a particular person.
+
+Coverage distinguishes missing inputs, parser issues, empty sources and observed records. The time check compares the USN endpoints and the observed record span of each decoded EVTX log. Internal zero-filled pages and non-increasing USNs raise warnings. It cannot detect every gap, prove uninterrupted logging or rule out an event. The viewer reports the first six warnings and total issue count per source.
+
+## Development
+
+```sh
+.venv/bin/python -m unittest discover -v
+.venv/bin/python -m strata selftest
+```
+
+The offline self-test generates synthetic inputs for twelve artifact families in temporary storage and checks import, historical paths, SQLite integrity and both exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
+
+See the [Windows build](packaging/windows/README.md), [Linux build](packaging/linux/README.txt) and [Mac build](macos/README.md) instructions. The launcher at the root of a configured Mac checkout is for development and uses the adjacent virtual environment. Distribute the standalone archives from `dist/`. Run `python packaging/source.py` after building to generate a matching source ZIP, verify app sources inside available packages and refresh checksums. The [release checks](.github/workflows/release-checks.yml) run source tests on three operating systems and exercise the packaged Windows launcher.
+
+The Python standard library supplies SQLite and the local HTTP server. [Dissect NTFS](https://github.com/fox-it/dissect.ntfs) handles MFT structures, [Dissect REGF](https://github.com/fox-it/dissect.regf) handles Registry cells and [olefile](https://github.com/decalage2/olefile) reads Automatic Jump List containers. Other readers are in [readers.py](strata/readers.py). The UI uses plain JavaScript and CSS. No build step is needed.
+
+Format references include Microsoft's [USN_RECORD_V2](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-usn_record_v2) and libyal's [Recycle Bin format notes](https://github.com/libyal/dtformats/blob/main/documentation/Windows%20Recycle.Bin%20file%20formats.asciidoc).
+
+The disk readers use Dissect Evidence, Volume and Hypervisor. See [image access](strata/images.py), [VMDK mapping](strata/vmdk.py) and [path reconstruction](strata/paths.py). Tests generate small binary fixtures locally. The MVP does not acquire live evidence, carve deleted data or reconstruct every historical directory path. Validate against known-answer collections before operational use.
+
+## License
+
+STRATA is licensed under the GNU Affero General Public License version 3 or any later version (`AGPL-3.0-or-later`). See [LICENSE](LICENSE). Bundled third-party components retain their respective licenses.

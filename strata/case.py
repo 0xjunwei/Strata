@@ -1,0 +1,558 @@
+"""One NTFS volume per SQLite case from a disk image or an extracted collection."""
+import errno
+import hashlib
+import json
+import ntpath
+import os
+import re
+import sqlite3
+import stat
+from contextlib import closing, contextmanager, nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+
+from . import __version__, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
+from .images import open_image
+from .paths import build_paths
+
+BROWSER = "Browser downloads"
+EVENTS = "Windows events"
+MEMORY = "Memory observations"
+SRUM = "SRUM network usage"
+PCA = "PCA launches"
+PREFETCH = "Prefetch"
+USERASSIST = "UserAssist"
+HISTORY_SIDECARS = ("history-wal", "history-journal")
+READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
+           "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
+           BROWSER: downloads.read, EVENTS: evtx.read, MEMORY: memory.read,
+           SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read}
+
+SCHEMA = """
+CREATE TABLE provenance (image TEXT);
+CREATE TABLE info (title TEXT, demo INTEGER);
+CREATE TABLE sources (id INTEGER PRIMARY KEY, kind TEXT, path TEXT, bytes INTEGER, sha256 TEXT,
+                      issues INTEGER DEFAULT 0, warnings TEXT DEFAULT '[]');
+CREATE TABLE events (id INTEGER PRIMARY KEY, source_id INTEGER, entity TEXT, name TEXT,
+                     folded TEXT, path TEXT, action TEXT, time TEXT, locator TEXT, details TEXT);
+"""
+# Cases are immutable after import. Keep the per-source inventory small enough
+# to open without scanning a multi-gigabyte timeline on every request.
+SOURCE_TOTALS = """
+CREATE TABLE source_totals AS
+    SELECT source_id, count(*) AS n, min(time) AS first, max(time) AS last
+    FROM events GROUP BY source_id;
+"""
+INDEXES = """
+CREATE INDEX by_entity ON events(entity,time);
+CREATE INDEX by_name ON events(folded);
+CREATE INDEX by_source ON events(source_id);
+CREATE INDEX chronology ON events(time IS NULL, time, id);
+CREATE INDEX by_time ON events(time) WHERE time IS NOT NULL;
+CREATE TABLE files AS
+    WITH totals AS (SELECT entity, count(*) AS n, max(time) AS last FROM events GROUP BY entity)
+    SELECT e.id, e.entity, e.name, e.path, t.n, t.last FROM totals t JOIN events e ON e.id=(
+        SELECT id FROM events WHERE entity=t.entity ORDER BY time DESC,id DESC LIMIT 1
+    );
+CREATE INDEX file_ids ON files(id);
+CREATE INDEX file_entities ON files(entity);
+CREATE INDEX latest ON files(last DESC, id DESC);
+CREATE TABLE search_paths (
+    entity TEXT, folded TEXT, PRIMARY KEY (entity, folded)
+) WITHOUT ROWID;
+INSERT OR IGNORE INTO search_paths
+    SELECT e.entity, fold(COALESCE(h.path, e.path))
+    FROM events e LEFT JOIN historical h ON h.event_id=e.id;
+""" + SOURCE_TOTALS
+
+
+class ImportCancelled(Exception):
+    """The caller stopped an import before the case was published."""
+
+
+class _Progress:
+    """Keep cancellation checks frequent while keeping ordinary updates infrequent."""
+
+    def __init__(self, callback=lambda _: None, cancel=None):
+        self.callback = callback
+        self.cancel = cancel
+        self.next_update = 0
+
+    def check(self):
+        if self.cancel is not None and self.cancel.is_set():
+            raise ImportCancelled("Import cancelled")
+
+    def __call__(self, message, *, force=True):
+        self.check()
+        now = monotonic()
+        if force or now >= self.next_update:
+            self.next_update = now + 0.5
+            self.callback(message)
+            self.check()
+
+    def digest(self, stream, size, label):
+        digest = hashlib.sha256()
+        length = 0
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+            length += len(block)
+            if size >= 4 * 1024 * 1024:
+                percent = min(100, length * 100 // size)
+                self(f"Hashing {label} · {percent}% ({length:,} of {size:,} bytes)",
+                     force=length == size)
+            else:
+                self.check()
+        if length != size:
+            raise ValueError(f"Expected {size} bytes, received {length}")
+        return digest.hexdigest()
+
+    @contextmanager
+    def database(self, staging):
+        with closing(sqlite3.connect(staging)) as db:
+            if self.cancel is not None:
+                db.set_progress_handler(self.cancel.is_set, 10000)
+            try:
+                yield db
+            except sqlite3.OperationalError as exc:
+                if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+                    self.check()
+                raise
+
+
+def identify(p):
+    name = p.name.casefold()
+    if name == "srudb.dat":
+        return SRUM
+    if name == "pcaapplaunchdic.txt":
+        return PCA
+    if prefetch.supported(name):
+        return PREFETCH
+    if name.endswith(".csv") and memory.supported(name):
+        return MEMORY
+    if name.endswith(".evtx"):
+        return EVENTS
+    if name in ("$mft", "$mft.bin", "mft.bin"):
+        return "MFT"
+    if name in ("$j", "$usnjrnl:$j", "$usnjrnl_$j", "$usnjrnl.$j", "$j.bin"):
+        return "USN Journal"
+    if re.fullmatch(r"\$i[a-z0-9]{6}(?:\..*)?", name) or (
+        name.startswith("$i") and "$recycle.bin" in (s.casefold() for s in p.parts)
+    ):
+        return "Recycle Bin"
+    if name.endswith(".lnk"):
+        return "Shortcuts"
+    if name.endswith((".automaticdestinations-ms", ".customdestinations-ms")):
+        return "Jump Lists"
+    if name == "ntuser.dat":
+        return "RecentDocs"
+    if name == "history":
+        return BROWSER
+
+
+def _history_candidate(ancestors, opener):
+    """Preserve malformed profile inputs, skip unrelated text logs named History."""
+    if "user data" in ancestors:
+        return True
+    try:
+        with opener() as stream:
+            return stream.read(16) == b"SQLite format 3\0"
+    except (ImportCancelled, sqlite3.Error):
+        raise
+    except Exception:
+        # Let ingest isolate and report an unreadable candidate like other inputs.
+        return True
+
+
+def _companion(kind, name, siblings, folder=None):
+    if kind == "Recycle Bin":
+        return siblings.get("$r" + name[2:].casefold())
+    if kind == BROWSER:
+        return tuple(siblings[n] for n in HISTORY_SIDECARS
+                     if n in siblings and (folder is None or (folder / siblings[n]).is_file()))
+
+
+def collect(root, *, check=lambda: None):
+    def fail(exc):
+        raise exc
+    root = Path(root)
+    found = []
+    for folder, dirs, files in os.walk(root, onerror=fail):
+        check()
+        siblings = {x.casefold(): x for x in files + dirs if not (Path(folder) / x).is_symlink()}
+        in_bin = any(x.casefold() == "$recycle.bin" for x in Path(folder).parts)
+        dirs[:] = sorted(d for d in dirs if not (Path(folder) / d).is_symlink()
+                         and not (in_bin and d.casefold().startswith("$r")))
+        for name in sorted(files):
+            check()
+            p = Path(folder) / name
+            if p.is_symlink() or not p.is_file() or (in_bin and name.casefold().startswith("$r")):
+                continue
+            if kind := identify(p):
+                if kind == BROWSER and p.parent != root and not _history_candidate(
+                        (part.casefold() for part in p.parent.parts), lambda: p.open("rb")):
+                    continue
+                partner = _companion(kind, name, siblings, p.parent)
+                found.append((kind, p, partner))
+                if kind == "RecentDocs":
+                    found.append((USERASSIST, p, None))
+    if sum(k == "MFT" for k, _, _ in found) > 1 or sum(k == "USN Journal" for k, _, _ in found) > 1:
+        raise ValueError("Use one volume per case. Multiple $MFT or $J inputs found")
+    return found
+
+
+def inspect_memory(folder, names=None):
+    """List only direct Volatility CSV children. Never follow links or junctions."""
+    folder = Path(folder)
+    if folder.is_symlink() or getattr(folder, "is_junction", lambda: False)() or not folder.is_dir():
+        raise ValueError("Choose the original directory containing the Volatility CSV exports.")
+    found = {}
+    for path in sorted(folder.iterdir()):
+        if not memory.supported(path.name):
+            continue
+        st = path.lstat()
+        reparse = getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        if stat.S_ISREG(st.st_mode) and not reparse:
+            found[path.name] = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    if not found:
+        raise ValueError("No pslist, sessions, netscan or netstat CSV exports found directly in this folder.")
+    if names is None:
+        return found
+    if (not isinstance(names, (list, tuple)) or not names or
+            any(not isinstance(name, str) or name not in found for name in names) or len(set(names)) != len(names)):
+        raise ValueError("Select one or more inspected memory CSV files from the same host.")
+    return {name: found[name] for name in sorted(names)}
+
+
+def _ingest_memory(db, folder, files, progress):
+    def verify():
+        if inspect_memory(folder, list(files)) != files:
+            raise ValueError("Memory CSV evidence changed. Inspect the folder again.")
+
+    verify()
+    for i, name in enumerate(files, 1):
+        progress(f"Reading memory CSV · {i:,} of {len(files):,}")
+        path = folder / name
+
+        def open_csv():
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Memory CSV changed before opening.")
+            stream = open(path, "rb", opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NOFOLLOW", 0)))
+            st = os.fstat(stream.fileno())
+            if (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) != files[name]:
+                stream.close()
+                raise ValueError("Memory CSV changed before opening.")
+            return stream
+
+        ingest(db, MEMORY, "Memory/" + name, open_csv, local=True, progress=progress)
+    verify()
+
+
+def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None):
+    progress = progress or _Progress()
+    progress.check()
+    sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
+                     (kind, label)).lastrowid
+    warnings = []
+    issues = 0
+    count = 0
+
+    def warn(message):
+        nonlocal issues
+        progress.check()
+        issues += 1
+        if len(warnings) < 6:
+            warnings.append(str(message)[:300])
+
+    def emit(path, action, locator, meta, identity=None, time=None):
+        nonlocal count
+        progress.check()
+        name = ntpath.basename(path.rstrip("\\/"))
+        if not name or "\0" in path:
+            raise ValueError("Missing or invalid target name")
+        entity = "ntfs:" + identity if identity else "path:" + path.casefold()
+        if kind == EVENTS:
+            entity = "event:" + meta["Category"] + ":" + path.casefold()
+        elif kind in (PREFETCH, USERASSIST, PCA, SRUM):
+            entity = f"observation:{sid}:{path.casefold()}"
+        elif kind == MEMORY:
+            # A PID, image name or endpoint can recur across captures and hosts.
+            # The source and row identify one observation, never a process lifetime.
+            entity = f"memory:{sid}:{locator}"
+        db.execute("""INSERT INTO events(source_id,entity,name,folded,path,action,time,locator,details)
+                       VALUES (?,?,?,?,?,?,?,?,?)""",
+                   (sid, entity, name, name.casefold(), path, action, time, locator, json.dumps(meta)))
+        count += 1
+        if count % 256 == 0:
+            progress(f"Reading {kind} · {count:,} records", force=False)
+
+    if kind == BROWSER and partner:
+        warn(f"Found {', '.join(partner)} alongside History. These files were not replayed "
+             "and may contain additional or pending changes.")
+    try:
+        with opener() as f:
+            before = os.fstat(f.fileno()) if local else None
+            size = f.seek(0, os.SEEK_END)
+            f.seek(0)
+            digest = progress.digest(f, size, label)
+            db.execute("UPDATE sources SET bytes=?, sha256=? WHERE id=?", (size, digest, sid))
+            f.seek(0)
+            options = {"partner": partner} if kind == "Recycle Bin" else {}
+            if kind == EVENTS:
+                options["coverage"] = {}
+            if kind == PREFETCH:
+                options["filename"] = ntpath.basename(label)
+            if kind in ("MFT", "USN Journal", BROWSER, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST):
+                options["check"] = progress.check
+            progress(f"Reading {kind}", force=size >= 4 * 1024 * 1024)
+            READERS[kind](f, emit, warn, **options)
+            if local:
+                after = os.fstat(f.fileno())
+                if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                    db.execute("DELETE FROM events WHERE source_id=?", (sid,))
+                    warn("Input changed while reading. Records discarded")
+                    options.pop("coverage", None)
+            if "coverage" in options:
+                bounds = options["coverage"]
+                db.execute("""CREATE TABLE IF NOT EXISTS log_ranges
+                           (source_id INTEGER PRIMARY KEY, decoded INTEGER, earliest TEXT, latest TEXT)""")
+                db.execute("INSERT INTO log_ranges VALUES (?,?,?,?)",
+                           (sid, bounds.get("decoded", 0), bounds.get("first"), bounds.get("last")))
+    except (sqlite3.Error, ImportCancelled):
+        raise
+    except Exception as exc:  # Isolate corrupt inputs and report failures in the source inventory.
+        warn(f"{type(exc).__name__}: {exc}")
+    db.execute("UPDATE sources SET issues=?,warnings=? WHERE id=?", (issues, json.dumps(warnings), sid))
+
+
+def _additional_artifacts(db, fs, progress):
+    """Discover secondary artifacts from live MFT names. Never mount or follow reparse targets."""
+    def stream(entity):
+        segment, sequence = map(int, entity.removeprefix("ntfs:").split(":"))
+        record = fs.mft.get(segment)
+        if not (record.header.Flags & 1) or record.header.SequenceNumber != sequence:
+            raise ValueError("Stale MFT reference")
+        if record.is_reparse_point():
+            raise ValueError("Skipped reparse point")
+        return closing(record.open())
+
+    candidates = db.execute("""
+        SELECT e.entity, e.name, e.details, h.path, h.status
+        FROM events e JOIN historical h ON h.event_id=e.id
+        WHERE e.action='File record snapshot' AND
+        (e.folded='ntuser.dat' OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
+         OR e.folded LIKE '$i%' OR e.folded LIKE '$r%' OR e.folded LIKE '%.evtx'
+         OR e.folded LIKE '%.pf'
+         OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt'))
+    """)
+    items, siblings = [], {}
+    for entity, name, data, full, status in candidates:
+        progress.check()
+        meta = json.loads(data)
+        if not meta["In use"]:
+            continue
+        parent = meta["Parent reference"]
+        folded = name.casefold()
+        if folded.startswith("$r") or (folded in HISTORY_SIDECARS and not meta["Directory"]):
+            siblings.setdefault(parent, {})[folded] = name
+            continue
+        if meta["Directory"]:
+            continue
+        kind = identify(Path(name))
+        # Volatility exports are deliberately supplied in an evidence folder.
+        if not kind or kind == MEMORY:
+            continue
+        if kind == EVENTS and not evtx.supported_log(name):
+            continue
+        ancestors = full.casefold().split("\\")[:-1] if full else []
+        if "$recycle.bin" in ancestors and any(part.startswith("$r") and part != "$recycle.bin"
+                                               for part in ancestors):
+            continue
+        if kind == BROWSER and not _history_candidate(ancestors, lambda: stream(entity)):
+            continue
+        label = full if full and status == "snapshot" else f"[{entity}] {full or name}"
+        items.append((kind, entity, label, parent, name))
+        if kind == "RecentDocs":
+            items.append((USERASSIST, entity, label, parent, name))
+
+    for i, (kind, entity, label, parent, name) in enumerate(items, 1):
+        progress(f"Reading additional artifacts · {i:,} of {len(items):,}", force=i == 1)
+        partner = _companion(kind, name, siblings.get(parent, {}))
+        ingest(db, kind, label, lambda: stream(entity), partner, progress=progress)
+
+
+def _ingest_image(db, path, fmt, number, progress):
+    progress("Opening disk image")
+    with open_image(path, fmt, progress=progress) as image:
+        volume = image.select(number)
+        metadata = image.metadata(volume, progress, hash_stream=progress.digest)
+        fs = image.filesystem(volume)
+        progress(f"Reading NTFS volume {volume.number} at byte {volume.offset:,}")
+        ingest(db, "MFT", r"\$MFT", lambda: nullcontext(fs.mft.fh), progress=progress)
+        if not db.execute("SELECT 1 FROM events LIMIT 1").fetchone():
+            issues = db.execute("SELECT warnings FROM sources").fetchone()[0]
+            raise ValueError(f"No MFT records could be read. {issues}")
+        if fs.usnjrnl is not None:
+            progress("Reading the USN change journal")
+            ingest(db, "USN Journal", r"\$Extend\$UsnJrnl:$J", lambda: nullcontext(fs.usnjrnl.fh),
+                   progress=progress)
+        _reconstruct(db, progress)
+        metadata["file_hashes"] = filehash.collect(db, fs, progress)
+        progress("Locating additional artifacts")
+        _additional_artifacts(db, fs, progress)
+        db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(metadata),))
+
+
+def _reconstruct(db, progress):
+    progress("Reconstructing historical paths")
+    build_paths(db, report=lambda n: progress(f"Reconstructing historical paths · {n:,} records", force=False))
+
+
+def _publish(staging, output, progress):
+    progress("Saving case")
+    try:
+        os.link(staging, output)
+    except OSError as exc:
+        # Some removable drives (including exFAT) lack hard links.
+        if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.ENOSYS, errno.EXDEV, errno.EINVAL):
+            raise
+        with staging.open("rb") as src, output.open("xb") as dest:
+            created = os.fstat(dest.fileno())
+            try:
+                while block := src.read(1024 * 1024):
+                    progress.check()
+                    dest.write(block)
+                dest.flush()
+                progress.check()
+            except BaseException:
+                dest.close()
+                if output.exists() and os.path.samestat(created, output.lstat()):
+                    output.unlink()
+                raise
+
+
+def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
+          title=None, cancel=None, memory_dir=None, memory_files=None):
+    """Import into a new case. Set the optional threading.Event to cancel before publication."""
+    progress = _Progress(progress, cancel)
+    progress.check()
+    root = Path(root).absolute()
+    output = Path(output).absolute()
+    if root.is_symlink() or not (root.is_file() or root.is_dir()):
+        raise ValueError("Supply a regular image file or an extracted evidence directory")
+    inputs = None
+    if memory_files is not None and memory_dir is None:
+        raise ValueError("--memory-file requires --memory-dir.")
+    if memory_dir is not None:
+        if root.is_dir():
+            raise ValueError("--memory-dir applies only to disk images.")
+        memory_dir = Path(memory_dir).absolute()
+        if output.resolve().is_relative_to(memory_dir.resolve()):
+            raise ValueError("Save the case outside the memory evidence directory.")
+        memory_inputs = inspect_memory(memory_dir, memory_files)
+    if root.is_dir():
+        if output.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Choose a new case path outside the evidence directory")
+        if volume is not None or fmt != "auto":
+            raise ValueError("--volume and --format apply only to images")
+        progress("Scanning evidence directory")
+        inputs = collect(root, check=progress.check)
+        if not inputs:
+            raise ValueError("No supported artifacts found. See README for filenames")
+    if output.is_symlink() or output.exists():
+        raise FileExistsError(f"Case already exists: {output}")
+    # Keep incomplete cases private. Publish with a non-overwriting hard link on success.
+    with TemporaryDirectory(prefix=".strata-", dir=output.parent) as folder:
+        staging = Path(folder) / "case.sqlite"
+        staging.touch(mode=0o600)
+        with progress.database(staging) as db:
+            db.executescript(SCHEMA)
+            db.execute("CREATE TABLE parser_info (version TEXT NOT NULL)")
+            db.execute("INSERT INTO parser_info VALUES (?)", (__version__,))
+            if title is None:
+                title = "Northwind" if demo else root.name
+            db.execute("INSERT INTO info VALUES (?, ?)", (title, demo))
+            if inputs is None:
+                _ingest_image(db, root, fmt, volume, progress)
+                if memory_dir is not None:
+                    _ingest_memory(db, memory_dir, memory_inputs, progress)
+            else:
+                for i, (kind, p, partner) in enumerate(inputs, 1):
+                    progress(f"Reading {kind} · input {i:,} of {len(inputs):,}", force=i == 1)
+                    ingest(db, kind, p.relative_to(root).as_posix(), lambda: p.open("rb"),
+                           partner, True, progress=progress)
+                _reconstruct(db, progress)
+            progress("Indexing the case")
+            db.create_function("fold", 1, str.casefold, deterministic=True)
+            db.executescript(INDEXES)
+            db.execute("CREATE INDEX path_status ON historical(status)")
+            db.commit()
+            result = summary(db)
+        _publish(staging, output, progress)
+    return result
+
+
+def rows(db, sql, params=()):
+    cur = db.execute(sql, params)
+    fields = [desc[0] for desc in cur.description]
+    return [dict(zip(fields, row)) for row in cur.fetchall()]
+
+
+def _has_paths(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historical'").fetchone()
+
+
+def summary(db):
+    result = rows(db, "SELECT * FROM info")[0]
+    result["files"] = db.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_totals'").fetchone():
+        result["sources"] = rows(db, """
+            SELECT s.*, COALESCE(t.n, 0) AS n, t.first, t.last FROM sources s
+            LEFT JOIN source_totals t ON t.source_id=s.id ORDER BY s.kind,s.path""")
+    else:
+        result["sources"] = rows(db, """
+            SELECT s.*, count(e.id) AS n, min(e.time) AS first, max(e.time) AS last
+            FROM sources s LEFT JOIN events e ON e.source_id=s.id GROUP BY s.id ORDER BY s.kind,s.path""")
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='log_ranges'").fetchone():
+        ranges = {row["source_id"]: row for row in rows(db, "SELECT * FROM log_ranges")}
+        for source in result["sources"]:
+            if source["id"] in ranges:
+                source["log_range"] = ranges[source["id"]]
+    result["kinds"] = list(READERS)
+    result["image"] = None
+    result["path_counts"] = {}
+    if _has_paths(db):
+        image = db.execute("SELECT image FROM provenance").fetchone()
+        result["image"] = json.loads(image[0]) if image else None
+        result["path_counts"] = dict(db.execute("SELECT status, count(*) FROM historical GROUP BY status"))
+    return result
+
+
+def search(db, q="", offset=0):
+    where, params = "", ()
+    if q:
+        q = q.replace("/", "\\").casefold()
+        # Scan distinct, pre-folded names and paths instead of re-parsing every event.
+        table = "search_paths" if _has_paths(db) else "events"
+        targets = f"SELECT entity FROM {table} WHERE instr(folded,?)"
+        params = (q,)
+        where = f"WHERE entity IN ({targets})"
+    return rows(db, f"SELECT * FROM files {where} ORDER BY last DESC,id DESC LIMIT 60 OFFSET ?",
+                (*params, offset))
+
+
+def history(db, file_id, related=False, offset=0):
+    row = db.execute("SELECT entity FROM files WHERE id=?", (file_id,)).fetchone()
+    if not row:
+        return []
+    entity = row[0]
+    condition = ("e.entity<>? AND e.folded IN (SELECT folded FROM events WHERE entity=?)"
+                 if related else "e.entity=?")
+    columns, join = "", ""
+    if _has_paths(db):
+        columns = ", h.path AS historical_path, h.status AS path_status, h.explanation AS path_explanation"
+        join = "LEFT JOIN historical h ON h.event_id=e.id"
+    return rows(db, f"""SELECT e.*, s.kind, s.path AS source, s.sha256 {columns}
+        FROM events e JOIN sources s ON s.id=e.source_id {join} WHERE {condition}
+        ORDER BY e.time IS NULL, e.time, e.id LIMIT 100 OFFSET ?""",
+        (entity, entity, offset) if related else (entity, offset))

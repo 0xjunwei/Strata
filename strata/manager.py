@@ -1,0 +1,304 @@
+"""Local case library, image inspection and one cancellable import per window."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import sqlite3
+import subprocess
+import sys
+import threading
+from contextlib import closing
+from dataclasses import asdict
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+from . import case, sample
+from .images import open_image
+
+PROJECT = Path(__file__).resolve().parents[1]
+
+
+def default_library():
+    if os.environ.get("STRATA_STANDALONE") == "1" or getattr(sys, "frozen", False):
+        primary = Path.home() / "STRATA Cases"
+        previous = Path.home() / "Filetrail Cases"
+        if not primary.exists() and previous.is_dir() and not previous.is_symlink():
+            return previous
+        return primary
+    return PROJECT / "cases"
+
+
+def picker(mode):
+    """Run the native dialog in its own main thread, outside the HTTP worker."""
+    if mode not in ("case", "image", "folder", "directory"):
+        raise ValueError("Unknown picker mode")
+    app = PROJECT / "STRATA.app/Contents/MacOS/STRATA"
+    if sys.platform == "darwin" and app.is_file():
+        argv = [str(app), "--pick", mode]
+    else:
+        flags = ["-I", "-B"] if os.environ.get("STRATA_STANDALONE") == "1" else []
+        argv = [sys.executable, *flags, "-m", "strata.dialogs", mode]
+    proc = subprocess.run(argv, cwd=PROJECT, stdin=subprocess.DEVNULL, capture_output=True)
+    if proc.returncode or not proc.stdout:
+        raise ValueError("The native file picker is unavailable. Paste a local path instead.")
+    return json.loads(proc.stdout)
+
+
+def path_from(value):
+    if not isinstance(value, str) or not value.strip() or "\0" in value:
+        raise ValueError("Choose a local path.")
+    p = Path(value).expanduser()
+    if not p.is_absolute():
+        raise ValueError("Use a full path, including the drive or starting slash.")
+    return p
+
+
+def case_name(title):
+    if not isinstance(title, str):
+        raise ValueError("Enter a case name.")
+    title = title.strip()
+    if (not title or len(title) > 100 or title.startswith(".") or title.endswith(".")
+            or re.search(r'[\x00-\x1f<>:"/\\|?*]', title)
+            or re.fullmatch(r"CON|AUX|PRN|NUL|(?:COM|LPT)[1-9]", title.split(".")[0], re.I)):
+        raise ValueError("Use a valid case name of 1–100 characters without path separators or reserved symbols.")
+    return title
+
+
+def readonly(path):
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    db.execute("PRAGMA trusted_schema=OFF")
+    db.execute("PRAGMA query_only=ON")
+    return db
+
+
+def _stamp(parts):
+    result = []
+    for p in parts:
+        st = p.lstat()
+        result.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+    return result
+
+
+class Manager:
+    def __init__(self, library=None):
+        self.library = Path(library or default_library()).absolute()
+        self.history_file = self.library / ".recent.json"
+        self.lock = threading.RLock()
+        self.views = {}
+        self.selections = {}
+        self.memory_choices = {}
+        self.temp = TemporaryDirectory(prefix="strata-demo-")
+        self.job = None
+        self.worker = None
+        self.stop = threading.Event()
+        self.closing = False
+        self.notice = ""
+
+    def close(self):
+        with self.lock:
+            self.closing = True
+            self.stop.set()
+            worker = self.worker
+        if worker:
+            worker.join()
+        self.temp.cleanup()
+
+    def recent(self):
+        try:
+            if self.history_file.stat().st_size > 128 * 1024:
+                return []
+            entries = json.loads(self.history_file.read_text(encoding="utf-8"))
+            return [e for e in entries if isinstance(e, dict) and
+                    all(isinstance(e.get(k), str) for k in ("path", "title"))][:12]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def _remember(self, path, title=None):
+        entries = [e for e in self.recent() if e["path"] != str(path)]
+        if title:
+            entries.insert(0, {"path": str(path), "title": title})
+        try:
+            self.library.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with NamedTemporaryFile("w", dir=self.library, encoding="utf-8", delete=False) as f:
+                json.dump(entries[:12], f)
+            os.replace(f.name, self.history_file)
+        except OSError:
+            self.notice = "Recent cases could not be saved. Your case database is unaffected."
+
+    def state(self):
+        with self.lock:
+            return {"library": str(self.library), "recent": self.recent(), "notice": self.notice,
+                    "job": dict(self.job) if self.job else None}
+
+    def inspect(self, source, kind):
+        path = path_from(source)
+        if path.is_symlink():
+            raise ValueError("Choose the original file or directory instead of a symlink.")
+        if kind == "folder":
+            if not path.is_dir():
+                raise ValueError("Select a directory containing extracted artifacts.")
+            inputs = case.collect(path)
+            if not inputs:
+                raise ValueError("No supported Windows artifacts found in this folder.")
+            parts = list(dict.fromkeys(p for _, p, _ in inputs))
+            data = {"format": "Folder", "count": len(parts), "volumes": []}
+        elif kind == "image":
+            with open_image(path) as image:
+                parts = image.parts
+                data = {"format": image.format, "size": image.size, "count": len(parts),
+                        "volumes": [asdict(v) for v in image.volumes], "warnings": list(image.warnings)}
+                if image.member_name:
+                    data["member"] = image.member_name
+        else:
+            raise ValueError("Select a disk image or an artifact folder.")
+        key = secrets.token_urlsafe(18)
+        checked = (path, data, parts, _stamp(parts))
+        with self.lock:
+            if len(self.selections) >= 8:
+                self.selections.pop(next(iter(self.selections)))
+            self.selections[key] = checked
+        return dict(data, key=key)
+
+    def inspect_memory(self, key, directory):
+        folder = path_from(directory)
+        with self.lock:
+            if key not in self.selections or not self.selections[key][0].is_file():
+                raise ValueError("Inspect a disk image before adding memory exports.")
+        files = case.inspect_memory(folder)
+        token = secrets.token_urlsafe(18)
+        with self.lock:
+            if len(self.memory_choices) >= 8:
+                self.memory_choices.pop(next(iter(self.memory_choices)))
+            self.memory_choices[token] = (key, folder, files)
+        return {"memory_key": token, "files": list(files)}
+
+    def register(self, path, remember=True):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Case unavailable. Locate the original STRATA database.")
+        try:
+            with closing(readonly(path)) as db:
+                tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+                if not {"info", "files", "sources", "events"} <= tables:
+                    raise ValueError("Choose a STRATA case database.")
+                for sql in ("SELECT entity, name, last FROM files", "SELECT kind, warnings FROM sources",
+                            "SELECT entity, details, time FROM events"):
+                    db.execute(sql + " LIMIT 0")
+                row = db.execute("SELECT title, demo FROM info LIMIT 1").fetchone()
+                if not row or not isinstance(row[0], str):
+                    raise ValueError("The case has no title.")
+        except sqlite3.Error as error:
+            raise ValueError("Unable to read this file as a STRATA case.") from error
+        with self.lock:
+            key = secrets.token_urlsafe(16)
+            self.views[key] = path
+            if remember:
+                self._remember(path, row[0])
+            return f"view/{key}/"
+
+    def demo(self):
+        with self.lock:
+            folder = Path(self.temp.name)
+            output = folder / "demo.sqlite"
+            if not output.exists():
+                with TemporaryDirectory(dir=folder) as temp:
+                    root = Path(temp) / "artifacts"
+                    sample.generate(root)
+                    case.build(root, output, demo=True)
+            return self.register(output, remember=False)
+
+    def start(self, key, title, directory, volume=None, memory_key=None, memory_files=None):
+        title = case_name(title)
+        directory = path_from(directory)
+        with self.lock:
+            if self.closing or (self.worker and self.worker.is_alive()):
+                raise ValueError("Wait for the current import to finish.")
+            if key not in self.selections:
+                raise ValueError("Inspect the source again before importing.")
+            path, data, parts, stamp = self.selections[key]
+            allowed = [v["number"] for v in data["volumes"]]
+            if (allowed and (type(volume) is not int or volume not in allowed)) or (not allowed and volume is not None):
+                raise ValueError("Select one of the inspected NTFS volumes.")
+            if directory.resolve().is_relative_to(path.resolve()):
+                raise ValueError("Save the case outside the evidence folder.")
+            memory_input = None
+            if memory_key is not None or memory_files is not None:
+                candidate = self.memory_choices.get(memory_key)
+                if not candidate or candidate[0] != key or not memory_files:
+                    raise ValueError("Inspect and select memory exports for this disk image.")
+                _, folder, inspected = candidate
+                if any(p.resolve().is_relative_to(folder.resolve()) for p in (directory, self.library)):
+                    raise ValueError("Keep the case and its library outside the memory evidence folder.")
+                selected = case.inspect_memory(folder, memory_files)
+                if any(inspected.get(name) != stamp for name, stamp in selected.items()):
+                    raise ValueError("Memory CSV evidence changed after inspection. Inspect it again.")
+                memory_input = (folder, selected)
+            if directory == self.library:
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if not directory.is_dir():
+                raise ValueError("Choose an existing folder to save the case.")
+            output = directory / (title + ".sqlite")
+            if output.exists() or output.is_symlink():
+                raise ValueError("A case with this name already exists here. Choose a different name or folder.")
+            self.stop = threading.Event()
+            self.job = {"id": secrets.token_urlsafe(12), "title": title, "path": str(output),
+                        "state": "running", "message": "Checking source files"}
+            self.worker = threading.Thread(target=self._run, args=(path, output, parts, stamp, volume, title, memory_input),
+                                           name="strata-import", daemon=False)
+            self.worker.start()
+            return dict(self.job)
+
+    def _run(self, path, output, parts, stamp, volume, title, memory_input):
+        def progress(message):
+            with self.lock:
+                self.job["message"] = message
+
+        try:
+            if _stamp(parts) != stamp:
+                raise ValueError("The evidence changed after inspection. Inspect it again.")
+            options = {}
+            if memory_input:
+                folder, files = memory_input
+                if case.inspect_memory(folder, list(files)) != files:
+                    raise ValueError("Memory CSV evidence changed after inspection. Inspect it again.")
+                options.update(memory_dir=folder, memory_files=list(files))
+            result = case.build(path, output, volume=volume, title=title, cancel=self.stop, progress=progress, **options)
+            target = self.register(output)
+            outcome = {"state": "done", "url": target,
+                       "issues": sum(s["issues"] for s in result["sources"]),
+                       "records": sum(s["n"] for s in result["sources"])}
+        except case.ImportCancelled:
+            outcome = {"state": "cancelled", "message": "Import cancelled."}
+        except Exception as exc:
+            outcome = {"state": "failed", "message": str(exc)[:512] or type(exc).__name__}
+        with self.lock:
+            self.job.update(outcome)
+
+    def action(self, name, data):
+        if name == "pick":
+            return {"path": picker(data["mode"])}
+        if name == "inspect":
+            return self.inspect(data["path"], data["kind"])
+        if name == "inspect-memory":
+            return self.inspect_memory(data["key"], data["directory"])
+        if name == "create":
+            if "memory_dir" in data:
+                raise ValueError("Inspect and select the memory folder before creating this case.")
+            return self.start(data["key"], data["title"], data["directory"], data.get("volume"),
+                              data.get("memory_key"), data.get("memory_files"))
+        if name in ("open", "peer"):
+            return {"url": self.register(path_from(data["path"]), remember=name == "open")}
+        if name == "demo":
+            return {"url": self.demo()}
+        with self.lock:
+            if name == "forget":
+                self._remember(path_from(data["path"]))
+                return self.state()
+            if name in ("cancel", "dismiss") and self.job and data["id"] == self.job["id"]:
+                if name == "cancel" and self.job["state"] == "running":
+                    self.stop.set()
+                if name == "dismiss" and self.job["state"] != "running":
+                    self.job = None
+                return self.state()
+        raise ValueError("This action is no longer available.")

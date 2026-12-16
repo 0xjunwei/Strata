@@ -1,0 +1,155 @@
+"""Case manager, read-only local case viewer and CLI."""
+import argparse
+import json
+import signal
+import sqlite3
+import sys
+import webbrowser
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from . import __version__, case, sample
+from .images import open_image
+from .manager import Manager
+from .web import query, server
+
+
+def gui(port=0, no_browser=False, library=None):
+    manager = Manager(library)
+    def stop(*_):
+        raise KeyboardInterrupt
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        http, url = server(port=port, manager=manager)
+        with http:
+            if sys.stdout is not None:
+                print(url, flush=True)
+            if not no_browser:
+                opened = webbrowser.open(url)
+                if not opened and sys.platform == "win32" and sys.stdout is None:
+                    # pythonw has no console for the URL. Avoid leaving an invisible server.
+                    from tkinter import messagebox
+                    messagebox.showerror("STRATA", "Choose a default web browser in Windows Settings, "
+                                         "then launch STRATA again.")
+                    return
+            http.serve_forever()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        manager.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="python -m strata")
+    parser.add_argument("--version", action="version", version=f"STRATA {__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("selftest", help="Verify the bundled runtime using synthetic evidence")
+    launch = commands.add_parser("gui", help="Open the local case manager")
+    launch.add_argument("--port", type=int, default=0)
+    launch.add_argument("--no-browser", action="store_true")
+    launch.add_argument("--library", type=Path, help="Default directory for cases and recent case paths")
+    inspect = commands.add_parser("inspect", help="List NTFS volumes in an image without importing it")
+    ingest = commands.add_parser("ingest", help="Index an artifact directory or a raw, E01, VMDK or ZIP disk")
+    for cmd in (inspect, ingest):
+        cmd.add_argument("source", type=Path)
+        cmd.add_argument("--format", choices=("auto", "raw", "e01", "vmdk", "zip"), default="auto",
+                         help="ZIP supports one stored or deflated raw image or *-flat.vmdk")
+    ingest.add_argument("case", type=Path)
+    ingest.add_argument("--volume", type=int, help="NTFS volume number shown by inspect")
+    ingest.add_argument("--memory-dir", type=Path,
+                        help="Include same-host Volatility CSVs from this folder with a disk image")
+    ingest.add_argument("--memory-file", action="append", metavar="NAME",
+                        help="Include only this CSV basename from --memory-dir (repeat for multiple exports)")
+    view = commands.add_parser("view", help="Open a local read-only case server")
+    view.add_argument("case", type=Path)
+    compare = commands.add_parser("compare", help="Correlate RDP and WinRM from a client case to a server case")
+    compare.add_argument("client", type=Path)
+    compare.add_argument("server", type=Path)
+    compare.add_argument("--window", type=int, default=3, help="Time tolerance in seconds (1–60, default 3)")
+    compare.add_argument("--format", choices=("json", "html"), default="json", help="Report format on stdout")
+    sweep = commands.add_parser("indicators", help="Check local cases against an indicator list")
+    sweep.add_argument("case", type=Path)
+    sweep.add_argument("list", type=Path, help="UTF-8 CSV or plain text, up to 128 indicators")
+    sweep.add_argument("--peer", type=Path, help="Optional second case")
+    sweep.add_argument("--format", choices=("json", "html"), default="json")
+    review = commands.add_parser("leads", help="Review a case for evidence-backed leads")
+    review.add_argument("case", type=Path)
+    review.add_argument("--format", choices=("json", "html"), default="json")
+    demo = commands.add_parser("demo", help="Parse synthetic raw artifacts and view the result")
+    for cmd in (demo, view):
+        cmd.add_argument("--port", type=int, default=0, help="Loopback port (default automatic)")
+    args = parser.parse_args()
+    if args.command == "selftest":
+        from .selftest import run
+        return run()
+    if args.command == "gui":
+        return gui(args.port, args.no_browser, args.library)
+    if args.command == "leads":
+        from . import leads, lead_report
+        result = leads.scan(args.case)
+        if args.format == "html":
+            sys.stdout.buffer.write(lead_report.render(result).encode("utf-8"))
+        else:
+            print(json.dumps(result, indent=2))
+        return
+    if args.command == "indicators":
+        from . import indicator_report, indicators, observables
+        with args.list.open("rb") as stream:
+            entries = observables.parse(stream.read(observables.MAX_BYTES + 1).decode("utf-8"))
+        result = indicators.scan([args.case] + ([args.peer] if args.peer else []), entries)
+        if args.format == "html":
+            sys.stdout.buffer.write(indicator_report.render(result).encode("utf-8"))
+        else:
+            print(json.dumps(result, indent=2))
+        return
+    if args.command == "compare":
+        from . import connections
+        data = connections.compare(args.client, args.server, args.window)
+        if args.format == "html":
+            from . import connection_report
+            sys.stdout.buffer.write(connection_report.render(data))
+        else:
+            print(json.dumps(data, indent=2))
+        return
+    if args.command == "inspect":
+        with open_image(args.source, args.format) as image:
+            print(f"{image.format} · {image.size:,} bytes · {len(image.parts)} component(s)")
+            if image.member_name:
+                print(f"ZIP disk member {image.member_name!r} · Import checks CRC-32 and computes SHA-256")
+            for warning in image.warnings:
+                print(f"Warning · {warning}")
+            for volume in image.volumes:
+                print(f"Volume {volume.number} · {volume.scheme} · NTFS {volume.serial} · "
+                      f"offset {volume.offset:,} · {volume.size:,} bytes")
+        return
+    with TemporaryDirectory() as temp:
+        if args.command == "demo":
+            args.source, args.case = Path(temp) / "demo", Path(temp) / "demo.sqlite"
+            args.format, args.volume = "auto", None
+            args.memory_dir, args.memory_file = None, None
+            sample.generate(args.source)
+        if args.command != "view":
+            summary = case.build(args.source, args.case, args.command == "demo", fmt=args.format,
+                                 volume=args.volume, memory_dir=args.memory_dir, memory_files=args.memory_file,
+                                 progress=lambda msg: print(msg, flush=True))
+            if summary["path_counts"]:
+                print("Paths · " + " · ".join(f"{n:,} {k}" for k, n in summary["path_counts"].items()))
+            for kind in summary["kinds"]:
+                sources = [s for s in summary["sources"] if s["kind"] == kind]
+                print(f"{kind:14} {len(sources)} inputs, {sum(s['n'] for s in sources)} records, "
+                      f"{sum(s['issues'] for s in sources)} issues")
+            if args.command == "ingest":
+                print(f"View with {sys.executable} -m strata view {str(args.case)!r}")
+                return
+        http, url = server(args.case, args.port)
+        with http:
+            print(f"STRATA  ·  {url}\nPress Ctrl+C to stop.", flush=True)
+            http.serve_forever()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        sys.exit(f"STRATA: {exc}")

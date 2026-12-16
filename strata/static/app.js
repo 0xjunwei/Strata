@@ -1,0 +1,373 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = value => String(value ?? "—").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
+const num = n => n.toLocaleString("en-US");
+const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
+const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
+  key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
+  key.startsWith("observation:") ? "Matching name in one source" :
+  key.startsWith("memory:") ? "Memory observation" : "Path or name only";
+const fileIcon = name => {
+  const ext = name.split(".").pop().toLowerCase();
+  const type = ["xlsx","xls","csv"].includes(ext) ? "sheet" : ["docx","doc"].includes(ext) ? "doc" :
+    ["pdf","pptx"].includes(ext) ? "pdf" : "plain";
+  return '<span class="icon '+type+'"><svg width="22" height="24" viewBox="0 0 24 26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 2h9l6 6v14q0 2-2 2H5q-2 0-2-2V4q0-2 2-2Z M14 2v6h6"/>'+
+    (type==="sheet"?'<path d="M7 12h9v8H7z M7 16h9 M11.5 12v8"/>':'<path d="M7 13h9M7 17h7"/>')+'</svg></span>';
+};
+const hints = {
+  "SRUM network usage":"Traffic totals for one application and account over a reporting interval. These bytes cannot identify files, a destination or a successful transfer. ESE logs were not replayed.",
+  "Prefetch":"Each dated slot supports a run. The run count can exceed the retained timestamps. Check the candidate executable path against process records. The Prefetch hash is not a content hash.",
+  "PCA launches":"Windows 11 compatibility activity for a path. Check the last recorded launch against Prefetch and process creation events. The path alone does not identify the user.",
+  "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Hive logs were not replayed.",
+  "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Source commands and scripts are omitted.",
+  "Memory observations":"Volatility CSVs from an artifact folder. Times describe process or endpoint creation. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
+  "USN Journal":"One change record can accumulate several reasons. Close alone does not establish a person opened the file.",
+  "MFT":"Metadata reflects the record at acquisition. Its timestamps do not date a deletion.",
+  "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion.",
+  "Shortcuts":"Target timestamps belong to the target. A shortcut alone cannot establish an open or edit.",
+  "Jump Lists":"An embedded link records a destination. It cannot establish an open or edit on its own.",
+  "Browser downloads":"Time is the browser's recorded download start. Check status, redirects and destination. Corroborate completion and execution separately. STRATA reads the main History database only.",
+  "RecentDocs":"The Registry key timestamp is shared across values. It does not date this reference."
+};
+const pathLabels = new Map([
+  ["reconstructed", "Reconstructed"],
+  ["snapshot", "MFT snapshot"],
+  ["partial", "Partial path"],
+  ["unresolved", "Unresolved"]
+]);
+function eventLabel(e, related) {
+  const status = pathLabels.get(e.path_status);
+  const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
+  const context = [];
+  if(e.kind==="Windows events"){
+    const a=JSON.parse(e.details);
+    context.push("Event "+esc(a["Event ID"])+" · Record "+esc(a["Record ID"]));
+    const user=a.TargetUserName||a.User||a.SubjectUserName||a.AccountName;
+    const ip=a.IpAddress||a.SourceIp||a.Address||a.ClientAddress;
+    if(user && user!==e.path) context.push(esc(user));
+    if(ip) context.push(esc(ip));
+    if(a.LogonType) context.push("Type "+esc(a.LogonType));
+    if(a.DestinationIp) context.push("→ "+esc(a.DestinationIp)+(a.DestinationPort?":"+esc(a.DestinationPort):""));
+    if(a["Threat Name"]) context.push(esc(a["Threat Name"]));
+    if(a["Action Name"] && a["Action Name"]!=="Not Applicable") context.push(esc(a["Action Name"]));
+  }
+  if(e.kind==="SRUM network usage"){
+    const a=JSON.parse(e.details);
+    context.push(esc(num(a["Bytes sent"]))+" B sent",esc(num(a["Bytes received"]))+" B received");
+  }
+  if(e.kind==="Prefetch" || e.kind==="UserAssist"){
+    const a=JSON.parse(e.details);
+    context.push("Count "+esc(a["Run count"]??a["Recorded count"]),esc(e.source));
+  }
+  if(e.kind==="Memory observations"){
+    const a=JSON.parse(e.details);
+    if(a.PID!=null) context.push("PID "+esc(a.PID));
+    if(a.PPID!=null) context.push("Parent PID "+esc(a.PPID));
+    if(a["Session ID"]!=null) context.push("Session "+esc(a["Session ID"]));
+    if(a["User name"]) context.push("Account context "+esc(a["User name"]));
+    if(a.Owner) context.push(esc(a.Owner));
+    if(a.State) context.push(esc(a.State));
+    context.push(esc(e.source));
+  }
+  // A rename pair can also record a move. Keep the observed parent IDs visible
+  // even when one of the parent paths is missing or ambiguous.
+  if (e.kind === "USN Journal" && e.action.includes("Rename")) {
+    const parent = JSON.parse(e.details)["Parent reference"];
+    if (parent) context.push("Parent "+esc(parent));
+  }
+  if (related && e.kind!=="Memory observations") context.push(esc(ident(e.entity)));
+  return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+badge+'</span>'+
+    '<small><bdi class="event-path">'+esc(e.historical_path || e.path)+'</bdi>'+
+    (context.length ? ' · '+context.join(" · ") : "")+'</small>';
+}
+let info, files=[], selected, mode="history", events=[], more=false, listRequest=0, eventRequest=0;
+async function api(route, params={}) {
+  const response = await fetch(route+"?"+new URLSearchParams(params));
+  if (!response.ok) throw new Error("Failed to load "+route);
+  return response.json();
+}
+window.addEventListener("unhandledrejection", () => {
+  $("error").hidden=false;
+  $("error").textContent="Unable to read the case. Check the local server and reload.";
+});
+function renderList(){
+  $("files").innerHTML=files.map(f =>
+    '<button class="file '+(selected?.id===f.id?"chosen":"")+'" title="'+esc(f.name)+'" data-file="'+f.id+'">'+fileIcon(f.name)+
+    '<span><strong>'+esc(f.name)+'</strong><small>'+esc(ident(f.entity))+'</small></span><b>'+num(f.n)+'</b></button>'
+  ).join("") + (more?'<button class="more" id="next">More files ↓</button>':"") +
+    (!files.length?'<p class="empty">No matching names or paths</p>':"");
+  $("count").textContent=num(files.length)+(more?"+":"");
+}
+async function loadFiles(append=false){
+  const request=++listRequest;
+  const batch=await api("files",{q:$("search").value,offset:append?files.length:0});
+  if(request!==listRequest) return;
+  files=append?files.concat(batch):batch;
+  more=batch.length===60;
+  if(!append) {
+    $("files").scrollTop=0;
+    select(files[0]);
+  } else renderList();
+}
+function select(f) {
+  selected=f;
+  mode="history";
+  renderList();
+  loadEvents();
+}
+async function loadEvents(append=false){
+  const request=++eventRequest;
+  if(!selected) {
+    $("detail").innerHTML='<p class="empty">Try a current or former filename, a folder path, or review evidence coverage.</p>';
+    return;
+  }
+  const f=selected, related=mode==="related";
+  const batch=await api(mode,{id:f.id,offset:append?events.length:0});
+  if(request!==eventRequest) return;
+  events=append?events.concat(batch):batch;
+  const ntfs=f.entity.startsWith("ntfs:"), memory=f.entity.startsWith("memory:");
+  const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
+  const explanation=memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
+    related?"Same filename as this record or a former name. Verify the path, volume and file reference before linking these observations.":
+    ntfs?"":"Grouped by matching path or name only. Different files may have used this location.";
+  let html='<div class="subject">'+fileIcon(f.name)+'<div><h2>'+esc(f.name)+'</h2><p>'+subtitle+'</p></div></div>'+
+    '<div class="tabs"><button data-mode="history" class="'+(!related?"active":"")+'">Timeline</button>'+
+    '<button data-mode="related" class="'+(related?"active":"")+'">Possible matches</button>'+
+    (related?'':'<button class="toCase" id="scopeFile">Filter &amp; export</button>')+
+    '<span class="utc">UTC</span></div>';
+  if(explanation) html+='<p class="notice">'+explanation+'</p>';
+  html+=eventHTML(events,related);
+  if(!events.length) html+='<p class="empty">No other records share these names.</p>';
+  if(batch.length===100) html+='<button class="more" id="older">Show more records ↓</button>';
+  $("detail").innerHTML=html;
+}
+function eventHTML(records,related){
+  let html="";
+  let previous="";
+  for (const [i,e] of records.entries()) {
+    const day=e.time?e.time.slice(0,10):"Undated records";
+    if(day!==previous) {
+      const title=e.time?new Date(day+"T00:00Z").toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"}):day;
+      html+='<div class="label day"><span>'+title+'</span><span>Activity &amp; path</span><span>Artifact</span></div>';
+      previous=day;
+    }
+    const tone=e.action.includes("deleted")||e.kind==="Recycle Bin"?"red":
+      e.action.includes("Rename")?"blue":!e.time?"grey":"";
+    html+='<button class="event '+tone+'" data-record="'+i+'"><time title="'+esc(e.time || 'Undated')+'">'+(e.time?esc(e.time.slice(11,19)):"—")+
+      '</time><span class="track"></span><span class="action">'+eventLabel(e,related)+
+      '</span><span class="tag">'+esc(e.kind)+
+      '</span><span class="arrow">›</span></button>';
+  }
+  return html;
+}
+// Render trusted case metadata separately from fields named by an artifact.
+// Keep both values even when an event also contains a field named "Source".
+function evidenceDetails(container, row, data, caseLabel) {
+  const groups=[
+    ["Observation",[
+      ["Case",caseLabel], ["Case row ID",row.id], ["Activity",row.action],
+      ["Time (UTC)",row.time || "Undated"], ["Artifact",row.kind], ["Name",row.name],
+      ["File or target",row.path], ["Grouping",row.entity && ident(row.entity)]
+    ]],
+    ["Path evidence",[
+      ["Status",pathLabels.get(row.path_status)], ["Volume path",row.historical_path],
+      ["Explanation",row.path_explanation]
+    ]],
+    ["Recorded fields",Object.entries(data)],
+    ["Source and verification",[
+      ["Source",row.source], ["Record locator",row.locator], ["Source SHA-256",row.sha256 || "Unavailable"]
+    ]]
+  ];
+  container.innerHTML='<p class="notice">'+esc(hints[row.kind] || "Check this observation against the original source.")+'</p>'+
+    '<div class="fieldFilter"><input type="search" aria-label="Filter record fields" placeholder="Find a field or value…" autocomplete="off" spellcheck="false">'+
+    '<span role="status"></span></div>'+
+    groups.map(([title,pairs])=>{
+      const entries=pairs.filter(([,value])=>value!=null).map(([k,v])=>
+        '<div><dt><bdi>'+esc(k)+'</bdi></dt><dd><bdi>'+esc(typeof v==="object"?JSON.stringify(v):v)+'</bdi></dd></div>');
+      return entries.length?'<section class="recordGroup"><h3>'+title+'</h3><dl>'+entries.join("")+'</dl></section>':"";
+    }).join("");
+  const input=container.querySelector("input"), status=container.querySelector('[role="status"]');
+  function filter(){
+    const q=input.value.toLowerCase().trim();
+    let found=0, total=0;
+    for(const group of container.querySelectorAll(".recordGroup")){
+      const before=found;
+      for(const pair of group.querySelectorAll("dl>div")){
+        const hit=[...pair.children].some(field=>field.textContent.toLowerCase().includes(q));
+        pair.hidden=!hit;
+        total++;
+        if(hit) found++;
+      }
+      group.hidden=found===before;
+    }
+    status.textContent=(q?found+" of ":"")+total+" fields";
+  }
+  input.oninput=filter;
+  filter();
+}
+
+function show(e){
+  findingTools(e);
+  window.relationshipTools?.(e.id);
+  const details=JSON.parse(e.details);
+  const canShowProcess=e.kind==="Windows events" && String(details.Provider).toLowerCase()==="microsoft-windows-sysmon"
+    && Number(details["Event ID"])===1 && details.Computer;
+  $("processPivot").hidden=!canShowProcess;
+  $("processPivot").onclick=()=>openProcess(e.id,details);
+  $("reviewRecord").onclick=()=>reviewSelection("record",e);
+  $("context").hidden=!e.time;
+  $("context").onclick=()=>eventContext(e);
+  $("pivot").hidden=!$("explorer").hidden && mode==="history";
+  $("pivot").onclick=()=>pivotFile(e);
+  evidenceDetails($("content"),e,details,info?.title);
+  $("record").showModal();
+  $("record").scrollTop=0;
+}
+function imageDetails(image) {
+  const panel = $("provenance");
+  panel.hidden = !image;
+  if (!image) return;
+  const parts = image.parts ?? [];
+  const warnings = image.warnings ?? [];
+  const bytes = n => n == null ? "Unknown" : esc(num(n))+" bytes";
+  const facts = {
+    "Disk size":bytes(image.disk_size),
+    "Volume offset":bytes(image.offset),
+    "Volume size":bytes(image.size),
+    "NTFS serial":esc(image.serial)
+  };
+  if (image.member) {
+    facts["ZIP disk member"]=esc(image.member.name);
+    facts["Member CRC-32"]=esc(image.member.crc32);
+    facts["Member SHA-256"]=esc(image.member.sha256);
+  }
+  if(image.file_hashes){
+    const h=image.file_hashes;
+    facts["Selected file hashes"]=esc(num(h.hashed)+" hashed · "+num(h.skipped)+" skipped · "+num(h.errors)+" errors");
+    facts["Hash scope"]="Selected allocated programs, scripts and archives up to 64 MiB under Users, ProgramData, Tools, Shares and Windows/Temp. Look for File SHA-256 in MFT snapshots.";
+  }
+  panel.innerHTML = '<details><summary><span><strong>'+esc(image.format)+' disk image</strong>'+
+    '<small>NTFS volume '+esc(image.volume)+' · '+bytes(image.size)+'</small></span>'+
+    '<span class="parts-count">'+num(parts.length)+(parts.length===1?" input file":" input files")+'</span></summary>'+
+    '<div class="sources"><dl>'+Object.entries(facts).map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join("")+'</dl>'+
+    parts.map(p=>'<div><strong>'+esc(p.name)+'</strong> · '+bytes(p.bytes)+
+      '<code>SHA-256 &nbsp;'+esc(p.sha256)+'</code></div>').join("")+'</div></details>'+
+    warnings.map(w=>'<p class="notice">'+esc(w)+'</p>').join("");
+}
+function pathReport(counts) {
+  const panel = $("path-report");
+  panel.hidden = !counts || !Object.keys(counts).length;
+  if (panel.hidden) return;
+  panel.innerHTML = '<div><h2>NTFS paths</h2><p>Counts include file records and journal events. Select a timeline row to inspect its path evidence.</p></div>'+
+    '<div class="path-counts">'+Array.from(pathLabels, ([key,label])=>
+      '<div><strong>'+esc(num(counts[key] ?? 0))+'</strong><span class="path-state '+key+'">'+label+'</span></div>'
+    ).join("")+'</div>';
+}
+function coverage(){
+  const loaded=info.sources, kinds=info.kinds;
+  imageDetails(info.image);
+  pathReport(info.path_counts);
+  $("source-stats").textContent=kinds.filter(k=>loaded.some(s=>s.kind===k&&s.n)).length+
+    " of "+kinds.length+" sources with records";
+  $("families").innerHTML=kinds.map(k=>{
+    const sources=loaded.filter(s=>s.kind===k);
+    const n=sources.reduce((a,s)=>a+s.n,0), errors=sources.reduce((a,s)=>a+s.issues,0);
+    const label=!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":"No records";
+    const dates=sources.filter(s=>s.first);
+    const range=dates.length?stamp(dates.map(s=>s.first).sort()[0])+" → "+stamp(dates.map(s=>s.last).sort().pop())+" UTC":
+      n?"Snapshot or undated reference":"No dated records";
+    return '<details><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
+      '<span class="total">'+num(n)+' records</span><span class="badge '+(label==="Parsed"?"ok":"")+'">'+label+
+      '</span></summary><div class="sources"><p>'+esc(hints[k])+'</p>'+
+      (sources.length?sources.map(s=>'<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+' records · '+num(s.bytes||0)+
+        ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+
+        (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue · ':' issues · ')+JSON.parse(s.warnings).map(esc).join(" · ")+'</p>':"")+'</div>').join(""):
+        '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
+  }).join("");
+  assess();
+}
+function assess(){
+  const a=$("from").value, b=$("to").value;
+  const s=info.sources.find(s=>s.kind==="USN Journal");
+  const boundary=(value,fraction)=>(value.length===16?value+":00":value)+"."+fraction+"Z";
+  const start=boundary(a,"0000000"), end=boundary(b,"9999999");
+  let message="";
+  if(!s?.first) message="No dated journal records. The investigation window cannot be assessed.";
+  else if(a&&b&&start>end) message="The end of the window must follow its start.";
+  else if(a||b) {
+    if(a && start<s.first) message+="The journal starts after the requested start. ";
+    if(b && end>s.last) message+="The journal ends before the requested end. ";
+    if(!message) message=a&&b?"Both endpoints fall within the observed USN range. Gaps may still exist.":"Enter both times to compare the window.";
+  }
+  if(s?.issues) message+=" Journal parsing issues found. Expand USN Journal below.";
+  $("assessment").textContent=message;
+  const logs=info.sources.filter(s=>s.kind==="Windows events");
+  const area=$("logWindows");
+  area.hidden=!logs.length;
+  if(!logs.length) return;
+  area.innerHTML='<h2>Windows log coverage</h2><p>Decoded includes all readable event IDs. Indexed counts the selected events in your timeline. Endpoints can conceal gaps.</p>'+
+    '<div><table><thead><tr><th>Source</th><th>Observed UTC range</th><th>Decoded / indexed</th><th>Window check</th></tr></thead><tbody>'+
+    logs.map(s=>{
+      const bounds=s.log_range;
+      const first=bounds?.earliest, last=bounds?.latest;
+      let note="Set a window";
+      if(!bounds) note="Reimport to check";
+      else if(!first || !last) note="No dated records";
+      else if(a&&b&&start>end) note="Invalid window";
+      else if((a&&start>last)||(b&&end<first)) note="Outside range";
+      else if((a&&start<first)||(b&&end>last)) note="Partial overlap";
+      else if(a&&b) note="Within range";
+      else if(a||b) note="Set both times";
+      return '<tr><td title="'+esc(s.path)+'">'+esc(s.path.split(/[\\/]/).pop().replace(/^Microsoft-Windows-/i,"").replace(/%4Operational\.evtx$/i,""))+
+        (s.issues?' <b>Check warnings</b>':'')+'</td><td>'+(first?esc(stamp(first))+'<br>'+esc(stamp(last)):"—")+'</td><td>'+
+        (bounds?num(bounds.decoded):"—")+' / '+num(s.n)+'</td><td>'+note+'</td></tr>';
+    }).join("")+'</tbody></table></div>';
+}
+function page(name){
+  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["relationships","relationshipReview"],["processes","ancestry"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
+    $(tab).classList.toggle("active",name===tab);
+    if(name===tab) $(tab).setAttribute("aria-current","page");
+    else $(tab).removeAttribute("aria-current");
+    $(section).hidden=name!==tab;
+  }
+  document.title="STRATA · "+$(name).textContent;
+  window.scrollTo(0,0);
+}
+$("history").onclick=()=>page("history");
+$("coverage").onclick=()=>page("coverage");
+$("close").onclick=()=>$("record").close();
+$("from").oninput=$("to").oninput=assess;
+$("clear").onclick=()=>{$("from").value=$("to").value=""; assess();};
+$("files").onclick=e=>{
+  const btn=e.target.closest("button");
+  if(btn?.id==="next") loadFiles(true);
+  else if(btn) select(files.find(f=>f.id===Number(btn.dataset.file)));
+};
+$("detail").onclick=e=>{
+  const btn=e.target.closest("button");
+  if(btn?.id==="scopeFile") focusFile(selected);
+  else if(btn?.dataset.mode){mode=btn.dataset.mode; loadEvents();}
+  else if(btn?.dataset.record!=null) show(events[Number(btn.dataset.record)]);
+  else if(btn?.id==="older") loadEvents(true);
+};
+let delay;
+$("search").oninput=()=>{clearTimeout(delay);delay=setTimeout(()=>loadFiles(),140);};
+async function init(){
+  if(/\/view\/[\w-]+\/$/.test(location.pathname)){
+    $("cases").hidden=false;
+    $("reviewGroup").hidden=false;
+    $("cases").onclick=()=>location.assign("../../");
+  }
+  info=await api("summary");
+  $("case").innerHTML=(info.demo?'<span class="demo">Demo case</span>':"")+'<strong>'+esc(info.title)+'</strong>';
+  $("stats").textContent=num(info.files)+" groups · "+num(info.sources.reduce((a,s)=>a+s.n,0))+" records";
+  coverage();
+  await loadFiles();
+  const linked=/^#record=(\d+)$/.exec(location.hash);
+  if(linked && !$("cases").hidden){
+    const row=await api("record",{id:linked[1]});
+    if(!$("record").open) show(row);
+  }
+}
+init();

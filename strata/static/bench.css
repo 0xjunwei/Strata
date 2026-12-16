@@ -1,0 +1,335 @@
+/* Case inventory and shared workspace. */
+.ftShell{font-variant-numeric:tabular-nums}
+.ftShell .ftRail #cases{color:#344f6b}
+.ftShell .ftRail .ftGroup{color:#53657a}
+.ftCase .subject .icon svg{width:20px;height:24px}
+.ftShell :focus-visible{scroll-margin-top:calc(var(--bar) + 15px)}
+.ftShell .branchNode,.ftShell .treeHead{scroll-margin-top:calc(var(--bar) + 14px)}
+.ftShell #activityScale{color:var(--muted);font-size:12px}
+.ftLibrary .browse{display:inline-flex;align-items:center;line-height:1}
+.ftShell .ftBrand{min-height:var(--bar)}
+.ftShell .ftTop{height:var(--bar)}
+.ftShell .ftRail{box-shadow:inset -1px 0 var(--line)}
+.ftRailFoot{flex:none;padding:18px 12px 7px 22px;margin-top:10px;font-size:11px;line-height:1.4;color:#4b6179;text-wrap:balance}
+.ftCase .ftRailFoot{margin-top:auto}
+.ftLibrary.browsing main.wrap{max-width:1480px;padding:30px var(--edge)}
+.ftLibrary.browsing .ftRecent{display:none}
+.ftLibrary.browsing #demo{margin-top:auto}
+.libraryHead,.libraryHead>div,.libraryBar,.libraryBar label,.inspectorHead,.libMeta,.libRow button{display:flex;align-items:center;gap:9px}
+.libraryHead,.inspectorHead{justify-content:space-between}
+.libraryHead h2{font-size:24px;letter-spacing:-.6px}
+.libraryHead,.libraryHead>div,.inspectorHead,.libMeta{flex-wrap:wrap}
+.libraryBar{margin:26px 0 14px;background:#f5f7fa;border-radius:9px;padding:9px 16px}
+.libraryBar label{flex:1;min-width:0;margin:0;font-weight:430;color:#53697a}
+.ftLibrary .libraryBar input#libSearch{border:0;background:transparent;height:28px;width:min(420px,100%);padding:0;font:inherit}
+#libCount{font-size:12px;color:var(--muted)}
+#libRefresh{padding:4px 5px;color:#435767}
+#caseGrid{overflow:auto;max-height:35vh}
+.libRow{display:grid;align-items:center;grid-template-columns:minmax(180px,1.4fr) minmax(100px,1fr) minmax(80px,.6fr) minmax(85px,.55fr) 76px;min-width:590px;font-size:13px;cursor:pointer}
+.libRow+.libRow{border-top:1px solid var(--line)}
+.libRow>*{padding:15px 14px;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;text-align:left}
+.libRow button{font-weight:570;justify-content:flex-start;height:100%}
+.libRow button bdi{overflow:hidden;text-overflow:ellipsis}
+.libRow span:nth-child(3),.libRow span:nth-child(4){text-align:right}
+.libRow .uiIcon,.libRow .openRow{color:var(--accent)}
+.libRow .openRow{font-size:12px}
+.libRow:hover{background:#f3f6f9}
+.libRow:has(button[aria-pressed=true]){background:#ecf2f9;border-radius:8px;border-top-color:transparent}
+.libRow.libLabels{background:white;font-weight:550;font-size:12px;color:#4f6172;position:sticky;top:0;z-index:1;cursor:default}
+.ftShell #caseGrid .libRow button:hover{background:transparent}
+.libLabels span,#caseInspector thead th{background:white;padding-block:11px;text-align:left;white-space:nowrap;font-size:12px;font-weight:550;color:#42566a}
+.libLabels span{color:#596c80}
+#caseInspector{margin-top:36px;border-top:1px solid var(--line);padding-top:28px}
+.inspectorHead>div{min-width:0;flex:1}
+.inspectorHead h3{margin:0 0 5px;font-size:17px;overflow-wrap:anywhere;font-weight:620}
+.inspectorHead bdi{font:12px var(--mono);display:block;color:#576b7c;overflow-wrap:anywhere}
+.libMeta{color:#556674;font-size:12px;margin:10px 0 13px}
+.libMeta span+span{padding-left:9px;border-left:1px solid #c2cdd7}
+.libScroll{overflow:auto}
+#caseInspector table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}
+#caseInspector th,#caseInspector td{font-weight:420;text-align:left;padding:11px 14px;color:#344b5e}
+#caseInspector tbody th{color:var(--ink);font-weight:540}
+#caseInspector td{font:11.5px var(--mono)}
+#caseInspector tr>*:nth-child(2),#caseInspector tr>*:last-child{text-align:right}
+#caseInspector tr>*:nth-child(4){width:33%}
+#caseInspector td.libWarn{font-weight:600;color:#a45a15}
+#caseInspector tr{border-bottom:1px solid #e6ebef}
+#caseInspector tbody tr:last-child{border:0}
+#caseInspector tbody tr:hover{background:#f1f6fb}
+.rangeLine{display:block;width:100%;min-width:95px;height:12px;color:var(--accent)}
+.noTime{color:#627382;font:12px system-ui}
+.libMissing{padding:24px}
+.libCaption{font-size:12px;margin:9px 0}
+.ftCase .day{display:grid;align-items:center;grid-template-columns:1fr auto;line-height:16px;letter-spacing:.6px}
+.ftCase .day span:nth-child(2){display:none}
+.ftCase #chronology .day{position:static}
+.ftCase #results{overflow:visible}
+.ftCase .resultBar{padding:0}
+.ftCase .file>span:nth-child(2){min-width:0}
+.ftCase .file strong,.ftCase .file small,.treePick strong{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
+.ftCase .treeResults{top:calc(var(--bar) + 12px);max-height:calc(100vh - var(--bar) - 28px)}
+.ftCase .treeResults h2{font-size:14px}
+.ftCase .treeFilters input[type=search],.ftCase .treeCheck,.ftCase #ancestry .treeFilters button{height:35px;min-height:35px}
+.ftCase #pairForm #pairRun{margin-top:22px}
+.ftCase .pairCaption{gap:12px;flex-wrap:wrap}
+.ftCase .pairInputs .ftChoice{min-width:0}
+.ftShell #inventory summary{grid-template-columns:minmax(0,1fr) 108px 106px 14px}
+.ftShell #inventory .provenance summary{grid-template-columns:minmax(0,1fr) auto 14px}
+.ftShell .path-counts{gap:12px}
+.ftShell .ftRail :focus-visible{outline-color:#164f88}
+.ftShell .ftRail .ftGroup{font-size:10.5px;letter-spacing:.8px}
+.ftCase .tabs .toCase{white-space:nowrap}
+.ftCase .subject>div{min-width:0}
+.ftCase .subject h2{overflow-wrap:anywhere}
+.ftCase .subject .icon{flex:none}
+.ftCase .ftRail nav{padding-bottom:14px}
+#activityScale{border:1px solid var(--line);border-top:0;background:#fff;padding:9px 16px 8px}
+.chartTop,.chartAxis{display:flex;gap:10px;align-items:center;justify-content:space-between;color:var(--muted);font-size:11px}
+.chartAxis{font:11px var(--mono);padding-top:5px}
+.chartTop strong{color:var(--ink);font-size:12px}
+.chartTop button{color:var(--green);font-weight:570;font-size:12px}
+.chartPlot{display:flex;align-items:stretch;height:42px;margin-top:6px;border-bottom:1px solid #c8d1db;background:repeating-linear-gradient(0deg,transparent 0 19px,#eef2f5 19px 20px)}
+.chartPlot button{flex:1;min-width:0;display:flex;align-items:flex-end;border-left:1px solid #ffffffab;padding:0;justify-content:center;scroll-margin-top:80px}
+.chartPlot button i{display:block;flex:1;background:var(--accent)}
+.chartPlot button:hover i,.chartPlot button:focus-visible i{background:#c66815}
+.chartPlot button:disabled{cursor:default}
+#chartNote{font-variant-numeric:tabular-nums}
+@media(min-width:1070px){
+  .ftCase #filters{grid-template-columns:minmax(206px,1.2fr) minmax(206px,1.12fr) minmax(112px,1fr) minmax(168px,1fr)}
+  .ftCase #pairForm{grid-template-columns:minmax(105px,.8fr) 18px minmax(220px,1.6fr) 95px auto;gap:13px}
+  .ftCase .pairArrow{display:block}
+  .ftCase .pairTarget,.ftCase .pairClient{grid-column:auto}
+  .ftCase .pairClient strong{padding-top:8px}
+}
+/* Workbench */
+.ftShell #inventory>.panel{margin:0 0 20px;padding:20px 22px;border:none;background:#f5f7fa}
+.ftShell #inventory .provenance{padding:0}
+.ftShell #inventory .path-report p{margin-top:8px}
+.ftShell #inventory .dates{gap:12px}
+.ftShell #inventory .dates input{margin-top:7px}
+.ftShell #inventory .sources{border:none}
+.ftShell #inventory details>summary{padding-block:17px}
+.ftShell #activityScale{border:0;background:white;padding:18px 0 12px}
+.ftShell #results.panel{border:none}
+.ftShell #record .modalhead{padding:22px 24px 18px}
+.ftShell #record .recordTools{padding:0 24px 18px;gap:9px}
+.ftShell #record dl{margin:16px 24px 22px}
+.ftShell #record dt,.ftShell #record dd{padding-block:10px}
+.ftShell #record .notice{padding:15px 24px}
+.ftShell .exports a,.ftShell #reviewPage{border:none;background:#f0f4f8;padding:8px 14px;color:#284f75}
+.ftShell .exports a:hover{background:#e2eaf2}
+.ftLibrary #choose{border:none;border-radius:10px;background:#f2f5f9;padding:22px}
+.ftLibrary #choose:hover{background:#e8eff6}
+.ftLibrary .toggle{padding:3px;background:#eef2f6;border:0;border-radius:9px}
+.ftLibrary .caseSetup{margin-top:27px}
+.ftLibrary .bottom{margin-top:26px;padding-top:22px}
+.ftLibrary #demo{width:calc(100% - 22px);margin-inline:11px}
+.ftShell .layout .tabs button{border-radius:0}
+.ftShell .layout .tabs button:first-child{padding-left:0}
+
+[data-look=bench]{--nav:200px;--edge:clamp(18px,2.45vw,40px);--bar:52px;--accent:#295f90;--green:#214f79;--selection:#e1ebf5;--rail:#f5f7fa;--ink:#1b2e43;--line:#e0e6ed;--muted:#51647a;background:white;color:var(--ink)}
+[data-look=bench].ftLibrary{--nav:234px}
+[data-look=bench] .ftRail{padding:0 0 10px}
+[data-look=bench] .ftBrand,.ftCompactBrand{flex:none;gap:9px;color:#f4f7fb;font-size:15px;font-weight:650;line-height:1;letter-spacing:.17em}
+[data-look=bench] .ftBrand{padding-left:23px;background:#1b3048}
+[data-look=bench] .ftBrand svg{flex:none;width:25px;height:25px}
+.ftCompactBrand{display:none;align-items:center;font-size:13px;gap:6px}
+.railClosed .ftCompactBrand{display:flex}
+.ftLibrary .ftCompactBrand{border-right:1px solid #50647b;padding-right:12px}
+@media(max-width:719px){
+ .ftCompactBrand span{display:none}
+ .ftLibrary .ftCompactBrand{border:0;padding-right:0}
+}
+[data-look=bench] .ftTop{border:0;background:#1b3048;color:#f4f7fb}
+[data-look=bench] .ftTop :is(#ftToggle,.ftLocal,.ftCrumb,.ftClock,#quit,.ftLocal svg){color:#d5e1ee;border-color:#50647b;background:transparent}
+[data-look=bench] .ftTop #case strong{font-size:13px;letter-spacing:.25px}
+[data-look=bench] .ftTop button:focus-visible{outline-color:#f4f7fb}
+[data-look=bench] .ftTop button:hover{background:#344b63!important;color:white!important}
+[data-look=bench] .ftRail :is(nav,.ftActions){gap:3px;margin-top:16px;padding-inline:11px}
+[data-look=bench] .ftRail :is(nav,.ftActions) button,[data-look=bench] #demo{color:#354a61;border-radius:7px;font-size:13px;min-height:38px;padding-inline:12px;gap:10px;letter-spacing:.03px}
+[data-look=bench] .ftRail :is(.uiIcon,.ftGroup,.forget),[data-look=bench] .ftRail #empty,[data-look=bench] .ftRail .recent-link small{color:#50667d}
+[data-look=bench] .ftRail .ftGroup{margin:20px 12px 9px}
+[data-look=bench] .ftRail #cases{padding-block:0;border:0}
+[data-look=bench] .ftRail :is(.recent-link,.recent-link svg){color:#364e65}
+[data-look=bench] .ftRail :is(nav,.ftActions) .active{background:#dfe9f4;color:#153d65;box-shadow:none;font-weight:630}
+[data-look=bench] .ftRail .active .uiIcon{color:#214b74}
+[data-look=bench] .ftRail :is(nav button:not(.active):hover,.ftActions button:not(.active):hover,#demo:hover,.item:hover,.forget:hover){background:#e2e8ef;color:#203f5f}
+[data-look=bench] .ftRecent{margin-inline:11px;border-color:var(--line)}
+[data-look=bench] .panel{border-radius:10px;border-color:var(--line)}
+[data-look=bench] main .heading,[data-look=bench] main #review .heading{margin:0;min-height:82px;padding:22px 0}
+[data-look=bench] main h1,[data-look=bench] .libraryHead h2{font-size:23px;letter-spacing:-.55px}
+[data-look=bench] .layout{grid-template-columns:minmax(236px,27%) minmax(0,1fr);gap:clamp(22px,2.6vw,44px);align-items:start}
+[data-look=bench] .layout .panel{border:0;border-radius:0}
+[data-look=bench] .layout aside{top:calc(var(--bar) + 15px)}
+[data-look=bench] #files{max-height:calc(100vh - 250px);background:white;scrollbar-width:thin;scrollbar-color:#ccd7e1 transparent}
+[data-look=bench] .find{padding:0}
+[data-look=bench] .find label{padding:10px 13px;background:#f5f7fa;border-radius:8px;border:1px solid transparent;box-shadow:none}
+[data-look=bench] .file{gap:11px;padding:10px 12px;border:none;border-radius:7px;margin:1px 0}
+[data-look=bench] .file small{font-size:11.5px;margin-top:3px;color:#5b7187}
+[data-look=bench] .file strong{font-weight:550;font-size:13px}
+[data-look=bench] .file .icon svg{width:16px;height:19px}
+[data-look=bench] .file.chosen,[data-look=bench] .treePick[aria-pressed=true]{background:var(--selection);color:#143a62;border-left-color:var(--accent)}
+[data-look=bench] .list-head{padding:21px 12px 10px;font-size:10.5px;letter-spacing:1px}
+[data-look=bench] .subject{padding:0 0 11px;gap:13px}
+[data-look=bench] .subject .icon{width:40px;height:42px;color:#26547d;background:#edf3f9;border-radius:10px}
+[data-look=bench] .subject h2{font-size:18px;letter-spacing:-.35px}
+[data-look=bench] .subject p{font-size:12.5px;margin-top:4px}
+[data-look=bench] .tabs{height:43px;padding-inline:0;gap:22px;font-size:13px;margin-bottom:14px}
+[data-look=bench] .tabs .toCase{font-size:12px}
+[data-look=bench] .day{padding:9px 14px;background:#f4f7fa;border-radius:7px;color:#425870;font-weight:570;font-size:11.5px;text-transform:none;letter-spacing:.05px;border:0}
+[data-look=bench] .day>span:last-child{text-align:right;padding-right:15px}
+[data-look=bench] .event,[data-look=bench] #chronology .event{padding:0 13px;gap:13px;min-height:57px;border:0}
+[data-look=bench] .event .action{padding-block:11px}
+[data-look=bench] .event .action small{margin-top:4px;color:#4e667e}
+[data-look=bench] .event .tag{color:#425870;min-width:82px;text-align:right}
+[data-look=bench] .track{width:10px}
+[data-look=bench] .track:before{background:#d9e2ec}
+[data-look=bench] .track:after{background:#6686a8;width:7px;height:7px;border:3px solid white;border-radius:50%;top:calc(50% - 6px)}
+[data-look=bench] .blue .track:after{background:#2475c4}
+[data-look=bench] .red .track:after{background:#bf5a34}
+[data-look=bench] .grey .track:after{background:#aeb7be}
+[data-look=bench] button:not(.file,.event,.treePick,.branchNode,.treeConnection),[data-look=bench] input,[data-look=bench] .ftChoice,[data-look=bench] .exports a{border-radius:7px}
+[data-look=bench] .ftChoiceOption.ftActive{background:var(--selection);color:#103c6f}
+[data-look=bench] .ftChoiceOption[aria-selected=true]{color:#194e81}
+[data-look=bench] .ftChoice[aria-expanded=true],[data-look=bench] .ftChoice:focus{border-color:var(--accent);box-shadow:0 0 0 2px #377ec324}
+[data-look=bench] .ftChoiceMenu{border-radius:9px;padding:6px}
+[data-look=bench] #filters{gap:16px 18px}
+[data-look=bench] .filters,[data-look=bench] #pairForm,[data-look=bench] #ancestry .treeFilters{padding:18px 20px;background:#f5f7fa;border:0}
+[data-look=bench] #filters input,[data-look=bench] #filters .ftChoice,[data-look=bench] #filters .apply button{margin-top:7px;min-height:36px;height:36px}
+[data-look=bench] #filters .apply button{margin-top:0}
+[data-look=bench] .resultBar{margin:21px 0 16px}
+[data-look=bench] #chronology #results>.day{position:sticky;top:var(--bar);z-index:3}
+[data-look=bench] .pairRow summary{padding-block:9px}
+[data-look=bench] .pairProtocol{font:600 11px var(--mono);color:#25537b;background:#e8f1f8}
+[data-look=bench] .pairSide,[data-look=bench] .pairGap{border-radius:8px}
+[data-look=bench] .treeDetail h3,[data-look=bench] .treeFocus{background:#e9f2fb}
+[data-look=bench] .treePick{padding:8px 10px;gap:3px 6px}
+[data-look=bench] .treePick>strong{font-size:12.5px}
+[data-look=bench] .treePick small{font-size:11px;margin-top:0}
+[data-look=bench] .treeResults h2,[data-look=bench] .treeHead{padding:11px 13px}
+[data-look=bench] .findingRow{padding:13px 17px}
+[data-look=bench] .findingNote{padding:6px 10px;border-color:#497cad;background:#f0f5fa;font-size:13px}
+[data-look=bench] .toggle button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #213b5526;color:#144579}
+@media(min-width:1370px){
+  [data-look=bench] .event .action{display:grid;grid-template-columns:minmax(130px,.86fr) minmax(0,1.55fr);align-items:center;gap:12px}
+  [data-look=bench] .event .action small{margin-top:0}
+  [data-look=bench] .event .action .event-title{row-gap:0}
+  [data-look=bench] .event .action strong{font-size:12.5px}
+  [data-look=bench] .event .action .event-path{overflow-wrap:anywhere}
+  [data-look=bench] .event .action .path-state{display:block;flex-basis:100%}
+  [data-look=bench] .event .tag{width:110px;flex:none}
+}
+@media(max-width:1050px){
+ .ftCase .aiLayout{grid-template-columns:285px minmax(0,1fr)}
+ .ftLibrary.browsing main.wrap{padding:20px 16px}
+ .ftShell #caseInspector td,.ftShell #caseInspector th{padding-inline:9px}
+}
+@media(max-width:920px){
+ .ftShell .ftTop #ftToggle{border:1px solid #ccd9e64f}
+ .ftShell .ftRail{width:228px}
+ .ftCase #inventory summary{grid-template-columns:minmax(0,1fr) 90px 88px 14px}
+ .ftCase .treeResults{position:static}
+}
+@media(max-width:760px){
+ [data-look=bench]{--bar:47px;--edge:17px}
+ [data-look=bench] main .heading,[data-look=bench] main #review .heading{min-height:65px;padding:17px 0}
+ [data-look=bench] .subject{padding-top:22px}
+ [data-look=bench] .layout aside{position:static}
+ [data-look=bench] .event .action{padding-block:4px}
+ [data-look=bench] .list-head{padding-block:14px 7px}
+ [data-look=bench] .file{padding-block:8px}
+ [data-look=bench] .tabs{gap:11px}
+ .ftShell #inventory>.panel{padding:15px}
+ .ftShell #inventory .provenance{padding:0}
+ .ftShell .libRow>*{padding-block:12px}
+
+ .ftShell .layout{display:block}
+ .ftShell #files{max-height:152px}
+ .ftShell .ftTop h1{font-size:13px}
+ .ftShell #inventory summary{grid-template-columns:minmax(0,1fr) 80px 14px}
+ .ftShell #inventory .total{display:none}
+ .ftShell #inventory .provenance summary{grid-template-columns:minmax(0,1fr) auto 12px}
+ .ftShell .libMeta{gap:6px}
+ .ftShell #libraryPane .libraryHead h2{font-size:21px}
+ .ftShell .event,.ftShell #chronology .event{gap:0 6px;padding:6px 12px 8px}
+ .ftShell .inspectorHead{align-items:flex-start}
+ .ftShell .chartTop{flex-wrap:wrap}
+ .ftShell .treeResults{max-height:240px}
+}
+@media(max-width:670px){
+ .ftLibrary #caseGrid .libRow{grid-template-columns:minmax(0,1fr) 83px 62px;min-width:0}
+ .ftLibrary .libRow>*:nth-child(2),.ftLibrary .libRow>*:nth-child(4){display:none}
+ .ftLibrary #caseGrid .libRow>*{padding-inline:6px;font-size:12px;gap:4px}
+ .ftShell #caseInspector tr>th:first-child{position:sticky;left:0;box-shadow:1px 0 var(--line)}
+ .ftShell #caseInspector tbody th{background:white}
+ .ftShell #caseInspector tbody tr:hover th{background:#f1f6fb}
+}
+@media(max-width:555px){
+ .ftShell .ftTop #case strong{max-width:48vw}
+ .ftShell .tabs button{font-size:11px;padding:0 4px}
+ .ftShell #libraryPane .libraryHead button{font-size:12px}
+ .ftShell .chartAxis{font-size:10px}
+ .ftShell .ftLocal span{display:none}
+}
+
+
+/* Keep evidence and its attribution readable at the same scale. */
+.ftShell #relInspect,.ftShell #record{width:min(790px,94%);border-radius:13px;border:0}
+.ftShell :is(#relInspect,#record) .modalhead{padding:21px 24px 15px}
+.ftShell :is(#relInspect,#record) .notice{padding:14px 24px;font-size:13px;line-height:1.55}
+.ftShell :is(#relDetail,#content) .fieldFilter{margin:19px 24px 4px;display:flex;gap:15px;align-items:center}
+.fieldFilter [role=status]{flex:none;font-size:12px;color:var(--muted)}
+.ftShell .fieldFilter input{background:#f3f6f9;padding:10px 13px;font-size:14px;border:1px solid transparent}
+.recordGroup{margin:23px 24px 10px}
+.recordGroup:last-child{margin-bottom:24px}
+.recordGroup h3{color:#203c58;font-size:15px;letter-spacing:-.2px;margin:0 0 7px}
+.ftShell #relInspect .recordGroup dl,.ftShell #record .recordGroup dl{display:block;margin:0}
+.recordGroup dl>div{display:grid;grid-template-columns:minmax(120px,28%) minmax(0,1fr);gap:16px;border-top:1px solid #e7edf2}
+.recordGroup [hidden],.recordGroup[hidden]{display:none!important}
+.ftShell :is(#relInspect,#record) .recordGroup :is(dt,dd){padding:9px 0;margin:0;border:0;font-size:13px;line-height:1.6}
+.recordGroup dt{color:#465e76;font-weight:540}
+.recordGroup dd{font-family:var(--mono);font-variant-ligatures:none;color:#132d46;white-space:pre-wrap}
+[data-look=bench] .event time{font:13px var(--mono);width:66px;color:#304a63}
+[data-look=bench] .event .action strong{font-size:14px}
+[data-look=bench] .event .action small{font-size:13px;line-height:1.55}
+[data-look=bench] .event .event-path{font:12.75px/1.55 var(--mono);color:#314e68;font-variant-ligatures:none}
+[data-look=bench] .event .path-state,[data-look=bench] .event .tag{font-size:12px}
+[data-look=bench] .event .tag{overflow-wrap:anywhere}
+[data-look=bench] .file small{font-size:12px}
+[data-look=bench] .file strong{font-size:13.5px}
+[data-look=bench] .file small,[data-look=bench] .file strong{white-space:normal;overflow-wrap:anywhere}
+[data-look=bench] #inventory :is(#logWindows,#families){background:white;padding:8px 0}
+[data-look=bench] #inventory #logWindows th{background:#f5f7fa}
+[data-look=bench] #inventory #logWindows table{font-variant-numeric:tabular-nums}
+[data-look=bench] #inventory #families summary{padding-inline:8px}
+.ftShell .ftTop #quit{border-radius:0}
+@media(max-width:760px){
+ [data-look=bench] .event time{font-size:12px;width:auto}
+ [data-look=bench] .event .tag{font-size:12px}
+ .ftShell :is(#relInspect,#record) .recordGroup{margin:18px}
+ .ftShell :is(#relInspect,#record) .recordGroup dl>div{display:block;padding-block:8px}
+ .ftShell :is(#relInspect,#record) .recordGroup :is(dt,dd){padding-block:2px}
+ .ftShell .fieldFilter input{font-size:13px}
+ .ftShell :is(#relDetail,#content) .fieldFilter{margin-inline:18px}
+}
+
+/* Keep all labels with their values when a coverage table cannot fit. */
+@media(max-width:745px){
+ .ftShell :is(#logWindows,#caseInspector) :is(table,tbody,tr){display:block;width:100%}
+ .ftShell :is(#logWindows,#caseInspector) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .ftShell :is(#logWindows,#caseInspector) tbody tr{border-block:1px solid var(--line);padding:12px 0}
+ .ftShell :is(#logWindows,#caseInspector) tbody tr+tr{border-top:none}
+ .ftShell :is(#logWindows,#caseInspector) tbody tr>:is(td,th){display:block;text-align:left;width:100%;padding:5px 0;border:0;white-space:normal;box-shadow:none;overflow-wrap:anywhere;font-size:13px}
+ .ftShell :is(#logWindows,#caseInspector) tbody tr>:first-child{position:static;font-weight:630;margin-bottom:5px}
+ .ftShell :is(#logWindows,#caseInspector) tbody tr>td:not(:first-child){display:grid;grid-template-columns:40% minmax(0,1fr);gap:0 9px}
+ .ftShell :is(#logWindows,#caseInspector) td::before{color:var(--muted);font:12px/1.5 system-ui}
+ .ftShell #logWindows tbody tr>td:nth-child(2){display:block}
+ .ftShell #logWindows td:nth-child(2)::before{content:"Observed UTC range";display:block}
+ .ftShell #logWindows td:nth-child(3)::before{content:"Decoded / indexed"}
+ .ftShell #logWindows td:nth-child(4)::before{content:"Window check"}
+ .ftShell #caseInspector td:nth-child(2)::before{content:"Records"}
+ .ftShell #caseInspector td:nth-child(3)::before{content:"First seen · UTC"}
+ .ftShell #caseInspector td:nth-child(4)::before{content:"Observed span"}
+ .ftShell #caseInspector td:nth-child(5)::before{content:"Last seen · UTC"}
+ .ftShell #caseInspector td:nth-child(6)::before{content:"Issues"}
+}

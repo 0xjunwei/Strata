@@ -1,0 +1,12 @@
+# Windows x86-64, CPython 3.13. One verified wheel for each application requirement.
+defusedxml==0.7.1 --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61
+dissect.cstruct==4.7 --hash=sha256:0427621ce67baa3106df2dc63a320d0a7f5c2da88ba3faf2ef5886a1a6b458fd
+dissect.esedb==3.18 --hash=sha256:34e366b6d9373810388d73a1531a72a6a8521e69aef6caf4741f8657fc10681b
+dissect.eventlog==3.11 --hash=sha256:2077da82d1b4f73642c06692cde436884419f6a7614accfb7d783602e57aad24
+dissect.evidence==3.13 --hash=sha256:a7aaa0823870a5678e5ee5a5e8ba08ed1cb3c480b789754fb74e8d3b86fa600e
+dissect.hypervisor==3.21 --hash=sha256:fd845a3e7bc20efca575d4cfbb49a21ca53e8d89efb8afeec180de8a6b62fd2f
+dissect.ntfs==3.16 --hash=sha256:35625b3adae0ce6b0db16bbbd04179b92537816fa7e7135bb7d4ddd2fc530243
+dissect.regf==3.14 --hash=sha256:e9d9c0cd53a780ded1507bfe2e80c86820b6f12d6f8d4f3839d5e0a96e3fe7bc
+dissect.util==3.24 --hash=sha256:5bc368d495afeb867b8bf5711f752bd023ae22334b474b375f5ac9a326fea89c
+dissect.volume==3.18 --hash=sha256:f8f321adccacbd948c503cf14a14d4a6626d1b86ddcbe55c532b59caad833d79
+olefile==0.47 --hash=sha256:543c7da2a7adadf21214938bb79c83ea12b473a4b6ee4ad4bf854e7715e13d1f

@@ -1,0 +1,31 @@
+STRATA · Digital Forensics Workbench
+Windows x64
+
+1. Extract the entire ZIP into a folder on your workstation.
+2. Double-click STRATA.exe. Keep the runtime folder next to the launcher.
+3. Use the local case manager in your default browser. Choose the first E01
+   segment, raw image, main VMDK descriptor or extracted artifact folder.
+4. Save case databases outside the evidence folder. The proposed location
+   is STRATA Cases inside your Windows user profile.
+5. Choose Quit STRATA in the case manager to stop the local server.
+
+AI review starts disconnected. Check your authorization and Zero Data
+Retention requirements before connecting an agent or sharing evidence.
+STRATA cannot verify retention. See README.md for the connection options.
+Findings are in a separate plaintext .findings.sqlite in the case library.
+
+Windows 10 or 11 x64 is recommended. No Python installation or administrator
+rights are required. This build is unsigned. Verify it against your trusted
+release checksum before use. The runtime and all case processing are local.
+Read README.md for supported image layouts, limitations and source handling.
+
+Run this self-test in PowerShell from the extracted STRATA folder.
+
+  .\runtime\python.exe -I -B -m strata selftest
+
+The bundled CPython 3.13.18 runtime comes from Astral python-build-standalone
+release 20261215, x86_64-pc-windows-msvc-install_only_stripped. Its license is
+in runtime/LICENSE.txt, with additional notices in licenses/. Dependency
+licenses accompany each distribution in runtime/Lib/site-packages. STRATA
+source is in runtime/Lib/site-packages/strata. See LICENSE for the AGPL
+and packaging/windows/ for the launcher source and build instructions.

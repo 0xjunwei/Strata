@@ -1,0 +1,346 @@
+"""One query drives the cross-artifact timeline and its full exports."""
+import csv
+import io
+import ipaddress
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+from . import __version__, case, evtx
+
+EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
+
+PAGE_SIZE = 75
+ACTIONS = {
+    "create": ("File created",),
+    "modify": ("Data overwritten", "Data extended", "Data truncated",
+               "Named data overwritten", "Named data extended", "Named data truncated"),
+    "rename": ("Rename · old name", "Rename · new name"),
+    "delete": ("File deleted",),
+    "bin": ("Sent to Recycle Bin",),
+    "download": ("Browser download",),
+    "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created"),
+    "network": ("Network usage interval", "Network connection recorded"),
+    "references": ("Shortcut reference", "Jump List reference", "RecentDocs reference"),
+    "snapshot": ("File record snapshot",),
+}
+STATUSES = ("snapshot", "reconstructed", "partial", "unresolved")
+USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "UserName", "ParentUser",
+               "MemberName", "ServiceAccount", "TargetAccount", "SubjectUserSid", "TargetUserSid",
+               "MemberSid", "TargetSid", "UserID", "Security_UserID", "Detection User", "User name")
+ADDRESS_FIELDS = ("IpAddress", "SourceIp", "DestinationIp", "ClientAddress", "Address",
+                  "Local address", "Foreign address")
+FIELDS = ("id", "time", "kind", "action", "name", "path", "entity", "historical_path",
+          "path_status", "path_explanation", "source", "locator", "sha256", "details")
+
+
+def _second(value):
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo or dt.microsecond:
+        raise ValueError("Use UTC to whole seconds.")
+    return dt.isoformat(timespec="seconds")
+
+
+def _address(value):
+    ip = ipaddress.ip_address(value)
+    return str(getattr(ip, "ipv4_mapped", None) or ip)
+
+
+def _log_match(raw, key, needle):
+    fields = json.loads(raw)
+    if key == "principal":
+        for field in USER_FIELDS:
+            name = str(fields.get(field, "")).casefold()
+            if not name:
+                continue
+            # Volatility sessions may report DOMAIN/user. Preserve the
+            # observation's spelling and normalize only during comparison.
+            if field == "User name":
+                name = name.replace("/", "\\")
+            domain = fields.get({"SubjectUserName": "SubjectDomainName", "TargetUserName": "TargetDomainName",
+                                 "AccountName": "AccountDomain"}.get(field, "DomainName"))
+            if needle in (name, name.split("\\")[-1], name.split("@")[0]):
+                return 1
+            if domain and needle == str(domain).casefold()+"\\"+name:
+                return 1
+    else:
+        for field in ADDRESS_FIELDS:
+            if field in fields:
+                try:
+                    if _address(str(fields[field])) == needle:
+                        return 1
+                except ValueError:
+                    pass
+    return 0
+
+
+def _filter(db, args, *, times_only=False):
+    clauses = []
+    params = []
+    conditions = {}
+    has_paths = (not times_only or args.get("q") or args.get("status")) and case._has_paths(db)
+    join = " LEFT JOIN historical h ON h.event_id=e.id" if has_paths else ""
+    columns = ("h.path AS historical_path, h.status AS path_status, h.explanation AS path_explanation"
+               if has_paths else "NULL AS historical_path, NULL AS path_status, NULL AS path_explanation")
+    if args.get("event_id") or args.get("family") or args.get("record_id"):
+        clauses.append("s.kind=?")
+        params.append(case.EVENTS)
+    elif args.get("principal") or args.get("ip"):
+        clauses.append("s.kind IN (?,?,?)")
+        params.extend((case.EVENTS, case.MEMORY, case.SRUM))
+    if args.get("principal") or args.get("ip"):
+        db.create_function("log_match", 3, _log_match, deterministic=True)
+    for key in ("kind", "activity", "status", "start", "end", "q", "file", "reference",
+                "family", "event_id", "record_id", "principal", "ip", "detail"):
+        value = args.get(key)
+        if not value:
+            continue
+        if key == "family":
+            if value not in EVENT_FAMILIES:
+                raise ValueError("Unknown Windows event family.")
+            clauses.append("""json_extract(e.details, '$.Category')=?""")
+            params.append(value)
+        elif key == "record_id":
+            if not re.fullmatch(r"[0-9]{1,20}", value) or not 0 < int(value) < 2**63:
+                raise ValueError("Use a positive Windows event record number.")
+            clauses.append("""json_extract(e.details, '$."Record ID"')=?""")
+            params.append(int(value))
+        elif key == "event_id":
+            codes = value.split(",")
+            if len(codes) > 16 or any(not re.fullmatch(r"[0-9]{1,5}", code.strip())
+                                      or int(code) > 65535 for code in codes):
+                raise ValueError("Use up to 16 comma-separated Windows event IDs.")
+            clauses.append("""json_extract(e.details, '$."Event ID"') IN (""" + ",".join("?" for _ in codes) + ")")
+            params.extend(int(code) for code in codes)
+        elif key in ("principal", "ip"):
+            value = _address(value.strip()) if key == "ip" else value.strip().casefold().replace("/", "\\")
+            if not value:
+                raise ValueError("Enter an account or address.")
+            clauses.append("log_match(e.details,?,?)=1")
+            params.extend([key, value])
+        elif key == "detail":
+            # Details are stored as json.dumps output. Match an escaped fragment
+            # so a Windows path or Unicode username isn't interpreted as SQL.
+            clauses.append("instr(lower(e.details),?)")
+            params.append(json.dumps(value)[1:-1].lower())
+        elif key == "kind":
+            if value not in case.READERS:
+                raise ValueError("Unknown artifact source")
+            clauses.append("s.kind=?")
+            params.append(value)
+        elif key == "status":
+            if value not in STATUSES:
+                raise ValueError("Unknown path status")
+            clauses.append("h.status=?" if has_paths else "0")
+            if has_paths:
+                params.append(value)
+        elif key == "activity":
+            if value not in ACTIONS:
+                raise ValueError("Unknown activity")
+            reasons = ACTIONS[value]
+            # One USN record may carry multiple reason flags simultaneously.
+            clauses.append("(" + " OR ".join("instr(e.action,?)" for _ in reasons) + ")")
+            params.extend(reasons)
+        elif key in ("start", "end"):
+            value = _second(value)
+            if key == "start":
+                clauses.append("e.time >= ?")
+                params.append(value + ".0000000Z")
+            else:
+                clauses.append("e.time <= ?")
+                params.append(value + ".9999999Z")
+        elif key == "file":
+            value = int(value)
+            clauses.append("e.entity=(SELECT entity FROM files WHERE id=?)")
+            params.append(value)
+        elif key == "reference":
+            if not re.fullmatch(r"[0-9]{1,15}:[0-9]{1,5}", value):
+                raise ValueError("Use an NTFS record and sequence number, for example 8:3.")
+            record, sequence = map(int, value.split(":"))
+            if record >= 1 << 48 or sequence >= 1 << 16:
+                raise ValueError("NTFS reference is out of range.")
+            value = f"{record}:{sequence}"
+            clauses.append("e.entity=?")
+            params.append("ntfs:" + value)
+        elif key == "q":
+            # Match the name at this observation, not every alias for its file.
+            db.create_function("fold_text", 1, str.casefold, deterministic=True)
+            expr = "COALESCE(h.path,e.path)" if has_paths else "e.path"
+            needle = value.replace("/", "\\").casefold()
+            # Narrow by distinct paths before touching the journal. The final
+            # condition below still checks each individual historical name.
+            if (has_paths and len(needle) >= 3 and not any(args.get(k) for k in
+                    ("file", "reference", "start", "end", "family", "event_id", "record_id", "principal", "ip"))
+                    and args.get("kind") in (None, "", "MFT", "USN Journal")
+                    and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_paths'").fetchone()):
+                clauses.append("e.entity IN (SELECT entity FROM search_paths WHERE instr(folded,?))")
+                params.append(needle)
+            clauses.append(f"instr(fold_text({expr}),?)")
+            params.append(needle)
+        conditions[key] = value
+    if conditions.get("end") and conditions.get("start", "") > conditions["end"]:
+        raise ValueError("End precedes start.")
+    # Keep restricted event searches on by_source. A chronological scan here
+    # can otherwise deserialize millions of unrelated MFT and USN rows.
+    scope = {"family", "event_id", "record_id", "principal", "ip"}
+    narrow = conditions.get("kind") not in (None, "MFT", "USN Journal") or scope.intersection(conditions)
+    if times_only and not (scope | {"kind"}).intersection(conditions):
+        # Timestamp-only queries don't need per-row lookups in the source table.
+        sql = " FROM events e" + join
+    elif narrow and not {"file", "reference", "start", "end"}.intersection(conditions):
+        sql = " FROM sources s CROSS JOIN events e ON s.id=e.source_id" + join
+    else:
+        sql = " FROM events e JOIN sources s ON s.id=e.source_id" + join
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    if times_only:
+        return "SELECT e.time" + sql, sql, params, conditions
+    select = f"""SELECT e.id, e.time, s.kind, e.action, e.name, e.path, e.entity,
+                 {columns}, s.path AS source, e.locator, s.sha256, e.details"""
+    # With either bound present SQLite can use the partial index on dated records.
+    order = (" ORDER BY e.time, e.id" if "start" in conditions or "end" in conditions
+             else " ORDER BY e.time IS NULL, e.time, e.id")
+    return select + sql + order, sql, params, conditions
+
+
+def page(db, args):
+    select, tables, params, filters = _filter(db, args)
+    offset = max(0, int(args.get("offset", 0)))
+    if not filters and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_totals'").fetchone():
+        total = db.execute("SELECT COALESCE(sum(n), 0) FROM source_totals").fetchone()[0]
+    else:
+        total = db.execute("SELECT count(*)" + tables, params).fetchone()[0]
+    records = case.rows(db, select + " LIMIT ? OFFSET ?", (*params, PAGE_SIZE, offset))
+    return {"total": total, "offset": offset, "page_size": PAGE_SIZE, "records": records}
+
+
+def _tick(value):
+    # Never let SQLite round the seventh fractional digit into the next second.
+    delta = datetime.fromisoformat(value[:19]) - datetime.min
+    return delta.days * 86400 + delta.seconds
+
+
+def _stamp(second):
+    # The last padded bucket can extend past the largest representable date.
+    last = datetime.max.toordinal() * 86400 - 1
+    return (datetime.min + timedelta(seconds=min(second, last))).isoformat(timespec="seconds")
+
+
+def _distribution(bins, undated):
+    counts = [row["count"] for row in bins]
+    return {"bins": bins, "dated": sum(counts), "undated": undated, "peak": max(counts, default=0)}
+
+
+class _TimeBins:
+    """SQLite aggregate for expensive filters. Keep at most 64 counters, never a row list."""
+    def __init__(self):
+        self.width = 1
+        self.counts = {}
+        self.undated = 0
+
+    def step(self, value):
+        if value is None:
+            self.undated += 1
+            return
+        key = _tick(value) // self.width
+        if key in self.counts:
+            self.counts[key] += 1
+            return
+        self.counts[key] = 1
+        # Buckets share a fixed origin, so adjacent pairs can be merged
+        # exactly, even when records arrive out of chronological order.
+        while max(self.counts) - min(self.counts) >= 64:
+            merged = {}
+            for k, n in self.counts.items():
+                merged[k // 2] = merged.get(k // 2, 0) + n
+            self.counts = merged
+            self.width *= 2
+
+    def bins(self):
+        if self.counts:
+            for key in range(min(self.counts), max(self.counts) + 1):
+                start = key * self.width
+                yield {"start": _stamp(start), "end": _stamp(start + self.width - 1),
+                       "count": self.counts.get(key, 0)}
+
+    def finalize(self):
+        return json.dumps(_distribution(list(self.bins()), self.undated))
+
+
+def histogram(db, args):
+    """Count all matching observations in closed, whole-second UTC intervals."""
+    _, tables, params, filters = _filter(db, args, times_only=True)
+    if filters.keys() - {"start", "end"}:
+        # Apply the exact timeline predicates once. No second pass over details,
+        # GROUP BY sort or temporary table containing millions of timestamps.
+        db.create_aggregate("time_bins", 1, _TimeBins)
+        raw = db.execute("SELECT time_bins(e.time)" + tables, params).fetchone()[0]
+        return json.loads(raw) if raw else _distribution([], 0)
+
+    # For all events or a simple date range, stay on the covering indexes.
+    # Separate MIN and MAX queries are single index seeks on by_time.
+    undated = 0 if filters else db.execute(
+        "SELECT count(*) FROM events WHERE (time IS NULL)=1").fetchone()[0]
+    scope = tables + (" AND " if filters else " WHERE ") + "e.time IS NOT NULL"
+    first = db.execute("SELECT min(e.time)" + scope, params).fetchone()[0]
+    if first is None:
+        return _distribution([], undated)
+    last = db.execute("SELECT max(e.time)" + scope, params).fetchone()[0]
+    grid = _TimeBins()
+    grid.step(first)
+    grid.step(last)
+    bins = list(grid.bins())
+    for row in bins:
+        bounds = max(first, row["start"] + ".0000000Z"), min(last, row["end"] + ".9999999Z")
+        row["count"] = db.execute("SELECT count(*) FROM events WHERE time>=? AND time<=?", bounds).fetchone()[0]
+    return _distribution(bins, undated)
+
+
+def _spreadsheet(value):
+    # Excel and similar applications interpret these leading characters as formulas.
+    if isinstance(value, str) and (value.lstrip().startswith(("=", "+", "-", "@"))
+                                   or value.startswith(("\t", "\n", "\r"))):
+        return "'" + value
+    return value
+
+
+def export(db, args, fmt):
+    """Return a bounded-memory iterator of UTF-8 bytes. Pagination never limits exports."""
+    select, _, params, conditions = _filter(db, args)
+    rows = db.execute(select, params)
+    if fmt == "csv":
+        return _csv(rows)
+    if fmt != "json":
+        raise ValueError("Unsupported export type")
+    context = {"strata": __version__, "exported_utc": datetime.now(timezone.utc).isoformat(),
+               "filters": conditions, "case": case.summary(db)}
+    return _json(context, rows)
+
+
+def _csv(rows):
+    out = io.StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow(FIELDS)
+    yield b"\xef\xbb\xbf"
+    for row in rows:
+        writer.writerow(_spreadsheet(v) for v in row)
+        if out.tell() >= 65536:
+            yield out.getvalue().encode()
+            out.seek(0)
+            out.truncate(0)
+    yield out.getvalue().encode()
+
+
+def _json(context, rows):
+    yield (json.dumps(context, ensure_ascii=False)[:-1] + ', "records": [\n').encode()
+    prefix = ""
+    batch = bytearray()
+    for row in rows:
+        record = dict(zip(FIELDS, row))
+        record["details"] = json.loads(record["details"])
+        batch.extend((prefix + json.dumps(record, ensure_ascii=False)).encode())
+        prefix = ",\n"
+        if len(batch) >= 65536:
+            yield bytes(batch)
+            batch.clear()
+    yield bytes(batch) + b"\n]}\n"

@@ -1,0 +1,65 @@
+"""Offline check of the installed package using only temporary synthetic data."""
+import csv
+import io
+import json
+import sys
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from . import (__version__, case, indicator_report, indicators, lead_report, leads,
+               observables, relationship_report, relationships, sample, timeline)
+from .manager import readonly
+from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
+from .web import HOME, STATIC, VIEW
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError("STRATA self-test failed: " + message)
+
+
+def run():
+    check(callable(open_vmdk), "VMDK reader")
+    for filename, _ in [*HOME.values(), *VIEW.values()]:
+        check((STATIC / filename).stat().st_size, "missing " + filename)
+    with TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        sample.generate(root / "input")
+        out = root / "selftest.sqlite"
+        info = case.build(root / "input", out, demo=True)
+        check({s["kind"] for s in info["sources"]} == set(case.READERS) - {case.SRUM} and all(s["n"] and not s["issues"] for s in info["sources"]),
+              "artifact parser coverage")
+        with closing(readonly(out)) as db:
+            check(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "database integrity")
+            item, = case.search(db, r"Planning\Budget")
+            events = case.history(db, item["id"])
+            check(events[0]["historical_path"] == r"\Planning\Budget draft.xlsx", "historical name")
+            check(events[4]["historical_path"] == r"\Finance\Budget Q1.xlsx", "directory rename")
+            filters = {"activity": "rename"}
+            check(timeline.page(db, filters)["total"] == 4, "timeline")
+            download, = timeline.page(db, {"activity": "download"})["records"]
+            check(download["time"] == "2026-03-12T07:59:30.0000000Z", "browser download time")
+            report = json.loads(b"".join(timeline.export(db, filters, "json")))
+            check(len(report["records"]) == 4, "JSON export")
+            exported = b"".join(timeline.export(db, filters, "csv")).decode("utf-8-sig")
+            check(len(list(csv.DictReader(io.StringIO(exported)))) == 4, "CSV export")
+        review = leads.scan(out)
+        check(review["indexed"] == __version__ and any(
+            t["provider"] == "Security" and t["code"] == 4624 and t["count"] == 1
+            for t in review["telemetry"]), "review coverage")
+        check("Investigation leads" in lead_report.render(review), "lead report")
+        matches = indicators.scan([out], observables.parse("Travel.pdf\ndomain,example.org"))
+        check([row["count"] for row in matches["cases"][0]["results"]] == [4, 1],
+              "exact filename and domain matches")
+        check("Travel.pdf" in indicator_report.render(matches), "indicator report")
+        explorer = relationships.Explorer()
+        first = explorer.action("check", out, dict(action="open", id=events[0]["id"]))
+        field = next(i for i, key in enumerate(first["keys"]) if key["kind"] == "ntfs")
+        end = explorer.action("check", out, dict(action="follow", reviewed=first["reviewed"],
+                                               field=field, target=0, id=events[4]["id"]))
+        trail = explorer.report("check", end["reviewed"])
+        check(trail["links"][0]["kind"] == "ntfs" and "Budget Q1.xlsx" in relationship_report.render(trail),
+              "record relationships")
+    if sys.stdout is not None:
+        print(f"STRATA {__version__} self-test passed")

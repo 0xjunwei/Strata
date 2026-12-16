@@ -1,0 +1,64 @@
+name: STRATA release checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / ${{ matrix.arch }} / Python 3.13
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            arch: x64
+          - os: ubuntu-24.04
+            arch: x64
+          - os: macos-15
+            arch: arm64
+    env:
+      PYTHONUTF8: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          architecture: ${{ matrix.arch }}
+      - name: Install pinned dependencies
+        run: "python -m pip install -q --only-binary=:all: -r requirements.txt"
+      - name: Check dependencies
+        run: python -m pip check
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -t .
+      - name: Exercise the application with synthetic evidence
+        run: python -m strata selftest
+      - name: Build the Windows portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install -r packaging/windows/build-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/windows/build.py
+      - name: Extract and test the bundled Windows runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath '.\dist\STRATA-Windows-x64.zip' -DestinationPath '.\check'
+          & '.\check\STRATA\runtime\python.exe' -I -B -m strata selftest
+      - name: Test the Windows launcher
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath '.\check\STRATA\STRATA.exe' -ArgumentList '--smoke-test' -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw "STRATA.exe exited with code $($app.ExitCode)" }

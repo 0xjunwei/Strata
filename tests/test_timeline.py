@@ -1,0 +1,169 @@
+import csv
+import io
+import json
+import os
+import sqlite3
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from strata import __version__, case, sample, timeline
+from strata.manager import default_library, picker, readonly
+from strata.web import query
+
+
+class TimelineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        cls.path = folder / "Northwind.sqlite"
+        sample.generate(folder / "sample")
+        case.build(folder / "sample", cls.path, demo=True)
+
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        original = readonly(self.path)
+        try:
+            original.backup(self.db)
+        finally:
+            original.close()
+
+    def page(self, **args):
+        return query(self.db, "timeline", args)
+
+    def test_windows_event_family_and_log_coverage(self):
+        self.assertEqual(self.page(family="Logon", event_id="4624")["total"], 1)
+        row, = self.page(family="Logon")["records"]
+        record = json.loads(row["details"])["Record ID"]
+        self.assertEqual(self.page(record_id=str(record), event_id="4624")["total"], 1)
+        self.assertEqual(self.page(record_id=str(record+1))["total"], 0)
+        with self.assertRaises(ValueError):
+            self.page(record_id="0")
+        self.assertEqual(self.page(family="RDP", event_id="4624")["total"], 0)
+        with self.assertRaises(ValueError):
+            self.page(family="invalid")
+        log, = (s for s in case.summary(self.db)["sources"] if s["kind"] == case.EVENTS)
+        self.assertEqual(log["log_range"]["decoded"], 1)
+        self.assertEqual(log["log_range"]["earliest"], log["first"])
+        self.db.execute("DROP TABLE log_ranges")
+        self.assertNotIn("log_range", next(s for s in case.summary(self.db)["sources"] if s["kind"] == case.EVENTS))
+
+    def report(self, **args):
+        return json.loads(b"".join(timeline.export(self.db, args, "json")))
+
+    def csv(self, **args):
+        data = b"".join(timeline.export(self.db, args, "csv")).decode("utf-8-sig")
+        return list(csv.DictReader(io.StringIO(data)))
+
+    def test_historical_names_and_reference(self):
+        rows = self.page(q="pLANNING/Budget", status="reconstructed", kind="USN Journal")
+        self.assertEqual(rows["total"], 4)
+        event = rows["records"][0]
+        self.assertEqual(event["historical_path"], r"\Planning\Budget draft.xlsx")
+        group, = query(self.db, "file", {"id": event["id"]})
+        self.assertEqual(group["name"], "Budget Q1.xlsx")
+        self.assertEqual(self.page(file=group["id"]), self.page(reference="008:03"))
+        self.assertEqual(self.page(reference="8:3")["total"], 7)
+        self.assertEqual(self.page(reference="8:4")["total"], 0)
+        self.assertEqual(self.page(q="%")["total"], 0)
+
+    def test_inclusive_time_range_and_nulls(self):
+        second = "2026-03-12T09:12:41"
+        last = second + ".9999999Z"
+        self.db.execute("UPDATE events SET time=? WHERE action=? AND entity=?",
+                        (last, "Rename · new name", "ntfs:8:3"))
+        rows = self.page(start=second, end=second)["records"]
+        self.assertEqual([a["time"] for a in rows], [second + ".0000000Z", last])
+        self.assertEqual(self.page(start="2026-03-12T09:12:42", reference="8:3")["total"], 2)
+        self.assertEqual(self.page(end="2026-03-12T10:00", kind="MFT")["total"], 0)
+        self.assertIsNone(self.page()["records"][-1]["time"])
+
+    def test_invalid_filters(self):
+        for args in ({"reference": "8"}, {"reference": "1:65536"}, {"start": "bad"},
+                     {"reference": "281474976710656:1"}, {"kind": "unrecognized"},
+                     {"event_id": "65536"}, {"event_id": "4624,"}, {"ip": "invalid"},
+                     {"event_id": "1,"*16+"1"}, {"principal": "   "},
+                     {"status": "not available"}, {"activity": "unsupported"},
+                     {"start": "2026-03-12T09:00", "end": "2026-03-12T08:59"}):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.page(**args)
+
+    def test_demo_event_advanced_filters(self):
+        single, = self.page(event_id="4624", principal="Casey", ip="192.0.2.18")["records"]
+        self.assertEqual(single["kind"], case.EVENTS)
+        self.assertEqual(json.loads(single["details"])["Event ID"], 4624)
+        inputs = {"event_id": "4625, 4624", "principal": r"northwind\CASEY",
+                  "ip": "::ffff:192.0.2.18", "detail": "0x5a"}
+        self.assertEqual(self.page(**inputs)["records"], [single])
+        self.assertEqual(self.report(**inputs)["records"][0]["id"], single["id"])
+        self.assertEqual(self.page(event_id="4625")["total"], 0)
+        self.assertEqual(self.page(principal="Case")["total"], 0)
+        self.assertEqual(self.page(ip="192.0.2.1")["total"], 0)
+        process, = self.page(kind=case.MEMORY, detail="1044")["records"]
+        self.assertEqual(process["source"], "demo-pslist.csv")
+        self.assertEqual(process["action"], "Memory process observed")
+        self.assertEqual(process["time"], "2026-03-12T09:10:00.0000000Z")
+
+    def test_combined_reasons_and_undated_references(self):
+        self.db.execute("UPDATE events SET action='File deleted + Close' WHERE action='Close'")
+        self.assertEqual(self.page(activity="delete")["total"], 1)
+        self.assertEqual(self.page(activity="modify")["total"], 2)
+        self.assertEqual(self.page(activity="bin")["total"], 1)
+        self.assertEqual(self.page(activity="references")["total"], 4)
+        self.assertEqual(self.page(activity="snapshot", status="snapshot")["total"], 10)
+
+    def test_export_preserves_metadata_and_handles_csv_cells(self):
+        self.db.execute("UPDATE events SET name=? WHERE entity='ntfs:8:3'", (' =1+1,"abc"\n',))
+        report = self.report(reference="08:03", activity="rename")
+        self.assertEqual(report["strata"], __version__)
+        self.assertEqual(report["filters"], {"reference": "8:3", "activity": "rename"})
+        self.assertEqual(len(report["case"]["sources"]), 12)
+        a, b = report["records"]
+        self.assertEqual(a["name"], ' =1+1,"abc"\n')
+        self.assertIsInstance(a["details"], dict)
+        self.assertEqual(len(a["sha256"]), 64)
+        self.assertNotEqual(a["historical_path"], b["historical_path"])
+        first, second = self.csv(reference="8:3", activity="rename")
+        self.assertEqual(first["name"], "'" + a["name"])
+        self.assertEqual(second["locator"], b["locator"])
+        self.assertEqual(json.loads(first["details"]), a["details"])
+
+    def test_export_spans_pages_and_batches(self):
+        self.db.executemany("""INSERT INTO events(source_id,entity,name,path,action,time,details)
+            VALUES(1,'ntfs:400:4','name','name','File created',?,?)""",
+            [("2026-03-12T00:00:00.0000000Z", json.dumps({"text": "a" * 1050}))]
+            * (timeline.PAGE_SIZE + 1))
+        args = {"reference": "400:4"}
+        page = self.page(**args)
+        args["offset"] = page["page_size"]
+        final = self.page(**args)
+        self.assertEqual(len(final["records"]), 1)
+        ids = [r["id"] for r in page["records"] + final["records"]]
+        self.assertEqual(ids, sorted(set(ids)))
+        report = self.report(**args)
+        self.assertNotIn("offset", report["filters"])
+        self.assertEqual(ids, [r["id"] for r in report["records"]])
+        self.assertEqual(ids, [int(r["id"]) for r in self.csv(**args)])
+
+    def test_older_case_and_empty_exports(self):
+        self.db.execute("DROP TABLE historical")
+        self.assertEqual(self.page(q="draft")["total"], 3)
+        self.assertEqual(self.report(status="reconstructed")["records"], [])
+        self.assertEqual(self.csv(q="missing.txt"), [])
+
+
+class BundleTests(unittest.TestCase):
+    @patch.dict(os.environ, {"STRATA_STANDALONE": "1"})
+    @patch("strata.manager.subprocess.run")
+    @patch("strata.manager.sys.platform", "win32")
+    def test_portable_storage_and_picker(self, run):
+        with TemporaryDirectory() as home, patch.object(Path, "home", return_value=Path(home)):
+            self.assertEqual(default_library(), Path(home) / "STRATA Cases")
+        run.return_value.returncode = 0
+        run.return_value.stdout = b'"test.E01"'
+        self.assertEqual(picker("image"), "test.E01")
+        self.assertEqual(run.call_args.args[0][1:], ["-I", "-B", "-m", "strata.dialogs", "image"])
