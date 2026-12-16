@@ -1,5 +1,5 @@
 "use strict";
-let timelineResult=null, scopeId=null, timelineRequest=0;
+let timelineResult=null, scopeId=null, logScope=null, timelineRequest=0;
 for(const [status,label] of pathLabels) $("status").add(new Option(label,status));
 
 function initTimeline(){
@@ -44,6 +44,7 @@ async function timelinePage(offset=0){
     }
   }
   if(scopeId!==null) filters.file=String(scopeId);
+  if(logScope) Object.assign(filters,logScope);
   if(filters.reference){
     const [record,sequence]=filters.reference.split(":").map(Number);
     if(!Number.isInteger(record) || !Number.isInteger(sequence) || record>=2**48 || sequence>=2**16){
@@ -91,8 +92,29 @@ function clearFilters(){
   familyHint();
   $("reference").disabled=false;
   scopeId=null;
+  clearLogScope();
   $("scope").hidden=true;
 }
+function clearLogScope(){
+  logScope=null;
+  $("kind").disabled=false;
+  $("sourceScope").hidden=true;
+}
+function focusLog(source,record){
+  initTimeline();
+  clearFilters();
+  logScope={log_source:String(source.id),provider:record.provider,kind:"Windows events"};
+  $("sourceScopeName").textContent="Source "+source.id+" · "+source.path;
+  $("sourceScopeProvider").textContent=record.provider;
+  $("sourceScope").hidden=false;
+  $("kind").value="Windows events";
+  $("kind").disabled=true;
+  $("filters").elements.event_id.value=String(record.event_id);
+  $("family").closest("details").open=true;
+  timelinePage();
+  window.scrollTo(0,0);
+}
+$("removeLogScope").onclick=()=>{clearLogScope();timelinePage();};
 const generalHint=$("familyHint").textContent;
 function familyHint(){
   $("familyHint").textContent=({
@@ -101,7 +123,7 @@ function familyHint(){
     WinRM:"Compare the initiating client (6) with shell activity on the destination (91). Check the account SID, process ID and nearby logons.",
     Process:"Use Sysmon 1 or Security 4688 for starts. Check image, parent and user, then clear the family and search Details for the process GUID.",
     Defender:"Compare the detected path and detection ID in 1116 with an action in 1117. Check process records independently for later execution.",
-    Task:"Registration and execution are separate events. Compare 106 or 4698 with 100, 200 and a matching process.",
+    Task:"Compare registration with task starts, action results and process creation. Event 129 records a process ID without an instance GUID.",
     Share:"A 5145 access check alone cannot establish a completed copy. Check the destination journal and compare file hashes."
   })[$("family").value]||generalHint;
 }

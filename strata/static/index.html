@@ -34,6 +34,8 @@
 <script src="programs.js" defer></script>
 <link rel="stylesheet" href="tasks.css">
 <script src="tasks.js" defer></script>
+<link rel="stylesheet" href="log-coverage.css">
+<script src="log-coverage.js" defer></script>
 <script src="activity.js" defer></script>
 </head>
 <body data-look="bench" class="ftShell ftCase">
@@ -104,6 +106,8 @@
   </div>
   <div class="panel filters">
     <div id="scope" hidden><strong id="scopeName"></strong> <button id="removeScope">Show all files ×</button></div>
+    <div id="sourceScope" hidden><div><strong id="sourceScopeName"></strong><span id="sourceScopeProvider"></span></div>
+      <button id="backToCoverage">Back to coverage</button><button id="removeLogScope">All logs ×</button></div>
     <form id="filters" autocomplete="off">
       <label>Filename or path<input type="search" id="match" name="q" spellcheck="false" placeholder="Search these records…"></label>
       <label>Artifact<select name="kind" id="kind"><option value="">All sources</option></select></label>
@@ -137,7 +141,7 @@
             <option>PowerShell</option><option>WMI</option>
           </select></label>
           <label>Event IDs<input name="event_id" placeholder="4624, 4648, 1149" maxlength="110"></label>
-          <label>EVTX record ID<input name="record_id" placeholder="Number within a log" inputmode="numeric" pattern="[0-9]{1,19}" maxlength="19"></label>
+          <label>EVTX record ID<input name="record_id" placeholder="Number within a log" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
           <label>Account or SID<input name="principal" placeholder="Exact name or SID" spellcheck="false"></label>
           <label>IP address<input name="ip" placeholder="IPv4 or IPv6" spellcheck="false"></label>
           <label>Details contain<input name="detail" placeholder="Hash, URL or logon ID" spellcheck="false"></label>
@@ -162,6 +166,7 @@
   </div>
   <div id="assessment" role="status"></div>
   <section id="logWindows" class="panel" hidden aria-label="Windows log time ranges"></section>
+  <section id="logExplorer" hidden aria-labelledby="logTitle"></section>
   <div id="families" class="panel"></div>
   <p class="note">Collection, retention and parser limits can leave gaps. A matching time range cannot establish continuous coverage. Snapshot and reference metadata do not date user actions.</p>
 </section>

@@ -13,6 +13,9 @@ TTL = 900
 MAX_BYTES = 96 * 1024
 PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
                "event_id", "record_id", "family", "ip", "principal", "detail"}
+# Preserve the analyst's exact timeline selection without letting a model choose
+# a local source, provider, file group or page.
+PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "provider"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.
@@ -70,9 +73,13 @@ def preview(path, book, args):
     with closing(readonly(path)) as db:
         if scope == "timeline":
             filters = args.get("filters", {})
-            if not isinstance(filters, dict) or set(filters) - PLAN_FIELDS - {"file", "offset"}:
+            if not isinstance(filters, dict) or set(filters) - PREVIEW_FIELDS:
                 raise ValueError("Invalid timeline filters.")
             for key, value in filters.items():
+                if key in ("log_source", "provider"):
+                    # timeline.page validates the source against this case and
+                    # the provider as literal text, even for empty values.
+                    continue
                 if key in ("file", "offset"):
                     if type(value) not in (int, str) or not re.fullmatch(r"[0-9]{1,18}", str(value)):
                         raise ValueError("Invalid file group or offset.")

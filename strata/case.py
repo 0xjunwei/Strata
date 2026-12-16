@@ -410,7 +410,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             f.seek(0)
             options = {"partner": partner} if kind == "Recycle Bin" else {}
             if kind == EVENTS:
+                from .log_coverage import Tally
                 options["coverage"] = {}
+                options["tally"] = Tally()
             if kind == PREFETCH:
                 options["filename"] = ntpath.basename(label)
             if kind == TASK_XML:
@@ -442,11 +444,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                     warn("Input changed while reading. Records discarded")
                     options.pop("coverage", None)
             if "coverage" in options:
-                bounds = options["coverage"]
-                db.execute("""CREATE TABLE IF NOT EXISTS log_ranges
-                           (source_id INTEGER PRIMARY KEY, decoded INTEGER, earliest TEXT, latest TEXT)""")
-                db.execute("INSERT INTO log_ranges VALUES (?,?,?,?)",
-                           (sid, bounds.get("decoded", 0), bounds.get("first"), bounds.get("last")))
+                options["tally"].save(db, sid, options["coverage"])
     except (sqlite3.Error, ImportCancelled):
         raise
     except Exception as exc:  # Isolate corrupt inputs and report failures in the source inventory.

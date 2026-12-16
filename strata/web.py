@@ -29,6 +29,8 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "programs.css": ("programs.css", "text/css"),
         "tasks.js": ("tasks.js", "text/javascript"),
         "tasks.css": ("tasks.css", "text/css"),
+        "log-coverage.js": ("log-coverage.js", "text/javascript"),
+        "log-coverage.css": ("log-coverage.css", "text/css"),
         "lineage.css": ("lineage.css", "text/css"),
         "connections.js": ("connections.js", "text/javascript"),
         "connections.css": ("connections.css", "text/css"),
@@ -66,6 +68,12 @@ def query(db, route, args):
         return programs.page(db, args)
     if route == "tasks":
         return tasks.page(db, args)
+    if route == "task-process":
+        from . import task_process
+        return task_process.page(db, args)
+    if route == "log-coverage":
+        from . import log_coverage
+        return log_coverage.page(db, args)
     if route == "lineage":
         return lineage.page(db, args)
     if route == "record":
@@ -271,10 +279,17 @@ def server(path=None, port=0, *, manager=None):
                 if not source or route not in ("summary", "files", "history", "related", "timeline", "lineage", "file", "record",
                                                "timeline.csv", "timeline.json", "histogram",
                                                "programs", "programs.csv", "programs.json",
-                                               "tasks", "tasks.csv", "tasks.json"):
+                                               "tasks", "tasks.csv", "tasks.json", "task-process",
+                                               "log-coverage", "log-coverage.csv", "log-coverage.json"):
                     raise KeyError(route)
-                args = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query, max_num_fields=20).items()}
+                values = parse_qs(urlsplit(self.path).query, max_num_fields=24, keep_blank_values=True)
+                if any(len(v) != 1 for v in values.values()):
+                    raise ValueError("Duplicate query parameters")
+                args = {k: v[0] for k, v in values.items() if v[0] or k in ("log_source", "provider")}
                 with closing(readonly(source)) as db:
+                    if route in ("log-coverage.csv", "log-coverage.json"):
+                        from . import log_coverage
+                        return self.download(log_coverage.export(db, args, route.split(".")[1]), route)
                     if route in ("tasks.csv", "tasks.json"):
                         return self.download(tasks.export(db, args, route.split(".")[1]), route)
                     if route in ("programs.csv", "programs.json"):

@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 from . import __version__, case, evtx
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
+EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider"))
+SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip"}
 
 PAGE_SIZE = 75
 ACTIONS = {
@@ -51,13 +53,44 @@ def _address(value):
     return str(getattr(ip, "ipv4_mapped", None) or ip)
 
 
+def _log_source(db, value):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value):
+        value = int(value)
+    if type(value) is not int or not 0 < value < 2**63:
+        raise ValueError("Use a positive Windows log source ID.")
+    if not db.execute("SELECT 1 FROM sources WHERE id=? AND kind=?", (value, case.EVENTS)).fetchone():
+        raise ValueError("Choose a Windows log in this case.")
+    return value
+
+
+def _event_test(predicate):
+    # CASE short-circuits even when SQLite reorders the other WHERE terms.
+    # A malformed sibling must not prevent reviewing intact records in that log.
+    return f"CASE WHEN json_valid(e.details) THEN ({predicate}) END"
+
+
+def _fold_provider(raw):
+    # Receive the JSON token so an unpaired surrogate never crosses the SQLite
+    # boundary as invalid UTF-8. SQLite NOCASE folds ASCII only.
+    if not isinstance(raw, str) or not raw.startswith('"'):
+        return None
+    value = json.loads(raw)
+    return value.casefold() if value.isprintable() and len(value) <= 256 else None
+
+
 def _log_match(raw, key, needle):
-    fields = json.loads(raw)
+    try:
+        fields = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        return 0
+    if not isinstance(fields, dict):
+        return 0
     if key == "principal":
         for field in USER_FIELDS:
-            name = str(fields.get(field, "")).casefold()
-            if not name:
+            name = fields.get(field)
+            if not isinstance(name, str) or not name:
                 continue
+            name = name.casefold()
             # Volatility sessions may report DOMAIN/user. Preserve the
             # observation's spelling and normalize only during comparison.
             if field == "User name":
@@ -66,13 +99,13 @@ def _log_match(raw, key, needle):
                                  "AccountName": "AccountDomain"}.get(field, "DomainName"))
             if needle in (name, name.split("\\")[-1], name.split("@")[0]):
                 return 1
-            if domain and needle == str(domain).casefold()+"\\"+name:
+            if isinstance(domain, str) and domain and needle == domain.casefold()+"\\"+name:
                 return 1
     else:
         for field in ADDRESS_FIELDS:
-            if field in fields:
+            if isinstance(fields.get(field), str):
                 try:
-                    if _address(str(fields[field])) == needle:
+                    if _address(fields[field]) == needle:
                         return 1
                 except ValueError:
                     pass
@@ -128,7 +161,7 @@ def _filter(db, args, *, times_only=False):
     columns = ("h.path AS historical_path, h.status AS path_status, h.explanation AS path_explanation"
                if has_paths else "NULL AS historical_path, NULL AS path_status, NULL AS path_explanation")
     reg_order = _registry(db, args, clauses, params, conditions)
-    if args.get("event_id") or args.get("family") or args.get("record_id"):
+    if any(args.get(key) for key in EVENT_FILTERS):
         clauses.append("s.kind=?")
         params.append(case.EVENTS)
     elif args.get("principal") or args.get("ip"):
@@ -136,33 +169,54 @@ def _filter(db, args, *, times_only=False):
         params.extend((case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML))
     if args.get("principal") or args.get("ip"):
         db.create_function("log_match", 3, _log_match, deterministic=True)
+    if "log_source" in args:
+        # Paths and event record numbers can recur in multiple collected logs.
+        conditions["log_source"] = _log_source(db, args["log_source"])
+        clauses.append("s.id=?")
+        params.append(conditions["log_source"])
+    if "provider" in args:
+        provider = args["provider"]
+        if not isinstance(provider, str) or not provider.strip() or len(provider) > 256 or not provider.isprintable():
+            raise ValueError("Use a Windows event provider name of up to 256 printable characters.")
+        # Keep the original spelling in the export.
+        db.create_function("fold_provider", 1, _fold_provider, deterministic=True)
+        clauses.append(_event_test("json_type(e.details,'$.Provider')='text' "
+                                   "AND fold_provider(e.details -> '$.Provider')=?"))
+        params.append(provider.casefold())
+        conditions["provider"] = provider
     for key in ("kind", "activity", "status", "start", "end", "q", "file", "reference",
                 "family", "event_id", "record_id", "principal", "ip", "detail"):
         value = args.get(key)
+        if key in SOURCE_FILTERS and key in args and (not isinstance(value, str) or not value.strip()):
+            raise ValueError("Use a nonempty text filter.")
         if not value:
             continue
         if key == "family":
             if value not in EVENT_FAMILIES:
                 raise ValueError("Unknown Windows event family.")
-            clauses.append("""json_extract(e.details, '$.Category')=?""")
+            clauses.append(_event_test("json_type(e.details,'$.Category')='text' "
+                                       "AND json_extract(e.details,'$.Category')=?"))
             params.append(value)
         elif key == "record_id":
-            if not re.fullmatch(r"[0-9]{1,20}", value) or not 0 < int(value) < 2**63:
+            if not re.fullmatch(r"[0-9]{1,20}", value) or not 0 < int(value) < 2**64:
                 raise ValueError("Use a positive Windows event record number.")
-            clauses.append("""json_extract(e.details, '$."Record ID"')=?""")
-            params.append(int(value))
+            # The JSON token preserves all UInt64 digits. json_extract converts
+            # values above SQLite's signed integer limit to a rounded REAL.
+            clauses.append(_event_test("""json_type(e.details,'$."Record ID"')='integer'
+                                           AND (e.details -> '$."Record ID"')=?"""))
+            params.append(str(int(value)))
         elif key == "event_id":
             codes = value.split(",")
             if len(codes) > 16 or any(not re.fullmatch(r"[0-9]{1,5}", code.strip())
                                       or int(code) > 65535 for code in codes):
                 raise ValueError("Use up to 16 comma-separated Windows event IDs.")
-            clauses.append("""json_extract(e.details, '$."Event ID"') IN (""" + ",".join("?" for _ in codes) + ")")
+            marks = ",".join("?" for _ in codes)
+            clauses.append(_event_test(f"""json_type(e.details,'$."Event ID"')='integer'
+                                            AND json_extract(e.details,'$."Event ID"') IN ({marks})"""))
             params.extend(int(code) for code in codes)
         elif key in ("principal", "ip"):
             value = _address(value.strip()) if key == "ip" else value.strip().casefold().replace("/", "\\")
-            if not value:
-                raise ValueError("Enter an account or address.")
-            clauses.append("log_match(e.details,?,?)=1")
+            clauses.append(_event_test("log_match(e.details,?,?)=1"))
             params.extend([key, value])
         elif key == "detail":
             # Details are stored as json.dumps output. Match an escaped fragment
@@ -216,7 +270,7 @@ def _filter(db, args, *, times_only=False):
             # Narrow by distinct paths before touching the journal. The final
             # condition below still checks each individual historical name.
             if (has_paths and len(needle) >= 3 and not any(args.get(k) for k in
-                    ("file", "reference", "start", "end", "family", "event_id", "record_id", "principal", "ip"))
+                    ("file", "reference", "start", "end", *SOURCE_FILTERS))
                     and args.get("kind") in (None, "", "MFT", "USN Journal")
                     and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_paths'").fetchone()):
                 clauses.append("e.entity IN (SELECT entity FROM search_paths WHERE instr(folded,?))")
@@ -228,9 +282,8 @@ def _filter(db, args, *, times_only=False):
         raise ValueError("End precedes start.")
     # Keep restricted event searches on by_source. A chronological scan here
     # can otherwise deserialize millions of unrelated MFT and USN rows.
-    scope = {"family", "event_id", "record_id", "principal", "ip"}
-    narrow = conditions.get("kind") not in (None, "MFT", "USN Journal") or scope.intersection(conditions)
-    if times_only and not (scope | {"kind"}).intersection(conditions):
+    narrow = conditions.get("kind") not in (None, "MFT", "USN Journal") or SOURCE_FILTERS.intersection(conditions)
+    if times_only and not (SOURCE_FILTERS | {"kind"}).intersection(conditions):
         # Timestamp-only queries don't need per-row lookups in the source table.
         sql = " FROM events e" + join
     elif narrow and not {"file", "reference", "start", "end"}.intersection(conditions):

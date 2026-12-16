@@ -9,13 +9,15 @@ from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import __version__, case, task_xml, timeline
+from . import __version__, case, evtx, task_xml, timeline
 
 PAGE_SIZE = 50
 # Each source has a single evidential role. No numeric confidence score.
 SOURCES = {
     "Sysmon": (case.EVENTS, "Process creation", "Sysmon recorded a process creation. Check the image, host and process GUID."),
     "Security": (case.EVENTS, "Process creation", "Event 4688 records a new process. The creator and target accounts may differ."),
+    "Scheduler 129": (case.EVENTS, "Process creation", "Task Scheduler recorded a process. Verify its host, "
+                      "time and PID separately. This event does not establish action completion."),
     "Memory": (case.MEMORY, "Memory", "Process observed in a capture. The time, if present, is the recorded creation time."),
     "Prefetch": (case.PREFETCH, "Launch trace", "Retained run slot. A filename alone cannot locate a unique executable."),
     "PCA": (case.PCA, "Launch trace", "Compatibility Assistant launch entry. Verify user context separately."),
@@ -28,6 +30,7 @@ SOURCES = {
     "Task XML": (case.TASK_XML, "Configuration", "Executable in a task definition. Compare the task instance and process events."),
 }
 ROLES = {
+    (case.EVENTS, evtx.SCHEDULER_EVENTS[129][0]): "Scheduler 129",
     (case.MEMORY, "Memory process observed"): "Memory",
     (case.MEMORY, "Memory session context"): "Memory",
     (case.PREFETCH, "Prefetch run"): "Prefetch",
@@ -97,7 +100,16 @@ def _classify(row, *, service_field=None, task_target=None):
         # command-line fields to identify a newly created process.
         event = str(data.get("Provider")).casefold(), str(data.get("Event ID"))
         host = _text(data.get("Computer"))
-        if event == ("microsoft-windows-sysmon", "1"):
+        if source == "Scheduler 129":
+            # Event 129 identifies a process, not a task instance or principal.
+            # Never substitute the provider execution PID or the task engine PID.
+            if event != ("microsoft-windows-taskscheduler", "129") or data.get("Category") != "Task":
+                return None
+            program = _text(data.get("Path"))
+            if not program or evtx._image_name(program) != program:
+                return None
+            pid = _pid(evtx.scheduler_pid(data.get("ProcessID")))
+        elif event == ("microsoft-windows-sysmon", "1"):
             source = "Sysmon"
             program = _text(data.get("Image"))
             identity, role = _text(data.get("User")), "Process user"

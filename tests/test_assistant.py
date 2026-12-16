@@ -143,14 +143,54 @@ class AssistantTests(unittest.TestCase):
         self.assertFalse(self.ai.selections)
         self.models.assert_not_called()
 
+    def test_log_scope_is_local_to_the_analyst_preview(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            # The file name and record number recur in two source logs.
+            first, second = [db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
+                                        (case.EVENTS, "Shared.evtx")).lastrowid for _ in range(2)]
+
+            def event(source, provider, name):
+                fields = {"Provider": provider, "Event ID": 11, "Record ID": 37}
+                return db.execute("""INSERT INTO events(source_id,entity,name,path,action,details)
+                                     VALUES (?,?,?,?,?,?)""",
+                                  (source, "event:example", name, name, "Observation",
+                                   json.dumps(fields))).lastrowid
+
+            chosen = event(first, "Lab-Provider", "chosen")
+            other_provider = event(first, "Lab-Provider-Extra", "second provider")
+            other_source = event(second, "LAB-PROVIDER", "second source")
+        provider = {"provider": "lab-provider"}
+        source = {"log_source": str(first)}
+        for filters, expected in ((source, {chosen, other_provider}), (provider, {chosen, other_source}),
+                                  (dict(provider, log_source=first, event_id="11", offset=0), {chosen}),
+                                  (source | provider, {chosen})):
+            with self.subTest(filters=filters):
+                snapshot = self.act("preview", scope="timeline", filters=filters)["snapshot"]
+                self.assertEqual(snapshot["matched"], len(expected))
+                self.assertEqual({r["id"] for r in snapshot["records"]}, expected)
+                for private in ("lab-provider", "shared.evtx", "log_source"):
+                    self.assertNotIn(private, json.dumps(snapshot).lower())
+        self.complete.assert_not_called()
+        before = set(self.ai.selections)
+        for filters in (source, provider):
+            self.complete.return_value = json.dumps(filters)
+            with self.subTest(plan=filters), self.assertRaisesRegex(ValueError, "valid filter"):
+                self.act("plan", config=self.config, question=self.question, acknowledged=True)
+        self.assertEqual(set(self.ai.selections), before)
+
     def test_invalid_preview_filters_never_expand_scope(self):
         for filters in (None, [], {"source": "/tmp"}, {"q": {}}, {"q": ["Travel"]}, {"q": ""},
                         {"q": "x" * 513}, {"activity": "all"}, {"kind": ["USN Journal"]},
                         {"reference": "8:3 OR 1=1"}, {"start": "20260312T08"}, {"end": "2026-03-12"},
                         {"file": True}, {"file": -1}, {"file": 0}, {"file": "0"},
+                        {"log_source": True}, {"log_source": ""}, {"log_source": 0},
+                        {"log_source": None}, {"log_source": 2**63}, {"log_source": "1 OR 1"},
+                        {"provider": None}, {"provider": ""}, {"provider": ["example"]},
+                        {"provider": "a\nb"}, {"provider": "x" * 257},
                         {"offset": 1.5}, {"offset": "-1"}):
             with self.subTest(filters=filters), self.assertRaises(ValueError):
-                self.act("preview", scope="timeline", filters=filters)
+                # Even a request for coverage must not turn bad filters into a valid ticket.
+                self.act("preview", scope="timeline", filters=filters, coverage=True)
         self.assertFalse(self.ai.selections)
         self.complete.assert_not_called()
 

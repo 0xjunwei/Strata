@@ -3,7 +3,7 @@
 (() => {
   const root=$("programView");
   const categories=["Process creation","Memory","Launch trace","Activity","Inventory","Configuration"];
-  const sources=["Sysmon","Security","Memory","Prefetch","PCA","BAM","DAM","UserAssist","Amcache","Startup","Services","Task XML"];
+  const sources=["Sysmon","Security","Scheduler 129","Memory","Prefetch","PCA","BAM","DAM","UserAssist","Amcache","Startup","Services","Task XML"];
   const allLocations="All locations";
   root.innerHTML=
     '<div class="heading"><h1>Programs</h1><div class="exports" id="programExports" hidden>'+

@@ -13,6 +13,8 @@ from dissect.eventlog.bxml import (
 )
 from dissect.eventlog.exceptions import BxmlException
 
+from . import task_xml
+
 
 HEADER = 4096
 CHUNK = 65536
@@ -250,6 +252,39 @@ RDP_CLIENT = {
     1102: ("RDP", "RDP multi-transport connection initiated"),
     1105: ("RDP", "RDP multi-transport disconnected"),
 }
+# Field names vary by event, including the identity and instance roles.
+# https://raw.githubusercontent.com/repnz/etw-providers-docs/master/Manifests-Win10-18990/Microsoft-Windows-TaskScheduler.xml
+SCHEDULER_EVENTS = {
+    100: ("Task started", ("UserContext", "InstanceId")),
+    101: ("Task failed to start", ("UserContext", "ResultCode")),
+    102: ("Task completed", ("UserContext", "InstanceId")),
+    103: ("Task action start failed", ("InstanceId", "UserContext", "ResultCode")),
+    106: ("Task registered", ("UserContext",)),
+    107: ("Task triggered by schedule", ("InstanceId",)),
+    108: ("Task triggered by event", ("InstanceId",)),
+    109: ("Task triggered by registration", ("InstanceId",)),
+    110: ("Task triggered by user", ("InstanceId", "UserContext")),
+    111: ("Task terminated", ("InstanceId",)),
+    114: ("Missed task started", ("InstanceId",)),
+    118: ("Task triggered by startup", ("InstanceId",)),
+    119: ("Task triggered by logon", ("UserName", "InstanceId")),
+    129: ("Task process created", ("Path", "ProcessID", "Priority")),
+    140: ("Task updated", ("UserName",)),
+    141: ("Task deleted", ("UserName",)),
+    142: ("Task disabled", ("UserName",)),
+    153: ("Missed task start rejected", ()),
+    # Retain a supplied numeric ResultCode on 200 for older inputs. It is not a completion.
+    200: ("Task action started", ("ActionName", "TaskInstanceId", "EnginePID", "ResultCode")),
+    201: ("Task action completed", ("ActionName", "TaskInstanceId", "EnginePID", "ResultCode")),
+    202: ("Task action failed", ("ActionName", "TaskInstanceId", "EnginePID", "ResultCode")),
+    203: ("Task action failed to launch", ("ActionName", "TaskInstanceId", "ResultCode")),
+    322: ("Task request ignored while running", ("TaskInstanceId",)),
+    324: ("Task request queued while running", ("QueuedTaskInstanceId", "RunningTaskInstanceId")),
+    325: ("Task request queued", ("QueuedTaskInstanceId",)),
+    328: ("Task stopping because idle ended", ("TaskInstanceId",)),
+    329: ("Task stopping on timeout", ("TaskInstanceId",)),
+    332: ("Task user not logged on", ("UserName",)),
+}
 PROVIDERS = {
     **dict.fromkeys(RDP_CLIENT_PROVIDERS, RDP_CLIENT),
     "microsoft-windows-security-auditing": SECURITY,
@@ -279,11 +314,8 @@ PROVIDERS = {
         23: ("RDP", "Terminal session logoff"), 24: ("RDP", "Terminal session disconnected"),
         25: ("RDP", "Terminal session reconnected")},
     "microsoft-windows-wmi-activity": {i: ("WMI", "WMI activity recorded") for i in range(5857, 5862)},
-    "microsoft-windows-taskscheduler": {
-        100: ("Task", "Task started"), 102: ("Task", "Task completed"),
-        106: ("Task", "Task registered"), 140: ("Task", "Task updated"),
-        141: ("Task", "Task deleted"), 200: ("Task", "Task action started"),
-        201: ("Task", "Task action completed")},
+    "microsoft-windows-taskscheduler": {code: ("Task", label)
+                                       for code, (label, _) in SCHEDULER_EVENTS.items()},
 }
 LOGS = {"security", "system", "windows powershell"} | {
     name + "%4operational" for name in PROVIDERS
@@ -351,11 +383,87 @@ def _image_name(value):
     """Return only the program portion of an image/action field."""
     if not isinstance(value, str) or len(value) > 1024 or re.search(r"[\x00-\x1f<>|;&]", value):
         return None
-    if match := PROGRAM.match(value):
-        name = match[1]
-        if re.fullmatch(r"(?:[A-Za-z]:\\|\\\\|\\Device\\|%[\w()]+%\\)[^:=\"]+|[\w.-]+", name, re.I):
-            return name
+    name = value.strip()
+    if name.startswith('"'):
+        name, close, tail = name[1:].partition('"')
+        if not close or (tail and not tail[0].isspace()):
+            return None
+    # Only a quoted field separates a path from an argument tail reliably.
+    # A directory like "Tool.exe old" can look like a complete image. Reject
+    # ambiguous names even inside quotes, since compact() rechecks the
+    # unquoted result and the two passes must agree.
+    match = PROGRAM.match(name)
+    if not match or match[1] != name or re.search(r"\s[-/]\S", name):
+        return None
+    if re.fullmatch(r"(?:[A-Za-z]:\\|\\\\|\\Device\\|%[\w()]+%\\)[^:=\"]+|[\w.-]+", name, re.I):
+        return name
     return None
+
+
+def _uint32(value):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return 0 <= value <= 0xffffffff
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9]{1,10}", value)) and int(value) <= 0xffffffff
+
+
+def _task_result(value):
+    """Allow a 32-bit result in its recorded unsigned, signed or hex form."""
+    if isinstance(value, str):
+        if re.fullmatch(r"0[xX][0-9a-fA-F]{1,8}", value):
+            return True
+        if not re.fullmatch(r"-?[0-9]{1,10}", value):
+            return False
+        value = int(value)
+    return isinstance(value, int) and not isinstance(value, bool) and -0x80000000 <= value <= 0xffffffff
+
+
+def scheduler_pid(value):
+    """Keep the original decimal representation. A missing PID has no substitute."""
+    return value if _uint32(value) and int(value) > 0 else None
+
+
+def _task_fields(code, data):
+    """Keep only fields defined for this event. Execution_ProcessID identifies the writer."""
+    out = {}
+    context = ("TaskName", "Level", "Execution_ProcessID", "Execution_ThreadID", "Security_UserID",
+               "Correlation_ActivityID")
+    for key in context + SCHEDULER_EVENTS[code][1]:
+        if key not in data:
+            continue
+        value = _plain(data[key])
+        if key == "TaskName":
+            if task_xml.valid_path(value):
+                out[key] = value
+        elif key in ("ProcessID", "EnginePID"):
+            if scheduler_pid(value) is not None:
+                out[key] = value
+        elif key in ("Level", "Execution_ProcessID", "Execution_ThreadID", "Priority"):
+            if _uint32(value):
+                out[key] = value
+        elif key == "ResultCode":
+            if _task_result(value):
+                out[key] = value
+        elif not isinstance(value, str) or not value.isprintable() or value.strip() in ("", "-"):
+            continue
+        elif key in ("Path", "ActionName"):
+            if key == "ActionName" and GUID.fullmatch(value):
+                out[key] = value
+            elif image := _image_name(value):
+                # A malformed extensionless command can put the first .exe
+                # suffix on an argument. Do not retain switch-bearing text.
+                if not re.search(r"\s(?:--?|/)\S", image):
+                    out[key] = image
+        elif key in ("UserContext", "UserName"):
+            if IDENTITY.fullmatch(value):
+                out[key] = value
+        elif key == "Security_UserID":
+            if re.fullmatch(r"S-1-[0-9]{1,15}(?:-[0-9]{1,10}){1,15}", value, re.I):
+                out[key] = value
+        elif GUID.fullmatch(value):
+            # Preserve the original GUID role, including queued vs. running.
+            # Correlation_ActivityID never supplies a missing instance ID.
+            out[key] = value
+    return out
 
 
 def _activity_fields(provider, code, data):
@@ -395,18 +503,8 @@ def _activity_fields(provider, code, data):
             keep("ServiceTimeoutMs", re.compile(r"[0-9]{1,10}"), "param1")
             keep("ServiceName", SERVICE_NAME, "param2")
         return out
-    if provider == "microsoft-windows-taskscheduler" and code in (200, 201):
-        out.update(_selected({k: _plain(data[k]) for k in (
-            "Level", "Execution_ProcessID", "Execution_ThreadID", "Security_UserID", "Correlation_ActivityID",
-            "TaskName", "TaskInstanceId", "InstanceId", "UserContext"
-        ) if k in data}, "Task"))
-        value = _plain(data.get("ActionName"))
-        if isinstance(value, str) and GUID.fullmatch(value):
-            out["ActionName"] = value
-        elif program := _image_name(value):
-            out["ActionName"] = program
-        keep("ResultCode", re.compile(r"0[xX][0-9a-fA-F]{1,8}|-?[0-9]{1,10}"))
-        return out
+    if provider == "microsoft-windows-taskscheduler" and code in SCHEDULER_EVENTS:
+        return _task_fields(code, data)
     return None
 
 
@@ -495,7 +593,7 @@ def compact(event):
             "meta": meta, "time": event["time"]}
 
 
-def read(stream, emit, warn, *, check=lambda: None, coverage=None):
+def read(stream, emit, warn, *, check=lambda: None, coverage=None, tally=None):
     for event in events(stream, warn, check):
         # Count decoded records before selecting providers and IDs. A quiet
         # timeline can still have a log spanning the investigation window.
@@ -508,3 +606,5 @@ def read(stream, emit, warn, *, check=lambda: None, coverage=None):
         observation = compact(event)
         if observation:
             emit(**observation)
+        if tally is not None:
+            tally(event, observation["action"] if observation else None)

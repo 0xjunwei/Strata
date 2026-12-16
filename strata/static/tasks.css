@@ -80,3 +80,18 @@
   #taskView #taskInstance{width:100%;padding:0}
   #taskDetail h2{font-size:17px}
 }
+#processComparison{margin:12px 24px 16px;padding:12px 16px;background:#f4f7fa;font-size:13px;color:#3b536b;
+  border-radius:6px;overflow-wrap:anywhere;line-height:1.55;font-variant-numeric:tabular-nums}
+#processComparison[hidden]{display:none}
+#processComparison h3{margin:0 0 6px;color:var(--ink);font-size:15px}
+#processComparison p{margin:4px 0;line-height:1.55}
+#processComparison .processPath{font:12px/1.6 var(--mono);color:var(--ink);margin-bottom:11px}
+#processComparison button{display:block;color:var(--green);font-size:13px;padding:4px 0;line-height:1.5;text-align:left}
+#processComparison button[data-candidate]{width:100%;border:0;border-top:1px solid #dce4ed;border-radius:0;
+  font-variant-numeric:tabular-nums;margin:6px 0;padding:10px 2px;white-space:normal;overflow-wrap:anywhere}
+#processComparison button[data-candidate] b{text-decoration:underline;text-underline-offset:3px}
+#processComparison :is(small,bdi){display:block;overflow-wrap:anywhere}
+#processComparison p bdi{display:inline}
+#processComparison button bdi{font-size:13px;color:var(--ink)}
+#processComparison small,#processComparison .comparisonNote{font-size:12px;color:#465e76}
+@media(max-width:550px){#processComparison{margin:10px 15px;padding:12px}}

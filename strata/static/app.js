@@ -2,7 +2,15 @@
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? "—").replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
-const num = n => n.toLocaleString("en-US");
+const num = n => typeof n==="number" && Number.isFinite(n)?n.toLocaleString("en-US"):"—";
+// The locator retains all decimal digits even when a JSON integer exceeds
+// JavaScript's safe range. Never cite a rounded EVTX record number.
+function exactRecordId(details,locator){
+  const n=details["Record ID"];
+  if(typeof n==="number" && !Number.isSafeInteger(n))
+    return /^EVTX record ([0-9]{1,20}) ·/.exec(locator||"")?.[1]||"See source locator";
+  return n;
+}
 const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
 const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
@@ -77,7 +85,7 @@ function eventLabel(e, related) {
     logon=logonLabel(a);
     if(logon && a.IpAddress && a.IpAddress!=="-") context.push("Source "+esc(a.IpAddress));
     if(logon && a.Computer) context.push("Host "+esc(a.Computer));
-    context.push("Event "+esc(a["Event ID"])+" · Record "+esc(a["Record ID"]));
+    context.push("Event "+esc(a["Event ID"])+" · Record "+esc(exactRecordId(a,e.locator)));
     const user=a.TargetUserName||a.User||a.SubjectUserName||a.AccountName;
     const ip=a.IpAddress||a.SourceIp||a.Address||a.ClientAddress;
     if(user && user!==e.path) context.push(esc(user));
@@ -302,10 +310,11 @@ function evidenceDetails(container, row, data, caseLabel) {
   filter();
 }
 
-function show(e){
+function show(e,fromTask=null){
   findingTools(e);
   window.relationshipTools?.(e.id);
   const details=JSON.parse(e.details);
+  if(e.kind==="Windows events" && "Record ID" in details) details["Record ID"]=exactRecordId(details,e.locator);
   const taskName=e.kind==="Windows events" && details.Category==="Task"?details.TaskName:
     (e.kind==="Task definitions" || e.kind==="Registry TaskCache")?details["Task name"]:null;
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
@@ -314,6 +323,9 @@ function show(e){
   let program=e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
     program=details.NewProcessName || details.Image;
+  else if(e.kind==="Windows events" && e.action==="Task process created" && details["Event ID"]===129 &&
+          String(details.Provider).toLowerCase()==="microsoft-windows-taskscheduler")
+    program=details.Path;
   else if(e.kind==="Task definitions")
     program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
   else if(e.kind==="Registry TaskCache" || details.Category==="Task") program=null;
@@ -337,6 +349,7 @@ function show(e){
     e.kind==="Windows events" ? "Open event group" : "Open file history";
   $("pivot").onclick=()=>pivotFile(e);
   evidenceDetails($("content"),e,details,info?.title);
+  window.compareTaskProcess?.(e,details,fromTask);
   $("record").showModal();
   $("record").scrollTop=0;
 }
@@ -427,9 +440,9 @@ function assess(){
   $("assessment").textContent=message;
   const logs=info.sources.filter(s=>s.kind==="Windows events");
   const area=$("logWindows");
-  area.hidden=!logs.length;
+  area.hidden=!logs.length || !$("logExplorer").hidden;
   if(!logs.length) return;
-  area.innerHTML='<h2>Windows log coverage</h2><p>Decoded includes all readable event IDs. Indexed counts the selected events in your timeline. Endpoints can conceal gaps.</p>'+
+  area.innerHTML='<h2>Windows log coverage</h2><p>Open a log to compare event IDs. Counts cover the entire log. The window check compares time boundaries and can conceal gaps.</p>'+
     '<div><table><thead><tr><th>Source</th><th>Observed UTC range</th><th>Decoded / indexed</th><th>Window check</th></tr></thead><tbody>'+
     logs.map(s=>{
       const bounds=s.log_range;
@@ -442,9 +455,12 @@ function assess(){
       else if((a&&start<first)||(b&&end>last)) note="Partial overlap";
       else if(a&&b) note="Within range";
       else if(a||b) note="Set both times";
-      return '<tr><td title="'+esc(s.path)+'">'+esc(s.path.split(/[\\/]/).pop().replace(/^Microsoft-Windows-/i,"").replace(/%4Operational\.evtx$/i,""))+
+      const difference=bounds?bounds.decoded-s.n:0;
+      return '<tr><td title="'+esc(s.path)+'"><button class="logOpen" data-log="'+esc(s.id)+'" aria-label="Inspect event IDs for source '+esc(s.id)+' · '+esc(s.path)+'">'+
+        esc(s.path.split(/[\\/]/).pop().replace(/^Microsoft-Windows-/i,"").replace(/%4Operational\.evtx$/i,""))+' ›</button>'+
+        '<small class="logId">Source '+esc(s.id)+'</small>'+
         (s.issues?' <b>Check warnings</b>':'')+'</td><td>'+(first?esc(stamp(first))+'<br>'+esc(stamp(last)):"—")+'</td><td>'+
-        (bounds?num(bounds.decoded):"—")+' / '+num(s.n)+'</td><td>'+note+'</td></tr>';
+        (bounds?num(bounds.decoded):"—")+' / '+num(s.n)+(difference>0?'<small class="logGap">'+num(difference)+' outside timeline</small>':'')+'</td><td>'+note+'</td></tr>';
     }).join("")+'</tbody></table></div>';
 }
 function page(name){

@@ -4,7 +4,7 @@
 
 STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.11.1 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.12.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -46,7 +46,7 @@ The local recent list stores up to 12 case names and paths in `.recent.json` ins
 
 ## First-time setup for a new checkout
 
-Use Python 3.11 or later. Run from the project directory. On macOS or Linux, create the environment once with the following commands.
+Use Python 3.11 or later with SQLite 3.38 or later and JSON support. Run from the project directory. On macOS or Linux, create the environment once with the following commands.
 
 ```sh
 python3 -m venv .venv
@@ -98,13 +98,24 @@ Cases created before 0.10 can review existing records using a temporary in-memor
 
 1. In a fresh demo, search **Scheduled tasks** for `report.exe`. Open `\Northwind\Daily report`. The XML file shows the configured program, principal, trigger type and explicit settings. **Compare program evidence** opens its entry in **Programs**. The current file cannot tell you which version was present during an earlier run.
 2. Compare **TaskCache · Tree** with **TaskCache · Tasks**. STRATA pairs the [Registry mappings](https://winreg-kb.readthedocs.io/en/latest/sources/system-keys/Task-scheduler.html) only when the path and GUID agree in the same SOFTWARE source. The last-write time belongs to the key. A stored TaskCache hash is separate from the digest of the source hive.
-3. In the event list, choose **Follow instance** on a task start or completion. The demo narrows to two records sharing the task name, host and instance GUID. The instance GUID is distinct from the registered task ID. A task start counts Scheduler event 100. Check action events, result codes and process creation records before describing the outcome.
+3. In the event list, choose **Follow instance** on a task start or completion. The demo narrows to three records sharing the task name, host and instance GUID. The instance GUID is distinct from the registered task ID. A task start counts Scheduler event 100. Check action events, result codes and process creation records before describing the outcome.
 4. Return to **Task names** and select **Task file only**. The demo has a disabled entry with no matching logs or Registry keys. **Event logs only** reverses the question. **Unpaired Registry keys** shows missing counterparts, including incomplete IDs. **Conflicting names or IDs** includes conflicting URI and file paths, multiple names for one GUID, or different IDs for one path in the same hive. No mismatch alone establishes tampering.
 5. **Coverage** shows the whole case and flags parser or replay limits. Search selects groups and preserves all their supporting records. Once inside a group, filter by source or instance to narrow the export. CSV and JSON include all pages, with original locators, case IDs, source SHA-256 and selected artifact fields. In **Case timeline**, choose **Scheduled tasks** to apply a UTC window. Time filters exclude configuration snapshots.
 
 **Independent check on Windows.** Inspect a verified copy of the [task XML](https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-schema) as plain text. In Registry Explorer, follow the matching Tree ID to its Tasks key under `Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache`. Compare the same hive view and replay status. Use EvtxECmd and Timeline Explorer to check TaskScheduler Operational and [Security audit records](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4698) against STRATA's record IDs, computer and UTC times. A Security subject and the configured task principal can differ.
 
 **Scope.** Reimport evidence in 0.11 or later for task definitions and TaskCache. Older cases can still review their retained Windows events through a temporary index. Preserve the `Windows/System32/Tasks` directory structure for extracted files. Standalone XML exports from other directories, legacy binary jobs, binary Registry action or trigger blobs, and deleted task files are outside this reader. The XML reader limits each file to 1 MiB, omits arguments and free-text descriptions, and rejects document types and external entities. Trigger types describe the configured mechanism. STRATA does not calculate the next run time.
+
+### Compare a scheduled process
+
+1. In **Scheduled tasks**, choose **Process creation recorded** and open the daily report. Open **Compare process records** on event 129. In the demo, the Scheduler records PID 3280 and Security records the same child PID as `0xcd0` 21 milliseconds earlier. Check each record's source, timestamp and executable.
+2. Review the signed time difference. A negative value means the process record precedes the Scheduler event. The comparison looks for the same computer name and child PID within three seconds on either side, using [Sysmon 1](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon#event-id-1-process-creation) or the new process ID in [Security 4688](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4688). A matching absolute path adds support. Reused PIDs, clock differences and duplicate logs can mislead. Open the candidate to inspect it independently.
+3. In **Programs**, compare the Task XML, Scheduler 129 and Security entries for `report.exe`. The first describes configuration. The other two can describe a single process start. None establishes the outcome of a later action.
+4. Return to **Scheduled tasks** and select **Start or action failure**. The demo also includes a later launch failure with a different instance GUID. Failure counts include events 101, 103, 202 and 203. One attempted run may produce multiple failure events.
+
+The [Task Scheduler event templates](https://github.com/repnz/etw-providers-docs/blob/master/Manifests-Win10-18990/Microsoft-Windows-TaskScheduler.xml#L377-L546) distinguish the child PID from the event writer and engine PIDs. Event 129 has no task instance GUID. **Follow instance** therefore excludes it. For queued requests, the queued and running GUIDs can be followed separately. If the full task path is unusable, inspect the timeline directly.
+
+The comparison scans up to 50,000 nearby timeline rows and 16 MiB of process metadata, returning up to 50 candidates. Check any limit or skipped-record notices. Missing process evidence cannot rule out a run. Reimport in 0.12 or later for expanded task events, including triggers, queueing, process creation, interruption and failure observations.
 
 ## Review Registry configuration
 
@@ -143,6 +154,18 @@ In the demo, open **Relationships** and select **Explore** beside the browser do
 4. Click an earlier step to branch from it. **Path report** and **Export JSON** preserve the selected records, field roles and source citations in review order. Verify the timestamps separately. Export before leaving the case or starting a new path. The current path lives in memory and holds up to 24 records.
 
 Matching values are leads. An address can be shared, a name reused, or a browser hash computed on partial data. A match cannot establish transfer direction or prove that two machines shared one session. STRATA checks only supported indexed fields. Searches above 200,000 matching rows stop and ask for a more specific field. Review coverage and source warnings before interpreting an empty result.
+
+## Review Windows log coverage
+
+**What did STRATA leave out of the timeline?** Open **Evidence coverage → Windows log coverage** and choose a log. The source number distinguishes copies even when their filenames and record numbers match.
+
+![Event ID breakdown of a synthetic Task Scheduler Operational log](docs/log-coverage.png)
+
+1. In a fresh demo, select the TaskScheduler Operational log. Seven records were decoded and six were indexed. Choose **Outside timeline** to find event 411. The row gives the provider, record number and observed time. STRATA retains a count and locator for this event type without importing the event payload.
+2. Reset and open event **129**. The timeline is scoped to the selected source, provider and event ID. Additional time, account and other filters narrow this selection. **Back to coverage** returns to the same breakdown. **All logs** removes the source and provider restrictions while keeping the other filters. **Reset** clears everything.
+3. Compare the original EVTX record number, provider, computer and UTC time in a separate reader. Use **Source and verification** to check the path, SHA-256, parser version and warnings. CSV and JSON export the matching provider and ID groups across all pages. Timeline exports contain the actual indexed records.
+
+The breakdown covers the entire source. The investigation window above it only checks time boundaries. First and last observations cannot establish continuous coverage. Counts exclude unreadable records and logs that were never collected. The reader groups up to 4,096 distinct provider and event ID pairs per source. It counts invalid and excess pairs separately. For an older index, STRATA shows the retained rows by ID and leaves unknown per-ID counts blank. Reimport the evidence into a new case to measure omissions.
 
 ## Follow an incident in one case
 

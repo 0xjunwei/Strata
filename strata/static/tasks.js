@@ -7,9 +7,10 @@
     '<a id="taskCSV" download="task-evidence.csv">Export CSV</a><a id="taskJSON" download="task-evidence.json">Export JSON</a></div></div>'+
     '<p id="taskIntro">Compare task files, Registry keys and Windows events by name. Check the computer and task instance before linking activity.</p>'+
     '<form id="taskFilters">'+
-    '<label>Search task evidence<input type="search" id="taskSearch" maxlength="512" placeholder="Task, program, account, host or ID" spellcheck="false"></label>'+
+    '<label>Search task evidence<input type="search" id="taskSearch" maxlength="512" placeholder="Task, program, account, host, PID or ID" spellcheck="false"></label>'+
     '<label>Evidence to review<select id="taskScope">'+
     '<option value="">All task names</option><option value="started">Recorded task start</option>'+
+    '<option value="processes">Process creation recorded</option><option value="failures">Start or action failure</option>'+
     '<option value="events_only">Event logs only</option><option value="xml_only">Task file only</option>'+
     '<option value="registry_only">Registry only</option><option value="unpaired">Unpaired Registry keys</option>'+
     '<option value="difference">Conflicting names or IDs</option><option value="without_xml">No task file</option>'+
@@ -53,7 +54,8 @@
     return '<button type="button" class="taskRow" data-group="'+i+'">'+
       '<span><strong>'+field(g.name)+'</strong>'+(line?'<small class="'+(notes.length?'taskNotice':'')+'">'+esc(line)+'</small>':'')+'</span>'+
       '<span>'+esc(files.join(" · ")||"—")+'</span>'+
-      '<span>'+count(g.events,"event")+(g.events?'<small>'+count(g.starts,"task start")+'</small>':'')+'</span>'+
+      '<span>'+count(g.events,"event")+(g.events?'<small>'+count(g.starts,"task start")+'</small>':'')+
+      (g.failures?'<small class="taskNotice">'+count(g.failures,"failure event")+'</small>':'')+'</span>'+
       '<span>'+time(g.latest)+'</span>'+arrow+'</button>';
   }
   function content(r){
@@ -69,14 +71,18 @@
       return [r.origin==="Tree"?"Name to ID":"ID to path",r.guid || "ID unavailable",r.view || "Registry snapshot",
         d["Key last write (UTC)"]?"Key write · "+stamp(d["Key last write (UTC)"]):"Key time unavailable"];
     }
-    const identifier=d["Event ID"]?"Event "+d["Event ID"]+" · Record "+(d["Record ID"]??"—"):"";
-    return [r.action,[identifier,r.executable,r.result!=null?"Result "+r.result:""].filter(Boolean).join(" · "),
+    const identifier=d["Event ID"]?"Event "+d["Event ID"]+" · Record "+(exactRecordId(d,r.locator)??"—"):"";
+    const pid=r.pid?"Process ID "+r.pid:d.EnginePID?"Engine PID "+d.EnginePID:"";
+    return [r.action,[identifier,pid,r.executable,r.result!=null?"Result "+r.result:""].filter(Boolean).join(" · "),
       r.host||"Computer unavailable",r.identity];
   }
   function record(r,i){
     const [title,description,primary,secondary]=content(r);
-    const button=!instance && r.instance && r.host && r.host.length<=512?
-      '<button class="taskFollow" data-follow="'+i+'" title="'+esc(r.instance)+'">Follow instance</button>':"";
+    const canFollow=!instance && r.host && r.host.length<=512;
+    let button=canFollow && r.instance?
+      '<button class="taskFollow" data-follow="'+i+'" title="'+esc(r.instance)+'">Follow '+(r.instance_role==="Queued"?"queued ":"")+'instance</button>':"";
+    if(canFollow && r.running_instance) button+='<button class="taskFollow" data-running="'+i+'" title="'+esc(r.running_instance)+'">Follow running instance</button>';
+    if(r.pid) button+='<button class="taskFollow" data-check="'+i+'">Compare process records</button>';
     const hasTime=r.origin==="Scheduler" || r.origin==="Security";
     const path=String(r.artifact_path||"").replace(/\//g,"\\").replace(/^\\/,"");
     const expected=r.origin==="XML"?"Windows\\System32\\Tasks"+r.name:"Windows\\System32\\config\\SOFTWARE";
@@ -98,9 +104,10 @@
       line("Task files","Task definitions",count(n.XML,"definition"))+
       line("SOFTWARE","Registry TaskCache",num(n.Tree)+" Tree · "+num(n.Tasks)+" Tasks")+
       line("Windows logs","Windows events",num(n.Scheduler)+" Scheduler · "+num(n.Security)+" Security")+
+      '<p>'+count(c.processes,"Scheduler process record")+' · '+count(c.failures,"failure event")+' in named task groups. A task can have several failure events.</p>'+
       (limited?'<p class="taskNotice">'+count(limited,"Registry input")+' with partial or skipped replay. Check Recovery details.</p>':'')+
-      (c.omitted?'<p>'+count(c.omitted,"record")+' omitted because the task identity or event fields were unusable.</p>':'')+
-      '<p>A Registry pair requires the same path and ID in one SOFTWARE hive. Missing records can reflect collection gaps, retention or parser limits. Reimport older cases to read task files and Registry keys.</p>';
+      (c.omitted?'<p>'+count(c.omitted,"record")+' outside these groups because the full task path or event fields were unusable. Review the original timeline entries.</p>':'')+
+      '<p>A Registry pair requires the same path and ID in one SOFTWARE hive. Missing records can reflect collection gaps, retention or parser limits. Reimport older sources to include additional triggers and failures.</p>';
   }
   toggle.onclick=()=>{coverage.hidden=!coverage.hidden;toggle.setAttribute("aria-expanded",String(!coverage.hidden));};
 
@@ -196,11 +203,12 @@
       previous={offset:result.offset,index};
       change(result.items[index].key);load();return;
     }
-    if(button.hasAttribute("data-follow")){
-      const {host,instance}=result.records[Number(button.dataset.follow)];
-      follow({host,instance});load();detail.scrollIntoView({block:"start"});return;
+    if(button.hasAttribute("data-follow") || button.hasAttribute("data-running")){
+      const running=button.hasAttribute("data-running");
+      const item=result.records[Number(running?button.dataset.running:button.dataset.follow)];
+      follow({host:item.host,instance:running?item.running_instance:item.instance});load();detail.scrollIntoView({block:"start"});return;
     }
-    const r=result.records[Number(button.dataset.record)], token=++lookup;
+    const r=result.records[Number(button.dataset.record ?? button.dataset.check)], token=++lookup;
     try{
       const entry=await api("record",{id:r.id});
       if(token===lookup && button.isConnected && !root.hidden) show(entry);
@@ -224,5 +232,66 @@
     if($("record").open) $("record").close();
     page("tasks");previous=null;search.value=scope.value="";sort.value="latest";
     change(name);load();
+  };
+})();
+
+// Keep the comparison in the record dialog so it also works for ungrouped events.
+(() => {
+  const panel=document.createElement("section");
+  panel.id="processComparison";
+  panel.hidden=true;
+  $("noteTools").before(panel);
+  let revision=0;
+  const pathLabels={match:"Same absolute path",mismatch:"Different absolute paths",
+    missing:"Path unavailable",unresolved:"No full path comparison"};
+  window.compareTaskProcess=async (record,details,anchor)=>{
+    const token=++revision;
+    panel.hidden=true;
+    panel.replaceChildren();
+    if(anchor){
+      panel.hidden=false;
+      const back=document.createElement("button");
+      back.textContent="← Return to Scheduler record "+anchor.id;
+      back.onclick=()=>show(anchor);
+      panel.append(back);
+      return;
+    }
+    if(record.kind!=="Windows events" || record.action!=="Task process created" ||
+       String(details.Provider).toLowerCase()!=="microsoft-windows-taskscheduler" || details["Event ID"]!==129) return;
+    panel.hidden=false;
+    const reason="The process record has no task instance GUID. Compare the host, child PID, path and time independently.";
+    if(!details.ProcessID || !details.Computer || !record.time){
+      panel.textContent="A comparison requires the original computer, process ID and timestamp. "+reason;
+      return;
+    }
+    panel.textContent="Checking nearby process records…";
+    try{
+      const data=await api("task-process",{id:record.id});
+      if(token!==revision) return;
+      const a=data.anchor, n=data.candidates.length;
+      panel.innerHTML='<h3>Nearby process records · ±'+esc(data.window_seconds)+' seconds</h3>'+
+        '<p><bdi>'+esc(a.computer)+'</bdi> · PID '+esc(a.pid)+' · '+esc(a.time.replace("T"," "))+'</p>'+
+        '<p class="processPath"><bdi>'+esc(a.image||"Image path unavailable")+'</bdi></p>'+
+        (data.notice?'<p class="taskNotice">'+esc(data.notice)+'</p>':'')+
+        (n?'<strong>'+num(n)+(n===1?' candidate':' candidates')+'</strong>':
+          '<strong>No matching Sysmon 1 or Security 4688 records found.</strong>')+
+        data.candidates.map((r,i)=>'<button data-candidate="'+i+'"><span><b>'+esc(r.event_id===1?"Sysmon 1":"Security 4688")+
+          '</b> · '+esc(r.delta_seconds)+' s · '+esc(pathLabels[r.path_status])+'</span><bdi>'+esc(r.image||"Image path unavailable")+
+          '</bdi><small>'+esc(r.locator)+' · Case row '+esc(r.id)+'</small></button>').join("")+
+        '<p class="comparisonNote">Event 129 has no instance GUID. '+esc(data.limitation)+'</p>';
+      panel.onclick=async e=>{
+        const btn=e.target.closest("[data-candidate]");
+        if(!btn || token!==revision) return;
+        btn.disabled=true;
+        try{
+          const candidate=await api("record",{id:data.candidates[Number(btn.dataset.candidate)].id});
+          if(token===revision && $("record").open) show(candidate,record);
+        }catch{
+          if(token===revision) panel.querySelector(".comparisonNote").textContent="The candidate could not be opened. Check the case connection.";
+        }finally{btn.disabled=false;}
+      };
+    }catch{
+      if(token===revision) panel.textContent="Could not compare the process records. Verify the channel, computer, process ID and timestamp. "+reason;
+    }
   };
 })();

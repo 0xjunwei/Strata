@@ -48,3 +48,10 @@ test("only interpret known types on supported Security audit events", () => {
   assert.doesNotMatch(unknown, /<b>|Network/);
   assert.match(unknown, /&lt;b&gt;3/);
 });
+test("large record citations retain the source locator's exact decimal digits", () => {
+  const exact = "18446744073709551615";
+  const data = {"Record ID":Number(exact)};
+  assert.equal(page.exactRecordId(data, "EVTX record "+exact+" · event 129"), exact);
+  assert.equal(page.exactRecordId(data, null), "See source locator");
+  assert.equal(page.exactRecordId({"Record ID":54}, "EVTX record 55 · event 1"), 54);
+});

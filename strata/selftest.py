@@ -7,8 +7,8 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import (__version__, case, indicator_report, indicators, lead_report, leads,
-               observables, programs, relationship_report, relationships, sample, tasks, timeline)
+from . import (__version__, case, indicator_report, indicators, lead_report, leads, log_coverage,
+               observables, programs, relationship_report, relationships, sample, task_process, tasks, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
 from .web import HOME, STATIC, VIEW
@@ -58,12 +58,20 @@ def run():
             check(len(cited) == 9 and all(r["artifact_path"] and r["locator"] and r["sha256"] for r in cited),
                   "program export citations")
             daily = tasks.page(db, {"task": r"\Northwind\Daily report"})
-            check(daily["total"] == 6 and daily["group"]["starts"] == 1 and not daily["group"]["unpaired"]
+            check(daily["total"] == 9 and daily["group"]["starts"] == 1 and not daily["group"]["unpaired"]
                   and tasks.page(db, {"scope": "xml_only"})["total"] == 1,
                   "task definitions, TaskCache pairs and recorded starts")
-            configured, = programs.page(db, {"program": "report.exe"})["records"]
-            check(configured["source"] == "Task XML" and configured["time"] is None,
-                  "scheduled executable configuration")
+            activity = {r["source"]: r for r in programs.page(db, {"program": "report.exe"})["records"]}
+            check(set(activity) == {"Task XML", "Scheduler 129", "Security"} and activity["Task XML"]["time"] is None,
+                  "scheduled executable configuration and starts")
+            created, = (r for r in daily["records"] if r["pid"])
+            candidate, = task_process.page(db, {"id": created["id"]})["candidates"]
+            check(candidate["path_status"] == "match" and candidate["delta_ticks"] == -210000,
+                  "process comparison at original timestamp precision")
+            log, = (s for s in info["sources"] if "TaskScheduler" in s["path"])
+            data = log_coverage.page(db, {"log_source": log["id"], "scope": "omitted"})
+            check(data["total"] == 1 and data["records"][0]["event_id"] == 411 and log["n"] == 6,
+                  "decoded event types outside the timeline")
             check(timeline.page(db, {"kind": case.STARTUP, "registry_filter": "User"})["total"] == 1
                   and timeline.page(db, {"kind": case.PROFILES, "registry_q": "Casey"})["total"] == 1,
                   "Registry startup and profile mappings")

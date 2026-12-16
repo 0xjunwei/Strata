@@ -60,7 +60,7 @@ class TasksWebTests(unittest.TestCase):
                 self.assertIn("attachment", response.getheader("Content-Disposition", ""))
             if route == "tasks.csv":
                 return list(csv.DictReader(io.StringIO(body.decode("utf-8-sig"), newline="")))
-            if route in ("tasks", "tasks.json", "record"):
+            if route in ("tasks", "tasks.json", "record", "task-process"):
                 return json.loads(body)
             return body
 
@@ -82,10 +82,18 @@ class TasksWebTests(unittest.TestCase):
                 self.assertEqual((item["name"], item["key"]), (NAME, KEY))
                 detail = self.get(mode, task=item["key"])
                 rows = detail["records"]
-                self.assertEqual(detail["total"], 6)
-                self.assertEqual(len({row["id"] for row in rows}), 6)
+                self.assertEqual(detail["total"], 9)
+                self.assertEqual(len({row["id"] for row in rows}), 9)
                 self.assertEqual(Counter(r["origin"] for r in rows),
-                                 {"XML": 1, "Tree": 1, "Tasks": 1, "Scheduler": 3})
+                                 {"XML": 1, "Tree": 1, "Tasks": 1, "Scheduler": 6})
+                self.assertEqual((item["starts"], item["failures"], item["processes"]), (1, 1, 1))
+                creation, = (r for r in rows if r["pid"])
+                self.assertIsNone(creation["instance"])
+                comparison = self.get(mode, "task-process", id=creation["id"])
+                candidate, = comparison["candidates"]
+                self.assertEqual((candidate["path_status"], candidate["delta_ticks"]), ("match", -210000))
+                self.assertEqual(candidate["pid"], int(creation["pid"]))
+                self.assertEqual(candidate["sha256"], self.hashes["Security.evtx"])
                 for row in rows:
                     if row["origin"] == "Scheduler":
                         self.assertTrue(row["time"].endswith("Z"))
@@ -113,9 +121,9 @@ class TasksWebTests(unittest.TestCase):
         for mode in self.surfaces:
             with self.subTest(mode=mode):
                 selected = self.get(mode, task=KEY)["records"]
-                self.assertEqual(self.get(mode, task=KEY, offset=6)["records"], [])
-                records = self.get(mode, "tasks.json", task=KEY, offset=6)["records"]
-                csv_rows = self.get(mode, "tasks.csv", task=KEY, offset=6)
+                self.assertEqual(self.get(mode, task=KEY, offset=len(selected))["records"], [])
+                records = self.get(mode, "tasks.json", task=KEY, offset=len(selected))["records"]
+                csv_rows = self.get(mode, "tasks.csv", task=KEY, offset=len(selected))
                 self.assertEqual([r["id"] for r in records], [r["id"] for r in selected])
                 self.assertEqual([int(r["id"]) for r in csv_rows], [r["id"] for r in records])
                 for row, csv_row in zip(records, csv_rows):

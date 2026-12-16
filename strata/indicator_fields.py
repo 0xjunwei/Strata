@@ -8,7 +8,7 @@ import re
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from . import case, observables, task_xml
+from . import case, evtx, observables, task_xml
 from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
@@ -16,7 +16,7 @@ from .registry_common import program
 _FILES = {"MFT", "USN Journal", "Recycle Bin", "Shortcuts", "Jump Lists", "RecentDocs",
           case.BROWSER, case.PREFETCH, case.PCA, case.SRUM, case.USERASSIST}
 _EVENT_FILES = ("TargetFilename", "Image", "ParentImage", "ImageLoaded", "OriginalFileName",
-                "SourceImage", "TargetImage", "ActionName",
+                "SourceImage", "TargetImage",
                 "NewProcessName", "ProcessName", "ParentProcessName", "Process Name", "Path",
                 "Service executable", "RelativeTargetName")
 _HOSTS = ("Computer", "ClientName", "ClientMachine", "Workstation", "WorkstationName",
@@ -238,11 +238,26 @@ def _event(kinds, d):
         if share.startswith("\\\\"):
             yield from _host(kinds, share[2:].partition("\\")[0], "ShareName")
     if "filename" in kinds or "path" in kinds or "domain" in kinds or "ip" in kinds:
+        scheduler = _text(d, "Provider").casefold() == "microsoft-windows-taskscheduler"
+        if category == "Task" or scheduler:
+            # Only these Scheduler fields can supply an executable. Action
+            # events can also name a failed target or a COM class identifier.
+            if not scheduler or category != "Task":
+                return
+            code = str(d.get("Event ID"))
+            if code == "129":
+                field = "Path"
+            elif code in ("200", "201", "202", "203"):
+                field = "ActionName"
+            else:
+                return
+            value = _text(d, field)
+            if value and evtx._image_name(value) == value:
+                yield from _file(kinds, value, field)
+            return
         for field in _EVENT_FILES:
             value = _text(d, field)
             if not value or (field == "Process Name" and value == "Unknown"):
-                continue
-            if field == "ActionName" and not DRIVE.match(value):
                 continue
             if category == "Defender" and field == "Path":
                 # Mirrors evtx._selected for older rows with a tagged resource.

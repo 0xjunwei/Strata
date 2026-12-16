@@ -196,9 +196,9 @@ const reviewSelection=(()=>{
     if(pending) return;
     invalidate();
     return run(async()=>{
-      const data={...projection(),scope:$("aiScope").value,id:selectedId,filters:timelineResult?.filters || {}};
-      if(isScope("timeline") && !timelineResult && $("matches").textContent)
-        throw new Error("Apply the pending filters in Case timeline first.");
+      if(isScope("timeline") && !timelineResult)
+        throw new Error("Open Case timeline and apply your filters before previewing a page.");
+      const data={...projection(),scope:$("aiScope").value,id:selectedId,filters:isScope("timeline")?timelineResult.filters:{}};
       render(await post("preview",data));
     },"Preparing an offline preview…");
   }

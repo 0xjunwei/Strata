@@ -74,8 +74,15 @@ def _tasks(root):
     instance = name + (("InstanceId", "{2FA37B59-8445-422F-9903-D173C70F030E}"),
                        ("UserContext", r"NORTHWIND\Robin"))
     entries = ((110, 106, name, "2026-03-12T08:45:01.0000000Z"),
-               (111, 100, instance, "2026-03-12T09:02:00.0150000Z"),
-               (112, 102, instance, "2026-03-12T09:02:02.7500000Z"))
+               (111, 119, instance[:2]+(("UserName", r"NORTHWIND\Robin"),), "2026-03-12T09:02:00.0050000Z"),
+               (112, 100, instance, "2026-03-12T09:02:00.0150000Z"),
+               (113, 129, name+(("Path", r"C:\Northwind\report.exe"), ("ProcessID", "3280"),
+                                ("Priority", "7")), "2026-03-12T09:02:00.1250000Z"),
+               (114, 102, instance, "2026-03-12T09:02:02.7500000Z"),
+               (115, 203, name+(("ActionName", r"C:\Northwind\report.exe"), ("ResultCode", "2147942402"),
+                                ("TaskInstanceId", "{6DD2B8F1-0993-4771-9CAD-75C7CEC13A49}")),
+                "2026-03-12T12:20:10.0000000Z"),
+               (116, 411, (), "2026-03-12T12:21:00.0000000Z"))
     (root / "Microsoft-Windows-TaskScheduler%4Operational.evtx").write_bytes(
         sample_evtx.generate(entries, scheduler=True))
 
@@ -131,7 +138,10 @@ def generate(root):
     created = (51, 4688, (("NewProcessName", sample_registry.EXAMPLE),
                           ("NewProcessId", "0x970"), ("SubjectUserName", "Casey"),
                           ("SubjectDomainName", "NORTHWIND")), "2026-03-12T09:10:00.2120000Z")
-    (root / "Security.evtx").write_bytes(sample_evtx.generate((*sample_evtx.DEMO, created)))
+    report = (50, 4688, (("NewProcessName", r"C:\Northwind\report.exe"), ("NewProcessId", "0xcd0"),
+                         ("SubjectUserName", "Robin"), ("SubjectDomainName", "NORTHWIND")),
+              "2026-03-12T09:02:00.1040000Z")
+    (root / "Security.evtx").write_bytes(sample_evtx.generate((*sample_evtx.DEMO, report, created)))
     (root / "demo-pslist.csv").write_bytes(memory.sample())
     browser = profile / "AppData/Local/Microsoft/Edge/User Data/Default"
     browser.mkdir(parents=True)

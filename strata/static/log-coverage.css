@@ -1,0 +1,51 @@
+#logExplorer{container-type:inline-size;padding:2px 0 30px;color:var(--ink);font-size:14px;line-height:1.55}
+#logExplorer [hidden],#sourceScope[hidden]{display:none!important}
+#logExplorer,#logStatus,#logWindows{scroll-margin-top:calc(var(--bar) + 16px)}
+#logExplorer :is(button:not(.ftChoice),a),#sourceScope button,#logWindows .logOpen{color:var(--green);font-size:13px;font-weight:570}
+#logWindows .logOpen,#logResults button{background:transparent;text-align:left;border:0;padding:5px 0;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere;white-space:normal}
+#logWindows :is(.logId,.logGap){display:block;line-height:1.6;font-size:12px;font-weight:480;color:var(--muted)}
+#logWindows .logGap,#logResults td.logGap{color:#8b4c0a;font-weight:560}
+#logExplorer .logActions,#sourceScope{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap}
+#sourceScope{border-left:3px solid var(--green);padding-left:13px;margin:0 0 16px;line-height:1.6}
+#sourceScope>div{flex:1 1 300px;overflow-wrap:anywhere;font-size:13px}
+#sourceScope span{display:block;color:var(--muted)}
+#logExplorer #logBack{padding-left:0}
+#logExplorer #logTitle{font-size:19px;letter-spacing:-.3px;margin:12px 0 0;overflow-wrap:anywhere}
+#logSummary{color:#3b556d;font-variant-numeric:tabular-nums;margin:4px 0!important}
+#logExplorer #logCitation{border:0;margin:4px 0 14px;background:none}
+#inventory #logExplorer #logCitation summary{display:flex;justify-content:flex-start;gap:12px;max-width:max-content;
+  font-size:13px;font-weight:550;color:var(--green);padding:4px 0}
+#logSource{color:var(--muted);overflow-wrap:anywhere;font-size:13px;line-height:1.65}
+#logNotice{padding:9px 14px;border-left:3px solid #af7230;background:#fff7e8;color:#774306;margin:10px 0 15px;font-size:13px}
+#logFilter{display:grid;gap:12px 16px;grid-template-columns:minmax(150px,1.3fr) minmax(74px,.53fr) minmax(154px,1fr) minmax(147px,1fr) auto;align-items:end;
+  padding:14px 17px 16px;background:#f4f7fa;border-radius:8px}
+#logFilter label{display:block;color:#405970;font-size:12px;font-weight:560;min-width:0}
+#logFilter :is(input,select,.ftChoice){width:100%;min-width:0;height:37px;margin-top:6px;padding:7px 10px;background:white;color:var(--ink);
+  font-size:13px;font-weight:430;border:1px solid #becbd8;border-radius:6px}
+#logFilter input{display:block}
+#logFilter button[type=reset]{min-height:37px}
+#logExplorer :is(#logStatus,#logLimits){font-size:13px;color:#465d71;margin:16px 0 12px}
+#logResults table{width:100%;table-layout:auto;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+#logResults :is(td,th){text-align:right;padding:12px 9px;border:0;border-bottom:1px solid #dce4eb;vertical-align:top}
+#logResults th{font-weight:560}
+#logResults thead th{background:#f4f7fa;color:#485e71;font-size:12px;padding-block:8px}
+#logResults tr>:is(:first-child,:nth-child(2),:last-child){text-align:left}
+#logResults tbody tr:hover{background:#f7f9fc}
+#logResults tr>:nth-child(2){overflow-wrap:anywhere;min-width:145px;width:42%}
+#logResults tr>:last-child{white-space:nowrap}
+#logResults :is(td,th) small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+#logResults button{padding:0}
+@container (max-width:760px){
+  #logFilter{grid-template-columns:1fr 1fr}
+  #logResults :is(table,tbody){display:block}
+  #logResults thead{position:absolute;height:1px;width:1px;clip-path:inset(50%);overflow:hidden}
+  #logResults tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:15px 0;border-top:1px solid var(--line)}
+  #logResults tbody tr>:is(td,th){width:auto;border:0;text-align:left;padding:0;min-width:0;white-space:normal;font-size:14px}
+  #logResults tbody tr>th{grid-column:1/-1}
+  #logResults tbody :is(td:nth-child(2),td:last-child){grid-column:1/-1}
+  #logResults td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px;font-weight:450}
+  #logResults td time{white-space:nowrap;font-size:13px}
+  #logResults button{font-size:15px!important}
+}
+@container (max-width:440px){#logFilter{gap:10px;padding:12px}#logFilter button[type=reset]{justify-self:start;min-height:25px;padding:4px 0}}
+@container (max-width:352px){#logFilter{grid-template-columns:1fr}}

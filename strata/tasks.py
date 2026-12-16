@@ -31,11 +31,13 @@ CREATE TABLE task_index (
     executable TEXT, result TEXT, view TEXT, uri_mismatch INTEGER, needle TEXT
 );
 CREATE TABLE task_coverage (omitted INTEGER);
+CREATE TABLE task_running (id INTEGER PRIMARY KEY, instance TEXT NOT NULL);
 """
 # A Tree and Tasks pair must agree on the key path and GUID in the same
 # SOFTWARE source. A second hive in the collection must never supply the peer.
 GROUPS = """
 CREATE INDEX task_order ON task_index(key, time DESC, id);
+CREATE INDEX task_scheduler ON task_index(action,key) WHERE origin='Scheduler';
 CREATE INDEX task_peer ON task_index(source_id, guid, key, origin) WHERE guid IS NOT NULL;
 CREATE INDEX task_hive_name ON task_index(source_id,key,origin) WHERE guid IS NOT NULL;
 CREATE TABLE task_groups AS
@@ -62,6 +64,10 @@ FROM task_index t LEFT JOIN reused ON t.source_id=reused.source_id AND t.guid=re
 GROUP BY t.key;
 CREATE UNIQUE INDEX task_group_key ON task_groups(key);
 """
+ACTIVITY = {
+    "failures": tuple(evtx.SCHEDULER_EVENTS[n][0] for n in (101, 103, 202, 203)),
+    "processes": (evtx.SCHEDULER_EVENTS[129][0],),
+}
 SCOPES = {
     "xml_only": "xml>0 AND tree+cache+events=0",
     "registry_only": "tree+cache>0 AND xml+events=0",
@@ -72,6 +78,8 @@ SCOPES = {
     "difference": "g.uri_mismatch=1 OR g.shared_guid=1 OR g.guid_mismatch=1",
     "started": "starts>0",
     "multiple_hosts": "hosts>1",
+    **{scope: "g.key IN (SELECT key FROM task_index WHERE origin='Scheduler' AND action IN ("
+       + ",".join("?" for _ in actions) + "))" for scope, actions in ACTIVITY.items()},
 }
 ORDER = {"latest": "g.latest DESC, g.key", "name": "g.key", "count": "g.n DESC, g.key"}
 
@@ -100,7 +108,7 @@ def _observation(row):
     if not isinstance(data, dict):
         return
     origin = SNAPSHOTS.get((kind, action))
-    name = guid = host = instance = identity = image = result = view = None
+    name = guid = host = instance = running = identity = image = result = view = None
     mismatch = False
     search = []
     if kind == case.EVENTS:
@@ -112,10 +120,19 @@ def _observation(row):
         name = _name(data.get("TaskName"))
         host = _text(data.get("Computer"))
         if origin == "Scheduler":
-            identity = _text(data.get("UserContext"))
-            instance = _guid(data.get("TaskInstanceId")) or _guid(data.get("InstanceId"))
-            image = _text(data.get("ActionName"))
-            value = data.get("ResultCode")
+            # Enforce the event schema on older imports too. A correlation ID,
+            # writer PID or engine PID cannot identify a task's child process.
+            fields = evtx._task_fields(int(code), {
+                k: v for k, v in data.items() if type(v) in (str, int)
+            })
+            identity = _text(fields.get("UserContext")) or _text(fields.get("UserName"))
+            instance = (_guid(fields.get("TaskInstanceId")) or _guid(fields.get("InstanceId"))
+                        or _guid(fields.get("QueuedTaskInstanceId")))
+            running = _guid(fields.get("RunningTaskInstanceId"))
+            image = _text(fields.get("ActionName")) or _text(fields.get("Path"))
+            if fields.get("ProcessID") is not None:
+                search.append(str(fields["ProcessID"]))
+            value = fields.get("ResultCode")
             result = str(value) if type(value) is int else _text(value)
         else:
             identity = _text(data.get("SubjectUserName")) or _text(data.get("SubjectUserSid"))
@@ -144,10 +161,10 @@ def _observation(row):
     if not name and not (origin == "Tasks" and guid):
         return
     key = (name or "guid:" + guid).casefold()
-    search.extend((name, guid, instance, action, host, identity, image, result))
+    search.extend((name, guid, instance, running, action, host, identity, image, result))
     needle = "\n".join(v for v in search if v).casefold().replace("/", "\\")
     return (number, sid, key, name, origin, action, when, guid, host, host and host.casefold(),
-            instance, identity, image, result, view, int(mismatch), needle)
+            instance, identity, image, result, view, int(mismatch), needle), running
 
 
 def build_index(db, check=lambda: None, *, target=None):
@@ -165,7 +182,12 @@ def build_index(db, check=lambda: None, *, target=None):
         if item is None:
             omitted += 1
         else:
-            idx.execute("INSERT INTO task_index VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", item)
+            row, running = item
+            idx.execute("INSERT INTO task_index VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
+            # A queue event can refer to two different instances. One event
+            # stays one observation, regardless of how many instances it cites.
+            if running:
+                idx.execute("INSERT INTO task_running VALUES (?,?)", (row[0], running))
     idx.execute("INSERT INTO task_coverage VALUES (?)", (omitted,))
     check()
     idx.executescript(GROUPS)
@@ -174,7 +196,10 @@ def build_index(db, check=lambda: None, *, target=None):
 
 @contextmanager
 def _index(db):
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_groups'").fetchone():
+    # Earlier indexes lack the second instance role. Recompute only from
+    # retained events, never alter the original case or assume log coverage.
+    if db.execute("""SELECT count(*) FROM sqlite_master WHERE type='table'
+                      AND name IN ('task_groups','task_running')""").fetchone()[0] == 2:
         yield db
     else:
         with closing(sqlite3.connect(":memory:")) as scratch:
@@ -182,7 +207,7 @@ def _index(db):
             yield scratch
 
 
-def _coverage(db, idx):
+def _coverage(db, idx, groups=()):
     observations = dict(idx.execute("SELECT origin,count(*) FROM task_index GROUP BY origin"))
     inputs = {}
     for kind in (case.TASK_XML, case.TASK_CACHE, case.EVENTS):
@@ -194,7 +219,20 @@ def _coverage(db, idx):
             JOIN sources s ON s.id=r.source_id WHERE s.kind=? AND
             json_extract(r.report,'$.state') IN ('partial','skipped')""", (case.TASK_CACHE,)).fetchone()[0]
     omitted, = idx.execute("SELECT omitted FROM task_coverage").fetchone()
-    return dict(inputs=inputs, sources={s: observations.get(s, 0) for s in ORIGINS}, omitted=omitted)
+    # Keep counts case-wide even when a filter shows only one page or host.
+    page = {g["key"]: g for g in groups}
+    counts = dict.fromkeys(ACTIVITY, 0)
+    for group in groups:
+        group.update(counts)
+    for label, actions in ACTIVITY.items():
+        slots = ",".join("?" for _ in actions)
+        for key, n in idx.execute(f"""SELECT key,count(*) FROM task_index WHERE origin='Scheduler'
+                                   AND action IN ({slots}) GROUP BY key""", actions):
+            counts[label] += n
+            if key in page:
+                page[key][label] = n
+    return dict(inputs=inputs, sources={s: observations.get(s, 0) for s in ORIGINS}, omitted=omitted,
+                **counts)
 
 
 def _options(args):
@@ -239,8 +277,11 @@ def _where(filters):
         params.append(filters["q"].strip().casefold().replace("/", "\\"))
     if "scope" in filters:
         clauses.append("(" + SCOPES[filters["scope"]] + ")")
-    for key, field in (("task", "g.key"), ("origin", "t.origin"),
-                       ("instance", "t.instance"), ("host", "t.host_key")):
+        params.extend(ACTIVITY.get(filters["scope"], ()))
+    if "instance" in filters:
+        clauses.append("(t.instance=? OR running.instance=?)")
+        params.extend((filters["instance"], filters["instance"]))
+    for key, field in (("task", "g.key"), ("origin", "t.origin"), ("host", "t.host_key")):
         if key in filters:
             clauses.append(field + "=?")
             params.append(filters[key])
@@ -254,15 +295,16 @@ WHY = {
     "Scheduler": "Task Scheduler event. Verify the instance, computer and action result separately.",
     "Security": "Security audit of a configuration change. The subject account made the change.",
 }
-FIELDS = ("id", "key", "name", "origin", "action", "time", "host", "instance", "guid", "identity",
+FIELDS = ("id", "key", "name", "origin", "action", "time", "host", "instance",
+          "instance_role", "running_instance", "guid", "identity", "pid",
           "executable", "result", "view", "meaning", "artifact_path", "locator", "sha256", "details")
-JOIN = " FROM task_groups g JOIN task_index t ON g.key=t.key"
+JOIN = " FROM task_groups g JOIN task_index t ON g.key=t.key LEFT JOIN task_running running ON running.id=t.id"
 
 
 def _records(db, idx, filters, offset=None):
     where, params = _where(filters)
     sql = ("SELECT t.id,t.key,t.name,t.origin,t.action,t.time,t.host,t.instance,t.guid,t.identity,"
-           "t.executable,t.result,t.view" + JOIN + where + " ORDER BY " +
+           "t.executable,t.result,t.view,running.instance AS running_instance" + JOIN + where + " ORDER BY " +
            ORDER[filters.get("sort", "latest")] +
            ",CASE t.origin WHEN 'XML' THEN 0 WHEN 'Tree' THEN 1 WHEN 'Tasks' THEN 2 ELSE 3 END,t.time DESC,t.id")
     if offset is not None:
@@ -276,7 +318,23 @@ def _records(db, idx, filters, offset=None):
             record = dict(zip(keys, row))
             source = citations[record["id"]]
             record.update(meaning=WHY[record["origin"]], artifact_path=source["source"],
-                          locator=source["locator"], sha256=source["sha256"], details=source["details"])
+                          locator=source["locator"], sha256=source["sha256"], details=source["details"],
+                          pid=None, instance_role=None)
+            if record["origin"] == "Scheduler":
+                details = record["details"]
+                code = str(details.get("Event ID"))
+                if record["instance"]:
+                    record["instance_role"] = "Queued" if code in ("324", "325") else "Instance"
+                if code == "129":
+                    pid = evtx.scheduler_pid(details.get("ProcessID"))
+                    record["pid"] = str(pid) if pid is not None else None
+                    record["meaning"] = ("Scheduler reported a process creation without a task instance ID. "
+                                         "Check host, PID, path and time against process records.")
+                elif code == "324":
+                    record["meaning"] = ("The queued request and the already running instance have separate "
+                                         "roles. A queue event cannot establish a new start.")
+                elif code == "325":
+                    record["meaning"] = "Task request queued. Check later start and completion records."
             yield record
 
 
@@ -294,11 +352,11 @@ def page(db, args):
             base = " FROM task_groups g" + where
             total, n = idx.execute("SELECT count(*),coalesce(sum(n),0)" + base, params).fetchone()
             order = ORDER[filters.get("sort", "latest")]
-            items = case.rows(idx, "SELECT *" + base + " ORDER BY " + order + " LIMIT ? OFFSET ?",
-                              [*params, PAGE_SIZE, offset])
-            results = dict(total=total, observations=n, items=items)
+            groups = case.rows(idx, "SELECT *" + base + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+                               [*params, PAGE_SIZE, offset])
+            results = dict(total=total, observations=n, items=groups)
         return dict(results, page_size=PAGE_SIZE, offset=offset, filters=filters,
-                    coverage=_coverage(db, idx), limitation=LIMITATION)
+                    coverage=_coverage(db, idx, groups), limitation=LIMITATION)
 
 
 def _download(db, filters, fmt):
