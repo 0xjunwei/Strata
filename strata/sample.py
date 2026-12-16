@@ -97,7 +97,9 @@ def generate(root):
     (profile / "NTUSER.DAT").write_bytes(hive(new))
     config = root / "Windows" / "System32" / "config"
     config.mkdir(parents=True)
-    (config / "SYSTEM").write_bytes(sample_registry.system())
+    system, log = sample_registry.pending_service()
+    (config / "SYSTEM").write_bytes(system)
+    (config / "SYSTEM.LOG1").write_bytes(log)
     (config / "SOFTWARE").write_bytes(sample_registry.software())
     (root / "Security.evtx").write_bytes(sample_evtx.generate())
     (root / "demo-pslist.csv").write_bytes(memory.sample())

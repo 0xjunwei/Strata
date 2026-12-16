@@ -21,18 +21,20 @@ class _BoundedHive(RegistryHive):
         return raw < 0, data
 
 
+def checksum(block):
+    result = 0
+    for value in struct.unpack_from("<127I", block):
+        result ^= value
+    return result ^ 1 if result in (0, 0xffffffff) else result
+
+
 def open_hive(stream, warn):
     stream.seek(0)
     block = stream.read(512)
     if len(block) != 512 or block[:4] != b"regf":
         warn("Expected a REGF hive")
         return None
-    checksum = 0
-    for value in struct.unpack_from("<127I", block):
-        checksum ^= value
-    if checksum in (0, 0xffffffff):
-        checksum ^= 1
-    if checksum != struct.unpack_from("<I", block, 508)[0]:
+    if checksum(block) != struct.unpack_from("<I", block, 508)[0]:
         warn("Registry base block checksum mismatch. Check the hive against the acquisition")
     try:
         hive = _BoundedHive(stream)

@@ -1,8 +1,9 @@
 """Small, deterministic single-bin REGF hives for the demo and parser tests."""
 import codecs
 from datetime import datetime, timezone
-from struct import pack, pack_into, unpack
+from struct import pack, pack_into, unpack, unpack_from
 
+from .hvle import marvin32
 from .readers import EPOCH, RECENT
 
 
@@ -96,11 +97,11 @@ def hive(keys, *, timestamp=None):
     return bytes(header + page)
 
 
-def system():
+def system(start=2):
     return hive({
         "Select": {"Current": 1},
         SERVICE: {"DisplayName": "Example Service", "ImagePath": EXAMPLE,
-                  "Start": 2, "Type": 16, "ObjectName": "LocalSystem"},
+                  "Start": start, "Type": 16, "ObjectName": "LocalSystem"},
     }, timestamp=_time(8, 45, 0))
 
 
@@ -120,3 +121,43 @@ def ntuser(filename="Budget Q1.xlsx"):
         COUNT: {codecs.encode(EXAMPLE, "rot_13"): bytes(activity)},
         USER_RUN: {"CaseyNotes": r"C:\Users\Casey\AppData\Local\Northwind\Notes.exe"},
     })
+
+
+def transaction_header(data, name, first, second, *, log=False):
+    block = bytearray(data[:512])
+    pack_into("<II", block, 4, first, second)
+    if log:
+        pack_into("<Q", block, 12, 0)
+        pack_into("<I", block, 28, 6)
+    block[48:112] = name.encode("utf-16-le").ljust(64, b"\0")
+    # Each hive and its logs share the resource manager, log and transaction manager IDs.
+    start = 1 + 48 * ("SYSTEM", "SOFTWARE", "NTUSER.DAT").index(name)
+    ids = bytes(range(start, start + 48))
+    block[112:144] = ids[:32]
+    block[148:164] = ids[32:]
+    block[164:168] = b"rmtm"
+    checksum = 0
+    for word in unpack_from("<127I", block):
+        checksum ^= word
+    if checksum in (0, 0xffffffff):
+        checksum ^= 1
+    pack_into("<I", block, 508, checksum)
+    return bytes(block)
+
+
+def transaction_log(name, before, after, sequence):
+    """Include only changed 512-byte pages. Offsets are relative to the first hive bin."""
+    offsets = [i for i in range(4096, len(after), 512) if before[i:i+512] != after[i:i+512]]
+    refs = b"".join(pack("<II", i - 4096, 512) for i in offsets)
+    pages = b"".join(after[i:i+512] for i in offsets)
+    size = (40 + len(refs) + len(pages) + 511) & ~511
+    body = (refs + pages).ljust(size - 40, b"\0")
+    head = pack("<4s5IQ", b"HvLE", size, 0, sequence, len(after) - 4096, len(offsets), marvin32(body))
+    return transaction_header(after, name, sequence, sequence, log=True) + head + pack("<Q", marvin32(head)) + body
+
+
+def pending_service():
+    """One synthetic service switches from manual to automatic start."""
+    before, after = system(start=3), system()
+    main = transaction_header(before, "SYSTEM", 61, 60) + before[512:]
+    return main, transaction_log("SYSTEM", before, after, 60)

@@ -81,6 +81,14 @@ def _stamp(parts):
     return result
 
 
+def _registry_stamp(hives):
+    """Check the names and metadata of adjacent logs, including additions after inspection."""
+    logs = sorted(p for folder in {folder for folder, _ in hives} for p in folder.iterdir()
+                  if (folder, case.HIVE_LOGS.get(p.name.casefold())) in hives
+                  and not case._link(p) and p.is_file())
+    return list(zip(logs, _stamp(logs)))
+
+
 class Manager:
     def __init__(self, library=None):
         self.library = Path(library or default_library()).absolute()
@@ -134,6 +142,7 @@ class Manager:
 
     def inspect(self, source, kind):
         path = path_from(source)
+        hives, logs = set(), []
         if path.is_symlink():
             raise ValueError("Choose the original file or directory instead of a symlink.")
         if kind == "folder":
@@ -143,7 +152,9 @@ class Manager:
             if not inputs:
                 raise ValueError("No supported Windows artifacts found in this folder.")
             parts = list(dict.fromkeys(p for _, p, _ in inputs))
-            data = {"format": "Folder", "count": len(parts), "volumes": []}
+            hives = {(p.parent, p.name.casefold()) for k, p, _ in inputs if k in case.HIVES}
+            logs = _registry_stamp(hives)
+            data = {"format": "Folder", "count": len(parts), "registry_logs": len(logs), "volumes": []}
         elif kind == "image":
             with open_image(path) as image:
                 parts = image.parts
@@ -154,7 +165,7 @@ class Manager:
         else:
             raise ValueError("Select a disk image or an artifact folder.")
         key = secrets.token_urlsafe(18)
-        checked = (path, data, parts, _stamp(parts))
+        checked = (path, data, parts, _stamp(parts), hives, logs)
         with self.lock:
             if len(self.selections) >= 8:
                 self.selections.pop(next(iter(self.selections)))
@@ -208,7 +219,9 @@ class Manager:
                     case.build(root, output, demo=True)
             return self.register(output, remember=False)
 
-    def start(self, key, title, directory, volume=None, memory_key=None, memory_files=None):
+    def start(self, key, title, directory, volume=None, memory_key=None, memory_files=None, *, registry_replay=True):
+        if type(registry_replay) is not bool:
+            raise ValueError("registry_replay must be true or false.")
         title = case_name(title)
         directory = path_from(directory)
         with self.lock:
@@ -216,7 +229,7 @@ class Manager:
                 raise ValueError("Wait for the current import to finish.")
             if key not in self.selections:
                 raise ValueError("Inspect the source again before importing.")
-            path, data, parts, stamp = self.selections[key]
+            path, data, parts, stamp, hives, logs = self.selections[key]
             allowed = [v["number"] for v in data["volumes"]]
             if (allowed and (type(volume) is not int or volume not in allowed)) or (not allowed and volume is not None):
                 raise ValueError("Select one of the inspected NTFS volumes.")
@@ -245,11 +258,12 @@ class Manager:
             self.job = {"id": secrets.token_urlsafe(12), "title": title, "path": str(output),
                         "state": "running", "message": "Checking source files"}
             self.worker = threading.Thread(target=self._run, args=(path, output, parts, stamp, volume, title, memory_input),
+                                           kwargs={"registry_replay": registry_replay, "hives": hives, "logs": logs},
                                            name="strata-import", daemon=False)
             self.worker.start()
             return dict(self.job)
 
-    def _run(self, path, output, parts, stamp, volume, title, memory_input):
+    def _run(self, path, output, parts, stamp, volume, title, memory_input, *, registry_replay, hives, logs):
         def progress(message):
             with self.lock:
                 self.job["message"] = message
@@ -257,7 +271,9 @@ class Manager:
         try:
             if _stamp(parts) != stamp:
                 raise ValueError("The evidence changed after inspection. Inspect it again.")
-            options = {}
+            if registry_replay and hives and _registry_stamp(hives) != logs:
+                raise ValueError("Registry logs changed after inspection. Inspect the evidence again.")
+            options = {"registry_replay": registry_replay}
             if memory_input:
                 folder, files = memory_input
                 if case.inspect_memory(folder, list(files)) != files:
@@ -286,7 +302,8 @@ class Manager:
             if "memory_dir" in data:
                 raise ValueError("Inspect and select the memory folder before creating this case.")
             return self.start(data["key"], data["title"], data["directory"], data.get("volume"),
-                              data.get("memory_key"), data.get("memory_files"))
+                              data.get("memory_key"), data.get("memory_files"),
+                              registry_replay=data.get("registry_replay", True))
         if name in ("open", "peer"):
             return {"url": self.register(path_from(data["path"]), remember=name == "open")}
         if name == "demo":

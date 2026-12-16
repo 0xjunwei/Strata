@@ -87,7 +87,8 @@
 #newCase .intro{font-size:14px;margin-top:6px}
 .caseSetup{border-top:1px solid var(--line);margin-top:23px}
 .ftLibrary .outline,.ftLibrary .primary,.ftLibrary .browse{padding-inline:15px;min-height:38px}
-.ftLibrary .primary{min-height:40px;padding-inline:19px}
+.ftLibrary .primary{min-height:40px;padding-inline:19px;transition:none}
+.ftLibrary .primary:enabled{background:var(--green);border-color:var(--green);color:white}
 .ftLibrary .primary:disabled{color:#687987;background:#e5ebee;border-color:#e5ebee}
 .ftLibrary input[type=text],.ftLibrary .inputRow input{height:40px}
 .ftLibrary #destination,.ftLibrary #database,.ftLibrary #sourcePath{font:12.5px var(--mono)}

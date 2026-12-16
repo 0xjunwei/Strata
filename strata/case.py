@@ -7,13 +7,14 @@ import os
 import re
 import sqlite3
 import stat
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import NamedTuple
 
 from . import __version__, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
-from . import registry_services, registry_startup
+from . import registry_comparison, registry_recovery, registry_services, registry_startup
 from .images import open_image
 from .paths import build_paths
 
@@ -30,6 +31,9 @@ PROFILES = "Registry profiles"
 REGISTRY = (STARTUP, SERVICES, PROFILES)
 # One physical hive can support several independent artifact inventories.
 HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP,)}
+HIVES = ("RecentDocs", SERVICES, PROFILES)
+HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat")
+             for suffix in (".log", ".log1", ".log2")}
 HISTORY_SIDECARS = ("history-wal", "history-journal")
 READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
            "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
@@ -185,6 +189,23 @@ def _companion(kind, name, siblings, folder=None):
                      if n in siblings and (folder is None or (folder / siblings[n]).is_file()))
 
 
+def _link(path):
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _open_hive(path):
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_NONBLOCK", 0))
+    with ExitStack() as stack:
+        stack.callback(os.close, fd)
+        status = os.fstat(fd)
+        if not stat.S_ISREG(status.st_mode) or getattr(status, "st_file_attributes", 0) & 0x400:
+            raise ValueError("Expected a regular Registry file.")
+        result = os.fdopen(fd, "rb")
+        stack.pop_all()
+        return result
+
+
 def collect(root, *, check=lambda: None):
     def fail(exc):
         raise exc
@@ -194,7 +215,7 @@ def collect(root, *, check=lambda: None):
         check()
         siblings = {x.casefold(): x for x in files + dirs if not (Path(folder) / x).is_symlink()}
         in_bin = any(x.casefold() == "$recycle.bin" for x in Path(folder).parts)
-        dirs[:] = sorted(d for d in dirs if not (Path(folder) / d).is_symlink()
+        dirs[:] = sorted(d for d in dirs if not _link(Path(folder) / d)
                          and not (in_bin and d.casefold().startswith("$r")))
         for name in sorted(files):
             check()
@@ -206,9 +227,11 @@ def collect(root, *, check=lambda: None):
                         (part.casefold() for part in p.parent.parts), lambda: p.open("rb")):
                     continue
                 partner = _companion(kind, name, siblings, p.parent)
+                if kind in HIVES:
+                    partner = tuple(sorted(p.parent / f for f in files
+                                           if HIVE_LOGS.get(f.casefold()) == name.casefold()
+                                           and not _link(p.parent / f) and (p.parent / f).is_file()))
                 found.append((kind, p, partner))
-                for extra in HIVE_READERS.get(kind, ()):
-                    found.append((extra, p, None))
     if sum(k == "MFT" for k, _, _ in found) > 1 or sum(k == "USN Journal" for k, _, _ in found) > 1:
         raise ValueError("Use one volume per case. Multiple $MFT or $J inputs found")
     return found
@@ -261,7 +284,15 @@ def _ingest_memory(db, folder, files, progress):
     verify()
 
 
-def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None):
+class _Hive(NamedTuple):
+    size: int
+    digest: str
+    report: dict
+    details: dict
+    raw: object
+
+
+def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -269,10 +300,13 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None)
     warnings = []
     issues = 0
     count = 0
+    comparison = None
 
     def warn(message):
         nonlocal issues
         progress.check()
+        if comparison:
+            comparison.stop("The replayed hive reader reported a warning. Compare the sources manually.")
         issues += 1
         if len(warnings) < 6:
             warnings.append(str(message)[:300])
@@ -280,7 +314,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None)
     def emit(path, action, locator, meta, identity=None, time=None):
         nonlocal count
         progress.check()
-        name = ntpath.basename(path.rstrip("\\/"))
+        name = readers.target_name(path)
         if not name or "\0" in path:
             raise ValueError("Missing or invalid target name")
         entity = "ntfs:" + identity if identity else "path:" + path.casefold()
@@ -296,9 +330,12 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None)
             # A PID, image name or endpoint can recur across captures and hosts.
             # The source and row identify one observation, never a process lifetime.
             entity = f"memory:{sid}:{locator}"
-        db.execute("""INSERT INTO events(source_id,entity,name,folded,path,action,time,locator,details)
+        stored = {**meta, **hive.details} if hive else meta
+        row_id = db.execute("""INSERT INTO events(source_id,entity,name,folded,path,action,time,locator,details)
                        VALUES (?,?,?,?,?,?,?,?,?)""",
-                   (sid, entity, name, name.casefold(), path, action, time, locator, json.dumps(meta)))
+                   (sid, entity, name, name.casefold(), path, action, time, locator, json.dumps(stored))).lastrowid
+        if comparison:
+            comparison.observe(row_id, path, action, locator, meta, time)
         count += 1
         if count % 256 == 0:
             progress(f"Reading {kind} · {count:,} records", force=False)
@@ -309,9 +346,16 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None)
     try:
         with opener() as f:
             before = os.fstat(f.fileno()) if local else None
-            size = f.seek(0, os.SEEK_END)
-            f.seek(0)
-            digest = progress.digest(f, size, label)
+            if hive:
+                size, digest, report = hive.size, hive.digest, hive.report.copy()
+                db.execute("""CREATE TABLE IF NOT EXISTS registry_recovery
+                           (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)""")
+                if report["state"] in ("skipped", "partial"):
+                    warn(report["reason"])
+            else:
+                size = f.seek(0, os.SEEK_END)
+                f.seek(0)
+                digest = progress.digest(f, size, label)
             db.execute("UPDATE sources SET bytes=?, sha256=? WHERE id=?", (size, digest, sid))
             f.seek(0)
             options = {"partner": partner} if kind == "Recycle Bin" else {}
@@ -326,6 +370,17 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None)
             if kind == STARTUP and re.fullmatch(
                     r"(?:\[ntfs:\d+:\d+\] )?ntuser\.dat", ntpath.basename(label), re.I):
                 reader = registry_startup.read_user
+            if hive and report["applied"]:
+                comparison = registry_comparison.Comparison(progress.check)
+                try:
+                    hive.raw.seek(0)
+                    reader(hive.raw, comparison.baseline, comparison.main_warning, **options)
+                except (ImportCancelled, sqlite3.Error):
+                    raise
+                except registry_comparison.Unavailable as exc:
+                    comparison.stop(str(exc))
+                except Exception:
+                    comparison.stop("The main hive reader could not complete the comparison.")
             reader(f, emit, warn, **options)
             if local:
                 after = os.fstat(f.fileno())
@@ -343,10 +398,72 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None)
         raise
     except Exception as exc:  # Isolate corrupt inputs and report failures in the source inventory.
         warn(f"{type(exc).__name__}: {exc}")
+    if hive:
+        if comparison:
+            report["comparison"] = comparison.finish(db)
+        db.execute("INSERT INTO registry_recovery VALUES (?,?)", (sid, json.dumps(report)))
     db.execute("UPDATE sources SET issues=?,warnings=? WHERE id=?", (issues, json.dumps(warnings), sid))
+    return sid
 
 
-def _additional_artifacts(db, fs, progress):
+def _recovery_details(report):
+    if not report["applied"]:
+        return {}
+    logs = [{key: log[key] for key in ("name", "sha256", "first", "last", "entries")}
+            for log in report["logs"] if log["status"] == "applied"]
+    logs.sort(key=lambda item: (item["first"] - report["first"]) & 0xffffffff)
+    details = {"Registry view": "Replayed", "Applied Registry logs": logs,
+               "Recovered hive SHA-256": report["derived_sha256"]}
+    if report["state"] == "partial":
+        details.update({"Registry view": "Partial replay", "Registry recovery note": report["reason"]})
+    return details
+
+
+def _ingest_hive(db, kind, label, opener, logs, *, progress=None, registry_replay=True, local=False):
+    """Hash the physical source once, and give all readers the same verified view."""
+    progress = progress or _Progress()
+    roles = (kind, *HIVE_READERS.get(kind, ()))
+    with ExitStack() as stack:
+        progress.check()
+        try:
+            raw = stack.enter_context(opener())
+            before = os.fstat(raw.fileno()) if local else None
+            size = raw.seek(0, 2)
+            raw.seek(0)
+            digest = progress.digest(raw, size, label)
+        except (ImportCancelled, sqlite3.Error):
+            raise
+        except Exception:
+            # Keep the original per-reader error handling for unreadable inputs.
+            for role in roles:
+                ingest(db, role, label, opener, local=local, progress=progress)
+            return
+        progress(f"Checking Registry transactions · {label}")
+        try:
+            view, report = registry_recovery.prepare(
+                raw, size, digest, logs, enabled=registry_replay, check=progress.check, local=local)
+        except (ImportCancelled, sqlite3.Error):
+            raise
+        except Exception as exc:
+            view = raw
+            report = dict(state="skipped", reason=f"Registry recovery unavailable ({type(exc).__name__}).",
+                          applied=0, logs=[], primary=None, secondary=None, derived_sha256=None)
+        if view is not raw:
+            stack.callback(view.close)
+        hive = _Hive(size, digest, report, _recovery_details(report), raw)
+        ids = [ingest(db, role, label, lambda: nullcontext(view), progress=progress, hive=hive)
+               for role in roles]
+        if local:
+            after = os.fstat(raw.fileno())
+            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                for sid in ids:
+                    db.execute("DELETE FROM events WHERE source_id=?", (sid,))
+                    db.execute("DELETE FROM registry_recovery WHERE source_id=?", (sid,))
+                    db.execute("UPDATE sources SET issues=1,warnings=?,sha256=NULL WHERE id=?",
+                               (json.dumps(["Hive changed while reading. Records discarded."]), sid))
+
+
+def _additional_artifacts(db, fs, progress, *, registry_replay=True):
     """Discover secondary artifacts from live MFT names. Never mount or follow reparse targets."""
     def stream(entity):
         segment, sequence = map(int, entity.removeprefix("ntfs:").split(":"))
@@ -357,16 +474,16 @@ def _additional_artifacts(db, fs, progress):
             raise ValueError("Skipped reparse point")
         return closing(record.open())
 
-    candidates = db.execute("""
+    candidates = db.execute(f"""
         SELECT e.entity, e.name, e.details, h.path, h.status
         FROM events e JOIN historical h ON h.event_id=e.id
         WHERE e.action='File record snapshot' AND
         (e.folded IN ('ntuser.dat','software','system') OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
          OR e.folded LIKE '$i%' OR e.folded LIKE '$r%' OR e.folded LIKE '%.evtx'
-         OR e.folded LIKE '%.pf'
+         OR e.folded LIKE '%.pf' OR e.folded IN ({','.join('?' for _ in HIVE_LOGS)})
          OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt'))
-    """)
-    items, siblings = [], {}
+    """, tuple(HIVE_LOGS))
+    items, siblings, hive_logs = [], {}, {}
     for entity, name, data, full, status in candidates:
         progress.check()
         meta = json.loads(data)
@@ -378,6 +495,11 @@ def _additional_artifacts(db, fs, progress):
             siblings.setdefault(parent, {})[folded] = name
             continue
         if meta["Directory"]:
+            continue
+        if folded in HIVE_LOGS:
+            if parent:
+                hive_logs.setdefault((parent, HIVE_LOGS[folded]), []).append(
+                    (name, lambda ref=entity: stream(ref)))
             continue
         kind = identify(Path(name))
         # Volatility exports are deliberately supplied in an evidence folder.
@@ -396,16 +518,18 @@ def _additional_artifacts(db, fs, progress):
             continue
         label = full if full and status == "snapshot" else f"[{entity}] {full or name}"
         items.append((kind, entity, label, parent, name))
-        for extra in HIVE_READERS.get(kind, ()):
-            items.append((extra, entity, label, parent, name))
 
     for i, (kind, entity, label, parent, name) in enumerate(items, 1):
         progress(f"Reading additional artifacts · {i:,} of {len(items):,}", force=i == 1)
+        if kind in HIVES:
+            _ingest_hive(db, kind, label, lambda: stream(entity), hive_logs.get((parent, name.casefold()), []),
+                         progress=progress, registry_replay=registry_replay)
+            continue
         partner = _companion(kind, name, siblings.get(parent, {}))
         ingest(db, kind, label, lambda: stream(entity), partner, progress=progress)
 
 
-def _ingest_image(db, path, fmt, number, progress):
+def _ingest_image(db, path, fmt, number, progress, *, registry_replay=True):
     progress("Opening disk image")
     with open_image(path, fmt, progress=progress) as image:
         volume = image.select(number)
@@ -423,7 +547,7 @@ def _ingest_image(db, path, fmt, number, progress):
         _reconstruct(db, progress)
         metadata["file_hashes"] = filehash.collect(db, fs, progress)
         progress("Locating additional artifacts")
-        _additional_artifacts(db, fs, progress)
+        _additional_artifacts(db, fs, progress, registry_replay=registry_replay)
         db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(metadata),))
 
 
@@ -456,10 +580,12 @@ def _publish(staging, output, progress):
 
 
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
-          title=None, cancel=None, memory_dir=None, memory_files=None):
+          title=None, cancel=None, memory_dir=None, memory_files=None, registry_replay=True):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
+    if not isinstance(registry_replay, bool):
+        raise ValueError("Registry replay must be a boolean.")
     root = Path(root).absolute()
     output = Path(output).absolute()
     if root.is_symlink() or not (root.is_file() or root.is_dir()):
@@ -497,12 +623,17 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                 title = "Northwind" if demo else root.name
             db.execute("INSERT INTO info VALUES (?, ?)", (title, demo))
             if inputs is None:
-                _ingest_image(db, root, fmt, volume, progress)
+                _ingest_image(db, root, fmt, volume, progress, registry_replay=registry_replay)
                 if memory_dir is not None:
                     _ingest_memory(db, memory_dir, memory_inputs, progress)
             else:
                 for i, (kind, p, partner) in enumerate(inputs, 1):
                     progress(f"Reading {kind} · input {i:,} of {len(inputs):,}", force=i == 1)
+                    if kind in HIVES:
+                        logs = [(log.name, lambda path=log: _open_hive(path)) for log in partner]
+                        _ingest_hive(db, kind, p.relative_to(root).as_posix(), lambda: _open_hive(p), logs,
+                                     progress=progress, registry_replay=registry_replay, local=True)
+                        continue
                     ingest(db, kind, p.relative_to(root).as_posix(), lambda: p.open("rb"),
                            partner, True, progress=progress)
                 _reconstruct(db, progress)
@@ -542,6 +673,11 @@ def summary(db):
         for source in result["sources"]:
             if source["id"] in ranges:
                 source["log_range"] = ranges[source["id"]]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='registry_recovery'").fetchone():
+        reports = dict(db.execute("SELECT source_id,report FROM registry_recovery"))
+        for source in result["sources"]:
+            if source["id"] in reports:
+                source["registry"] = json.loads(reports[source["id"]])
     result["kinds"] = list(READERS)
     result["image"] = None
     result["path_counts"] = {}

@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.8.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.9.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -78,14 +78,26 @@ Select **Explore demo case** in the case manager. The command-line demo also rem
 
 Open **Registry** in the demo. For a real investigation, import a disk or an extracted collection with the original hive filenames. Cases indexed before 0.8 still open. Import the original evidence into a new case to populate this view. Reopening an older index cannot recover missing fields.
 
-![Startup entries in two synthetic Registry hives](docs/registry.png)
+![Compare a synthetic service configuration with its main hive](docs/registry.png)
 
 1. **Startup** lists [Run and RunOnce](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys) entries. Choose **User** and check the path of the source hive. Reset, then search for "ExampleMonitor" in the demo. Open the row, choose **Explore links** and compare the configured image path with other artifacts. A configured value alone cannot establish a launch.
 2. **Services & drivers** shows [service parameters](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/hklm-system-currentcontrolset-services-registry-tree) under the control set selected by SYSTEM. Filter by **Automatic** or search for "ExampleService". A service name can match a Windows event in the same case even if the hive lacks a computer name. Verify the host, image path and timestamps independently. An installation event and a service start answer different questions.
 3. **Profiles** maps recorded profile paths to SIDs. Open a mapping and follow the SID to a target SID in a Security event if available. Check the field role and logon outcome. A folder name cannot identify the person at a keyboard.
 4. **Order by → Latest key change** uses the [Registry key last-write time](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regqueryinfokeyw). Multiple values can share the same timestamp. The case timeline and exports keep these observations undated and preserve the key time in the record details. Time filters exclude undated records. CSV and JSON export the entire filtered selection, including each source locator and hive SHA-256.
 
-**Independent check.** In Registry Explorer, open a verified working copy of the same hive. Compare the main hive first, using the exact key and value name listed in STRATA. If transaction logs are available, document any later replay separately. STRATA does not replay LOG1 or LOG2, resolve environment variables or preserve startup command arguments. Blank program paths can reflect an unsupported or ambiguous command. A pending transaction warning means that recent changes may be missing.
+### Compare the main hive and transaction logs
+
+Try **Registry → Services & drivers → ExampleService** in a fresh demo. Open the record and find **Main hive and replay**. The main hive shows Manual, while the copy rebuilt from the adjacent log shows Automatic. Both observations describe configuration. Look for separate evidence to establish whether the service started.
+
+1. Keep the original SYSTEM, SOFTWARE or NTUSER.DAT with its matching transaction logs in the same directory. Keep each user profile separate. For disk images, STRATA uses allocated NTFS entries under the same parent reference. Choose **New case** and leave **Recover pending Registry changes** checked. To preserve a second main-only index, clear the option when creating another case, or add `--no-registry-replay` to `strata ingest`.
+2. Open **Registry → Recovery details** or expand the artifact family in **Evidence coverage**. Check source paths, sequence ranges, warnings and SHA-256 digests. The source digest identifies the main hive. STRATA builds a separate in-memory copy when replay succeeds. Replayed records and their exports cite the derived digest and the applied logs. One physical hive may supply several artifact families. Count its transactions once.
+3. Compare records by their exact locator within each source and artifact family. STRATA separates field differences, differences confined to a shared key timestamp, and records seen in just one view. The first 20 main-only locators are listed. Use a main-only import for all original rows. A locator appearing in one view alone cannot date creation or deletion. Changes to unparsed values or omitted arguments are outside the comparison.
+4. **Partial replay** means the earliest retained transaction starts ahead of the main hive's secondary counter. The two available runs agree at their boundary, but earlier updates may be missing or already present in the main hive. Replay can replace newer data. Review both views before relying on a result. A continuous replay also cannot establish completeness of history.
+5. **Independent check.** In Eric Zimmerman's Registry Explorer, first open a verified working copy of the main hive without replay. Compare the exact key, value and key last-write time. On a separate working copy, load the matching logs for recovery, record the tool version and compare the same fields again. Preserve disagreements and the input hashes. Avoid comparing digests of derived files across tools without checking how each rebuilds the header.
+
+**Limits.** Recovery is for dirty REGF hives with a valid base block and matching modern type 6 [HvLE transaction logs](https://github.com/msuhanov/regf/blob/master/Windows%20registry%20file%20format%20specification.md#log-entries). STRATA checks names, header identifiers, lengths, page ranges, checksums and sequence order. It ignores old tails and retains the main hive on failed validation. Older log formats, deleted key carving and reconstruction of every historical value are outside scope. See [partial reconciliation and missing entries](https://github.com/msuhanov/regf-samples/blob/master/10-missing_log_entries/Missing%20log%20entries.md).
+
+Hive bins are limited to 512 MiB, logs to 64 MiB each and entries to 32 MiB. Differences are withheld if either reader reports a parsing problem, locators repeat, or the comparison exceeds 25,000 records per view or a 16 MiB field budget per reader. Startup arguments are omitted and environment variables are left unresolved. Reimport original evidence to use recovery with a case created before 0.9.
 
 ## Explore relationships
 
@@ -321,9 +333,9 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | PcaAppLaunchDic.txt | Windows 11 application compatibility paths and last recorded times | No complete launch history or user identity. |
 | SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |
 | Volatility 3 CSV | pslist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
-| `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | No LOG replay. Key last-write time is shared across entries. |
+| `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. |
 | SYSTEM | Services and drivers in the selected control set, start mode, service type, account and supported image or DLL paths | No guessing when Select\\Current is missing or ambiguous. |
-| SOFTWARE | Machine Run and RunOnce entries and ProfileList SID mappings | Includes supported 32-bit startup keys. No transaction log replay. |
+| SOFTWARE | Machine Run and RunOnce entries and ProfileList SID mappings | Includes supported 32-bit startup keys and optional transaction replay. |
 
 Disk import looks for machine hives in resolved System32\\config directories and active NTUSER.DAT files by filename. Check the full hive path for copies and alternate installations. Extracted collections use filenames for all three. Independent readers can report the same source hash for a single hive.
 

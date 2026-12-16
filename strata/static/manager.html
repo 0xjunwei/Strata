@@ -88,6 +88,10 @@
         <div id="checking" role="status" hidden>Inspecting evidence…</div>
         <div class="error" id="sourceError" role="alert" hidden></div>
         <div id="volumes" hidden></div>
+        <div id="registryPanel" hidden>
+          <label><input type="checkbox" id="registryReplay" checked aria-describedby="registryHelp">Recover pending Registry changes</label>
+          <p id="registryHelp">Compare the main hive with an in-memory copy rebuilt from matching .LOG1 and .LOG2 files. Gaps before the first transaction are flagged as partial replay. Clear to read only the main hive.</p>
+        </div>
         <div id="memoryPanel" hidden>
           <label><input type="checkbox" id="attachMemory">Add memory CSVs for this image <span>Optional</span></label>
           <div id="memoryOptions" hidden>

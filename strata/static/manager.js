@@ -86,6 +86,8 @@ $("memoryBrowse").onclick=async()=>{
 };
 function clearSelection(){
   inspected=null;
+  hidden("registryPanel");
+  $("registryReplay").checked=true;
   hidden("memoryPanel");hidden("memoryOptions");
   $("attachMemory").checked=false;
   $("memoryPath").value="";
@@ -130,7 +132,8 @@ function showVolumes(data) {
   status.append(heading,kind==="image"?
     bytes(data.size)+" · "+data.count+" input file"+(data.count===1?"":"s")+
     (data.volumes.length>1?" · Select one volume":""):
-    data.count+" artifact"+(data.count===1?"":"s")+" found");
+    data.count+" artifact file"+(data.count===1?"":"s")+
+    (data.registry_logs?" · "+data.registry_logs+" adjacent Registry log"+(data.registry_logs===1?"":"s"):" found"));
   target.replaceChildren(status);
   const notes = [...(data.warnings || [])];
   if (data.member) notes.unshift("ZIP member · "+data.member+" · STRATA verifies the disk during import without extracting a copy.");
@@ -180,6 +183,7 @@ async function inspectSource(path) {
       $("name").value=autoName;
     }
     showVolumes(result);
+    hidden("registryPanel",false);
     hidden("memoryPanel",kind!=="image");
     hidden("manual");
   } catch(error) {
@@ -304,6 +308,7 @@ $("newCase").onsubmit=async e=>{
     const volume=kind==="folder"?null:Number(document.querySelector("input[name=volume]:checked")?.value);
     const memory=$("attachMemory").checked?{memory_key:memorySelection.memory_key,memory_files:memoryFiles()}:{};
     const result=await api("create",{key:inspected.key,volume,title:$("name").value.trim(),
+                                    registry_replay:$("registryReplay").checked,
                                     directory:$("destination").value.trim(),...memory});
     $("cancel").disabled=false;
     renderJob(result);
@@ -316,6 +321,7 @@ $("cancel").onclick=async()=>{
 };
 async function dismiss(){
   await api("dismiss",{id:job.id});
+  $("registryReplay").checked=true;
   if(job.state==="done"){
     $("name").value="";
     evidenceType("image");

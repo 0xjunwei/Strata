@@ -23,7 +23,7 @@ const hints = {
   "SRUM network usage":"Traffic totals for one application and account over a reporting interval. These bytes cannot identify files, a destination or a successful transfer. ESE logs were not replayed.",
   "Prefetch":"Each dated slot supports a run. The run count can exceed the retained timestamps. Check the candidate executable path against process records. The Prefetch hash is not a content hash.",
   "PCA launches":"Windows 11 compatibility activity for a path. Check the last recorded launch against Prefetch and process creation events. The path alone does not identify the user.",
-  "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Hive logs were not replayed.",
+  "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Source commands and scripts are omitted.",
   "Memory observations":"Volatility CSVs from an artifact folder. Times describe process or endpoint creation. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
   "USN Journal":"One change record can accumulate several reasons. Close alone does not establish a person opened the file.",
@@ -86,8 +86,10 @@ function eventLabel(e, related) {
     const a=JSON.parse(e.details);
     context.push(esc(num(a["Bytes sent"]))+" B sent",esc(num(a["Bytes received"]))+" B received");
   }
-  if(e.entity?.startsWith("registry:")){
+  if(e.entity?.startsWith("registry:") || e.kind==="RecentDocs" || e.kind==="UserAssist"){
     const a=JSON.parse(e.details);
+    if(a["Registry view"]) context.push(esc(a["Registry view"]));
+    if(a["Hive comparison"]) context.push(esc(a["Hive comparison"]));
     for(const key of ["Value name","Scope","Service name","Start mode","Profile SID"]){
       if(a[key] && a[key]!==e.path) context.push(esc(a[key]));
     }
@@ -205,6 +207,26 @@ function evidenceDetails(container, row, data, caseLabel) {
   const logon = row.kind === "Windows events" && logonLabel(data);
   const hint = logon ? logonGuidance(data) : hints[row.kind];
   const registry = row.entity?.startsWith("registry:");
+  const recovered=(registry || row.kind==="RecentDocs" || row.kind==="UserAssist") &&
+    Array.isArray(data["Applied Registry logs"]) && data["Applied Registry logs"].every(log=>log && typeof log==="object");
+  const provenance=new Set(["Registry view","Registry recovery note","Applied Registry logs","Recovered hive SHA-256"]);
+  const differences=[];
+  if(recovered && data["Hive comparison"]){
+    provenance.add("Hive comparison");
+    differences.push(["Comparison",data["Hive comparison"]]);
+    if(data["Hive comparison"]==="Replay only"){
+      differences.push(["Interpretation","This locator appears only in the replayed view. Its creation time is unknown."]);
+    }
+    const left=data["Main hive fields"], right=data["Replayed fields"];
+    if(left && right && typeof left==="object" && typeof right==="object"){
+      provenance.add("Main hive fields");
+      provenance.add("Replayed fields");
+      for(const field of new Set([...Object.keys(left),...Object.keys(right)])){
+        differences.push([field+" · main",Object.hasOwn(left,field)?left[field]??"No value":"Not recorded"],
+                         [field+" · replay",Object.hasOwn(right,field)?right[field]??"No value":"Not recorded"]);
+      }
+    }
+  }
   const subject = registry ? [
     ["Registry key",data["Registry key"]], ["Key last write (UTC)",data["Key last write (UTC)"]],
     ["Value name",data["Value name"]], ["Scope",data.Scope],
@@ -220,15 +242,25 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Grouping",row.entity && ident(row.entity)]
   ];
   const groups=[
+    ["Main hive and replay",differences],
     ["Observation",[
-      ["Activity",row.action], ["Time (UTC)",row.time || (registry?"Undated snapshot":"Undated")], ...subject,
+      ["Activity",row.action], ["Time (UTC)",row.time || (registry?"Undated snapshot":"Undated")],
+      ...(recovered?[["Registry view",data["Registry view"]],["Caution",data["Registry recovery note"]]]:[]),
+      ...subject,
       ["Artifact",row.kind], ["Case",caseLabel], ["Case row ID",row.id]
     ]],
     ["Path evidence",[
       ["Status",pathLabels.get(row.path_status)], ["Volume path",row.historical_path],
       ["Explanation",row.path_explanation]
     ]],
-    ["Recorded fields",Object.entries(data)],
+    ["Recorded fields",Object.entries(data).filter(([key])=>!recovered || !provenance.has(key))],
+    ["Registry reconstruction",recovered?[
+      ["Recovered hive SHA-256",data["Recovered hive SHA-256"]],
+      ...data["Applied Registry logs"].flatMap(log=>[
+        ["Transaction log",log.name],["Sequence range",log.first+" – "+log.last+" · "+log.entries+" applied"],
+        ["Log SHA-256",log.sha256]
+      ])
+    ]:[]],
     ["Source and verification",[
       ["Source",row.source], ["Record locator",row.locator], ["Source SHA-256",row.sha256 || "Unavailable"]
     ]]
@@ -320,6 +352,15 @@ function pathReport(counts) {
       '<div><strong>'+esc(num(counts[key] ?? 0))+'</strong><span class="path-state '+key+'">'+label+'</span></div>'
     ).join("")+'</div>';
 }
+function coverageSource(s){
+  const issues=s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue · ':' issues · ')+
+    JSON.parse(s.warnings).map(esc).join(" · ")+'</p>':"";
+  if(s.registry && window.registryHiveDetails){
+    return '<section class="hiveInventory">'+window.registryHiveDetails(s)+issues+'</section>';
+  }
+  return '<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+' records · '+num(s.bytes||0)+
+    ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+issues+'</div>';
+}
 function coverage(){
   const loaded=info.sources, kinds=info.kinds;
   imageDetails(info.image);
@@ -336,9 +377,7 @@ function coverage(){
     return '<details><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
       '<span class="total">'+num(n)+' records</span><span class="badge '+(label==="Parsed"?"ok":"")+'">'+label+
       '</span></summary><div class="sources"><p>'+esc(hints[k])+'</p>'+
-      (sources.length?sources.map(s=>'<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+' records · '+num(s.bytes||0)+
-        ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+
-        (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue · ':' issues · ')+JSON.parse(s.warnings).map(esc).join(" · ")+'</p>':"")+'</div>').join(""):
+      (sources.length?sources.map(coverageSource).join(""):
         '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
   }).join("");
   assess();

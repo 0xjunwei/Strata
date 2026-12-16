@@ -28,6 +28,9 @@ def run():
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)
+        recovery = next(s["registry"] for s in info["sources"] if s["kind"] == case.SERVICES)
+        check(recovery["state"] == "replayed" and recovery["applied"] == 1
+              and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")
         check({s["kind"] for s in info["sources"]} == set(case.READERS) - {case.SRUM} and all(s["n"] and not s["issues"] for s in info["sources"]),
               "artifact parser coverage")
         with closing(readonly(out)) as db:

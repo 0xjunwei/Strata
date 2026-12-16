@@ -1,5 +1,6 @@
 """Read extracted Windows artifacts. Never resolve a path stored in an artifact on the host."""
 import ntpath
+import re
 import struct
 from datetime import datetime, timedelta, timezone
 from itertools import chain
@@ -248,6 +249,14 @@ def jumps(f, emit, warn):
             pos = end
 
 
+def target_name(path):
+    """A volume root or UNC share may itself be the recorded target."""
+    name = ntpath.basename(path.rstrip("\\/"))
+    if not name and re.fullmatch(r"(?:[A-Za-z]:[\\/]|\\\\[^\\/:]+\\[^\\/:]+\\?)", path):
+        return path
+    return name
+
+
 def recent(f, emit, warn):
     if f.read(4) != b"regf":
         raise ValueError("Expected a REGF hive")
@@ -263,11 +272,22 @@ def recent(f, emit, warn):
     for key in chain([root], root.subkeys()):
         path = RECENT if key is root else RECENT + "\\" + key.name
         for value in key.values():
-            if value.name.isdecimal() and isinstance(value.value, bytes):
-                data = value.value
+            if value.name.isdecimal() and value.type == 3:
+                if value.size > 1024 * 1024:
+                    warn(f"Oversized RecentDocs value in {path} / {value.name}")
+                    continue
+                data = value.data
                 stop = next((i for i in range(0, len(data)-1, 2) if data[i:i+2] == b"\0\0"), None)
                 if not stop:
                     warn(f"Invalid RecentDocs string in {path} / {value.name}")
                     continue
-                emit(data[:stop].decode("utf-16-le"), "RecentDocs reference", path + " / " + value.name,
+                try:
+                    target = data[:stop].decode("utf-16-le")
+                except UnicodeDecodeError:
+                    warn(f"Invalid RecentDocs encoding in {path} / {value.name}")
+                    continue
+                if not target_name(target):
+                    warn(f"Invalid RecentDocs target in {path} / {value.name}")
+                    continue
+                emit(target, "RecentDocs reference", path + " / " + value.name,
                      {"Key last write (shared)": key.timestamp.isoformat()})
