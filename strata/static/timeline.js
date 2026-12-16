@@ -122,6 +122,7 @@ function familyHint(){
     Logon:"For 4624, compare target account, source and logon type. A type 3 network logon alone cannot prove an interactive desktop.",
     WinRM:"Compare the initiating client (6) with shell activity on the destination (91). Check the account SID, process ID and nearby logons.",
     Process:"Use Sysmon 1 or Security 4688 for starts. Check image, parent and user, then clear the family and search Details for the process GUID.",
+    Clock:"Compare the previous and new UTC values in Security 4616 and Kernel-General 1. The timeline keeps the recorded event time. Routine synchronization can also change the clock.",
     Defender:"Compare the detected path and detection ID in 1116 with an action in 1117. Check process records independently for later execution.",
     Task:"Compare registration with task starts, action results and process creation. Event 129 records a process ID without an instance GUID.",
     Share:"A 5145 access check alone cannot establish a completed copy. Check the destination journal and compare file hashes."

@@ -31,6 +31,8 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "tasks.css": ("tasks.css", "text/css"),
         "log-coverage.js": ("log-coverage.js", "text/javascript"),
         "log-coverage.css": ("log-coverage.css", "text/css"),
+        "clock.js": ("clock.js", "text/javascript"),
+        "clock.css": ("clock.css", "text/css"),
         "lineage.css": ("lineage.css", "text/css"),
         "connections.js": ("connections.js", "text/javascript"),
         "connections.css": ("connections.css", "text/css"),
@@ -74,6 +76,9 @@ def query(db, route, args):
     if route == "log-coverage":
         from . import log_coverage
         return log_coverage.page(db, args)
+    if route == "clock":
+        from . import clock
+        return clock.page(db, args)
     if route == "lineage":
         return lineage.page(db, args)
     if route == "record":
@@ -280,6 +285,7 @@ def server(path=None, port=0, *, manager=None):
                                                "timeline.csv", "timeline.json", "histogram",
                                                "programs", "programs.csv", "programs.json",
                                                "tasks", "tasks.csv", "tasks.json", "task-process",
+                                               "clock", "clock.csv", "clock.json",
                                                "log-coverage", "log-coverage.csv", "log-coverage.json"):
                     raise KeyError(route)
                 values = parse_qs(urlsplit(self.path).query, max_num_fields=24, keep_blank_values=True)
@@ -287,6 +293,9 @@ def server(path=None, port=0, *, manager=None):
                     raise ValueError("Duplicate query parameters")
                 args = {k: v[0] for k, v in values.items() if v[0] or k in ("log_source", "provider")}
                 with closing(readonly(source)) as db:
+                    if route in ("clock.csv", "clock.json"):
+                        from . import clock
+                        return self.download(clock.export(db, args, route.split(".")[1]), route)
                     if route in ("log-coverage.csv", "log-coverage.json"):
                         from . import log_coverage
                         return self.download(log_coverage.export(db, args, route.split(".")[1]), route)

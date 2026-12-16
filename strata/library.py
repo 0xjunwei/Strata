@@ -7,6 +7,9 @@ from contextlib import closing
 from pathlib import Path
 from time import monotonic
 
+DEFAULT_RECENT_LIMIT = 12
+MAX_RECENT_LIMIT = 50
+
 
 def _text(value, limit=100):
     if not isinstance(value, str) or not 0 < len(value) <= limit or not value.isprintable():
@@ -144,7 +147,8 @@ def inventory(library, recent):
     except ValueError:
         return []
     entries = []
-    for item in recent[:12]:
+    # Manager has already applied this launch's limit.
+    for item in recent[:MAX_RECENT_LIMIT]:
         try:
             path = _local_path(item["path"])
             title = _text(item["title"], 256)

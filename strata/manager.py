@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
 import subprocess
 import sys
 import threading
@@ -16,8 +17,10 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from . import case, sample
 from .images import open_image
+from .library import DEFAULT_RECENT_LIMIT, MAX_RECENT_LIMIT
 
 PROJECT = Path(__file__).resolve().parents[1]
+MAX_HISTORY_BYTES = 128 * 1024
 
 
 def default_library():
@@ -90,7 +93,10 @@ def _registry_stamp(hives):
 
 
 class Manager:
-    def __init__(self, library=None):
+    def __init__(self, library=None, *, recent_limit=DEFAULT_RECENT_LIMIT):
+        if type(recent_limit) is not int or not 0 <= recent_limit <= MAX_RECENT_LIMIT:
+            raise ValueError(f"Recent case limit must be an integer from 0 to {MAX_RECENT_LIMIT}.")
+        self.recent_limit = recent_limit
         self.library = Path(library or default_library()).absolute()
         self.history_file = self.library / ".recent.json"
         self.lock = threading.RLock()
@@ -113,26 +119,44 @@ class Manager:
             worker.join()
         self.temp.cleanup()
 
+    def _history(self):
+        if not self.recent_limit:
+            return []
+        try:
+            info = self.history_file.lstat()
+        except FileNotFoundError:
+            return []
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_HISTORY_BYTES:
+            raise ValueError("Invalid recent case file.")
+        entries = json.loads(self.history_file.read_text(encoding="utf-8"))
+        if not isinstance(entries, list):
+            raise ValueError("Invalid recent case list.")
+        return [e for e in entries if isinstance(e, dict) and
+                all(isinstance(e.get(k), str) for k in ("path", "title"))][:MAX_RECENT_LIMIT]
+
     def recent(self):
         try:
-            if self.history_file.stat().st_size > 128 * 1024:
-                return []
-            entries = json.loads(self.history_file.read_text(encoding="utf-8"))
-            return [e for e in entries if isinstance(e, dict) and
-                    all(isinstance(e.get(k), str) for k in ("path", "title"))][:12]
-        except (OSError, ValueError, TypeError):
+            return self._history()[:self.recent_limit]
+        except (OSError, ValueError, RecursionError):
             return []
 
     def _remember(self, path, title=None):
-        entries = [e for e in self.recent() if e["path"] != str(path)]
-        if title:
-            entries.insert(0, {"path": str(path), "title": title})
+        if not self.recent_limit:
+            return
         try:
+            # Forget only the requested case, even if a prior launch showed more.
+            entries = [e for e in self._history() if e["path"] != str(path)]
+            if title:
+                entries.insert(0, {"path": str(path), "title": title})
+                entries = entries[:self.recent_limit]
+            text = json.dumps(entries)
+            if len(text) > MAX_HISTORY_BYTES:
+                raise ValueError("Recent case list too large.")
             self.library.mkdir(mode=0o700, parents=True, exist_ok=True)
             with NamedTemporaryFile("w", dir=self.library, encoding="utf-8", delete=False) as f:
-                json.dump(entries[:12], f)
+                f.write(text)
             os.replace(f.name, self.history_file)
-        except OSError:
+        except (OSError, ValueError, RecursionError):
             self.notice = "Recent cases could not be saved. Your case database is unaffected."
 
     def state(self):

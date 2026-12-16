@@ -442,7 +442,8 @@ function assess(){
   const area=$("logWindows");
   area.hidden=!logs.length || !$("logExplorer").hidden;
   if(!logs.length) return;
-  area.innerHTML='<h2>Windows log coverage</h2><p>Open a log to compare event IDs. Counts cover the entire log. The window check compares time boundaries and can conceal gaps.</p>'+
+  area.innerHTML='<div class="clockLogHeading"><h2>Windows log coverage</h2><button id="clockFromLogs" class="logOpen" type="button">Review clock changes ›</button></div>'+
+    '<p>Open a log to compare event IDs. Counts cover the entire log. The window check compares time boundaries and can conceal gaps.</p>'+
     '<div><table><thead><tr><th>Source</th><th>Observed UTC range</th><th>Decoded / indexed</th><th>Window check</th></tr></thead><tbody>'+
     logs.map(s=>{
       const bounds=s.log_range;
@@ -464,7 +465,7 @@ function assess(){
     }).join("")+'</tbody></table></div>';
 }
 function page(name){
-  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
+  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["clock","clockView"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
     $(tab).classList.toggle("active",name===tab);
     if(name===tab) $(tab).setAttribute("aria-current","page");
     else $(tab).removeAttribute("aria-current");

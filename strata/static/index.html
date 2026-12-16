@@ -36,6 +36,8 @@
 <script src="tasks.js" defer></script>
 <link rel="stylesheet" href="log-coverage.css">
 <script src="log-coverage.js" defer></script>
+<link rel="stylesheet" href="clock.css">
+<script src="clock.js" defer></script>
 <script src="activity.js" defer></script>
 </head>
 <body data-look="bench" class="ftShell ftCase">
@@ -53,6 +55,7 @@
     <span class="ftGroup">Investigation</span>
     <button id="history" class="active" aria-current="page"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h10l5 5v4M4 3v18h7M14 3v6h5M8 12h3m10 5.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0ZM16.5 15.5v2.3l1.5 1"/></svg><span>File history</span></button>
     <button id="timeline"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v2m0 4v6m0 4v2M4 5h4v4H4zM4 15h4v4H4zM12 6h9m-9 3h5m-5 7h9m-9 3h5"/></svg><span>Case timeline</span></button>
+    <button id="clock"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5M3.7 8.6a9 9 0 1 1-.5 5.4M12 7v5l3.5 2"/></svg><span>Clock changes</span></button>
     <button id="relationships" hidden><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8 11 7-5M8 13l7 5"/></svg><span>Relationships</span></button>
     <button id="programs"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18m-11 3v6l5-3z"/></svg><span>Programs</span></button>
     <button id="processes"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h6v5H3zM14 9h7v5h-7zM14 17h7v5h-7zM6 8v11.5h8M6 11.5h8"/></svg><span>Processes</span></button>
@@ -77,6 +80,7 @@
 <section id="notebook" hidden></section>
 <section id="review" hidden></section>
 <section id="ancestry" hidden></section>
+<section id="clockView" hidden></section>
 <section id="programView" hidden></section>
 <section id="taskView" hidden></section>
 <section id="registryView" hidden></section>
@@ -137,6 +141,7 @@
             <option value="WinRM">Windows Remote Management</option><option value="Process">Process start and exit</option>
             <option value="Sysmon">Other Sysmon events</option><option value="Defender">Microsoft Defender</option>
             <option value="Task">Scheduled tasks</option><option value="Service">Service installation</option>
+            <option value="Clock">Clock changes</option>
             <option value="Share">Share access</option><option value="Audit">Account and audit changes</option>
             <option>PowerShell</option><option>WMI</option>
           </select></label>

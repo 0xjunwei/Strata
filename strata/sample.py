@@ -87,6 +87,29 @@ def _tasks(root):
         sample_evtx.generate(entries, scheduler=True))
 
 
+def _clock_logs(root, security):
+    # The clock went back five minutes. Security record 52 follows record 51
+    # in the log even though its recorded UTC time sorts before record 51.
+    old = "2026-03-12T09:14:00.1234567Z"
+    new = "2026-03-12T09:09:00.1234567Z"
+    process = r"C:\Windows\System32\svchost.exe"
+    audit = (52, 4616, (("SubjectUserSid", "S-1-5-18"), ("SubjectUserName", "SYSTEM"),
+                        ("SubjectDomainName", "NT AUTHORITY"), ("SubjectLogonId", "0x3e7"),
+                        ("PreviousTime", old), ("NewTime", new),
+                        ("ProcessId", "0x4c8"), ("ProcessName", process)),
+             "2026-03-12T09:09:00.1250000Z")
+    (root / "Security.evtx").write_bytes(sample_evtx.generate((*security, audit)))
+    # The second adjustment appears in the System log alone.
+    entries = ((210, 1, (("NewTime", new), ("OldTime", old), ("Reason", "1"),
+                         ("ProcessName", process), ("ProcessID", "1224")),
+                "2026-03-12T09:09:00.1240000Z"),
+               (211, 1, (("NewTime", "2026-03-12T10:14:20.1250001Z"),
+                         ("OldTime", "2026-03-12T10:14:20.0000001Z"), ("Reason", "1")),
+                "2026-03-12T10:14:20.1260000Z"))
+    (root / "System.evtx").write_bytes(sample_evtx.generate(
+        entries, provider="Microsoft-Windows-Kernel-General", channel="System"))
+
+
 def generate(root):
     root.mkdir()
     _tasks(root)
@@ -141,7 +164,7 @@ def generate(root):
     report = (50, 4688, (("NewProcessName", r"C:\Northwind\report.exe"), ("NewProcessId", "0xcd0"),
                          ("SubjectUserName", "Robin"), ("SubjectDomainName", "NORTHWIND")),
               "2026-03-12T09:02:00.1040000Z")
-    (root / "Security.evtx").write_bytes(sample_evtx.generate((*sample_evtx.DEMO, report, created)))
+    _clock_logs(root, (*sample_evtx.DEMO, report, created))
     (root / "demo-pslist.csv").write_bytes(memory.sample())
     browser = profile / "AppData/Local/Microsoft/Edge/User Data/Default"
     browser.mkdir(parents=True)

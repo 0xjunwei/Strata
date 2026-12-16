@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import (__version__, case, indicator_report, indicators, lead_report, leads, log_coverage,
+from . import (__version__, case, clock, indicator_report, indicators, lead_report, leads, log_coverage,
                observables, programs, relationship_report, relationships, sample, task_process, tasks, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
@@ -57,6 +57,13 @@ def run():
             cited = json.loads(b"".join(programs.export(db, name, "json")))["records"]
             check(len(cited) == 9 and all(r["artifact_path"] and r["locator"] and r["sha256"] for r in cited),
                   "program export citations")
+            changes = clock.page(db, {"direction": "backward"})
+            check(changes["total"] == changes["counts"]["paired"] == 2
+                  and all(r["delta_seconds"] == "-300.0000000" for r in changes["records"]),
+                  "corroborated clock values across two providers")
+            forward = json.loads(b"".join(clock.export(db, {"direction": "forward"}, "json")))["records"]
+            check(len(forward) == 1 and forward[0]["delta_seconds"] == "+0.1250000",
+                  "signed clock change and filtered export")
             daily = tasks.page(db, {"task": r"\Northwind\Daily report"})
             check(daily["total"] == 9 and daily["group"]["starts"] == 1 and not daily["group"]["unpaired"]
                   and tasks.page(db, {"scope": "xml_only"})["total"] == 1,

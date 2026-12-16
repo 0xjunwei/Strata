@@ -111,6 +111,27 @@ def _time(value):
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + seventh + "Z"
 
 
+def clock_time(value):
+    """Validate a UTC FILETIME rendering and retain every 100 ns tick.
+
+    The 4616 XML example also shows nine fractional digits. Only zero
+    padding beyond the seventh digit is lossless.
+    """
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9])"
+                         r"(?:\.([0-9]{1,7})0{0,2})?Z", value)
+    if not match:
+        return None
+    try:
+        moment = datetime.fromisoformat(match[1])
+    except ValueError:
+        return None
+    if moment.year < EPOCH.year:
+        return None
+    return match[1] + "." + (match[2] or "").ljust(7, "0") + "Z"
+
+
 def _normalize(row):
     provider = str(_plain(row.get("Provider_Name")) or "")
     event_id = int(_plain(row["EventID"]))
@@ -209,7 +230,13 @@ def events(stream, warn=lambda message: None, check=lambda: None):
 
 # Provider and ID both matter. A matching number from an unrelated source is
 # not equivalent evidence. A recorded attempt does not establish success.
+CLOCK_CHANNELS = {
+    ("microsoft-windows-security-auditing", 4616): "security",
+    ("microsoft-windows-kernel-general", 1): "system",
+}
+CLOCK_CHANGE = ("Clock", "System time change recorded")
 SECURITY = {
+    4616: CLOCK_CHANGE,
     4624: ("Logon", "Logon succeeded"), 4625: ("Logon", "Logon failed"),
     4634: ("Logon", "Logon session ended"), 4647: ("Logon", "Logoff initiated"),
     4648: ("Logon", "Explicit-credential logon attempted"),
@@ -288,6 +315,7 @@ SCHEDULER_EVENTS = {
 PROVIDERS = {
     **dict.fromkeys(RDP_CLIENT_PROVIDERS, RDP_CLIENT),
     "microsoft-windows-security-auditing": SECURITY,
+    "microsoft-windows-kernel-general": {1: CLOCK_CHANGE},
     "microsoft-windows-eventlog": {1102: ("Audit", "Security log cleared"), 104: ("Audit", "Log cleared")},
     "service control manager": {
         7000: ("Service", "Service failed to start"),
@@ -319,7 +347,8 @@ PROVIDERS = {
 }
 LOGS = {"security", "system", "windows powershell"} | {
     name + "%4operational" for name in PROVIDERS
-    if name.startswith("microsoft-windows-") or name == "powershellcore"
+    if (name.startswith("microsoft-windows-") and name != "microsoft-windows-kernel-general")
+    or name == "powershellcore"
 }
 
 
@@ -406,6 +435,64 @@ def _uint32(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[0-9]{1,10}", value)) and int(value) <= 0xffffffff
 
 
+def _clock_id(value, bits):
+    """Check the ID width without changing a recorded hex or decimal spelling."""
+    if isinstance(value, str):
+        if re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}", value):
+            value = int(value, 16)
+        elif re.fullmatch(r"[0-9]{1,20}", value):
+            value = int(value)
+        else:
+            return False
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**bits
+
+
+def _clock_fields(code, data):
+    """Keep the clock pair separate from the event creation time and writer.
+
+    https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4616
+    https://raw.githubusercontent.com/repnz/etw-providers-docs/master/Manifests-Win10-18990/Microsoft-Windows-Kernel-General.xml
+    """
+    def raw(key):
+        # Dissect suffixes duplicate data names. No first-value preference.
+        if key + "_1" in data:
+            return None
+        value = data.get(key)
+        return value.get() if isinstance(value, BxmlSub) else value
+
+    out = {}
+    for key in ("PreviousTime" if code == 4616 else "OldTime", "NewTime"):
+        if stamp := clock_time(raw(key)):
+            out[key] = stamp
+    image = raw("ProcessName")
+    if isinstance(image, str) and image.isprintable():
+        name = "System" if image == "System" else _image_name(image)
+        if name:
+            out["ProcessName"] = name
+    if code == 1:
+        # Older Kernel-General templates omit the reason or process fields.
+        for key in ("Reason", "ProcessID"):
+            value = raw(key)
+            if _uint32(value):
+                out[key] = value
+        return out
+
+    for key in ("SubjectUserName", "SubjectDomainName"):
+        value = raw(key)
+        if isinstance(value, str) and value.strip() not in ("", "-") and IDENTITY.fullmatch(value):
+            out[key] = value
+    sid = raw("SubjectUserSid")
+    if isinstance(sid, str) and re.fullmatch(r"S-1-[0-9]{1,15}(?:-[0-9]{1,10}){1,15}", sid, re.I):
+        _, _, authority, *sub = sid.split("-")
+        if int(authority) < 2**48 and all(_uint32(number) for number in sub):
+            out["SubjectUserSid"] = sid
+    for key, bits in (("ProcessId", 32), ("SubjectLogonId", 64)):
+        value = raw(key)
+        if _clock_id(value, bits):
+            out[key] = value
+    return out
+
+
 def _task_result(value):
     """Allow a 32-bit result in its recorded unsigned, signed or hex form."""
     if isinstance(value, str):
@@ -467,11 +554,13 @@ def _task_fields(code, data):
 
 
 def _activity_fields(provider, code, data):
-    """Strict allowlists for process relationships and service/task actions.
+    """Strict allowlists for process, service, task and clock records.
 
     Applied to new BinXML records and direct compact() callers. Keep the same
     output keys on a second pass, including normalized SCM insertion strings.
     """
+    if (provider, code) in CLOCK_CHANNELS:
+        return _clock_fields(code, data)
     out = {}
 
     def keep(key, pattern, *aliases):
@@ -563,6 +652,12 @@ def compact(event):
     if not activity:
         return None
     category, action = activity
+    if category == "Clock":
+        channel = event.get("channel")
+        if (type(event["event_id"]) is not int or not event["provider"].isascii()
+                or not isinstance(channel, str) or not channel.isascii()
+                or channel.casefold() != CLOCK_CHANNELS[provider, event["event_id"]]):
+            return None
     meta = {
         "Provider": event["provider"], "Channel": event["channel"], "Event ID": event["event_id"],
         "Record ID": event["record_id"], "Computer": event["computer"], "Category": category,

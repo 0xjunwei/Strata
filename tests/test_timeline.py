@@ -54,7 +54,7 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(self.page(activity="tasks")["total"], 10)
         self.assertEqual(self.page(family="Task", activity="tasks")["total"], 6)
         self.assertEqual(self.page(principal=r"NORTHWIND\Robin", kind=case.TASK_XML)["total"], 2)
-        self.assertEqual(log["log_range"]["decoded"], 3)
+        self.assertEqual(log["log_range"]["decoded"], 4)
         self.assertEqual(self.page(event_id="4688", activity="launch")["total"], 2)
         self.assertEqual(log["log_range"]["earliest"], log["first"])
         self.db.execute("DROP TABLE log_ranges")
@@ -171,7 +171,7 @@ class TimelineTests(unittest.TestCase):
         report = self.report(reference="08:03", activity="rename")
         self.assertEqual(report["strata"], __version__)
         self.assertEqual(report["filters"], {"reference": "8:3", "activity": "rename"})
-        self.assertEqual(len(report["case"]["sources"]), 22)
+        self.assertEqual(len(report["case"]["sources"]), 23)
         a, b = report["records"]
         self.assertEqual(a["name"], ' =1+1,"abc"\n')
         self.assertIsInstance(a["details"], dict)

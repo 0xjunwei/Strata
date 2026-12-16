@@ -10,12 +10,13 @@ from tempfile import TemporaryDirectory
 
 from . import __version__, case, sample
 from .images import open_image
+from .library import DEFAULT_RECENT_LIMIT, MAX_RECENT_LIMIT
 from .manager import Manager
 from .web import query, server
 
 
-def gui(port=0, no_browser=False, library=None):
-    manager = Manager(library)
+def gui(port=0, no_browser=False, library=None, recent_limit=DEFAULT_RECENT_LIMIT):
+    manager = Manager(library, recent_limit=recent_limit)
     def stop(*_):
         raise KeyboardInterrupt
     previous = signal.signal(signal.SIGTERM, stop)
@@ -47,6 +48,9 @@ def main():
     launch.add_argument("--port", type=int, default=0)
     launch.add_argument("--no-browser", action="store_true")
     launch.add_argument("--library", type=Path, help="Default directory for cases and recent case paths")
+    launch.add_argument("--recent-limit", type=int, default=DEFAULT_RECENT_LIMIT, metavar="N",
+                        help=f"Show and remember up to N recent cases (0–{MAX_RECENT_LIMIT}, default "
+                             "%(default)s). Use 0 to leave history unread and unchanged for this launch.")
     inspect = commands.add_parser("inspect", help="List NTFS volumes in an image without importing it")
     ingest = commands.add_parser("ingest", help="Index an artifact directory or a raw, E01, VMDK or ZIP disk")
     for cmd in (inspect, ingest):
@@ -84,7 +88,9 @@ def main():
         from .selftest import run
         return run()
     if args.command == "gui":
-        return gui(args.port, args.no_browser, args.library)
+        if not 0 <= args.recent_limit <= MAX_RECENT_LIMIT:
+            launch.error(f"--recent-limit must be between 0 and {MAX_RECENT_LIMIT}.")
+        return gui(args.port, args.no_browser, args.library, args.recent_limit)
     if args.command == "leads":
         from . import leads, lead_report
         result = leads.scan(args.case)

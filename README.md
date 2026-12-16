@@ -4,7 +4,7 @@
 
 STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.12.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.13.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -42,7 +42,9 @@ On the timeline, select a bar in **Activity · UTC** to filter to that time inte
 
 AI review starts disconnected. See [Connecting an AI client](#connecting-an-ai-client) before enabling access to case data.
 
-The local recent list stores up to 12 case names and paths in `.recent.json` inside the default library. Removing a recent entry leaves the database in place. The sample investigation uses temporary synthetic data and stays out of recents.
+By default, the recent list stores up to 12 case names and paths in `.recent.json` inside the default library. Removing a recent entry leaves the database in place. The sample investigation uses temporary synthetic data and stays out of recents.
+
+For a session that leaves STRATA’s recent list untouched, start the GUI with `python -m strata gui --recent-limit 0`. This skips reading and writing that list for the session. Case creation still writes the selected database. For larger libraries, choose a limit up to 50. Opening or creating a case with a smaller nonzero limit can shorten the saved list.
 
 ## First-time setup for a new checkout
 
@@ -166,6 +168,24 @@ Matching values are leads. An address can be shared, a name reused, or a browser
 3. Compare the original EVTX record number, provider, computer and UTC time in a separate reader. Use **Source and verification** to check the path, SHA-256, parser version and warnings. CSV and JSON export the matching provider and ID groups across all pages. Timeline exports contain the actual indexed records.
 
 The breakdown covers the entire source. The investigation window above it only checks time boundaries. First and last observations cannot establish continuous coverage. Counts exclude unreadable records and logs that were never collected. The reader groups up to 4,096 distinct provider and event ID pairs per source. It counts invalid and excess pairs separately. For an older index, STRATA shows the retained rows by ID and leaves unknown per-ID counts blank. Reimport the evidence into a new case to measure omissions.
+
+## Check clock changes
+
+When two records appear out of order, open **Clock changes** before drawing conclusions about their sequence. Each row separates the time Windows logged the event from the clock values before and after the change.
+
+![A synthetic clock adjustment recorded in two logs](docs/clock.png)
+
+1. Open a fresh demo. Set **Direction** to **Backward** and **Minimum size (s)** to `1`. Select Security record 52. Check the computer, event provider, original record ID and source hash.
+2. Open the linked Kernel-General record 210. Both report the same five-minute change on the same computer. The two event creation times differ by one millisecond. Keep both citations when describing this possible single adjustment.
+3. Select **View interval in timeline**. The timeline includes all case activity from the earlier reading through the later reading, including both whole seconds. Review the source and host on each record. A backward step can make a local clock reading occur twice. A forward step can leave a gap. The timeline preserves the original timestamps.
+4. Return to **Clock changes**, reset the filters and select **Forward**. The System log also shows a 125 ms change with no matching Security record in this demo. Check log coverage before interpreting a missing counterpart.
+
+STRATA compares [Security 4616](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4616) from the Security Auditing provider and [Kernel-General 1](https://github.com/repnz/etw-providers-docs/blob/master/Manifests-Win10-18990/Microsoft-Windows-Kernel-General.xml) from the System channel. It subtracts the old UTC reading from the new one using integer 100 ns ticks. The threshold applies to absolute size. Missing or invalid readings produce **Unknown**. An event can report identical readings.
+
+A link requires a recorded computer name that matches without regard to case, identical old and new UTC readings, and a different provider. Matching rows remain separate. Each row links up to three counterparts and reports the total. Copies, reused computer names and repeated readings can be misleading. Establishing an offset between hosts requires independent evidence, such as a timestamp from a separately synchronized system. A clock change alone cannot establish tampering.
+
+CSV and JSON exports cover the filtered rows across pages. JSON retains full decimal strings for record IDs and signed differences. Check warnings before reporting. The review scans up to 50,000 candidate records or 32 MiB of selected fields before filtering and flags partial results. Older cases need a fresh import to index clock fields. The original case remains usable.
+
 
 ## Follow an incident in one case
 
@@ -390,7 +410,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Chromium History (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | Main database only. No WAL or journal replay. Verify completion separately. The browser hash can describe partial content. |
 | Task definitions | Windows/System32/Tasks XML with recorded name, principal, action and trigger types, executable paths and COM class IDs | Current configuration only. Arguments and scripts are excluded. |
 | SOFTWARE, TaskCache | Separate Tree and Tasks records with original key locators, name, ID, available index and stored hash | A missing peer can reflect incomplete collection or Registry replay. |
-| EVTX | Selected Security, System, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
+| EVTX | Selected Security and System events including clock changes, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
 | Prefetch | SCCA and MAM files up to 16 MiB. Run slots, count and candidate path | No reliable user attribution. Limited slots. An accessed path alone cannot establish execution. |
 | PcaAppLaunchDic.txt | Windows 11 application compatibility paths and last recorded times | No complete launch history or user identity. |
 | SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |

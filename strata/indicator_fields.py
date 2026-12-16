@@ -238,6 +238,13 @@ def _event(kinds, d):
         if share.startswith("\\\\"):
             yield from _host(kinds, share[2:].partition("\\")[0], "ShareName")
     if "filename" in kinds or "path" in kinds or "domain" in kinds or "ip" in kinds:
+        if category == "Clock":
+            # The clock writer may be the System process. Only an actual
+            # program name can supply a filename or path for this event.
+            image = _text(d, "ProcessName")
+            if image and evtx._image_name(image) == image:
+                yield from _file(kinds, image, "ProcessName")
+            return
         scheduler = _text(d, "Provider").casefold() == "microsoft-windows-taskscheduler"
         if category == "Task" or scheduler:
             # Only these Scheduler fields can supply an executable. Action
