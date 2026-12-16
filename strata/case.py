@@ -68,6 +68,7 @@ INDEXES = """
 CREATE INDEX by_entity ON events(entity,time);
 CREATE INDEX by_name ON events(folded);
 CREATE INDEX by_source ON events(source_id);
+CREATE INDEX computer_changes ON events(id) WHERE action='Computer name change recorded';
 CREATE INDEX clock_changes ON events(id) WHERE action='System time change recorded';
 CREATE INDEX chronology ON events(time IS NULL, time, id);
 CREATE INDEX by_time ON events(time) WHERE time IS NOT NULL;

@@ -234,6 +234,7 @@ CLOCK_CHANNELS = {
     ("microsoft-windows-security-auditing", 4616): "security",
     ("microsoft-windows-kernel-general", 1): "system",
 }
+REQUIRED_CHANNELS = {**CLOCK_CHANNELS, ("eventlog", 6011): "system"}
 CLOCK_CHANGE = ("Clock", "System time change recorded")
 SECURITY = {
     4616: CLOCK_CHANGE,
@@ -314,6 +315,7 @@ SCHEDULER_EVENTS = {
 }
 PROVIDERS = {
     **dict.fromkeys(RDP_CLIENT_PROVIDERS, RDP_CLIENT),
+    "eventlog": {6011: ("Host", "Computer name change recorded")},
     "microsoft-windows-security-auditing": SECURITY,
     "microsoft-windows-kernel-general": {1: CLOCK_CHANGE},
     "microsoft-windows-eventlog": {1102: ("Audit", "Security log cleared"), 104: ("Audit", "Log cleared")},
@@ -435,6 +437,33 @@ def _uint32(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[0-9]{1,10}", value)) and int(value) <= 0xffffffff
 
 
+def host_label(value):
+    """Retain a single literal ASCII host label, without truncating or normalizing it."""
+    if (isinstance(value, str) and 1 <= len(value) <= 63 and not value.isdigit()
+            and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", value)):
+        return value
+    return None
+
+
+def _host_fields(data):
+    """EventLog 6011 stores the old and new labels in insertion slots 1 and 2.
+
+    https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/netevent.h#L1773-L1779
+    """
+    # Dissect suffixes duplicate field names. Never synthesize a pair from
+    # separate scalars, a formatted message, or the record's Computer field.
+    if not isinstance(data, dict):
+        return {}
+    if any(isinstance(k, str) and re.fullmatch(r"Data_[0-9]+", k) for k in data):
+        return {}
+    pair = data.get("Data")
+    if isinstance(pair, BxmlSub):
+        pair = pair.get()
+    if isinstance(pair, list) and len(pair) == 2 and all(host_label(name) for name in pair):
+        return {"Data": pair.copy()}
+    return {}
+
+
 def _clock_id(value, bits):
     """Check the ID width without changing a recorded hex or decimal spelling."""
     if isinstance(value, str):
@@ -554,11 +583,13 @@ def _task_fields(code, data):
 
 
 def _activity_fields(provider, code, data):
-    """Strict allowlists for process, service, task and clock records.
+    """Strict allowlists for process, service, task, host and clock records.
 
     Applied to new BinXML records and direct compact() callers. Keep the same
     output keys on a second pass, including normalized SCM insertion strings.
     """
+    if (provider, code) == ("eventlog", 6011):
+        return _host_fields(data)
     if (provider, code) in CLOCK_CHANNELS:
         return _clock_fields(code, data)
     out = {}
@@ -652,18 +683,22 @@ def compact(event):
     if not activity:
         return None
     category, action = activity
-    if category == "Clock":
+    required = REQUIRED_CHANNELS.get((provider, event["event_id"]))
+    if required:
         channel = event.get("channel")
         if (type(event["event_id"]) is not int or not event["provider"].isascii()
                 or not isinstance(channel, str) or not channel.isascii()
-                or channel.casefold() != CLOCK_CHANNELS[provider, event["event_id"]]):
+                or channel.casefold() != required):
             return None
     meta = {
         "Provider": event["provider"], "Channel": event["channel"], "Event ID": event["event_id"],
         "Record ID": event["record_id"], "Computer": event["computer"], "Category": category,
     }
-    focused = _activity_fields(provider, event["event_id"], event["data"])
-    if focused is not None:
+    focused = _activity_fields(provider, event["event_id"], event.get("data", {}))
+    if category == "Host":
+        if focused:
+            meta["PreviousName"], meta["NewName"] = focused["Data"]
+    elif focused is not None:
         meta.update(focused)
     elif provider in RDP_CLIENT_PROVIDERS:
         meta.update(_client_details(event["data"], event["event_id"]))

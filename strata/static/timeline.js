@@ -26,6 +26,10 @@ function warnTimeline(message){
   $("filterWarning").textContent=message;
 }
 
+function validComputer(name){
+  return !!name && name!=="-" && Array.from(name).length<=255 && !/[\s\p{C}\p{Z}]/u.test(name);
+}
+
 async function timelinePage(offset=0){
   const request=++timelineRequest;
   $("activityScale").hidden=true;
@@ -35,6 +39,12 @@ async function timelinePage(offset=0){
   $("matches").textContent="Searching…";
   $("results").replaceChildren();
   const filters=Object.fromEntries([...new FormData($("filters"))].filter(([,value])=>value));
+  if(filters.computer && !validComputer(filters.computer)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline("Enter the recorded Computer name in up to 255 characters without spaces or control characters. A dash alone is a missing name.");
+    return;
+  }
   if(filters.event_id){
     const ids=filters.event_id.split(",").map(code=>code.trim());
     if(ids.length>16 || ids.some(code=>!/^\d{1,5}$/.test(code)||Number(code)>65535)){
@@ -100,6 +110,16 @@ function clearLogScope(){
   $("kind").disabled=false;
   $("sourceScope").hidden=true;
 }
+function focusComputer(name){
+  if(!validComputer(name)) return;
+  initTimeline();
+  clearFilters();
+  $("kind").value="Windows events";
+  $("computer").value=name;
+  $("eventFilters").open=true;
+  timelinePage();
+  window.scrollTo(0,0);
+}
 function focusLog(source,record){
   initTimeline();
   clearFilters();
@@ -123,6 +143,7 @@ function familyHint(){
     WinRM:"Compare the initiating client (6) with shell activity on the destination (91). Check the account SID, process ID and nearby logons.",
     Process:"Use Sysmon 1 or Security 4688 for starts. Check image, parent and user, then clear the family and search Details for the process GUID.",
     Clock:"Compare the previous and new UTC values in Security 4616 and Kernel-General 1. The timeline keeps the recorded event time. Routine synchronization can also change the clock.",
+    Host:"EventLog 6011 records a computer name change. The Computer filter matches the event header. Open the record to check the previous and new names.",
     Defender:"Compare the detected path and detection ID in 1116 with an action in 1117. Check process records independently for later execution.",
     Task:"Compare registration with task starts, action results and process creation. Event 129 records a process ID without an instance GUID.",
     Share:"A 5145 access check alone cannot establish a completed copy. Check the destination journal and compare file hashes."

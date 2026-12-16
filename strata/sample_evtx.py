@@ -9,9 +9,18 @@ DEMO = ((40, 4624, (("TargetUserName", "Casey"), ("TargetDomainName", "NORTHWIND
          "2026-03-12T08:00:15.0000000Z"),)
 
 
-def _record(start, number, code, values, timestamp, *, provider, channel):
-    """Build one inline-name BinXML record without template substitution."""
+def _record(start, number, code, values, timestamp, entry_provider=None, *, provider, channel):
+    """Use a template only for records containing string-array substitutions."""
     body = bytearray(b"\x0f\x01\x01\0")
+    values = tuple(values)
+    templated = any(isinstance(text, list) for _, text in values)
+    arrays = []
+    if templated:
+        # An inline template reference points at the following definition.
+        body.extend(struct.pack("<BBII", 0x0c, 1, start, start + 24 + len(body) + 10))
+        body.extend(struct.pack("<II12xI", 0, start, 0))
+        template_start = len(body)
+        body.extend(b"\x0f\x01\x01\0")
 
     def name(key):
         units = key.encode("utf-16-le")
@@ -19,12 +28,18 @@ def _record(start, number, code, values, timestamp, *, provider, channel):
         body.extend(units + b"\0\0")
 
     def value(text):
+        if isinstance(text, list):
+            body.extend(struct.pack("<BHB", 0x0d, len(arrays), 0x81))
+            arrays.append(b"".join((item + "\0").encode("utf-16-le") for item in text))
+            return
         units = str(text).encode("utf-16-le")
         body.extend(struct.pack("<BBH", 5, 1, len(units) // 2))
         body.extend(units)
 
     def tag(key, content=None, attrs=None):
         body.append(0x41 if attrs else 1)
+        if templated:
+            body.extend(b"\xff\xff")  # No optional-substitution dependency.
         size = len(body)
         body.extend(bytes(4))
         name(key)
@@ -48,7 +63,7 @@ def _record(start, number, code, values, timestamp, *, provider, channel):
         struct.pack_into("<I", body, size, len(body) - size - 4)
 
     def system():
-        tag("Provider", attrs={"Name": provider})
+        tag("Provider", attrs={"Name": entry_provider or provider})
         tag("EventID", code)
         tag("TimeCreated", attrs={"SystemTime": timestamp})
         tag("EventRecordID", number)
@@ -57,7 +72,7 @@ def _record(start, number, code, values, timestamp, *, provider, channel):
 
     def data():
         for key, text in values:
-            tag("Data", text, {"Name": key})
+            tag("Data", text, {"Name": key} if key is not None else None)
 
     def content():
         tag("System", system)
@@ -65,6 +80,13 @@ def _record(start, number, code, values, timestamp, *, provider, channel):
 
     tag("Event", content)
     body.append(0)
+    if templated:
+        struct.pack_into("<I", body, template_start - 4, len(body) - template_start)
+        body.extend(struct.pack("<I", len(arrays)))
+        for raw in arrays:
+            body.extend(struct.pack("<HBB", len(raw), 0x81, 0))
+        body.extend(b"".join(arrays))
+        body.append(0)
     body.extend(bytes(-(len(body) + 28) % 8))
     length = len(body) + 28
     delta = datetime.fromisoformat(timestamp) - datetime(1601, 1, 1, tzinfo=timezone.utc)
@@ -75,7 +97,7 @@ def _record(start, number, code, values, timestamp, *, provider, channel):
 
 
 def generate(entries=DEMO, *, scheduler=False, provider="Microsoft-Windows-Security-Auditing", channel="Security"):
-    """One synthetic EVTX chunk. Never reads live logs."""
+    """One synthetic EVTX chunk. An entry's optional fifth field overrides its provider."""
     if scheduler:
         provider, channel = "Microsoft-Windows-TaskScheduler", "Microsoft-Windows-TaskScheduler/Operational"
     header = bytearray(4096)

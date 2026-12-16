@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from . import __version__, case, evtx
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
-EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider"))
+EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
 SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip"}
 
 PAGE_SIZE = 75
@@ -174,6 +174,16 @@ def _filter(db, args, *, times_only=False):
         conditions["log_source"] = _log_source(db, args["log_source"])
         clauses.append("s.id=?")
         params.append(conditions["log_source"])
+    if "computer" in args:
+        from .log_coverage import valid_computer
+        computer = args["computer"]
+        if not valid_computer(computer):
+            raise ValueError("Use a recorded computer name of up to 255 characters without whitespace.")
+        # NOCASE folds ASCII letters only. A suffix or a rename is not an alias.
+        clauses.append(_event_test("json_type(e.details,'$.Computer')='text' "
+                                   "AND json_extract(e.details,'$.Computer') COLLATE NOCASE=?"))
+        params.append(computer)
+        conditions["computer"] = computer
     if "provider" in args:
         provider = args["provider"]
         if not isinstance(provider, str) or not provider.strip() or len(provider) > 256 or not provider.isprintable():

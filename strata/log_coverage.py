@@ -8,23 +8,60 @@ from datetime import datetime, timezone
 from . import __version__, case, timeline
 
 MAX_GROUPS = 4096
+MAX_COMPUTERS = 1024
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 PAGE_SIZE = 40
 FIELDS = ("provider", "event_id", "action", "decoded", "indexed", "omitted", "first", "last", "sample_record_id")
 LIMITATION = ("Counts cover decoded records in this log only. Unreadable records, collection gaps and "
               "retention can limit coverage. Sample record IDs refer to this source, not to STRATA row IDs.")
 
 
+def valid_computer(value):
+    """Accept a recorded Computer value without guessing or trimming a hostname."""
+    return (isinstance(value, str) and 0 < len(value) <= 255 and value != "-"
+            and value.isprintable() and not re.search(r"\s", value))
+
+
+def computer_key(value):
+    """Match ASCII case only, preserving non-ASCII characters and the full DNS suffix."""
+    if not valid_computer(value):
+        return ""
+    return value.lower() if value.isascii() else value.translate(_ASCII_LOWER)
+
+
 class Tally:
-    """Bound the number of provider and ID pairs in memory even for corrupt inputs."""
+    """Bound provider/ID pairs and recorded computers independently for each source."""
 
     def __init__(self):
         self.groups = {}
+        self.computers = {}
         self.unclassified = self.unclassified_indexed = 0
 
     def __call__(self, event, action):
-        self.add(event["provider"], event["event_id"], event["time"], event["record_id"], action)
+        self.add(event["provider"], event["event_id"], event["time"], event["record_id"], action,
+                 computer=event.get("computer"))
 
-    def add(self, provider, code, when, record, action):
+    def _computer(self, computer, when, record, indexed):
+        key = computer_key(computer)
+        # The unknown/overflow bucket does not consume one of the named slots.
+        if key and key not in self.computers and len(self.computers) - ("" in self.computers) >= MAX_COMPUTERS:
+            key = ""
+        row = self.computers.get(key)
+        if row is None:
+            row = self.computers[key] = dict(computer=computer if key else "", decoded=0, indexed=0,
+                                            first=None, last=None, min_record=None, max_record=None)
+        row["decoded"] += 1
+        row["indexed"] += int(indexed)
+        if when:
+            row["first"] = min(row["first"] or when, when)
+            row["last"] = max(row["last"] or when, when)
+        # Compare numerically before storing unsigned 64-bit IDs as decimal text.
+        if type(record) is int and 0 < record < 2**64:
+            row["min_record"] = min(row["min_record"] or record, record)
+            row["max_record"] = max(row["max_record"] or record, record)
+
+    def add(self, provider, code, when, record, action, *, computer=None):
+        self._computer(computer, when, record, action is not None)
         valid = (isinstance(provider, str) and 0 < len(provider) <= 256 and provider.isprintable()
                  and provider.strip() and type(code) is int and 0 <= code <= 65535)
         key = (provider.casefold(), code) if valid else None
@@ -56,11 +93,20 @@ class Tally:
                    (source_id INTEGER, provider TEXT, event_id INTEGER, action TEXT,
                     decoded INTEGER, indexed INTEGER, omitted INTEGER, first TEXT, last TEXT,
                     sample_record_id TEXT, PRIMARY KEY (source_id,provider,event_id)) WITHOUT ROWID""")
+        db.execute("""CREATE TABLE IF NOT EXISTS log_computers
+                   (source_id INTEGER, computer TEXT, decoded INTEGER, indexed INTEGER,
+                    first TEXT, last TEXT, min_record TEXT, max_record TEXT,
+                    PRIMARY KEY (source_id,computer)) WITHOUT ROWID""")
         db.execute("INSERT INTO log_ranges VALUES (?,?,?,?,?,?)",
                    (source, bounds.get("decoded", 0), bounds.get("first"), bounds.get("last"),
                     self.unclassified, self.unclassified_indexed))
         db.executemany("INSERT INTO log_counts VALUES (?,?,?,?,?,?,?,?,?,?)",
                        ((source, *(r[k] for k in FIELDS)) for r in self.groups.values()))
+        db.executemany("INSERT INTO log_computers VALUES (?,?,?,?,?,?,?,?)",
+                       ((source, r["computer"], r["decoded"], r["indexed"], r["first"], r["last"],
+                         str(r["min_record"]) if r["min_record"] is not None else None,
+                         str(r["max_record"]) if r["max_record"] is not None else None)
+                        for r in self.computers.values()))
 
 
 def _load(db, source_id):

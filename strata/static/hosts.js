@@ -1,0 +1,162 @@
+"use strict";
+
+(() => {
+  const root=$("hostView");
+  root.innerHTML=
+    '<div class="heading"><h1>Computer names</h1><div class="exports" id="hostExports" hidden>'+
+      '<a id="hostCSV" download>Export CSV</a><a id="hostJSON" download>Export JSON</a></div></div>'+
+    '<div class="hostTools"><form id="hostFilter" autocomplete="off">'+
+      '<input type="search" aria-label="Search recorded, previous or new name" id="hostSearch" placeholder="Find a name…" spellcheck="false" autocapitalize="none">'+
+      '<button type="reset" id="hostReset">Reset</button></form>'+
+      '<div class="hostScopes" role="group" aria-label="View and export">'+
+        '<button id="hostNames" aria-pressed="true">Recorded names <span id="hostNamesTotal"></span></button>'+
+        '<button id="hostChanges" aria-pressed="false">Name changes <span id="hostChangesTotal"></span></button></div></div>'+
+    '<p id="hostHelp"></p><div id="hostNotices" hidden></div><p id="hostError" role="alert"></p>'+
+    '<div class="hostSummary" role="status"><strong id="hostStatus"></strong><span id="hostCounts"></span></div>'+
+    '<div id="hostRows"></div><div class="pager" id="hostPager" hidden>'+
+      '<button id="hostPrev">Previous</button><span id="hostRange"></span><button id="hostNext">Next</button></div>'+
+    '<p id="hostLimit"></p>';
+  const status=$("hostStatus"), rows=$("hostRows"), error=$("hostError"), search=$("hostSearch");
+  const notices=$("hostNotices"), pager=$("hostPager"), downloads=$("hostExports");
+  let scope="names", response=null, version=0, lookup=0, timer;
+
+  function timestamp(value){
+    if(!value) return '<span class="hostMissing">Unavailable</span>';
+    const [day,part]=value.replace(/Z$/,"").split("T");
+    return '<time datetime="'+esc(value)+'" title="'+esc(value)+'">'+esc(day)+' <span>'+esc(part)+'</span></time>';
+  }
+  function source(row){
+    const file=row.source.split(/[\\/]/).pop();
+    return '<details class="hostSource"><summary title="'+esc(row.source)+'">Source '+esc(row.source_id)+
+      ' · <bdi>'+esc(file)+'</bdi></summary><div><bdi>'+esc(row.source)+'</bdi>'+
+      '<span>SHA-256</span><code>'+esc(row.sha256||"Unavailable")+'</code></div></details>';
+  }
+  function nameField(value){
+    return value?'<strong><bdi>'+esc(value)+'</bdi></strong>':'<span class="hostMissing">Unavailable</span>';
+  }
+  function computer(row,index){
+    return '<div class="hostComputer"><small>Recorded Computer</small>'+nameField(row.computer)+
+      (validComputer(row.computer)?'<button type="button" data-host-name="'+index+
+        '" title="Open indexed Windows events with this exact Computer name across all logs">View timeline ›</button>':"")+'</div>';
+  }
+  function observation(row,index){
+    const range=row.min_record==null?"Record numbers unavailable":row.min_record===row.max_record?
+      "Record "+esc(row.min_record):"Records "+esc(row.min_record)+"–"+esc(row.max_record);
+    return '<div class="hostGrid hostRow">'+computer(row,index)+
+      '<div class="hostEvents"><span>'+num(row.decoded)+' decoded</span><span>'+num(row.indexed)+' indexed</span></div>'+
+      '<div class="hostTimes"><div><small>First</small>'+timestamp(row.first)+'</div>'+
+        '<div><small>Last</small>'+timestamp(row.last)+'</div></div>'+
+      '<div class="hostLog">'+range+source(row)+'</div></div>';
+  }
+  function change(row,index){
+    return '<div class="hostGrid hostRow hostChange">'+computer(row,index)+
+      '<div class="hostPayload"><div><small>Previous</small>'+nameField(row.previous)+'</div>'+
+        '<div><small>→ New</small>'+nameField(row.current)+'</div></div>'+
+      '<div class="hostLogged"><small>Logged · UTC</small>'+timestamp(row.time)+'</div>'+
+      '<div class="hostLog"><button type="button" data-host-record="'+index+'">Record '+esc(row.record_id)+
+        ' ›</button>'+source(row)+'</div></div>';
+  }
+  function render(data,args){
+    const {total,offset,limit,source_count,name_count}=data;
+    const names=scope==="names";
+    $("hostNamesTotal").textContent=num(data.names_total);
+    $("hostChangesTotal").textContent=num(data.changes_total);
+    status.textContent=names?num(name_count)+(name_count===1?" distinct name":" distinct names"):
+      num(total)+(total===1?" name change event":" name change events");
+    $("hostCounts").textContent=num(source_count)+(source_count===1?" Windows log in case":" Windows logs in case");
+    notices.innerHTML=data.notices.map(message=>'<p>'+esc(message)+'</p>').join("");
+    notices.hidden=!data.notices.length;
+    $("hostLimit").textContent=data.limitation;
+    const header=names?
+      '<div class="hostGrid hostHead" aria-hidden="true"><span>Recorded Computer</span><span>Events</span><span>Observed · UTC</span><span>Record numbers and log</span></div>':
+      '<div class="hostGrid hostHead hostChange" aria-hidden="true"><span>Recorded Computer</span><span>Reported change</span><span>Logged · UTC</span><span>EventLog 6011</span></div>';
+    rows.innerHTML=total?header+data.records.map(names?observation:change).join(""):
+      '<p class="hostEmpty">'+(args.q?"No matches in this view. Try a shorter name or reset the search.":
+        names?"No recorded computer names available.":"No indexed EventLog 6011 records available.")+'</p>';
+    pager.hidden=total<=limit;
+    $("hostRange").textContent=num(offset+1)+"–"+num(Math.min(offset+limit,total))+" of "+num(total);
+    $("hostPrev").disabled=offset===0;
+    $("hostNext").disabled=offset+limit>=total;
+    const params=new URLSearchParams(args);
+    for(const format of ["csv","json"]){
+      const link=$("host"+format.toUpperCase());
+      link.href="hosts."+format+"?"+params;
+      link.download=(names?"computer-names":"computer-name-changes")+"."+format;
+    }
+    downloads.hidden=false;
+  }
+  function invalidate(){
+    clearTimeout(timer);
+    ++version;
+    ++lookup;
+    response=null;
+    notices.hidden=pager.hidden=downloads.hidden=true;
+    status.textContent="Reading Windows logs…";
+    error.textContent=$("hostCounts").textContent=$("hostLimit").textContent="";
+    $("hostNamesTotal").textContent=$("hostChangesTotal").textContent="";
+    rows.replaceChildren();
+    rows.setAttribute("aria-busy","true");
+  }
+  async function load(offset=0){
+    invalidate();
+    const request=version, names=scope==="names", args={scope,q:search.value.trim()};
+    $("hostNames").setAttribute("aria-pressed",String(names));
+    $("hostChanges").setAttribute("aria-pressed",String(!names));
+    $("hostHelp").textContent=(names?
+      "Each row shows one Computer name in one log. ":
+      "EventLog 6011 reports the previous and new names separately from the Computer field. Search checks all three names. ")+
+      "View timeline opens indexed Windows events with the exact recorded Computer name across all logs.";
+    try{
+      if(Array.from(args.q).length>255 || /[\p{C}\p{Zl}\p{Zp}]/u.test(args.q)){
+        status.textContent="";
+        error.textContent="Search with up to 255 printable characters.";
+        return;
+      }
+      const data=await api("hosts",{...args,offset});
+      if(request!==version) return;
+      render(data,args);
+      response=data;
+    }catch{
+      if(request!==version) return;
+      status.textContent="Computer names unavailable";
+      error.textContent="Check the search text and local case connection.";
+    }finally{
+      if(request===version) rows.removeAttribute("aria-busy");
+    }
+  }
+  rows.onclick=async event=>{
+    const button=event.target.closest("button");
+    if(!button || !response) return;
+    const {hostName,hostRecord}=button.dataset, request=++lookup;
+    if(hostName!=null){
+      focusComputer(response.records[hostName].computer);
+      return;
+    }
+    error.textContent="";
+    try{
+      const record=await api("record",{id:response.records[hostRecord].id});
+      if(request===lookup && button.isConnected && !root.hidden) show(record);
+    }catch{
+      if(request===lookup) error.textContent="Could not open the source record. Check the case connection.";
+    }
+  };
+  function move(step){
+    if(!response) return;
+    load(response.offset+step*response.limit);
+    status.scrollIntoView({block:"start"});
+  }
+  $("hostPrev").onclick=()=>move(-1);
+  $("hostNext").onclick=()=>move(1);
+  $("hostNames").onclick=()=>{scope="names";load();};
+  $("hostChanges").onclick=()=>{scope="changes";load();};
+  $("hostFilter").onsubmit=event=>{event.preventDefault();load();};
+  $("hostFilter").onreset=event=>{event.preventDefault();search.value="";load();};
+  search.oninput=()=>{invalidate();timer=setTimeout(()=>load(),300);};
+  $("hosts").onclick=()=>{page("hosts");if(!response) load();};
+  $("fromClock").onclick=()=>{
+    page("hosts");
+    search.value=$("clockHost").value;
+    scope="names";
+    load();
+  };
+})();

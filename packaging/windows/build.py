@@ -100,7 +100,7 @@ def pack(temp, python, notices, wheels):
             out.writestr(info, payload)
 
         add("STRATA.exe", (BUILD / "STRATA.exe").read_bytes())
-        for name in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png"):
+        for name in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png"):
             add(name, (ROOT / name).read_bytes())
         add("Start here.txt", (HERE / "Start here.txt").read_bytes())
         for name in ("launcher.c", "STRATA.rc", "STRATA.ico", "build.py", "Start here.txt",

@@ -6,7 +6,8 @@
     '<div class="heading"><h1>Clock changes</h1><div class="exports" id="clockExports" hidden>'+
       '<a id="clockCSV" download="clock-changes.csv">Export CSV</a>'+
       '<a id="clockJSON" download="clock-changes.json">Export JSON</a></div></div>'+
-    '<p class="clockIntro">Each row shows one Windows event. Change is the new time minus the previous time. STRATA leaves all timestamps as recorded.</p>'+
+    '<p class="clockIntro">Each row shows one Windows event. Change is the new time minus the previous time. STRATA leaves all timestamps as recorded. '+
+      '<button type="button" id="fromClock">Check computer names ›</button></p>'+
     '<form id="clockFilters" autocomplete="off">'+
       '<label>Computer<input type="search" id="clockHost" maxlength="255" placeholder="Name contains…" spellcheck="false"></label>'+
       '<label>Direction<select id="clockDirection"><option value="">All directions</option>'+
@@ -51,10 +52,12 @@
   }
   function observation(row,index){
     const delta=row.delta_seconds==null?"—":esc(row.delta_seconds);
+    const [whole,fraction]=delta.split(".");
+    const amount=row.delta_seconds==null?"—":whole+(fraction?"<wbr>":"")+
+      '<span class="clockFraction">'+(fraction?"."+fraction:"")+'<small> s</small></span>';
     const label=directions[row.direction]||"Unknown";
     return '<div class="clockEntry"><button type="button" class="clockGrid" data-clock-record="'+index+'">'+
-      '<span class="clockAmount" data-direction="'+esc(row.direction)+'"><strong class="'+(delta.length>14?"longDelta":"")+'">'+delta.replace('.', '<wbr>.')+
-        (row.delta_seconds==null?"":'<small> s</small>')+'</strong>'+
+      '<span class="clockAmount" data-direction="'+esc(row.direction)+'"><strong class="'+(delta.length>14?"longDelta":"")+'">'+amount+'</strong>'+
         '<span>'+esc(label)+'</span></span>'+
       '<span class="clockTimes"><span><small>Previous</small>'+timestamp(row.previous)+'</span>'+
         '<span><small>New</small>'+timestamp(row.current)+'</span></span>'+

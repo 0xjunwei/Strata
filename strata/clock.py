@@ -6,7 +6,9 @@ import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
+from .review import distinct_fields, json_rows
 from . import __version__, case, evtx, timeline
+from .log_coverage import computer_key, valid_computer
 
 
 SECURITY = "microsoft-windows-security-auditing"
@@ -53,17 +55,10 @@ def _minimum(value):
     return int(whole or "0") * TICKS + int(part.ljust(7, "0"))
 
 
-def _unique(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("Ambiguous event fields.")
-    return result
-
-
 def _row(key, sid, when, raw, path, sha):
     if not isinstance(raw, str) or not isinstance(path, str) or not path or not (0 < key <= 2**53-1 and 0 < sid <= 2**53-1):
         raise ValueError
-    data = json.loads(raw, object_pairs_hook=_unique)
+    data = json.loads(raw, object_pairs_hook=distinct_fields)
     if not isinstance(data, dict) or data.get("Category") != "Clock":
         raise ValueError
     provider = data.get("Provider")
@@ -81,8 +76,7 @@ def _row(key, sid, when, raw, path, sha):
     if type(rec) is not int or not 1 <= rec <= 2**64-1:
         raise ValueError
     host = data.get("Computer")
-    if (not isinstance(host, str) or not 0 < len(host) <= 255 or host == "-"
-            or not host.isprintable() or any(c.isspace() for c in host)):
+    if not valid_computer(host):
         host = ""
     previous, current = evtx.clock_time(data.get(old)), evtx.clock_time(data.get("NewTime"))
     delta = _ticks(current) - _ticks(previous) if previous and current else None
@@ -164,10 +158,10 @@ def _selection(db, args):
     pairs = defaultdict(list)
     for row, delta in rows:
         if delta is not None and row["computer"]:
-            pairs[row["computer"].lower(), row["previous"], row["current"], row["event_id"]].append(row)
+            pairs[computer_key(row["computer"]), row["previous"], row["current"], row["event_id"]].append(row)
     for row, delta in rows:
         other = 1 if row["event_id"] == 4616 else 4616
-        peers = pairs.get((row["computer"].lower(), row["previous"], row["current"], other), ())
+        peers = pairs.get((computer_key(row["computer"]), row["previous"], row["current"], other), ())
         row["peer_count"] = len(peers)
         row["peers"] = [{k: p[k] for k in ("id", "source_id", "record_id")} for p in peers[:MAX_PEERS]]
 
@@ -198,16 +192,9 @@ def export(db, args, fmt):
     data, rows, _ = _selection(db, args)
     if fmt == "json":
         title = db.execute("SELECT title FROM info").fetchone()[0]
-        return _json(dict(data, case=title, strata=__version__,
+        return json_rows(dict(data, case=title, strata=__version__,
                           exported_utc=datetime.now(timezone.utc).isoformat()), rows)
     return _csv(data, rows)
-
-
-def _json(data, rows):
-    yield json.dumps(data).encode()[:-1] + b', "records": ['
-    for i, row in enumerate(rows):
-        yield (b"," if i else b"") + json.dumps(row).encode()
-    yield b"]}"
 
 
 def _csv(data, rows):

@@ -4,7 +4,7 @@
 
 STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.13.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.14.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -168,6 +168,20 @@ Matching values are leads. An address can be shared, a name reused, or a browser
 3. Compare the original EVTX record number, provider, computer and UTC time in a separate reader. Use **Source and verification** to check the path, SHA-256, parser version and warnings. CSV and JSON export the matching provider and ID groups across all pages. Timeline exports contain the actual indexed records.
 
 The breakdown covers the entire source. The investigation window above it only checks time boundaries. First and last observations cannot establish continuous coverage. Counts exclude unreadable records and logs that were never collected. The reader groups up to 4,096 distinct provider and event ID pairs per source. It counts invalid and excess pairs separately. For an older index, STRATA shows the retained rows by ID and leaves unknown per-ID counts blank. Reimport the evidence into a new case to measure omissions.
+
+## Review computer names
+
+A case can contain several computer names. Start with **Computer names** to see which logs recorded each spelling. Open **Name changes** to review [System EventLog 6011](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/netevent.h#L1773-L1779). STRATA keeps both reported labels separate from the event header.
+
+![Recorded computer names and log coverage in a synthetic case](docs/hosts.png)
+
+1. In a fresh demo, review the three logs for `demo.invalid`. Compare decoded and indexed counts. Expand a source to inspect its path and SHA-256. The first and last times and the lowest and highest record numbers are independent bounds. They cannot establish continuous collection.
+2. Choose **Name changes**. Search for `DEMO-OLD` and open record 209. The event reports a change to `DEMO`. Its Computer field reads `demo.invalid`. Check all three fields in the original log. [EvtxECmd’s 6011 map](https://github.com/EricZimmerman/evtx/blob/master/evtx/Maps/System_EventLog_6011.map) is useful for a separate comparison.
+3. **View timeline** selects indexed Windows events across logs for the full recorded Computer value. The filter ignores ASCII letter case and preserves DNS suffixes. The search on **Computer names** instead finds substrings. CSV and JSON cover the selected view and search across pages.
+
+Verify a proposed identity link with acquisition records and independent host artifacts. A computer name can be reused or abbreviated. STRATA never joins two names by prefix. It retains both payload labels only when a two-position array contains valid single labels. Inspect the original event if either is unavailable.
+
+Import the original logs into a new case for this view. Each log retains up to 1,024 distinct computer names, with missing and excess names counted separately from the displayed rows. Each view scans up to 50,000 rows or 32 MiB before filtering. Check any warnings before interpreting empty or partial results.
 
 ## Check clock changes
 
@@ -410,7 +424,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Chromium History (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | Main database only. No WAL or journal replay. Verify completion separately. The browser hash can describe partial content. |
 | Task definitions | Windows/System32/Tasks XML with recorded name, principal, action and trigger types, executable paths and COM class IDs | Current configuration only. Arguments and scripts are excluded. |
 | SOFTWARE, TaskCache | Separate Tree and Tasks records with original key locators, name, ID, available index and stored hash | A missing peer can reflect incomplete collection or Registry replay. |
-| EVTX | Selected Security and System events including clock changes, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
+| EVTX | Selected Security and System events including computer name and clock changes, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
 | Prefetch | SCCA and MAM files up to 16 MiB. Run slots, count and candidate path | No reliable user attribution. Limited slots. An accessed path alone cannot establish execution. |
 | PcaAppLaunchDic.txt | Windows 11 application compatibility paths and last recorded times | No complete launch history or user identity. |
 | SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |

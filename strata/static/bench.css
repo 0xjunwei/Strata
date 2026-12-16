@@ -82,7 +82,14 @@
 .ftCase .subject>div{min-width:0}
 .ftCase .subject h2{overflow-wrap:anywhere}
 .ftCase .subject .icon{flex:none}
-.ftCase .ftRail nav{padding-bottom:14px}
+.ftCase .ftRail{overflow:hidden}
+.ftCase .ftRail nav{flex:1 1 auto;min-height:0;overflow-y:auto;padding-bottom:10px;scrollbar-width:thin}
+.ftCase .ftRail nav>*{flex:none}
+@media(max-height:940px){
+  .ftCase[data-look=bench] .ftRail nav{margin-top:10px;gap:2px}
+  .ftCase[data-look=bench] .ftRail .ftGroup{margin-block:15px 7px}
+  .ftCase .ftRailFoot{display:none}
+}
 #activityScale{border:1px solid var(--line);border-top:0;background:#fff;padding:9px 16px 8px}
 .chartTop,.chartAxis{display:flex;gap:10px;align-items:center;justify-content:space-between;color:var(--muted);font-size:11px}
 .chartAxis{font:11px var(--mono);padding-top:5px}

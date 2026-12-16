@@ -14,8 +14,8 @@ MAX_BYTES = 96 * 1024
 PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
                "event_id", "record_id", "family", "ip", "principal", "detail"}
 # Preserve the analyst's exact timeline selection without letting a model choose
-# a local source, provider, file group or page.
-PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "provider"}
+# a local source, provider, recorded computer, file group or page.
+PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "provider", "computer"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.
@@ -23,6 +23,8 @@ For Windows logs, event_id is a string of up to 16 comma-separated numeric codes
 family limits Windows logs to one category from {sorted(timeline.EVENT_FAMILIES)}.
 Use family Clock for system time changes. Event ID 1 can mean Kernel-General clock change
 or Sysmon process creation. Use family Process with event_id "1" for the latter.
+Use family Host only for computer name changes (EventLog 6011). The investigator
+selects a specific computer locally in the timeline.
 record_id is one Windows EventRecordID as a decimal string. It is local to a single log.
 For Windows logs and memory exports, ip is one exact IP address. principal is an exact account name or SID.
 Registry startup, services and profiles are undated configuration snapshots. They cannot establish execution.
@@ -80,9 +82,9 @@ def preview(path, book, args):
             if not isinstance(filters, dict) or set(filters) - PREVIEW_FIELDS:
                 raise ValueError("Invalid timeline filters.")
             for key, value in filters.items():
-                if key in ("log_source", "provider"):
-                    # timeline.page validates the source against this case and
-                    # the provider as literal text, even for empty values.
+                if key in ("log_source", "provider", "computer"):
+                    # The same source and exact-name checks apply as in the
+                    # timeline. In particular, an empty scope must be rejected.
                     continue
                 if key in ("file", "offset"):
                     if type(value) not in (int, str) or not re.fullmatch(r"[0-9]{1,18}", str(value)):

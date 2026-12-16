@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import (__version__, case, clock, indicator_report, indicators, lead_report, leads, log_coverage,
+from . import (__version__, case, clock, hosts, indicator_report, indicators, lead_report, leads, log_coverage,
                observables, programs, relationship_report, relationships, sample, task_process, tasks, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
@@ -57,6 +57,13 @@ def run():
             cited = json.loads(b"".join(programs.export(db, name, "json")))["records"]
             check(len(cited) == 9 and all(r["artifact_path"] and r["locator"] and r["sha256"] for r in cited),
                   "program export citations")
+            computers = hosts.page(db, {})
+            check(computers["name_count"] == 1 and computers["names_total"] == 3
+                  and computers["changes_total"] == 1, "recorded computer coverage")
+            change, = json.loads(b"".join(hosts.export(db, {"scope": "changes"}, "json")))["records"]
+            check((change["previous"], change["current"], change["computer"]) == ("DEMO-OLD", "DEMO", "demo.invalid")
+                  and timeline.page(db, {"computer": "DEMO.INVALID", "family": "Host"})["total"] == 1
+                  and timeline.page(db, {"computer": "DEMO"})["total"] == 0, "literal computer and name change")
             changes = clock.page(db, {"direction": "backward"})
             check(changes["total"] == changes["counts"]["paired"] == 2
                   and all(r["delta_seconds"] == "-300.0000000" for r in changes["records"]),

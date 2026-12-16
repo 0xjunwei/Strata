@@ -87,7 +87,7 @@ def _tasks(root):
         sample_evtx.generate(entries, scheduler=True))
 
 
-def _clock_logs(root, security):
+def _system_and_security_logs(root, security):
     # The clock went back five minutes. Security record 52 follows record 51
     # in the log even though its recorded UTC time sorts before record 51.
     old = "2026-03-12T09:14:00.1234567Z"
@@ -99,8 +99,10 @@ def _clock_logs(root, security):
                         ("ProcessId", "0x4c8"), ("ProcessName", process)),
              "2026-03-12T09:09:00.1250000Z")
     (root / "Security.evtx").write_bytes(sample_evtx.generate((*security, audit)))
-    # The second adjustment appears in the System log alone.
-    entries = ((210, 1, (("NewTime", new), ("OldTime", old), ("Reason", "1"),
+    # Classic EventLog stores both names as one unnamed string array.
+    # The second clock adjustment appears in the System log alone.
+    entries = ((209, 6011, ((None, ["DEMO-OLD", "DEMO"]),), "2026-03-12T08:50:00.0000000Z", "EventLog"),
+               (210, 1, (("NewTime", new), ("OldTime", old), ("Reason", "1"),
                          ("ProcessName", process), ("ProcessID", "1224")),
                 "2026-03-12T09:09:00.1240000Z"),
                (211, 1, (("NewTime", "2026-03-12T10:14:20.1250001Z"),
@@ -164,7 +166,7 @@ def generate(root):
     report = (50, 4688, (("NewProcessName", r"C:\Northwind\report.exe"), ("NewProcessId", "0xcd0"),
                          ("SubjectUserName", "Robin"), ("SubjectDomainName", "NORTHWIND")),
               "2026-03-12T09:02:00.1040000Z")
-    _clock_logs(root, (*sample_evtx.DEMO, report, created))
+    _system_and_security_logs(root, (*sample_evtx.DEMO, report, created))
     (root / "demo-pslist.csv").write_bytes(memory.sample())
     browser = profile / "AppData/Local/Microsoft/Edge/User Data/Default"
     browser.mkdir(parents=True)

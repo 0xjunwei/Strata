@@ -2,6 +2,7 @@
 #logWindows #clockFromLogs{padding:1px 0}
 #clockView{container-type:inline-size;font-size:13px;line-height:1.55;padding-bottom:32px;overflow-wrap:anywhere}
 #clockView .clockIntro{color:#38516b;margin:0 0 18px;font-size:14px}
+#clockView #fromClock{padding:0 3px;font-size:13px;font-weight:560;color:var(--green);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 #clockFilters{display:grid;grid-template-columns:minmax(158px,1.6fr) minmax(147px,1fr) minmax(126px,.94fr) minmax(159px,1fr) auto;
   align-items:end;gap:11px 16px;padding:14px 18px 16px;background:#f4f7fa;border-radius:8px}
 #clockFilters label{display:block;min-width:0;font-size:12px;color:#405970;font-weight:560}
@@ -28,7 +29,8 @@
 #clockView .clockEntry button.clockGrid:hover{background:#f3f7fb}
 .clockAmount strong{display:block;font:600 15px/1.55 var(--mono);letter-spacing:-.3px}
 .clockAmount strong.longDelta{font-size:13px;overflow-wrap:normal}.clockAmount small,.clockLogged small{display:none}
-.clockAmount span{display:block;color:#455c72;font-size:12.5px;margin-top:3px}
+.clockAmount>span{display:block;color:#455c72;font-size:12.5px;margin-top:3px}
+.clockAmount .clockFraction{white-space:nowrap}
 .clockAmount[data-direction=backward] strong{color:#8a470e}
 .clockAmount[data-direction=forward] strong{color:#185382}
 .clockTimes>span{display:grid;grid-template-columns:58px minmax(0,1fr);align-items:baseline}
@@ -68,7 +70,7 @@
   #clockFilters label:nth-child(2){grid-column:1}
   #clockReset{justify-self:end}
   #clockView .clockIntro{font-size:13px;margin-bottom:12px}
-  .clockGrid{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);column-gap:8px}
+  .clockGrid{grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);column-gap:8px}
   .clockAmount strong{font-size:14px}
   .clockMatches{flex-direction:column}
 }

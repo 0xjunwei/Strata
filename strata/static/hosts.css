@@ -1,0 +1,79 @@
+#hostView{container-type:inline-size;font-size:13px;line-height:1.55;padding-bottom:32px;overflow-wrap:anywhere}
+#hostView .heading{flex-wrap:wrap}
+.hostTools,.hostScopes,#hostFilter,.hostSummary{display:flex;align-items:center;gap:12px}
+.hostTools,.hostSummary{flex-wrap:wrap;justify-content:space-between}
+.hostTools{border-bottom:1px solid var(--line);align-items:end}
+#hostFilter{min-width:0;flex:1;max-width:375px;order:2;padding-bottom:10px}
+#hostSearch{min-width:0;width:100%;height:36px;border:1px solid #becbd8;border-radius:6px;color:var(--ink);padding:7px 10px;background:white}
+#hostSearch:focus{outline:2px solid #286599;outline-offset:1px}
+#hostReset{white-space:nowrap;flex:none;min-height:36px;padding:5px;color:var(--green);font-weight:560}
+.hostScopes{align-items:stretch;gap:24px}
+#hostView .hostScopes button{padding:12px 0;color:#51667b;font-weight:560;font-size:14px;border-radius:0;border-bottom:2px solid transparent}
+#hostView .hostScopes [aria-pressed=true]{color:var(--green);border-bottom-color:currentColor}
+.hostScopes span{margin-left:3px;font-size:12.5px;font-weight:450;font-variant-numeric:tabular-nums}
+#hostHelp,#hostLimit{max-width:112ch;margin:12px 0;color:#455e74;font-size:13px}
+#hostLimit{margin-top:18px;font-size:12.5px}
+#hostNotices,#hostError:not(:empty){margin:14px 0;padding:6px 14px;background:#fff7e8;border-left:3px solid #ad6d27;color:#774306}
+#hostNotices p{margin:4px 0;color:inherit}
+#hostError:empty,#hostLimit:empty{display:none}
+.hostSummary{gap:4px 15px;padding:6px 0 13px;color:#405970}
+#hostStatus{font-size:14px;color:var(--ink);scroll-margin-top:calc(var(--bar) + 22px)}
+.hostGrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(122px,.85fr) minmax(283px,1.75fr) minmax(0,1.5fr);
+  column-gap:20px;align-items:start;padding:15px 14px;border-bottom:1px solid var(--line);color:#314d66;line-height:1.75}
+.hostChange{grid-template-columns:minmax(0,1.3fr) minmax(178px,1.7fr) minmax(140px,1fr) minmax(0,1.25fr)}
+.hostHead{font-size:12px;font-weight:560;background:#f3f6fa;padding-block:9px;color:#445d74}
+.hostRow:hover{background:#f8fafc}
+.hostGrid strong{display:block;color:var(--ink);font-size:13.5px;font-weight:590}
+.hostGrid small,.hostMissing{color:#536a80;font-size:12px}
+.hostGrid button{display:block;color:var(--green);font-weight:560;line-height:1.75;text-align:left;
+  text-decoration:underline;text-underline-offset:3px;white-space:normal;overflow-wrap:anywhere}
+.hostComputer small,.hostLogged small{display:none}
+.hostComputer button{font-size:12.5px}
+.hostEvents{font-variant-numeric:tabular-nums}
+.hostEvents span{display:block}
+.hostTimes>div,.hostPayload>div{display:grid;grid-template-columns:40px minmax(0,1fr);align-items:baseline}
+.hostPayload>div{grid-template-columns:60px minmax(0,1fr)}
+.hostGrid time{display:block;min-width:0;width:auto;font:12.5px/1.82 var(--mono);color:#233d55;
+  direction:ltr;text-align:left;word-break:normal;white-space:normal;overflow-wrap:normal}
+.hostGrid time span{display:inline-block;white-space:nowrap}
+.hostLogged time span{display:block}
+.hostSource{font-size:12.5px}
+.hostSource summary{display:block;padding:0;color:#405970}
+.hostSource summary:after{display:none}
+.hostSource summary:before{content:"▸  "}
+.hostSource[open] summary:before{content:"▾  "}
+.hostSource>div{padding:5px 0 0 12px;color:#405970}
+.hostSource span{display:block;font-size:12px;font-weight:560;margin-top:5px}
+.hostSource code{font:12px/1.6 var(--mono);white-space:normal;word-break:break-all}
+.hostEmpty{padding:16px 0;margin:0;border-top:1px solid var(--line);color:#405970}
+@container (max-width:845px){
+  .hostHead{display:none}
+  .hostHead+.hostRow{border-top:1px solid var(--line)}
+  .hostGrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 20px;padding:15px 6px}
+  .hostComputer small,.hostLogged small{display:block}
+  .hostEvents,.hostPayload{grid-area:1/2}
+  .hostTimes,.hostLogged{grid-area:2/1}
+  .hostLog{grid-area:2/2}
+  .hostLogged time span{display:inline-block}
+  .hostGrid button,.hostSource summary{min-height:32px;line-height:1.6;padding:5px 0}
+}
+@container (max-width:650px){
+  .hostTools{display:block}
+  #hostFilter{max-width:none;padding:0}
+  .hostScopes{gap:18px}
+  #hostView .hostScopes button{font-size:13px}
+  .hostTimes{grid-column:1/-1}
+  .hostLog{grid-area:3/1/4/-1}
+  .hostGrid{padding:15px 3px;gap:6px 12px}
+  .hostPayload,.hostLogged,.hostChange .hostLog{grid-area:auto;grid-column:1/-1}
+  .hostChange .hostComputer{grid-column:1/-1}
+  .hostLogged,.hostTimes>div{display:grid;align-items:baseline;grid-template-columns:83px minmax(0,1fr)}
+  .hostPayload>div{grid-template-columns:83px minmax(0,1fr)}
+  .hostEvents{text-align:right}
+  .hostSource summary{font-size:13px}
+}
+@container (max-width:360px){
+  .hostScopes{gap:12px}
+  .hostLogged,.hostTimes>div{grid-template-columns:70px minmax(0,1fr)}
+  .hostGrid time{font-size:12px}
+}
