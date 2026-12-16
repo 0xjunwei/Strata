@@ -20,7 +20,7 @@ PATTERNS = (
     "docs/workbench.png", "docs/relationships.png",
     "LICENSE", "README.md", ".gitignore", "requirements.txt", ".github/workflows/release-checks.yml",
     "strata/*.py", "strata/static/*.svg", "strata/static/*.html", "strata/static/*.css", "strata/static/*.js",
-    "tests/*.py", "macos/*.m", "macos/*.py", "macos/*.plist", "macos/*.sh", "macos/*.md",
+    "tests/*.py", "tests/*.test.js", "macos/*.m", "macos/*.py", "macos/*.plist", "macos/*.sh", "macos/*.md",
     "macos/requirements-build.txt", "packaging/source.py", "packaging/linux/*.py",
     "packaging/linux/launcher.c", "packaging/linux/manifest.json", "packaging/linux/README.txt",
     "packaging/windows/*.py", "packaging/windows/launcher.c", "packaging/windows/STRATA.ico",

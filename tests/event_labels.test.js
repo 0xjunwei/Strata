@@ -1,0 +1,50 @@
+// Exercise the timeline formatter without a case, network access or a browser.
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { test } = require("node:test");
+const { runInNewContext } = require("node:vm");
+
+const page = {
+  window: { addEventListener() {} },
+  document: { getElementById: () => ({}) },
+  location: { pathname: "/" },
+  URLSearchParams,
+  fetch: () => new Promise(() => {})  // Hold initialization at the summary request.
+};
+runInNewContext(readFileSync(join(__dirname, "../strata/static/app.js"), "utf8"), page);
+
+function logon(fields = {}, action = "Logon succeeded") {
+  const data = {
+    Provider: "Microsoft-Windows-Security-Auditing", "Event ID": 4624, "Record ID": 9,
+    LogonType: "3", TargetUserName: "Example", IpAddress: "192.0.2.4", Computer: "host.invalid",
+    ...fields
+  };
+  const html = page.eventLabel({
+    kind: "Windows events", path: "Example", action, entity: "event:Logon:example",
+    details: JSON.stringify(data)
+  }, true);
+  return {html, hint: page.logonGuidance(data)};
+}
+
+test("logon outcomes, type codes and endpoint roles remain distinct", () => {
+  const {html, hint} = logon();
+  for (const text of ["Logon succeeded", "Network (type 3)", "Source 192.0.2.4",
+                      "Host host.invalid", "Event 4624", "Record 9"]) assert.ok(html.includes(text));
+  assert.match(hint, /does not establish a remote desktop session/);
+  const failure = logon({"Event ID": 4625, LogonType: 10}, "Logon failed");
+  assert.match(failure.html, /Logon failed.*Remote interactive \(type 10\)/);
+  assert.match(failure.hint, /attempt failed/);
+  assert.match(logon({"Event ID": 4634}, "Session ended").hint, /end of a session/);
+});
+
+test("only interpret known types on supported Security audit events", () => {
+  assert.ok(logon({LogonType: 0}).html.includes("System (type 0)"));
+  assert.ok(logon({LogonType: "98"}).html.includes("Logon type 98"));
+  assert.doesNotMatch(logon({Provider: "Other"}).html, /Network/);
+  assert.doesNotMatch(logon({"Event ID": 4688}).html, /Network/);
+  assert.doesNotMatch(logon({LogonType: null}).html, /Logon type/);
+  const unknown = logon({LogonType: "<b>3<\/b>"}).html;
+  assert.doesNotMatch(unknown, /<b>|Network/);
+  assert.match(unknown, /&lt;b&gt;3/);
+});

@@ -291,6 +291,7 @@
 .recordGroup dd{font-family:var(--mono);font-variant-ligatures:none;color:#132d46;white-space:pre-wrap}
 [data-look=bench] .event time{font:13px var(--mono);width:66px;color:#304a63}
 [data-look=bench] .event .action strong{font-size:14px}
+[data-look=bench] .event .logon-kind{font-size:13px;line-height:1.5;font-weight:520;color:#315d87;overflow-wrap:anywhere}
 [data-look=bench] .event .action small{font-size:13px;line-height:1.55}
 [data-look=bench] .event .event-path{font:12.75px/1.55 var(--mono);color:#314e68;font-variant-ligatures:none}
 [data-look=bench] .event .path-state,[data-look=bench] .event .tag{font-size:12px}

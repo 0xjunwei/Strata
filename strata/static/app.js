@@ -36,18 +36,44 @@ const pathLabels = new Map([
   ["partial", "Partial path"],
   ["unresolved", "Unresolved"]
 ]);
+// Microsoft Security audit events 4624, 4625 and 4634. Keep the numeric
+// value and the event outcome separate, especially for failed attempts.
+const logonTypes = new Map([
+  ["0", "System"], ["2", "Interactive"], ["3", "Network"], ["4", "Batch"],
+  ["5", "Service"], ["7", "Unlock"], ["8", "Network cleartext"],
+  ["9", "New credentials"], ["10", "Remote interactive"],
+  ["11", "Cached interactive"], ["12", "Cached remote interactive"], ["13", "Cached unlock"]
+]);
+function logonLabel(data) {
+  if (String(data.Provider).toLowerCase() !== "microsoft-windows-security-auditing" ||
+      !["4624","4625","4634"].includes(String(data["Event ID"])) ||
+      data.LogonType == null || data.LogonType === "") return "";
+  const code = String(data.LogonType), name = logonTypes.get(code);
+  return name ? name+" (type "+code+")" : "Logon type "+code;
+}
+function logonGuidance(data) {
+  if (String(data["Event ID"]) === "4625") return "This attempt failed. Look for a separate successful logon before attributing any activity to this account.";
+  if (String(data["Event ID"]) === "4634") return "This records the end of a session. Check the logon ID and computer against the original logon on the same boot.";
+  if (String(data.LogonType) === "3") return "A network logon can come from a user or a computer. It does not establish a remote desktop session. Check the source address and the target account.";
+  if (String(data.LogonType) === "8") return "Cleartext describes how the authentication package received credentials. This event alone cannot establish how they crossed the network.";
+  return hints["Windows events"];
+}
 function eventLabel(e, related) {
   const status = pathLabels.get(e.path_status);
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
+  let logon = "";
   if(e.kind==="Windows events"){
     const a=JSON.parse(e.details);
+    logon=logonLabel(a);
+    if(logon && a.IpAddress && a.IpAddress!=="-") context.push("Source "+esc(a.IpAddress));
+    if(logon && a.Computer) context.push("Host "+esc(a.Computer));
     context.push("Event "+esc(a["Event ID"])+" · Record "+esc(a["Record ID"]));
     const user=a.TargetUserName||a.User||a.SubjectUserName||a.AccountName;
     const ip=a.IpAddress||a.SourceIp||a.Address||a.ClientAddress;
     if(user && user!==e.path) context.push(esc(user));
-    if(ip) context.push(esc(ip));
-    if(a.LogonType) context.push("Type "+esc(a.LogonType));
+    if(ip && !logon) context.push(esc(ip));
+    if(!logon && a.LogonType!=null) context.push("Logon type "+esc(a.LogonType));
     if(a.DestinationIp) context.push("→ "+esc(a.DestinationIp)+(a.DestinationPort?":"+esc(a.DestinationPort):""));
     if(a["Threat Name"]) context.push(esc(a["Threat Name"]));
     if(a["Action Name"] && a["Action Name"]!=="Not Applicable") context.push(esc(a["Action Name"]));
@@ -76,8 +102,9 @@ function eventLabel(e, related) {
     const parent = JSON.parse(e.details)["Parent reference"];
     if (parent) context.push("Parent "+esc(parent));
   }
-  if (related && e.kind!=="Memory observations") context.push(esc(ident(e.entity)));
-  return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+badge+'</span>'+
+  if (related && !logon && e.kind!=="Memory observations") context.push(esc(ident(e.entity)));
+  const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
+  return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
     '<small><bdi class="event-path">'+esc(e.historical_path || e.path)+'</bdi>'+
     (context.length ? ' · '+context.join(" · ") : "")+'</small>';
 }
@@ -164,11 +191,20 @@ function eventHTML(records,related){
 // Render trusted case metadata separately from fields named by an artifact.
 // Keep both values even when an event also contains a field named "Source".
 function evidenceDetails(container, row, data, caseLabel) {
+  const logon = row.kind === "Windows events" && logonLabel(data);
+  const hint = logon ? logonGuidance(data) : hints[row.kind];
+  const subject = logon ? [
+    ["Logon type",logon], ["Target account",data.TargetUserName],
+    ["Target domain",data.TargetDomainName], ["Source address",data.IpAddress],
+    ["Host",data.Computer], ["Event ID",data["Event ID"]]
+  ] : [
+    ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
+    ["Grouping",row.entity && ident(row.entity)]
+  ];
   const groups=[
     ["Observation",[
-      ["Case",caseLabel], ["Case row ID",row.id], ["Activity",row.action],
-      ["Time (UTC)",row.time || "Undated"], ["Artifact",row.kind], ["Name",row.name],
-      ["File or target",row.path], ["Grouping",row.entity && ident(row.entity)]
+      ["Activity",row.action], ["Time (UTC)",row.time || "Undated"], ...subject,
+      ["Artifact",row.kind], ["Case",caseLabel], ["Case row ID",row.id]
     ]],
     ["Path evidence",[
       ["Status",pathLabels.get(row.path_status)], ["Volume path",row.historical_path],
@@ -179,7 +215,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       ["Source",row.source], ["Record locator",row.locator], ["Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
-  container.innerHTML='<p class="notice">'+esc(hints[row.kind] || "Check this observation against the original source.")+'</p>'+
+  container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+
     '<div class="fieldFilter"><input type="search" aria-label="Filter record fields" placeholder="Find a field or value…" autocomplete="off" spellcheck="false">'+
     '<span role="status"></span></div>'+
     groups.map(([title,pairs])=>{
@@ -219,6 +255,7 @@ function show(e){
   $("context").hidden=!e.time;
   $("context").onclick=()=>eventContext(e);
   $("pivot").hidden=!$("explorer").hidden && mode==="history";
+  $("pivot").textContent=e.kind==="Windows events" ? "Open event group" : "Open file history";
   $("pivot").onclick=()=>pivotFile(e);
   evidenceDetails($("content"),e,details,info?.title);
   $("record").showModal();
