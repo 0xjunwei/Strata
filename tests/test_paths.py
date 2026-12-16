@@ -36,6 +36,32 @@ class HistoricalPaths(unittest.TestCase):
         return {eid: (path, status, note) for eid, path, status, note in
                 self.db.execute("SELECT event_id,path,status,explanation FROM historical")}
 
+    def test_interrupted_reader_releases_sqlite_statement_inside_exception(self):
+        # Windows cannot remove the staging file while a suspended statement
+        # owns the handle. DROP TABLE exposes the same live reader on POSIX.
+        def interrupt(count):
+            raise InterruptedError(count)
+
+        for journal in (False, True):
+            with self.subTest(journal=journal):
+                self.db.execute("DELETE FROM events")
+                for number in range(300):
+                    if journal:
+                        self.usn(96 * number, "17:1", "item", "5:1")
+                    else:
+                        self.mft(f"{number + 12}:1", "item", directory=False)
+                self.db.commit()
+                self.db.execute("BEGIN")
+                try:
+                    build_paths(self.db, report=interrupt)
+                except InterruptedError as error:
+                    self.assertEqual(error.args, (256,))
+                    self.db.execute("DROP TABLE events")
+                else:
+                    self.fail("Reconstruction ignored cancellation")
+                finally:
+                    self.db.rollback()
+
     def test_nested_directory_move_and_rename_numeric_order(self):
         self.mft("5:1", ".")
         self.mft("25:1", "Old")

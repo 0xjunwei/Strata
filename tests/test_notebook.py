@@ -4,6 +4,7 @@ import os
 import shutil
 import sqlite3
 import unittest
+from types import SimpleNamespace
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -86,6 +87,39 @@ class NotebookTests(unittest.TestCase):
             os.replace(replacement, self.path)
             self.assertEqual(len(self.book.list(self.path)["findings"]), 1)
             self.assertEqual(digest.call_count, 2)
+
+    def test_distinct_handle_and_path_metadata_do_not_look_like_a_change(self):
+        # Simulate a stable Windows file identified differently by the two APIs.
+        original = os.fstat
+
+        def handle_stat(fd):
+            info = original(fd)
+            return SimpleNamespace(st_dev=info.st_dev + 1, st_ino=info.st_ino, st_size=info.st_size,
+                                   st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns + 1)
+
+        with patch.object(os, "fstat", handle_stat), patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as hashed:
+            initial = self.book.list(self.path)
+            saved = self.book.save(self.path, self.first, "Verified")
+            self.assertEqual(self.book.list(self.path), saved)
+            self.assertEqual(initial["case_sha256"], hashlib.sha256(self.path.read_bytes()).hexdigest())
+            self.assertEqual(hashed.call_count, 1)
+
+    def test_rejects_a_different_open_file_even_if_path_stamp_is_stable(self):
+        other = self.root / "different.sqlite"
+        shutil.copy2(self.path, other)
+        original = Path.open
+        opened = False
+
+        def swap_once(path, *args, **kwargs):
+            nonlocal opened
+            if path == self.path and not opened:
+                opened = True
+                path = other
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "open", swap_once), self.assertRaisesRegex(ValueError, "case changed"):
+            self.book.save(self.path, self.first, "Must not commit")
+        self.assertFalse(self.library.exists())
 
     def test_journal_and_mid_save_changes_are_refused(self):
         self.book.list(self.path)

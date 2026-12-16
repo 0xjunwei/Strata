@@ -74,17 +74,26 @@ class Notebook:
 
     def _digest(self, path, stamp, editing):
         cached = self._cache.get(path)
-        if cached and cached[0] == stamp:
-            return cached[1]
         with path.open("rb") as stream:
-            if _stamp(os.fstat(stream.fileno())) != stamp:
+            # Windows can report different device IDs and timestamps through
+            # lstat and fstat. Track both independently, including on cache hits.
+            opened = _stamp(os.fstat(stream.fileno()))
+            if _case_stamp(path) != stamp:
                 _changed()
+            if cached and cached[:2] == (stamp, opened):
+                return cached[2]
+            if opened != stamp:
+                # Confirm the path still opens the file we are about to hash
+                # using a like-for-like comparison of two open handles.
+                with path.open("rb") as current:
+                    if _stamp(os.fstat(current.fileno())) != opened or _case_stamp(path) != stamp:
+                        _changed()
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            if _stamp(os.fstat(stream.fileno())) != stamp or _case_stamp(path) != stamp:
+            if _stamp(os.fstat(stream.fileno())) != opened or _case_stamp(path) != stamp:
                 _changed()
-        if cached and editing and cached[1] != digest:
+        if cached and editing and cached[2] != digest:
             _changed()
-        self._cache[path] = stamp, digest
+        self._cache[path] = stamp, opened, digest
         return digest
 
     @contextmanager

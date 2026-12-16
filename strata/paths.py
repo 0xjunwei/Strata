@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import closing
 from dataclasses import dataclass
 
 CREATE, DELETE, OLD, NEW, DIRECTORY = 0x100, 0x200, 0x1000, 0x2000, 0x10
@@ -243,13 +244,18 @@ def build_paths(db, *, report=None):
     tree = _mft(db)
     roots = {ref for ref in tree if ref.startswith(ROOT)}
     insert = "INSERT INTO historical VALUES (?,?,?,?)"
+
     def records():
         count = 0
-        for batch in (_snapshot(db, tree, roots), _rewind(db, tree, roots)):
-            for row in batch:
-                count += 1
-                if report is not None and count % 256 == 0:
-                    report(count)
-                yield row
+        # A cancellation traceback can retain a suspended generator and its
+        # SELECT statement. Release both before removing the staging database.
+        for read in (_snapshot, _rewind):
+            with closing(read(db, tree, roots)) as batch:
+                for row in batch:
+                    count += 1
+                    if report is not None and count % 256 == 0:
+                        report(count)
+                    yield row
 
-    db.executemany(insert, records())
+    with closing(records()) as stream, closing(db.cursor()) as writer:
+        writer.executemany(insert, stream)
