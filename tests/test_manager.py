@@ -1,11 +1,13 @@
 import hashlib
 import io
+import os
 import sqlite3
 import threading
 import unittest
 from contextlib import closing, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from strata import case, memory, sample
@@ -119,7 +121,10 @@ class ManagerTests(unittest.TestCase):
         with patch("sys.argv", argv), redirect_stdout(io.StringIO()):
             main()
         with closing(readonly(out)) as db:
-            record, = query(db, "timeline", {"kind": case.MEMORY})["records"]
+            records = query(db, "timeline", {"kind": case.MEMORY})["records"]
+            self.assertEqual(len(records), 1, [s["warnings"] for s in case.summary(db)["sources"]
+                                               if s["kind"] == case.MEMORY])
+            record, = records
             self.assertEqual(record["source"], "Memory/ws-pslist.csv")
         with self.assertRaisesRegex(ValueError, "outside"):
             case.build(image, folder / "unsafe.sqlite", memory_dir=folder)
@@ -127,6 +132,104 @@ class ManagerTests(unittest.TestCase):
             case.build(folder, self.base / "invalid.sqlite", memory_dir=folder)
         with self.assertRaisesRegex(ValueError, "requires"):
             case.build(image, self.base / "invalid.sqlite", memory_files=["ws-pslist.csv"])
+
+    def test_memory_path_and_handle_can_have_distinct_stable_metadata(self):
+        image, folder, _ = self.memory_case()
+        source = folder / "ws-pslist.csv"
+        out = self.base / "verified.sqlite"
+        info = source.lstat()
+        original = os.fstat
+
+        def handle_stat(fd):
+            st = original(fd)
+            if st.st_ino != info.st_ino:
+                return st
+            # Simulate Windows reporting different device IDs and timestamps.
+            return SimpleNamespace(st_mode=st.st_mode, st_dev=info.st_dev + 1, st_ino=st.st_ino,
+                                   st_size=st.st_size, st_mtime_ns=st.st_mtime_ns, st_ctime_ns=info.st_ctime_ns + 1)
+
+        with patch.object(os, "fstat", handle_stat):
+            result = case.build(image, out, memory_dir=folder, memory_files=[source.name])
+        row, = (s for s in result["sources"] if s["kind"] == case.MEMORY)
+        self.assertEqual((row["n"], row["issues"]), (1, 0), row["warnings"])
+        self.assertEqual(row["sha256"], hashlib.sha256(memory.sample()).hexdigest())
+
+    def test_memory_changed_at_worker_handoff(self):
+        _, folder, args = self.memory_case()
+        build = case.build
+
+        def change_then_build(*a, **kwargs):
+            (folder / "ws-pslist.csv").write_bytes(memory.sample() + b"\n")
+            return build(*a, **kwargs)
+
+        with patch.object(case, "build", change_then_build):
+            self.gui.action("create", args)
+            result = self.result()
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("Memory CSV evidence changed", result["message"])
+        self.assertFalse(Path(result["path"]).exists())
+
+    def test_memory_handle_change_during_read_aborts_import(self):
+        image, folder, _ = self.memory_case()
+        out = self.base / "changed-handle.sqlite"
+        original = os.fstat
+        changed = None
+
+        def handle_stat(fd):
+            st = original(fd)
+            if fd != changed:
+                return st
+            return SimpleNamespace(st_mode=st.st_mode, st_dev=st.st_dev, st_ino=st.st_ino,
+                                   st_size=st.st_size, st_mtime_ns=st.st_mtime_ns, st_ctime_ns=st.st_ctime_ns + 1)
+
+        def read(stream, *args, **kwargs):
+            nonlocal changed
+            memory.read(stream, *args, **kwargs)
+            changed = stream.fileno()
+
+        with patch.dict(case.READERS, {case.MEMORY: read}), patch.object(os, "fstat", handle_stat):
+            with self.assertRaisesRegex(ValueError, "Memory CSV evidence changed while reading"):
+                case.build(image, out, memory_dir=folder, memory_files=["ws-pslist.csv"])
+        self.assertFalse(out.exists())
+
+    def test_malformed_selected_memory_retains_warning_and_digest(self):
+        image, folder, _ = self.memory_case()
+        data = b"Unknown header"
+        (folder / "ws-pslist.csv").write_bytes(data)
+        result = case.build(image, self.base / "warning.sqlite", memory_dir=folder, memory_files=["ws-pslist.csv"])
+        row, = (s for s in result["sources"] if s["kind"] == case.MEMORY)
+        self.assertEqual((row["n"], row["issues"]), (0, 1))
+        self.assertEqual(row["sha256"], hashlib.sha256(data).hexdigest())
+
+    def test_selected_memory_open_errors_and_wrong_handles_stop_publication(self):
+        image, folder, _ = self.memory_case()
+        out = self.base / "failed.sqlite"
+        other = folder / "dc-pslist.csv"
+        original = case._open_regular
+
+        def wrong_file(path):
+            return original(other)
+
+        def unavailable(path):
+            raise PermissionError("File unavailable")
+
+        for opener, error in ((wrong_file, ValueError), (unavailable, PermissionError)):
+            with self.subTest(opener=opener), patch.object(case, "_open_regular", opener):
+                with self.assertRaises(error):
+                    case.build(image, out, memory_dir=folder, memory_files=["ws-pslist.csv"])
+                self.assertFalse(out.exists())
+
+    def test_memory_changed_after_read_before_publication(self):
+        image, folder, _ = self.memory_case()
+        out = self.base / "late.sqlite"
+
+        def change(message):
+            if message == "Saving case":
+                (folder / "ws-pslist.csv").write_bytes(memory.sample() + b"\n")
+
+        with self.assertRaisesRegex(ValueError, "Memory CSV evidence changed"):
+            case.build(image, out, memory_dir=folder, progress=change)
+        self.assertFalse(out.exists())
 
     def test_memory_mutation_during_image_import(self):
         image, folder, _ = self.memory_case()

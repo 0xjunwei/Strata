@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.11.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.11.1 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -316,6 +316,8 @@ STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the select
 Disk imports also hash selected allocated executables, libraries, drivers, installers, scripts and archives under Users, Tools, Shares, ProgramData and Windows/Temp. See [the scope and byte limits](strata/filehash.py). The maximum is 64 MiB per file and 2 GiB or 10,000 files per case. **File SHA-256** covers the unnamed data stream of a file at acquisition. **SHA-256 of source** on a snapshot covers the MFT. Earlier file versions can have different contents.
 
 For a disk plus memory exports, use the optional GUI selection or the CLI. Supply a dedicated folder or select files explicitly. A raw memory capture needs prior processing with [Volatility 3](https://volatility3.readthedocs.io/en/latest/getting-started-windows-tutorial.html).
+
+STRATA checks selected CSV files against the inspected file metadata through import and again before saving. If a file cannot be opened or its identity changes, the import stops without creating a case. Keep the exports read-only and verify their SHA-256 values in **Evidence coverage**. A malformed CSV can still produce warnings or zero records. Check coverage before drawing conclusions from missing events.
 
 ```sh
 .venv/bin/python -m strata ingest ./disk.raw ./case.sqlite --volume 3 --memory-dir ./exports --memory-file ws-pslist.csv --memory-file ws-sessions.csv

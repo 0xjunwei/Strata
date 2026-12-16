@@ -276,9 +276,7 @@ class Manager:
             options = {"registry_replay": registry_replay}
             if memory_input:
                 folder, files = memory_input
-                if case.inspect_memory(folder, list(files)) != files:
-                    raise ValueError("Memory CSV evidence changed after inspection. Inspect it again.")
-                options.update(memory_dir=folder, memory_files=list(files))
+                options.update(memory_dir=folder, memory_files=list(files), expected_memory=files)
             result = case.build(path, output, volume=volume, title=title, cancel=self.stop, progress=progress, **options)
             target = self.register(output)
             outcome = {"state": "done", "url": target,

@@ -215,14 +215,19 @@ def _link(path):
     return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
-def _open_hive(path):
+def _regular(st):
+    reparse = getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISREG(st.st_mode) and not reparse
+
+
+def _open_regular(path):
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
                  | getattr(os, "O_NONBLOCK", 0))
     with ExitStack() as stack:
         stack.callback(os.close, fd)
         status = os.fstat(fd)
-        if not stat.S_ISREG(status.st_mode) or getattr(status, "st_file_attributes", 0) & 0x400:
-            raise ValueError("Expected a regular Registry file.")
+        if not _regular(status):
+            raise ValueError("Expected a regular evidence file.")
         result = os.fdopen(fd, "rb")
         stack.pop_all()
         return result
@@ -261,6 +266,10 @@ def collect(root, *, check=lambda: None):
     return found
 
 
+def _memory_stamp(st):
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
 def inspect_memory(folder, names=None):
     """List only direct Volatility CSV children. Never follow links or junctions."""
     folder = Path(folder)
@@ -271,9 +280,8 @@ def inspect_memory(folder, names=None):
         if not memory.supported(path.name):
             continue
         st = path.lstat()
-        reparse = getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-        if stat.S_ISREG(st.st_mode) and not reparse:
-            found[path.name] = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if _regular(st):
+            found[path.name] = _memory_stamp(st)
     if not found:
         raise ValueError("No pslist, sessions, netscan or netstat CSV exports found directly in this folder.")
     if names is None:
@@ -284,28 +292,44 @@ def inspect_memory(folder, names=None):
     return {name: found[name] for name in sorted(names)}
 
 
-def _ingest_memory(db, folder, files, progress):
-    def verify():
-        if inspect_memory(folder, list(files)) != files:
+@contextmanager
+def _verified_memory(path, expected):
+    """Keep identity failures outside the reader's recoverable parse warnings."""
+    def check_path():
+        current = path.lstat()
+        if not _regular(current) or _memory_stamp(current) != expected:
             raise ValueError("Memory CSV evidence changed. Inspect the folder again.")
 
-    verify()
+    check_path()
+    with _open_regular(path) as stream:
+        opened = _memory_stamp(os.fstat(stream.fileno()))
+        check_path()
+        # Windows can report different device IDs and change times for a
+        # path and a handle. Confirm the binding with a second handle.
+        if opened != expected:
+            if opened[1:4] != expected[1:4]:  # File ID, size and modification time
+                raise ValueError("Memory CSV evidence changed before opening.")
+            with _open_regular(path) as other:
+                if _memory_stamp(os.fstat(other.fileno())) != opened:
+                    raise ValueError("Memory CSV evidence changed before opening.")
+                check_path()
+        yield stream
+        if _memory_stamp(os.fstat(stream.fileno())) != opened:
+            raise ValueError("Memory CSV evidence changed while reading.")
+        check_path()
+
+
+def _check_memory(folder, files):
+    if inspect_memory(folder, list(files)) != files:
+        raise ValueError("Memory CSV evidence changed. Inspect the folder again.")
+
+
+def _ingest_memory(db, folder, files, progress):
+    _check_memory(folder, files)
     for i, name in enumerate(files, 1):
         progress(f"Reading memory CSV · {i:,} of {len(files):,}")
-        path = folder / name
-
-        def open_csv():
-            if path.is_symlink() or not path.is_file():
-                raise ValueError("Memory CSV changed before opening.")
-            stream = open(path, "rb", opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NOFOLLOW", 0)))
-            st = os.fstat(stream.fileno())
-            if (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) != files[name]:
-                stream.close()
-                raise ValueError("Memory CSV changed before opening.")
-            return stream
-
-        ingest(db, MEMORY, "Memory/" + name, open_csv, local=True, progress=progress)
-    verify()
+        with _verified_memory(folder / name, files[name]) as stream:
+            ingest(db, MEMORY, "Memory/" + name, lambda: nullcontext(stream), local=True, progress=progress)
 
 
 class _Hive(NamedTuple):
@@ -594,7 +618,7 @@ def _reconstruct(db, progress):
 
 
 def _publish(staging, output, progress):
-    progress("Saving case")
+    progress.check()
     try:
         os.link(staging, output)
     except OSError as exc:
@@ -617,7 +641,7 @@ def _publish(staging, output, progress):
 
 
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
-          title=None, cancel=None, memory_dir=None, memory_files=None, registry_replay=True):
+          title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
@@ -628,7 +652,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
     if root.is_symlink() or not (root.is_file() or root.is_dir()):
         raise ValueError("Supply a regular image file or an extracted evidence directory")
     inputs = None
-    if memory_files is not None and memory_dir is None:
+    if (memory_files is not None or expected_memory is not None) and memory_dir is None:
         raise ValueError("--memory-file requires --memory-dir.")
     if memory_dir is not None:
         if root.is_dir():
@@ -637,6 +661,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
         if output.resolve().is_relative_to(memory_dir.resolve()):
             raise ValueError("Save the case outside the memory evidence directory.")
         memory_inputs = inspect_memory(memory_dir, memory_files)
+        if expected_memory is not None and memory_inputs != expected_memory:
+            raise ValueError("Memory CSV evidence changed after inspection. Inspect it again.")
     if root.is_dir():
         if output.resolve().is_relative_to(root.resolve()):
             raise ValueError("Choose a new case path outside the evidence directory")
@@ -667,8 +693,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                 for i, (kind, p, partner) in enumerate(inputs, 1):
                     progress(f"Reading {kind} · input {i:,} of {len(inputs):,}", force=i == 1)
                     if kind in HIVES:
-                        logs = [(log.name, lambda path=log: _open_hive(path)) for log in partner]
-                        _ingest_hive(db, kind, p.relative_to(root).as_posix(), lambda: _open_hive(p), logs,
+                        logs = [(log.name, lambda path=log: _open_regular(path)) for log in partner]
+                        _ingest_hive(db, kind, p.relative_to(root).as_posix(), lambda: _open_regular(p), logs,
                                      progress=progress, registry_replay=registry_replay, local=True)
                         continue
                     ingest(db, kind, p.relative_to(root).as_posix(), lambda: p.open("rb"),
@@ -685,6 +711,9 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
             tasks.build_index(db, progress.check)
             db.commit()
             result = summary(db)
+        progress("Saving case")
+        if memory_dir is not None:
+            _check_memory(memory_dir, memory_inputs)
         _publish(staging, output, progress)
     return result
 
