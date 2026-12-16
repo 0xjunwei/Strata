@@ -9,7 +9,8 @@ from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 from . import case
-from .observables import DRIVE, HASH
+from .observables import DRIVE, HASH, VARIABLE
+from .registry_common import program
 
 
 _FILES = {"MFT", "USN Journal", "Recycle Bin", "Shortcuts", "Jump Lists", "RecentDocs",
@@ -131,7 +132,7 @@ def _urls(kinds, d):
 
 
 def _path(kinds, value, field):
-    if "path" in kinds and (DRIVE.match(value) or value.startswith(("\\", "/"))):
+    if "path" in kinds and (DRIVE.match(value) or VARIABLE.match(value) or value.startswith(("\\", "/"))):
         yield "path", value, field
     if ("domain" in kinds or "ip" in kinds) and value.startswith("\\\\"):
         host, _, share = value[2:].partition("\\")
@@ -147,6 +148,42 @@ def _file(kinds, value, field):
         if leaf:
             yield "filename", leaf, field
     yield from _path(kinds, value, field)
+
+
+def _registry(kinds, source, d):
+    # Registry keys are stored relative to the hive actually parsed. Keep
+    # numbered control sets and per-user roots distinct.
+    if "registry" in kinds and (key := _text(d, "Registry key")):
+        root = ""
+        if source == case.SERVICES:
+            root = "HKLM\\SYSTEM\\"
+        elif source == case.PROFILES or d.get("Scope") == "Machine":
+            root = "HKLM\\SOFTWARE\\"
+        elif d.get("Scope") == "User":
+            root = "HKCU\\"
+        if root:
+            yield "registry", root + key, "Registry key"
+    if source == case.PROFILES:
+        sid = _text(d, "Profile SID")
+        if "account" in kinds and _SID.fullmatch(sid):
+            yield "account", sid, "Profile SID"
+        if profile := _text(d, "Profile path"):
+            yield from _path(kinds, profile, "Profile path")
+        return
+    if source == case.SERVICES:
+        if "service" in kinds and (name := _text(d, "Service name")):
+            yield "service", name, "Service name"
+        if "account" in kinds and (account := _text(d, "Account")):
+            yield "account", account, "Account"
+    if not any(k in kinds for k in ("filename", "path", "ip", "domain")):
+        return
+    for field in (("Image path", "Service DLL") if source == case.SERVICES else ("Image path",)):
+        # Revalidate the already separated token, preserving spaces in paths.
+        value = _text(d, field)
+        if field == "Service DLL" and not value.casefold().endswith(".dll"):
+            continue
+        if value and program(f'"{value}"') == value:
+            yield from _file(kinds, value, field)
 
 
 def _event(kinds, d):
@@ -196,6 +233,10 @@ def _event(kinds, d):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details):
     """Read only fields with known semantics in each source's parser."""
+    if source_kind in case.REGISTRY:
+        # The row's display target may be a value name, service name or folder.
+        yield from _registry(kinds, source_kind, details)
+        return
     if source_kind == case.EVENTS:
         # The event display name may be a user, task, share or generated label.
         yield from _event(kinds, details)

@@ -4,7 +4,7 @@
 
 STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.7.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.8.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -74,6 +74,19 @@ Select **Explore demo case** in the case manager. The command-line demo also rem
 4. Under **Evidence coverage**, enter 12 March 2026 from 08:00 to 10:00 UTC. Both boundaries exceed the observed journal range. Expand a source to see hashes, warnings and counts. Click **View in timeline** to review dated records in that window.
 5. In **Case timeline**, choose **Renamed or moved** and apply the filter. The four records show both sides of two renames. Enter `8:3` in **NTFS reference** and apply again to isolate the two spreadsheet records.
 
+## Review Registry configuration
+
+Open **Registry** in the demo. For a real investigation, import a disk or an extracted collection with the original hive filenames. Cases indexed before 0.8 still open. Import the original evidence into a new case to populate this view. Reopening an older index cannot recover missing fields.
+
+![Startup entries in two synthetic Registry hives](docs/registry.png)
+
+1. **Startup** lists [Run and RunOnce](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys) entries. Choose **User** and check the path of the source hive. Reset, then search for "ExampleMonitor" in the demo. Open the row, choose **Explore links** and compare the configured image path with other artifacts. A configured value alone cannot establish a launch.
+2. **Services & drivers** shows [service parameters](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/hklm-system-currentcontrolset-services-registry-tree) under the control set selected by SYSTEM. Filter by **Automatic** or search for "ExampleService". A service name can match a Windows event in the same case even if the hive lacks a computer name. Verify the host, image path and timestamps independently. An installation event and a service start answer different questions.
+3. **Profiles** maps recorded profile paths to SIDs. Open a mapping and follow the SID to a target SID in a Security event if available. Check the field role and logon outcome. A folder name cannot identify the person at a keyboard.
+4. **Order by → Latest key change** uses the [Registry key last-write time](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regqueryinfokeyw). Multiple values can share the same timestamp. The case timeline and exports keep these observations undated and preserve the key time in the record details. Time filters exclude undated records. CSV and JSON export the entire filtered selection, including each source locator and hive SHA-256.
+
+**Independent check.** In Registry Explorer, open a verified working copy of the same hive. Compare the main hive first, using the exact key and value name listed in STRATA. If transaction logs are available, document any later replay separately. STRATA does not replay LOG1 or LOG2, resolve environment variables or preserve startup command arguments. Blank program paths can reflect an unsupported or ambiguous command. A pending transaction warning means that recent changes may be missing.
+
 ## Explore relationships
 
 In the demo, open **Relationships** and select **Explore** beside the browser download of `Travel.pdf`. Choose **Filename** to find matching filesystem and Recycle Bin records. Inspect the file creation row, click **Follow**, then choose **NTFS reference**. The second comparison requires the same file entry and sequence on this volume. Compare those results with the broader filename matches.
@@ -122,9 +135,12 @@ filename,Travel.pdf,Document mentioned by the reporter
 ip,192.0.2.18,Address to investigate
 tcp,192.0.2.25:443,Endpoint to investigate
 domain,example.org,Host name
+registry,HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run,Machine startup entries
 ```
 
-Types include `filename`, `path`, `sha256`, `ip`, `tcp`, `domain`, `account`, `task` and `service`. Use explicit types for bare account names, domains, tasks and services. Use brackets around IPv6 addresses in TCP endpoints. Paths are exact after slash and case normalization. A volume-relative path does not imply a drive letter. Headered lists support optional **Assessment** or **Label** text. The limit is 128 input rows before deduplication and 128 KiB. Labels come from the list, never from evidence.
+For Registry indicators, supply a key under HKLM or HKCU. HKCU checks all indexed user hives. Registry relationships stay within the same source hive. Numbered control sets are literal. Use an account indicator to look up a profile SID.
+
+Types include `filename`, `path`, `sha256`, `ip`, `tcp`, `domain`, `account`, `task`, `service` and `registry`. Use explicit types for bare account names, domains, tasks and services. Use brackets around IPv6 addresses in TCP endpoints. Paths are exact after slash and case normalization. A volume-relative path does not imply a drive letter. Headered lists support optional **Assessment** or **Label** text. The limit is 128 input rows before deduplication and 128 KiB. Labels come from the list, never from evidence.
 
 The app retains the latest completed result for each review tool in memory. A new scan of that type replaces it. Export HTML or JSON before switching cases. Indicator reports include complete counts and up to 25 example records per indicator and case. Treat both report types as sensitive. Desktop review endpoints are disabled on the standalone `view` server. From a checkout, equivalent read-only commands are available.
 
@@ -271,6 +287,8 @@ evidence/
   $J
   $Recycle.Bin/S-1-5-21-…/$IABC123.pdf
   $Recycle.Bin/S-1-5-21-…/$RABC123.pdf
+  Windows/System32/config/SYSTEM
+  Windows/System32/config/SOFTWARE
   Users/Casey/NTUSER.DAT
   Users/Casey/AppData/Local/Microsoft/Edge/User Data/Default/History
   Users/Casey/AppData/Roaming/Microsoft/Windows/Recent/
@@ -303,7 +321,11 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | PcaAppLaunchDic.txt | Windows 11 application compatibility paths and last recorded times | No complete launch history or user identity. |
 | SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |
 | Volatility 3 CSV | pslist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
-| `NTUSER.DAT` | RecentDocs names plus modern 72-byte UserAssist activity, as separate sources | No LOG replay. Key last-write time is shared across entries. |
+| `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | No LOG replay. Key last-write time is shared across entries. |
+| SYSTEM | Services and drivers in the selected control set, start mode, service type, account and supported image or DLL paths | No guessing when Select\\Current is missing or ambiguous. |
+| SOFTWARE | Machine Run and RunOnce entries and ProfileList SID mappings | Includes supported 32-bit startup keys. No transaction log replay. |
+
+Disk import looks for machine hives in resolved System32\\config directories and active NTUSER.DAT files by filename. Check the full hive path for copies and alternate installations. Extracted collections use filenames for all three. Independent readers can report the same source hash for a single hive.
 
 To load a browser database on its own, choose **Artifact folder** and point to the directory containing the file named **History**. Keep the profile path for attribution. Image imports discover available History databases through active MFT records. STRATA uses a temporary private copy for SQLite and needs enough free space for the main file. Warnings flag detected sidecars and oversized fields. URLs are inert text. The demo shows a browser download for Travel.pdf, a file record and a Recycle Bin entry. A matching name or path requires corroboration.
 
@@ -333,7 +355,7 @@ Coverage distinguishes missing inputs, parser issues, empty sources and observed
 .venv/bin/python -m strata selftest
 ```
 
-The offline self-test generates synthetic inputs for twelve artifact families in temporary storage and checks import, historical paths, SQLite integrity and both exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
+The offline self-test generates synthetic inputs for fifteen artifact families in temporary storage and checks import, historical paths, SQLite integrity and both exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
 
 See the [Windows build](packaging/windows/README.md), [Linux build](packaging/linux/README.txt) and [Mac build](macos/README.md) instructions. The launcher at the root of a configured Mac checkout is for development and uses the adjacent virtual environment. Distribute the standalone archives from `dist/`. Run `python packaging/source.py` after building to generate a matching source ZIP, verify app sources inside available packages and refresh checksums. The [release checks](.github/workflows/release-checks.yml) run source tests on three operating systems and exercise the packaged Windows launcher.
 

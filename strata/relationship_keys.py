@@ -32,8 +32,18 @@ _TYPES = {
     "domain": ("Hostname", "Matching hostnames may resolve to different systems at different times."),
     "task": ("Scheduled task", "A task name can be reused, especially when the recorded computer is missing."),
     "service": ("Service name", "A service name can be reused, especially when the recorded computer is missing."),
+    "registry": ("Registry key", "One key can hold many values, and its last write cannot prove execution or account use."),
     "path": ("File path", "A path may be reused, and a volume-relative path has no verified drive letter."),
     "filename": ("Filename", "Different files can share a name, so compare paths, file references or content hashes."),
+}
+_CONFIGURATION = {
+    "account": "A configured account does not establish that anyone logged on or that a service ran under it.",
+    "sid": "A SID may recur on different hosts, and registry storage does not establish account use.",
+    "service": "Only the service name matches in this case, so verify the registry host and service activity separately.",
+    "filename": "A configured name may refer to a different file and does not establish execution.",
+    "path": "A configured path does not prove the file existed, the program ran or the profile was used.",
+    "domain": "A server name in a configured path does not establish a connection.",
+    "ip": "An address in a configured path does not establish a connection.",
 }
 _ORDER = {name: index for index, name in enumerate(_TYPES)}
 _ALL = frozenset(_TYPES)
@@ -106,6 +116,15 @@ def _history(path, name):
         return path
 
 
+def _hive_scope(row):
+    # The registry entity records source ID and row ordinal. Two user hives
+    # may expose exactly the same HKCU path in a single collection.
+    entity = row.get("entity")
+    if isinstance(entity, str) and (match := re.fullmatch(r"registry:([1-9][0-9]*):[0-9]+", entity)):
+        return "hive " + match[1]
+    return ""
+
+
 def _observations(row, source, details, kinds):
     scope = ""
     if source == case.EVENTS and not kinds.isdisjoint(_SCOPED):
@@ -145,7 +164,12 @@ def _observations(row, source, details, kinds):
             canonical = observables.key(kind, value)
         except ValueError:
             continue
-        yield kind, canonical, scope if kind in _SCOPED else "", value, field
+        if kind == "registry":
+            hive = _hive_scope(row)
+            if hive:
+                yield kind, canonical, hive, value, field
+        else:
+            yield kind, canonical, scope if kind in _SCOPED else "", value, field
 
 
 def extract(row, kinds=None) -> list[Key]:
@@ -168,7 +192,10 @@ def extract(row, kinds=None) -> list[Key]:
     result = []
     for kind, canonical, scope in sorted(groups, key=lambda k: (_ORDER[k[0]], k[1], k[2])):
         label, caution = _TYPES[kind]
+        if source in case.REGISTRY:
+            caution = _CONFIGURATION.get(kind, caution)
         roles = groups[kind, canonical, scope]
         fields = tuple(sorted(roles))
-        result.append(Key(kind, canonical, scope, label, roles[fields[0]], fields, caution, kind in _PORTABLE))
+        portable = kind in _PORTABLE and not (kind == "account" and canonical.startswith(".\\"))
+        result.append(Key(kind, canonical, scope, label, roles[fields[0]], fields, caution, portable))
     return result

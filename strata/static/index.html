@@ -28,6 +28,8 @@
 <link rel="stylesheet" href="choices.css">
 <script src="choices.js" defer></script>
 <link rel="stylesheet" href="bench.css">
+<link rel="stylesheet" href="registry.css">
+<script src="registry.js" defer></script>
 <script src="activity.js" defer></script>
 </head>
 <body data-look="bench" class="ftShell ftCase">
@@ -47,6 +49,7 @@
     <button id="timeline"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v2m0 4v6m0 4v2M4 5h4v4H4zM4 15h4v4H4zM12 6h9m-9 3h5m-5 7h9m-9 3h5"/></svg><span>Case timeline</span></button>
     <button id="relationships" hidden><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8 11 7-5M8 13l7 5"/></svg><span>Relationships</span></button>
     <button id="processes"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h6v5H3zM14 9h7v5h-7zM14 17h7v5h-7zM6 8v11.5h8M6 11.5h8"/></svg><span>Processes</span></button>
+    <button id="registry"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7zM6.5 10v4M10 6.5h4M10 17.5h4"/></svg><span>Registry</span></button>
     <button id="connections" hidden><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h7v6H3zM14 14h7v6h-7zM14 7h3a2 2 0 0 1 2 2v2M10 17H7a2 2 0 0 1-2-2v-2"/></svg><span>Connections</span></button>
     <button id="indicators" hidden><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg><span>Indicators</span></button>
     <button id="coverage"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7l9 4 9-4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg><span>Evidence coverage</span></button>
@@ -66,6 +69,7 @@
 <section id="notebook" hidden></section>
 <section id="review" hidden></section>
 <section id="ancestry" hidden></section>
+<section id="registryView" hidden></section>
 <section id="comparison" hidden></section>
 <section id="indicatorReview" hidden></section>
 <section id="leadReview" hidden></section>
@@ -104,6 +108,7 @@
         <option value="launch">Program activity</option>
         <option value="network">Network activity</option>
         <option value="snapshot">MFT snapshots</option>
+        <option value="registry">Registry configuration</option>
       </select></label>
       <label>Path evidence<select name="status" id="status"><option value="">Any status</option></select></label>
       <label>From (UTC)<input type="datetime-local" id="start" name="start" step="1"></label>

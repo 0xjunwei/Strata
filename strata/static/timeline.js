@@ -136,7 +136,12 @@ async function pivotFile(event){
   $("search").value=file.name;
   files=[file];more=false;
   page("history");
-  select(file);
+  if(event.entity?.startsWith("registry:")){
+    selected=file;
+    mode="related";
+    renderList();
+    loadEvents();
+  } else select(file);
 }
 $("timeline").onclick=()=>{
   initTimeline();

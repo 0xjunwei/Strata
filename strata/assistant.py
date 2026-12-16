@@ -19,7 +19,8 @@ q is a literal filename or path substring. reference is a record:sequence NTFS I
 For Windows logs, event_id is a string of up to 16 comma-separated numeric codes.
 family limits Windows logs to one category from {sorted(timeline.EVENT_FAMILIES)}.
 record_id is one Windows EventRecordID as a decimal string. It is local to a single log.
-For Windows logs and memory exports, ip is one exact IP address and principal is an exact account name or SID.
+For Windows logs and memory exports, ip is one exact IP address. principal is an exact account name or SID.
+Registry startup, services and profiles are undated configuration snapshots. They cannot establish execution.
 detail searches all sources for a literal metadata substring.
 kind must be one of {list(case.READERS)}. activity must be one of {list(timeline.ACTIONS)}.
 status must be one of {list(timeline.STATUSES)}. start and end must be UTC YYYY-MM-DDTHH:MM:SS.

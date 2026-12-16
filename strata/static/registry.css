@@ -1,0 +1,50 @@
+#registryView{overflow-wrap:anywhere;padding-bottom:36px}
+#registryView .heading{flex-wrap:wrap}
+#registryView .regViews{display:flex;gap:26px;border-bottom:1px solid var(--line)}
+#registryView .regViews button{font:inherit;font-size:14px;color:#425c75;padding:13px 0;font-weight:570;border:0;border-radius:0;border-bottom:2px solid transparent}
+#registryView .regViews [aria-pressed=true]{color:#174c81;border-color:#174c81}
+#registryView .regViews button span{font-size:12px;color:#506986;margin-left:5px}
+#regNote,.regFoot,#regIssues,#regCount,.regEmpty{font-size:13px;line-height:1.6;color:#415872;margin:17px 0}
+#regFilters{display:flex;align-items:end;gap:16px;background:#f4f7fa;padding:16px 19px;border-radius:9px;flex-wrap:wrap}
+#regFilters label{font-weight:550;font-size:12px;min-width:110px;color:#415872}
+#regFilters .regFind{min-width:180px;flex:1}
+#regFilters :is(input,select,.ftChoice){display:block;width:100%;margin-top:6px;border:1px solid #becbd8;background:#fff;border-radius:6px;min-height:37px;font:inherit;font-size:13px;font-weight:420;padding:8px 11px}
+#regFilters .ftChoice{display:flex;gap:14px}
+#regReset{padding:8px 10px;font-weight:550;font-size:13px;height:37px}
+#regReset{color:#235485;border-radius:6px}
+#regIssues{padding:7px 13px;background:#fff6e5;color:#75450c;border-left:3px solid #d79536}
+#regCount{font-size:13px;color:#39556f;margin:22px 0 12px;scroll-margin-top:90px}
+#regRows{container-type:inline-size}
+#regRows .regRow{display:grid;grid-template-columns:minmax(0,1fr) minmax(145px,24%) 169px 12px;gap:20px;padding:17px 14px;width:100%;border-radius:0;align-items:start;text-align:left;color:#213d59;font-size:13px;line-height:1.55;border:0;border-bottom:1px solid #e2e9ef}
+#regRows .regHeader{color:#435d75;background:#f4f7fa;border-radius:6px;padding-block:9px;font-size:12px;font-weight:560;border:0}
+@container (min-width:716px){
+  #regRows.regProfiles .regRow{grid-template-columns:minmax(0,1fr) minmax(0,42%) 169px 12px}
+}
+#regRows.regProfiles .regDetail{font:12.75px/1.6 var(--mono)}
+#regRows .regRow strong{font-weight:600;font-size:14px;color:#182f47}
+#regRows .regRow small{display:block;margin-top:4px;color:#4a6077;font-size:12.75px}
+#regRows .regRow bdi{overflow-wrap:anywhere;white-space:pre-wrap}
+#regRows .regRow>span:first-child small,.regTime{font-family:var(--mono);font-variant-ligatures:none}
+#regRows .regRow>span:first-child small.regExtra{font:inherit;color:#526e89;font-size:12.5px}
+.regTime{color:#39536d;font-size:12.5px}
+.regTime>span{display:none}
+.regArrow{color:#536e89;font-size:19px;line-height:1}
+#regPages{justify-content:center;gap:16px;margin-block:22px}
+.regFoot{max-width:85ch;font-size:12.5px;margin-block:25px}
+.regEmpty{padding:16px 0 40px}
+@container (max-width:715px){
+  #regRows .regHeader{display:none}
+  #regRows button.regRow{grid-template-columns:minmax(0,1fr) auto;gap:7px 12px;padding-inline:0}
+  #regRows .regRow .regDetail,#regRows .regRow .regTime{grid-column:1}
+  #regRows .regRow .regArrow{grid-column:2;grid-row:1;align-self:start}
+  #regRows .regRow .regDetail small{display:inline;margin-left:9px}
+  .regTime>span{display:inline;font-family:var(--sans,sans-serif)}
+}
+@media(max-width:780px){
+  #regFilters{gap:12px;padding:14px}
+  #regFilters .regFind{flex:0 0 100%;min-width:0}
+  #regFilters label{flex:auto}
+  #registryView .regViews{gap:18px}
+  #registryView .regViews button{font-size:13px}
+  #registryView .regViews button span{display:block;margin:5px 0 0}
+}

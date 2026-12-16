@@ -118,6 +118,12 @@ def _search(db, wanted, progress, stopped):
         warnings.append("No Windows events or memory observations are present.")
     if not sources.get(case.EVENTS) and kinds.intersection(("service", "task", "account", "domain")):
         warnings.append("No Windows events are present.")
+    if any(sources.get(kind) for kind in case.REGISTRY):
+        if kinds.intersection(("service", "registry", "account", "path", "filename", "ip", "domain")):
+            warnings.append("Registry snapshots show configuration only. They cannot establish execution, "
+                            "a connection or account use. Key timestamps apply to all values in a key.")
+    elif "registry" in kinds:
+        warnings.append("No registry snapshots are present.")
 
     @lru_cache(maxsize=2048)
     def identify(k, value):

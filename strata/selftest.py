@@ -38,6 +38,14 @@ def run():
             check(events[4]["historical_path"] == r"\Finance\Budget Q1.xlsx", "directory rename")
             filters = {"activity": "rename"}
             check(timeline.page(db, filters)["total"] == 4, "timeline")
+            services = timeline.page(db, {"kind": case.SERVICES, "registry_filter": "Automatic",
+                                          "registry_q": "ExampleService", "registry_sort": "modified"})
+            service, = services["records"]
+            check(service["time"] is None and json.loads(service["details"])["Image path"] == r"C:\Tools\example.exe",
+                  "service snapshot")
+            check(timeline.page(db, {"kind": case.STARTUP, "registry_filter": "User"})["total"] == 1
+                  and timeline.page(db, {"kind": case.PROFILES, "registry_q": "Casey"})["total"] == 1,
+                  "Registry startup and profile mappings")
             download, = timeline.page(db, {"activity": "download"})["records"]
             check(download["time"] == "2026-03-12T07:59:30.0000000Z", "browser download time")
             report = json.loads(b"".join(timeline.export(db, filters, "json")))

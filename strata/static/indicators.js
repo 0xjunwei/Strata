@@ -4,7 +4,7 @@
   if(!/\/view\/[\w-]+\/$/.test(location.pathname)) return;
   const root=$("indicatorReview"), tab=$("indicators");
   const types={ip:"IP address",tcp:"TCP endpoint",filename:"File name",sha256:"SHA-256",
-    account:"Account",service:"Service",task:"Task",path:"Path",domain:"Domain"};
+    account:"Account",service:"Service",task:"Task",path:"Path",domain:"Domain",registry:"Registry key"};
   const letters=["A","B"];
   const label=(i,name)=>'<span class="iocLetter">'+letters[i]+'</span><bdi>'+esc(name)+'</bdi>';
   let loaded=false, job="", peer="", report=null, busy=false, selected=0, side=0, generation=0;
@@ -26,7 +26,7 @@
       '<div class="iocCommands"><button type="button" id="iocReset">Clear</button><button type="submit" class="primary">Search indicators</button></div></div>'+
       '<details id="iocGuide"><summary>Supported formats and matching rules</summary>'+
       '<p>Paste one value per line or use <code>type,value</code>. Import a CSV with <code>Type,Observable</code> headers and an optional <code>Label</code> or <code>Assessment</code> column. Matching ignores case and uses complete structured values. Duplicates share a row.</p>'+
-      '<p>Use <code>ip</code>, <code>tcp</code>, <code>sha256</code>, <code>filename</code>, <code>account</code>, <code>path</code>, <code>domain</code>, <code>task</code> or <code>service</code>. Specify types for domains, tasks, services and accounts without a domain. A plain name is treated as a filename.</p>'+
+      '<p>Use <code>ip</code>, <code>tcp</code>, <code>sha256</code>, <code>filename</code>, <code>account</code>, <code>path</code>, <code>domain</code>, <code>task</code>, <code>service</code> or <code>registry</code>. Specify types for domains, tasks, services and accounts without a domain. Use an explicit Registry hive such as HKLM or HKCU. HKCU checks every indexed user hive. A plain name is treated as a filename.</p>'+
       '<p>Searches use local indexed fields. No DNS lookup or file upload. A drive-qualified path and a volume-relative NTFS path are separate values. An address in a hostname or shared path can be a reference without a connection.</p></details>'+
     '</form>'+
     '<div class="iocRow" id="iocProgress"><span id="iocNotice" role="status"></span>'+

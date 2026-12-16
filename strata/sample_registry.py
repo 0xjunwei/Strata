@@ -1,0 +1,122 @@
+"""Small, deterministic single-bin REGF hives for the demo and parser tests."""
+import codecs
+from datetime import datetime, timezone
+from struct import pack, pack_into, unpack
+
+from .readers import EPOCH, RECENT
+
+
+SID = "S-1-5-21-123456789-234567890-345678901-1001"
+SERVICE = r"ControlSet001\Services\ExampleService"
+PROFILE = "Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\" + SID
+RUN = r"Microsoft\Windows\CurrentVersion\Run"
+USER_RUN = "Software\\" + RUN
+COUNT = r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count"
+EXAMPLE = r"C:\Tools\example.exe"
+
+
+def _time(hour, minute, second):
+    moment = datetime(2026, 3, 12, hour, minute, second, tzinfo=timezone.utc)
+    return int((moment - EPOCH).total_seconds()) * 10_000_000
+
+
+def hive(keys, *, timestamp=None):
+    """Encode key paths mapped to named str, int and bytes values as SZ, DWORD and BINARY."""
+    timestamp = _time(9, 55, 1) if timestamp is None else timestamp
+    page = bytearray(4096)
+    pack_into("<4sII", page, 0, b"hbin", 0, len(page))
+    cursor = 32
+
+    def cell(data):
+        nonlocal cursor
+        offset = cursor
+        size = (len(data) + 4 + 7) & ~7
+        if cursor + size > len(page) - 8:
+            raise ValueError("Synthetic registry hive exceeds one bin")
+        pack_into("<i", page, offset, -size)
+        page[offset + 4:offset + 4 + len(data)] = data
+        cursor += size
+        return offset
+
+    def value(name, item):
+        if isinstance(item, str):
+            kind, data = 1, (item + "\0").encode("utf-16-le")
+        elif isinstance(item, int):
+            kind, data = 4, pack("<I", item)
+        elif isinstance(item, bytes):
+            kind, data = 3, item
+        else:
+            raise TypeError("Expected a string, DWORD or binary value")
+        size = len(data)
+        if size <= 4:
+            size |= 0x80000000
+            offset = int.from_bytes(data, "little")
+        else:
+            offset = cell(data)
+        encoded = name.encode("utf-16-le")
+        return cell(pack("<2sHIIIHH", b"vk", len(encoded), size, offset, kind, 0, 0) + encoded)
+
+    def node(name, path, children, parent):
+        encoded = name.encode("ascii")
+        data = bytearray(76)
+        pack_into("<2sHQ", data, 0, b"nk", 0x20 if path else 0x2C, timestamp)
+        pack_into("<I", data, 16, parent)
+        for field in (28, 32, 40, 44, 48):
+            pack_into("<I", data, field, 0xffffffff)
+        pack_into("<H", data, 72, len(encoded))
+        # Allocate the node first so every child can point back to its parent.
+        offset = cell(data + encoded)
+        values = [value(k, v) for k, v in keys.get(path, {}).items()]
+        if values:
+            table = cell(pack(f"<{len(values)}I", *values))
+            pack_into("<II", page, offset + 4 + 36, len(values), table)
+        if children:
+            prefix = path + "\\" if path else ""
+            refs = [node(k, prefix + k, children[k], offset) for k in sorted(children, key=str.casefold)]
+            index = cell(pack(f"<2sH{len(refs)}I", b"li", len(refs), *refs))
+            pack_into("<I", page, offset + 4 + 20, len(refs))
+            pack_into("<I", page, offset + 4 + 28, index)
+        return offset
+
+    tree = {}
+    for path in keys:
+        branch = tree
+        for key in path.split("\\"):
+            branch = branch.setdefault(key, {})
+    root = node("ROOT", "", tree, 0xffffffff)
+    pack_into("<i", page, cursor, len(page) - cursor)
+    header = bytearray(4096)
+    pack_into("<4sIIQ7I", header, 0, b"regf", 1, 1, timestamp, 1, 5, 0, 1, root, len(page), 1)
+    checksum = 0
+    for word in unpack("<127I", header[:508]):
+        checksum ^= word
+    if checksum in (0, 0xffffffff):
+        checksum ^= 1
+    pack_into("<I", header, 508, checksum)
+    return bytes(header + page)
+
+
+def system():
+    return hive({
+        "Select": {"Current": 1},
+        SERVICE: {"DisplayName": "Example Service", "ImagePath": EXAMPLE,
+                  "Start": 2, "Type": 16, "ObjectName": "LocalSystem"},
+    }, timestamp=_time(8, 45, 0))
+
+
+def software():
+    return hive({
+        PROFILE: {"ProfileImagePath": r"C:\Users\Casey"},
+        RUN: {"ExampleMonitor": EXAMPLE},
+    }, timestamp=_time(8, 50, 0))
+
+
+def ntuser(filename="Budget Q1.xlsx"):
+    activity = bytearray(72)
+    pack_into("<I", activity, 4, 1)
+    pack_into("<Q", activity, 60, _time(9, 10, 0))
+    return hive({
+        RECENT: {"0": (filename + "\0").encode("utf-16-le")},
+        COUNT: {codecs.encode(EXAMPLE, "rot_13"): bytes(activity)},
+        USER_RUN: {"CaseyNotes": r"C:\Users\Casey\AppData\Local\Northwind\Notes.exe"},
+    })

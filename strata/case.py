@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 from . import __version__, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
+from . import registry_services, registry_startup
 from .images import open_image
 from .paths import build_paths
 
@@ -23,11 +24,19 @@ SRUM = "SRUM network usage"
 PCA = "PCA launches"
 PREFETCH = "Prefetch"
 USERASSIST = "UserAssist"
+SERVICES = "Registry services"
+STARTUP = "Registry startup"
+PROFILES = "Registry profiles"
+REGISTRY = (STARTUP, SERVICES, PROFILES)
+# One physical hive can support several independent artifact inventories.
+HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP,)}
 HISTORY_SIDECARS = ("history-wal", "history-journal")
 READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
            "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
            BROWSER: downloads.read, EVENTS: evtx.read, MEMORY: memory.read,
-           SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read}
+           SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
+           SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
+           PROFILES: registry_startup.read_profiles}
 
 SCHEMA = """
 CREATE TABLE provenance (image TEXT);
@@ -146,6 +155,10 @@ def identify(p):
         return "Jump Lists"
     if name == "ntuser.dat":
         return "RecentDocs"
+    if name == "system":
+        return SERVICES
+    if name == "software":
+        return PROFILES
     if name == "history":
         return BROWSER
 
@@ -194,8 +207,8 @@ def collect(root, *, check=lambda: None):
                     continue
                 partner = _companion(kind, name, siblings, p.parent)
                 found.append((kind, p, partner))
-                if kind == "RecentDocs":
-                    found.append((USERASSIST, p, None))
+                for extra in HIVE_READERS.get(kind, ()):
+                    found.append((extra, p, None))
     if sum(k == "MFT" for k, _, _ in found) > 1 or sum(k == "USN Journal" for k, _, _ in found) > 1:
         raise ValueError("Use one volume per case. Multiple $MFT or $J inputs found")
     return found
@@ -273,6 +286,10 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None)
         entity = "ntfs:" + identity if identity else "path:" + path.casefold()
         if kind == EVENTS:
             entity = "event:" + meta["Category"] + ":" + path.casefold()
+        elif kind in REGISTRY:
+            # A program may be configured by multiple users, values or services.
+            # Keep each observation independent even with duplicate locators.
+            entity = f"registry:{sid}:{count}"
         elif kind in (PREFETCH, USERASSIST, PCA, SRUM):
             entity = f"observation:{sid}:{path.casefold()}"
         elif kind == MEMORY:
@@ -302,10 +319,14 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None)
                 options["coverage"] = {}
             if kind == PREFETCH:
                 options["filename"] = ntpath.basename(label)
-            if kind in ("MFT", "USN Journal", BROWSER, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST):
+            if kind in ("MFT", "USN Journal", BROWSER, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST, *REGISTRY):
                 options["check"] = progress.check
             progress(f"Reading {kind}", force=size >= 4 * 1024 * 1024)
-            READERS[kind](f, emit, warn, **options)
+            reader = READERS[kind]
+            if kind == STARTUP and re.fullmatch(
+                    r"(?:\[ntfs:\d+:\d+\] )?ntuser\.dat", ntpath.basename(label), re.I):
+                reader = registry_startup.read_user
+            reader(f, emit, warn, **options)
             if local:
                 after = os.fstat(f.fileno())
                 if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
@@ -340,7 +361,7 @@ def _additional_artifacts(db, fs, progress):
         SELECT e.entity, e.name, e.details, h.path, h.status
         FROM events e JOIN historical h ON h.event_id=e.id
         WHERE e.action='File record snapshot' AND
-        (e.folded='ntuser.dat' OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
+        (e.folded IN ('ntuser.dat','software','system') OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
          OR e.folded LIKE '$i%' OR e.folded LIKE '$r%' OR e.folded LIKE '%.evtx'
          OR e.folded LIKE '%.pf'
          OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt'))
@@ -365,6 +386,9 @@ def _additional_artifacts(db, fs, progress):
         if kind == EVENTS and not evtx.supported_log(name):
             continue
         ancestors = full.casefold().split("\\")[:-1] if full else []
+        if kind in (SERVICES, PROFILES) and (
+                status != "snapshot" or ancestors[-2:] != ["system32", "config"]):
+            continue
         if "$recycle.bin" in ancestors and any(part.startswith("$r") and part != "$recycle.bin"
                                                for part in ancestors):
             continue
@@ -372,8 +396,8 @@ def _additional_artifacts(db, fs, progress):
             continue
         label = full if full and status == "snapshot" else f"[{entity}] {full or name}"
         items.append((kind, entity, label, parent, name))
-        if kind == "RecentDocs":
-            items.append((USERASSIST, entity, label, parent, name))
+        for extra in HIVE_READERS.get(kind, ()):
+            items.append((extra, entity, label, parent, name))
 
     for i, (kind, entity, label, parent, name) in enumerate(items, 1):
         progress(f"Reading additional artifacts · {i:,} of {len(items):,}", force=i == 1)

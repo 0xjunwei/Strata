@@ -36,7 +36,16 @@ def _ref(row, side):
 
 
 def _same(a, b):
-    return (a.kind, a.key, a.scope) == (b.kind, b.key, b.scope)
+    if a.kind != b.kind or a.key != b.key:
+        return False
+    if a.scope == b.scope:
+        return True
+    # A SYSTEM hive supplies a service name without an event computer.
+    # Permit that name-only comparison in the same case. An unscoped
+    # Windows event never bridges two recorded computers.
+    return a.kind == "service" and (
+        (not a.scope and "Service name" in a.fields and "ServiceName" in b.fields) or
+        (not b.scope and "Service name" in b.fields and "ServiceName" in a.fields))
 
 
 def _permitted(key, source, target):
@@ -84,9 +93,11 @@ class PathReview:
                 match = next((item for item in current if _same(item, key)), None)
                 if not match:
                     raise ValueError("The records do not share this field value and scope.")
-                links.append(dict(kind=key.kind, label=key.label, value=key.value, scope=key.scope,
+                scope = key.scope if key.scope == match.scope else ""
+                caution = match.caution if row["kind"] in case.REGISTRY else key.caution
+                links.append(dict(kind=key.kind, label=key.label, value=key.value, scope=scope,
                                   to_value=match.value, canonical=key.key, from_fields=list(key.fields),
-                                  to_fields=list(match.fields), caution=key.caution))
+                                  to_fields=list(match.fields), caution=caution))
             keys = current
             records.append(_ref(row, side))
         self.check()
@@ -99,13 +110,15 @@ def _candidates(db, key):
     if key.kind == "ntfs":
         yield ("Checking NTFS references", "SELECT " + cols +
                "FROM events e JOIN sources s ON e.source_id=s.id WHERE e.entity=?", ("ntfs:" + key.key,))
-    elif key.kind in ("process", "activity", "session", "service", "task", "sid", "account", "tcp"):
-        kinds = [case.EVENTS]
+    elif key.kind in ("process", "activity", "session", "service", "task", "sid", "account", "tcp", "registry"):
+        kinds = list(case.REGISTRY) if key.kind == "registry" else [case.EVENTS]
         if key.kind in ("sid", "account", "tcp"):
             kinds.append(case.MEMORY)
+        if key.kind in ("service", "account", "sid"):
+            kinds.append(case.SERVICES)
         if key.kind == "sid":
-            kinds.append(case.SRUM)
-        yield ("Checking event fields", "SELECT " + cols +
+            kinds.extend((case.SRUM, case.PROFILES))
+        yield ("Checking structured fields", "SELECT " + cols +
                "FROM sources s CROSS JOIN events e ON e.source_id=s.id WHERE s.kind IN (" +
                ",".join("?" for _ in kinds) + ")", kinds)
     else:

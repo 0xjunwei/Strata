@@ -76,7 +76,7 @@ class CaseTests(unittest.TestCase):
         for name in ("$I123456.txt", "$MFT", "bad.lnk", "NTUSER.DAT", "$J"):
             (self.root / name).write_bytes(b"broken")
         self.build()
-        self.assertEqual(len(self.info["sources"]), 6)
+        self.assertEqual(len(self.info["sources"]), 7)
         self.assertTrue(all(s["issues"] and not s["n"] for s in self.info["sources"]))
         self.assertEqual(self.info["files"], 0)
 

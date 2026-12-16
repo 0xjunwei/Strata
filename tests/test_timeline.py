@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from strata import __version__, case, sample, timeline
+from strata import __version__, case, sample, sample_registry, timeline
 from strata.manager import default_library, picker, readonly
 from strata.web import query
 
@@ -58,6 +58,48 @@ class TimelineTests(unittest.TestCase):
     def csv(self, **args):
         data = b"".join(timeline.export(self.db, args, "csv")).decode("utf-8-sig")
         return list(csv.DictReader(io.StringIO(data)))
+
+    def test_registry_search_roles_and_time_semantics(self):
+        rows = self.page(activity="registry")["records"]
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(len({r["entity"] for r in rows}), 4)
+        self.assertTrue(all(r["time"] is None for r in rows))
+        self.assertEqual(self.page(activity="registry", start="2026-03-12T00:00:00")["total"], 0)
+        self.assertEqual(self.page(kind=case.STARTUP, activity="launch")["total"], 0)
+        self.assertEqual(self.page(kind=case.SERVICES, principal="localsystem")["total"], 1)
+        self.assertEqual(self.page(kind=case.PROFILES, principal=sample_registry.SID)["total"], 1)
+        self.assertEqual(self.page(kind=case.PROFILES, principal="Casey")["total"], 0)
+        self.assertEqual(self.page(kind=case.STARTUP, registry_q=r"users\casey")["total"], 1)
+        self.assertEqual(self.page(kind=case.STARTUP, registry_q="Tools/example.exe")["total"], 1)
+        self.assertEqual(self.page(kind=case.SERVICES, registry_filter="Disabled")["total"], 0)
+        self.assertEqual(self.page(kind=case.SERVICES, registry_filter="Automatic")["total"], 1)
+        self.assertEqual(self.page(kind=case.SERVICES, registry_q="EXAMPLESERVICE")["total"], 1)
+        self.assertEqual(self.page(kind=case.STARTUP, registry_filter="User")["total"], 1)
+        self.assertEqual(self.page(kind=case.STARTUP, registry_filter="Machine")["total"], 1)
+        self.assertEqual(self.page(kind=case.STARTUP, registry_q="' OR 1=1")["total"], 0)
+
+    def test_registry_export_keeps_key_time_separate_and_matches_selection(self):
+        args = dict(kind=case.STARTUP, registry_sort="modified", registry_q="RUN")
+        with patch.object(timeline, "PAGE_SIZE", 1):
+            a, = self.page(**args)["records"]
+            b, = self.page(offset=1, **args)["records"]
+            export = self.report(**args)
+            self.assertEqual(export["filters"], args)
+            self.assertEqual([r["id"] for r in export["records"]], [a["id"], b["id"]])
+            csv_rows = self.csv(**args)
+        self.assertEqual([r["time"] for r in csv_rows], ["", ""])
+        first, second = [json.loads(r["details"])["Key last write (UTC)"] for r in csv_rows]
+        self.assertGreater(first, second)
+        self.assertTrue(all(r["source"] and len(r["sha256"]) == 64 and r["locator"] for r in csv_rows))
+        self.assertEqual(self.page(kind=case.PROFILES, registry_sort="name")["total"], 1)
+
+    def test_registry_filter_rejects_invalid_scopes(self):
+        for args in (dict(registry_q="Tools"), dict(kind=case.EVENTS, registry_sort="name"),
+                     dict(kind=case.STARTUP, registry_filter="Manual"),
+                     dict(kind=case.PROFILES, registry_sort="time"),
+                     dict(kind=case.SERVICES, registry_q="x" * 513)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.page(**args)
 
     def test_historical_names_and_reference(self):
         rows = self.page(q="pLANNING/Budget", status="reconstructed", kind="USN Journal")
@@ -121,7 +163,7 @@ class TimelineTests(unittest.TestCase):
         report = self.report(reference="08:03", activity="rename")
         self.assertEqual(report["strata"], __version__)
         self.assertEqual(report["filters"], {"reference": "8:3", "activity": "rename"})
-        self.assertEqual(len(report["case"]["sources"]), 12)
+        self.assertEqual(len(report["case"]["sources"]), 16)
         a, b = report["records"]
         self.assertEqual(a["name"], ' =1+1,"abc"\n')
         self.assertIsInstance(a["details"], dict)

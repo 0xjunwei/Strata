@@ -1,12 +1,14 @@
 """Small synthetic binary fixtures for the demo. No real case data."""
-import codecs
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
-from struct import pack, pack_into, unpack
+from struct import pack, pack_into
 
-from . import memory, sample_evtx
-from .readers import EPOCH, LINK, RECENT
+from . import memory, sample_evtx, sample_registry
+from .readers import EPOCH, LINK
+
+
+hive = sample_registry.ntuser
 
 
 def stamp(clock):
@@ -55,56 +57,6 @@ def bin_item(path, clock):
     return pack("<QQQI", 2, 8712, stamp(clock), len(value)//2) + value
 
 
-def hive(filename):
-    header, page = bytearray(4096), bytearray(4096)
-    pack_into("<4sII", page, 0, b"hbin", 0, 4096)
-    cursor = 32
-
-    def cell(data):
-        nonlocal cursor
-        index = cursor
-        size = align(len(data)+4)
-        pack_into("<i", page, index, -size)
-        page[index+4:index+4+len(data)] = data
-        cursor += size
-        return index
-
-    text = wide(filename + "\0")
-    value = cell(pack("<2sHIIIHH", b"vk", 1, len(text), cell(text), 3, 1, 0) + b"0")
-    values = cell(pack("<I", value))
-    def node(name, children=(), values=None):
-        data = bytearray(76)
-        pack_into("<2sHQ", data, 0, b"nk", 32, stamp("09:55:01"))
-        if values is not None:
-            pack_into("<II", data, 36, 1, values)
-        if children:
-            pack_into("<I", data, 20, len(children))
-            index = pack("<2sH" + "I"*len(children), b"li", len(children), *children)
-            pack_into("<I", data, 28, cell(index))
-        pack_into("<I", data, 48, 0xffffffff)
-        pack_into("<H", data, 72, len(name))
-        return cell(data + name.encode())
-
-    act = bytearray(72)
-    pack_into("<I", act, 4, 1)
-    pack_into("<Q", act, 60, stamp("09:10:00"))
-    path = wide(codecs.encode(r"C:\Tools\example.exe", "rot_13"))
-    app = cell(pack("<2sHIIIHH", b"vk", len(path), len(act), cell(act), 3, 0, 0) + path)
-    count = node("Count", values=cell(pack("<I", app)))
-    group = node("{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", [count])
-    children = [node("RecentDocs", values=values), node("UserAssist", [group])]
-    for key in reversed(["ROOT", *RECENT.split("\\")[:-1]]):
-        child = node(key, children)
-        children = [child]
-    pack_into("<i", page, cursor, 4096-cursor)
-    pack_into("<4sIIQ7I", header, 0, b"regf", 1, 1, stamp("09:55:01"), 1, 5, 0, 1, child, 4096, 1)
-    checksum = 0
-    for word in unpack("<127I", header[:508]):
-        checksum ^= word
-    pack_into("<I", header, 508, checksum)
-    return header + page
-
-
 def generate(root):
     root.mkdir()
     pf = bytearray(296)
@@ -143,6 +95,10 @@ def generate(root):
     (recent / "Budget Q1.lnk").write_bytes(link(target))
     (recent / "demo.customDestinations-ms").write_bytes(b"DEMO" + link(target) + link(r"C:\Documents\Minutes.docx"))
     (profile / "NTUSER.DAT").write_bytes(hive(new))
+    config = root / "Windows" / "System32" / "config"
+    config.mkdir(parents=True)
+    (config / "SYSTEM").write_bytes(sample_registry.system())
+    (config / "SOFTWARE").write_bytes(sample_registry.software())
     (root / "Security.evtx").write_bytes(sample_evtx.generate())
     (root / "demo-pslist.csv").write_bytes(memory.sample())
     browser = profile / "AppData/Local/Microsoft/Edge/User Data/Default"
@@ -157,6 +113,6 @@ def generate(root):
         db.execute("INSERT INTO downloads VALUES (1,?,?,?,1,8712,8712)",
                    (r"C:\Documents\Travel.pdf", stamp("07:59:30") // 10, stamp("07:59:34") // 10))
         db.commit()
-    folder = root / "$Recycle.Bin" / "S-1-5-21-1001"
+    folder = root / "$Recycle.Bin" / sample_registry.SID
     folder.mkdir(parents=True)
     (folder / "$IABC123.pdf").write_bytes(bin_item(r"C:\Documents\Travel.pdf", "09:01:32"))

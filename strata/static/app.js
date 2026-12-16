@@ -7,6 +7,7 @@ const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
 const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
   key.startsWith("observation:") ? "Matching name in one source" :
+  key.startsWith("registry:") ? "Registry snapshot" :
   key.startsWith("memory:") ? "Memory observation" : "Path or name only";
 const fileIcon = name => {
   const ext = name.split(".").pop().toLowerCase();
@@ -16,6 +17,9 @@ const fileIcon = name => {
     (type==="sheet"?'<path d="M7 12h9v8H7z M7 16h9 M11.5 12v8"/>':'<path d="M7 13h9M7 17h7"/>')+'</svg></span>';
 };
 const hints = {
+  "Registry startup":"A Run or RunOnce value was present at acquisition. Check execution records separately. The key timestamp applies to the whole key. Program arguments are omitted.",
+  "Registry services":"Service and driver settings in the control set selected by SYSTEM. Start mode describes configuration. Look for separate evidence of installation and execution.",
+  "Registry profiles":"ProfileList links a SID to a recorded directory. A folder name alone cannot identify the signed-in user. The key timestamp does not date a logon.",
   "SRUM network usage":"Traffic totals for one application and account over a reporting interval. These bytes cannot identify files, a destination or a successful transfer. ESE logs were not replayed.",
   "Prefetch":"Each dated slot supports a run. The run count can exceed the retained timestamps. Check the candidate executable path against process records. The Prefetch hash is not a content hash.",
   "PCA launches":"Windows 11 compatibility activity for a path. Check the last recorded launch against Prefetch and process creation events. The path alone does not identify the user.",
@@ -81,6 +85,12 @@ function eventLabel(e, related) {
   if(e.kind==="SRUM network usage"){
     const a=JSON.parse(e.details);
     context.push(esc(num(a["Bytes sent"]))+" B sent",esc(num(a["Bytes received"]))+" B received");
+  }
+  if(e.entity?.startsWith("registry:")){
+    const a=JSON.parse(e.details);
+    for(const key of ["Value name","Scope","Service name","Start mode","Profile SID"]){
+      if(a[key] && a[key]!==e.path) context.push(esc(a[key]));
+    }
   }
   if(e.kind==="Prefetch" || e.kind==="UserAssist"){
     const a=JSON.parse(e.details);
@@ -157,6 +167,7 @@ async function loadEvents(append=false){
   const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const explanation=memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"Same filename as this record or a former name. Verify the path, volume and file reference before linking these observations.":
+    f.entity.startsWith("registry:")?"Configuration at acquisition. Check the original hive and corroborate execution independently.":
     ntfs?"":"Grouped by matching path or name only. Different files may have used this location.";
   let html='<div class="subject">'+fileIcon(f.name)+'<div><h2>'+esc(f.name)+'</h2><p>'+subtitle+'</p></div></div>'+
     '<div class="tabs"><button data-mode="history" class="'+(!related?"active":"")+'">Timeline</button>'+
@@ -193,7 +204,14 @@ function eventHTML(records,related){
 function evidenceDetails(container, row, data, caseLabel) {
   const logon = row.kind === "Windows events" && logonLabel(data);
   const hint = logon ? logonGuidance(data) : hints[row.kind];
-  const subject = logon ? [
+  const registry = row.entity?.startsWith("registry:");
+  const subject = registry ? [
+    ["Registry key",data["Registry key"]], ["Key last write (UTC)",data["Key last write (UTC)"]],
+    ["Value name",data["Value name"]], ["Scope",data.Scope],
+    ["Service name",data["Service name"]], ["Start mode",data["Start mode"]], ["Account",data.Account],
+    ["Image path",data["Image path"]], ["Service DLL",data["Service DLL"]],
+    ["Profile SID",data["Profile SID"]], ["Profile path",data["Profile path"]]
+  ] : logon ? [
     ["Logon type",logon], ["Target account",data.TargetUserName],
     ["Target domain",data.TargetDomainName], ["Source address",data.IpAddress],
     ["Host",data.Computer], ["Event ID",data["Event ID"]]
@@ -203,7 +221,7 @@ function evidenceDetails(container, row, data, caseLabel) {
   ];
   const groups=[
     ["Observation",[
-      ["Activity",row.action], ["Time (UTC)",row.time || "Undated"], ...subject,
+      ["Activity",row.action], ["Time (UTC)",row.time || (registry?"Undated snapshot":"Undated")], ...subject,
       ["Artifact",row.kind], ["Case",caseLabel], ["Case row ID",row.id]
     ]],
     ["Path evidence",[
@@ -255,7 +273,8 @@ function show(e){
   $("context").hidden=!e.time;
   $("context").onclick=()=>eventContext(e);
   $("pivot").hidden=!$("explorer").hidden && mode==="history";
-  $("pivot").textContent=e.kind==="Windows events" ? "Open event group" : "Open file history";
+  $("pivot").textContent=e.entity?.startsWith("registry:") ? "See possible matches" :
+    e.kind==="Windows events" ? "Open event group" : "Open file history";
   $("pivot").onclick=()=>pivotFile(e);
   evidenceDetails($("content"),e,details,info?.title);
   $("record").showModal();
@@ -362,7 +381,7 @@ function assess(){
     }).join("")+'</tbody></table></div>';
 }
 function page(name){
-  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["relationships","relationshipReview"],["processes","ancestry"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
+  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["relationships","relationshipReview"],["processes","ancestry"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
     $(tab).classList.toggle("active",name===tab);
     if(name===tab) $(tab).setAttribute("aria-current","page");
     else $(tab).removeAttribute("aria-current");

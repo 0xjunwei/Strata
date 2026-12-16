@@ -12,10 +12,14 @@ import re
 
 MAX_INDICATORS = 128
 MAX_BYTES = 128 * 1024
-KINDS = ("ip", "tcp", "sha256", "filename", "account", "task", "service", "path", "domain")
-ALIASES = {"network": "ip", "sha-256": "sha256", "script name": "filename", "file name": "filename"}
+KINDS = ("ip", "tcp", "sha256", "filename", "account", "task", "service", "path", "domain", "registry")
+ALIASES = {"network": "ip", "sha-256": "sha256", "script name": "filename", "file name": "filename",
+           "registry key": "registry"}
 HASH = re.compile("[a-fA-F0-9]{64}")
 DRIVE = re.compile(r"^[a-zA-Z]:[\\/]")
+VARIABLE = re.compile(r"^%[a-zA-Z_][a-zA-Z_0-9() -]{0,127}%[\\/]")
+NT_DRIVE = re.compile(r"^(?:\\\?\?\\|\\\\\?\\)[a-zA-Z]:\\")
+HIVES = {"hkey_local_machine": "hklm", "hkey_current_user": "hkcu", "hklm": "hklm", "hkcu": "hkcu"}
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 INVALID_NAME = frozenset('<>:"/\\|?*')
 
@@ -81,7 +85,7 @@ def _account(value):
         domain, user = value.split("\\", 1)
         if "@" in value:
             raise ValueError(r"Use DOMAIN\user, user@example.org or an unqualified account.")
-        return _name(domain) + "\\" + _name(user)
+        return ("." if domain == "." else _name(domain)) + "\\" + _name(user)
     if "@" in value:
         user, domain = value.split("@", 1)
         return _name(user) + "@" + _domain(domain)
@@ -94,7 +98,11 @@ def _path(value, task=False):
         if path.startswith("\\\\"):
             raise ValueError("Use a task name or a path under the Task Scheduler root.")
         path = "\\" + path.lstrip("\\")
-    if DRIVE.match(path):
+    if not task and (root := NT_DRIVE.match(path) or VARIABLE.match(path)):
+        # Preserve the namespace or variable literally. Never resolve a case
+        # path using the examiner's environment.
+        prefix = root[0].casefold()
+    elif DRIVE.match(path):
         prefix = path[:3].casefold()
     elif path.startswith("\\\\"):
         prefix = "\\\\"
@@ -110,10 +118,20 @@ def _path(value, task=False):
     return prefix + "\\".join(parts)
 
 
+def _registry(value):
+    parts = value.split("\\")
+    root = HIVES.get(parts[0].casefold())
+    if (len(parts) < 2 or not root or
+            any(not p or p != p.strip() or p in (".", "..") or "/" in p or len(p) > 255 for p in parts[1:])):
+        raise ValueError(r"Use an exact registry key rooted at HKLM\ or HKCU\ with backslashes.")
+    return "\\".join([root, *(part.casefold() for part in parts[1:])])
+
+
 def _value(value):
     if not isinstance(value, str) or not value.strip():
         raise ValueError("Enter a nonempty indicator value.")
-    if len(value) > 32767 or CONTROL.search(value) or "*" in value or "?" in value:
+    if (len(value) > 32767 or CONTROL.search(value) or "*" in value or
+            ("?" in value and "?" in NT_DRIVE.sub("", value, count=1))):
         raise ValueError("Remove wildcards or control characters and keep the value under 32,768 characters.")
     return value.strip()
 
@@ -134,14 +152,19 @@ def key(kind, value):
         return _domain(value)
     if kind == "account":
         return _account(value)
+    if kind == "registry":
+        return _registry(value)
     if kind in ("path", "task"):
         return _path(value, task=kind == "task")
     return _name(value)
 
 
 def _infer(value):
-    if DRIVE.match(value) or value.startswith(("\\", "/")):
+    if DRIVE.match(value) or VARIABLE.match(value) or value.startswith(("\\", "/")):
         return "path"
+    # Keep a single DOMAIN\user separator unambiguous for account lookups.
+    if value.count("\\") >= 2 and value.partition("\\")[0].casefold() in HIVES:
+        return "registry"
     if (value.startswith("[") and ":" in value) or value.count(":") == 1:
         return "tcp"
     if ":" in value or re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", value):

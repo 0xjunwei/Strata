@@ -23,11 +23,13 @@ ACTIONS = {
     "network": ("Network usage interval", "Network connection recorded"),
     "references": ("Shortcut reference", "Jump List reference", "RecentDocs reference"),
     "snapshot": ("File record snapshot",),
+    "registry": ("Run entry", "RunOnce entry", "Profile mapping", "Service configuration snapshot"),
 }
 STATUSES = ("snapshot", "reconstructed", "partial", "unresolved")
 USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "UserName", "ParentUser",
                "MemberName", "ServiceAccount", "TargetAccount", "SubjectUserSid", "TargetUserSid",
-               "MemberSid", "TargetSid", "UserID", "Security_UserID", "Detection User", "User name")
+               "MemberSid", "TargetSid", "UserID", "Security_UserID", "Detection User", "User name",
+               "Account", "Profile SID")
 ADDRESS_FIELDS = ("IpAddress", "SourceIp", "DestinationIp", "ClientAddress", "Address",
                   "Local address", "Foreign address")
 FIELDS = ("id", "time", "kind", "action", "name", "path", "entity", "historical_path",
@@ -74,6 +76,46 @@ def _log_match(raw, key, needle):
     return 0
 
 
+def _registry(db, args, clauses, params, conditions):
+    """Use exactly the same Registry selection for review, paging and export."""
+    kind = args.get("kind")
+    query, subset, order = (args.get(k) for k in ("registry_q", "registry_filter", "registry_sort"))
+    if not (query or subset or order):
+        return None
+    if kind not in case.REGISTRY:
+        raise ValueError("Choose a Registry artifact first.")
+    if query:
+        if len(query) > 512 or not query.strip():
+            raise ValueError("Use 1–512 characters for the Registry search.")
+        needle = query.strip().casefold().replace("/", "\\")
+
+        def matches(raw, source):
+            fields = json.loads(raw)
+            return any(needle in str(v).casefold().replace("/", "\\")
+                       for v in (source, *fields.values()) if v is not None)
+
+        db.create_function("registry_match", 2, matches, deterministic=True)
+        clauses.append("registry_match(e.details,s.path)")
+        conditions["registry_q"] = query
+    if subset:
+        if kind == case.STARTUP and subset in ("Machine", "User"):
+            clauses.append("json_extract(e.details,'$.Scope')=?")
+        elif kind == case.SERVICES and subset in ("Boot", "System", "Automatic", "Manual", "Disabled"):
+            clauses.append("""json_extract(e.details,'$."Start mode"')=?""")
+        else:
+            raise ValueError("Invalid Registry filter for this artifact.")
+        params.append(subset)
+        conditions["registry_filter"] = subset
+    if order:
+        if order not in ("name", "modified"):
+            raise ValueError("Unknown Registry sort order.")
+        conditions["registry_sort"] = order
+        if order == "modified":
+            return """ ORDER BY json_extract(e.details,'$."Key last write (UTC)"') DESC,e.id"""
+        key = {case.STARTUP: "Value name", case.SERVICES: "Service name", case.PROFILES: "Profile path"}[kind]
+        return f""" ORDER BY json_extract(e.details,'$."{key}"') COLLATE NOCASE,e.id"""
+
+
 def _filter(db, args, *, times_only=False):
     clauses = []
     params = []
@@ -82,12 +124,13 @@ def _filter(db, args, *, times_only=False):
     join = " LEFT JOIN historical h ON h.event_id=e.id" if has_paths else ""
     columns = ("h.path AS historical_path, h.status AS path_status, h.explanation AS path_explanation"
                if has_paths else "NULL AS historical_path, NULL AS path_status, NULL AS path_explanation")
+    reg_order = _registry(db, args, clauses, params, conditions)
     if args.get("event_id") or args.get("family") or args.get("record_id"):
         clauses.append("s.kind=?")
         params.append(case.EVENTS)
     elif args.get("principal") or args.get("ip"):
-        clauses.append("s.kind IN (?,?,?)")
-        params.extend((case.EVENTS, case.MEMORY, case.SRUM))
+        clauses.append("s.kind IN (?,?,?,?,?)")
+        params.extend((case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES))
     if args.get("principal") or args.get("ip"):
         db.create_function("log_match", 3, _log_match, deterministic=True)
     for key in ("kind", "activity", "status", "start", "end", "q", "file", "reference",
@@ -200,7 +243,7 @@ def _filter(db, args, *, times_only=False):
     # With either bound present SQLite can use the partial index on dated records.
     order = (" ORDER BY e.time, e.id" if "start" in conditions or "end" in conditions
              else " ORDER BY e.time IS NULL, e.time, e.id")
-    return select + sql + order, sql, params, conditions
+    return select + sql + (reg_order or order), sql, params, conditions
 
 
 def page(db, args):
