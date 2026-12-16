@@ -118,6 +118,10 @@ def _search(db, wanted, progress, stopped):
         warnings.append("No Windows events or memory observations are present.")
     if not sources.get(case.EVENTS) and kinds.intersection(("service", "task", "account", "domain")):
         warnings.append("No Windows events are present.")
+    if ((sources.get(case.TASK_XML) or sources.get(case.TASK_CACHE))
+            and kinds.intersection(("task", "registry", "path", "filename", "ip", "domain"))):
+        warnings.append("Task definitions and TaskCache describe configuration. Check the host and task "
+                        "identifier independently. A name or configured program cannot establish execution.")
     if any(sources.get(kind) for kind in case.REGISTRY):
         if kinds.intersection(("service", "registry", "account", "path", "filename", "ip", "domain")):
             warnings.append("Registry service, startup and profile entries show configuration only. "

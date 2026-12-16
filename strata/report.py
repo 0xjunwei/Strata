@@ -7,6 +7,8 @@ from html import escape
 
 _LIMITS = {
     "BAM/DAM": "SID-associated activity can reflect process start or exit. A package identifier cannot establish a file path.",
+    "Task definitions": "The task file describes configuration at collection. A separate event is needed to establish a start.",
+    "Registry TaskCache": "Name and ID mappings can differ. Verify the hive view and logs before interpreting missing keys.",
     "Amcache": "Inventory supports recorded file presence. The key time cannot date a launch. Large-file hashes may cover only a prefix.",
     "SRUM network usage": "Intervals aggregate traffic. They cannot identify the files or prove receipt. ESE logs were not replayed.",
     "UserAssist": "Explorer activity in a profile. Check for corroborating process creation records.",

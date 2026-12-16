@@ -57,8 +57,32 @@ def bin_item(path, clock):
     return pack("<QQQI", 2, 8712, stamp(clock), len(value)//2) + value
 
 
+def _tasks(root):
+    folder = root / "Windows" / "System32" / "Tasks" / "Northwind"
+    folder.mkdir(parents=True)
+    for title, enabled, image in (("Daily report", "true", "report.exe"), ("Old cleanup", "false", "tidy.exe")):
+        xml = rf"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><URI>\Northwind\{title}</URI></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Principals><Principal id="User"><UserId>NORTHWIND\Robin</UserId></Principal></Principals>
+  <Settings><Enabled>{enabled}</Enabled><Hidden>false</Hidden></Settings>
+  <Actions Context="User"><Exec><Command>C:\Northwind\{image}</Command></Exec></Actions>
+</Task>"""
+        (folder / title).write_bytes(xml.encode("utf-16"))
+    name = (("TaskName", r"\Northwind\Daily report"),)
+    instance = name + (("InstanceId", "{2FA37B59-8445-422F-9903-D173C70F030E}"),
+                       ("UserContext", r"NORTHWIND\Robin"))
+    entries = ((110, 106, name, "2026-03-12T08:45:01.0000000Z"),
+               (111, 100, instance, "2026-03-12T09:02:00.0150000Z"),
+               (112, 102, instance, "2026-03-12T09:02:02.7500000Z"))
+    (root / "Microsoft-Windows-TaskScheduler%4Operational.evtx").write_bytes(
+        sample_evtx.generate(entries, scheduler=True))
+
+
 def generate(root):
     root.mkdir()
+    _tasks(root)
     pf = bytearray(296)
     pack_into("<I4sII", pf, 0, 30, b"SCCA", 0, len(pf))
     pf[16:38] = wide("EXAMPLE.EXE")
@@ -100,7 +124,7 @@ def generate(root):
     system, log = sample_registry.pending_service()
     (config / "SYSTEM").write_bytes(system)
     (config / "SYSTEM.LOG1").write_bytes(log)
-    (config / "SOFTWARE").write_bytes(sample_registry.software())
+    (config / "SOFTWARE").write_bytes(sample_registry.software(tasks=True))
     inventory = root / "Windows" / "appcompat" / "Programs"
     inventory.mkdir(parents=True)
     (inventory / "Amcache.hve").write_bytes(sample_registry.amcache())

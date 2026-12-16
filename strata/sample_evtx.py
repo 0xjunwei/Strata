@@ -9,7 +9,7 @@ DEMO = ((40, 4624, (("TargetUserName", "Casey"), ("TargetDomainName", "NORTHWIND
          "2026-03-12T08:00:15.0000000Z"),)
 
 
-def _record(start, number, code, values, timestamp):
+def _record(start, number, code, values, timestamp, *, scheduler=False):
     """Build one inline-name BinXML record without template substitution."""
     body = bytearray(b"\x0f\x01\x01\0")
 
@@ -48,11 +48,12 @@ def _record(start, number, code, values, timestamp):
         struct.pack_into("<I", body, size, len(body) - size - 4)
 
     def system():
-        tag("Provider", attrs={"Name": "Microsoft-Windows-Security-Auditing"})
+        tag("Provider", attrs={"Name": "Microsoft-Windows-TaskScheduler" if scheduler
+                               else "Microsoft-Windows-Security-Auditing"})
         tag("EventID", code)
         tag("TimeCreated", attrs={"SystemTime": timestamp})
         tag("EventRecordID", number)
-        tag("Channel", "Security")
+        tag("Channel", "Microsoft-Windows-TaskScheduler/Operational" if scheduler else "Security")
         tag("Computer", "demo.invalid")
 
     def data():
@@ -74,15 +75,15 @@ def _record(start, number, code, values, timestamp):
     return struct.pack("<IIQQ", 0x2a2a, length, number, ticks) + body + struct.pack("<I", length)
 
 
-def generate(entries=DEMO):
-    """One EVTX chunk containing a synthetic Security log. Never reads live logs."""
+def generate(entries=DEMO, *, scheduler=False):
+    """One synthetic EVTX chunk. Never reads live logs."""
     header = bytearray(4096)
     header[:44] = struct.pack("<8sQQQIHHHH", b"ElfFile", 0, 0, entries[-1][0] + 1, 128, 2, 3, 4096, 1)
     struct.pack_into("<I", header, 124, crc32(header[:120]))
     chunk = bytearray(65536)
     offset = 512
     for entry in entries:
-        item = _record(offset, *entry)
+        item = _record(offset, *entry, scheduler=scheduler)
         last = offset
         offset += len(item)
         if offset > len(chunk):

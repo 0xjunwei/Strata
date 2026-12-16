@@ -7,6 +7,7 @@ const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
 const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
   key.startsWith("observation:") ? "Matching name in one source" :
+  key.startsWith("task:") ? "Task definition" :
   key.startsWith("registry:") ? "Registry snapshot" :
   key.startsWith("memory:") ? "Memory observation" : "Path or name only";
 const fileIcon = name => {
@@ -17,6 +18,8 @@ const fileIcon = name => {
     (type==="sheet"?'<path d="M7 12h9v8H7z M7 16h9 M11.5 12v8"/>':'<path d="M7 13h9M7 17h7"/>')+'</svg></span>';
 };
 const hints = {
+  "Task definitions":"Task files show settings at collection. Check the event log to establish activity. Commands exclude arguments.",
+  "Registry TaskCache":"Tree and Tasks keys map registered names to IDs. Check the same hive and its recovery status before interpreting differences.",
   "BAM/DAM":"Activity is associated with a SID. The recorded time can reflect a start or exit. Keep device paths and package identifiers separate from verified filenames.",
   "Amcache":"File inventory can establish recorded presence. Check process and launch records separately. The key timestamp cannot date a run, and a large file’s SHA-1 may cover only a prefix.",
   "Registry startup":"A Run or RunOnce value was present at acquisition. Check execution records separately. The key timestamp applies to the whole key. Program arguments are omitted.",
@@ -171,6 +174,7 @@ async function loadEvents(append=false){
   const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const explanation=memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"Same filename as this record or a former name. Verify the path, volume and file reference before linking these observations.":
+    f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("registry:")?(hints[batch[0]?.kind] || "Check the original Registry key and corroborate activity independently."):
     ntfs?"":"Grouped by matching path or name only. Different files may have used this location.";
   let html='<div class="subject">'+fileIcon(f.name)+'<div><h2>'+esc(f.name)+'</h2><p>'+subtitle+'</p></div></div>'+
@@ -302,9 +306,17 @@ function show(e){
   findingTools(e);
   window.relationshipTools?.(e.id);
   const details=JSON.parse(e.details);
+  const taskName=e.kind==="Windows events" && details.Category==="Task"?details.TaskName:
+    (e.kind==="Task definitions" || e.kind==="Registry TaskCache")?details["Task name"]:null;
+  const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
+  $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
+  $("taskPivot").onclick=()=>window.openTasks(taskKey);
   let program=e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
     program=details.NewProcessName || details.Image;
+  else if(e.kind==="Task definitions")
+    program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
+  else if(e.kind==="Registry TaskCache" || details.Category==="Task") program=null;
   else if(e.kind==="Registry services" || e.kind==="Registry startup")
     program=details["Image path"] || details["Service DLL"];
   else if(!["Prefetch","PCA launches","UserAssist","BAM/DAM","Amcache"].includes(e.kind) &&
@@ -436,7 +448,7 @@ function assess(){
     }).join("")+'</tbody></table></div>';
 }
 function page(name){
-  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
+  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
     $(tab).classList.toggle("active",name===tab);
     if(name===tab) $(tab).setAttribute("aria-current","page");
     else $(tab).removeAttribute("aria-current");

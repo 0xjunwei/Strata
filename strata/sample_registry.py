@@ -120,11 +120,18 @@ def amcache():
     }, timestamp=_time(9, 15, 0))
 
 
-def software():
-    return hive({
+def software(*, tasks=False):
+    keys = {
         PROFILE: {"ProfileImagePath": r"C:\Users\Casey"},
         RUN: {"ExampleMonitor": EXAMPLE},
-    }, timestamp=_time(8, 50, 0))
+    }
+    if tasks:
+        cache = r"Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache"
+        guid = "{D3425C13-15BA-46F3-8840-3D33A5821EB9}"
+        name = r"\Northwind\Daily report"
+        keys[cache + r"\Tree" + name] = {"Id": guid, "Index": 3}
+        keys[cache + "\\Tasks\\" + guid] = {"Path": name}
+    return hive(keys, timestamp=_time(8, 50, 0))
 
 
 def ntuser(filename="Budget Q1.xlsx"):

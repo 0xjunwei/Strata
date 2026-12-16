@@ -104,6 +104,25 @@ class ProgramsTests(unittest.TestCase):
             self.assertEqual({(int(r["id"]), r["locator"], r["sha256"]) for r in rows},
                              {(event, "service key", "b" * 64)})
 
+    def test_task_targets_keep_configured_positions_and_original_citation(self):
+        task = r"\Reports\Morning"
+        guid = "{9C784FDB-22E2-4123-A651-DCA7FED451C1}"
+        event = self.observe(case.TASK_XML, "Scheduled task definition", task, {
+            "Task name": task, "Principal": r"LAB\Robin", "Actions": ["Exec", "ComHandler", "Exec"],
+            "Executables": [r"C:\Tool\report.exe", r"D:\Tool\report.exe"],
+            "Executable action numbers": [1, 3], "COM class IDs": [guid]}, locator="Task")
+        self.observe(case.TASK_XML, "Scheduled task definition", r"\Old\task.exe",
+                     {"Actions": ["ComHandler"], "COM class IDs": [guid]})
+        programs.build_index(self.db)
+        group, = programs.page(self.db, {})["items"]
+        self.assertEqual((group["key"], group["n"], group["paths"]), ("report.exe", 2, 2))
+        records = json.loads(b"".join(programs.export(self.db, {"source": "Task XML"}, "json")))["records"]
+        self.assertEqual([r["target_role"] for r in records], ["Task action 1", "Task action 3"])
+        for r in records:
+            self.assertEqual((r["id"], r["time"], r["category"]), (event, None, "Configuration"))
+            self.assertEqual((r["identity"], r["role"]), (r"LAB\Robin", "Configured principal"))
+            self.assertEqual(r["details"]["Task name"], task)
+
     def test_only_service_dll_present(self):
         self.observe(case.SERVICES, "Service configuration snapshot", "Example",
                      {"Service DLL": r"C:\Windows\worker.dll"})

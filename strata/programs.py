@@ -9,7 +9,7 @@ from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import __version__, case, timeline
+from . import __version__, case, task_xml, timeline
 
 PAGE_SIZE = 50
 # Each source has a single evidential role. No numeric confidence score.
@@ -25,6 +25,7 @@ SOURCES = {
     "Amcache": (case.AMCACHE, "Inventory", "Recorded file presence. The hash can cover only a prefix. Check other sources for a launch."),
     "Startup": (case.STARTUP, "Configuration", "Configured for startup. Check for independent evidence of execution."),
     "Services": (case.SERVICES, "Configuration", "Service configuration. A configured path cannot establish a launch."),
+    "Task XML": (case.TASK_XML, "Configuration", "Executable in a task definition. Compare the task instance and process events."),
 }
 ROLES = {
     (case.MEMORY, "Memory process observed"): "Memory",
@@ -39,6 +40,7 @@ ROLES = {
     (case.STARTUP, "Run entry"): "Startup",
     (case.STARTUP, "RunOnce entry"): "Startup",
     (case.SERVICES, "Service configuration snapshot"): "Services",
+    (case.TASK_XML, "Scheduled task definition"): "Task XML",
 }
 SPECIAL = {
     "Memory session context": "Session environment in memory. A matching PID in another record may be reused.",
@@ -54,7 +56,7 @@ CREATE TABLE program_index (
 CREATE TABLE program_coverage (omitted INTEGER);
 """
 LIMITATION = ("Each row is an observation. Matching names can refer to different programs, files, "
-              "hosts or runs. A service image and its DLL can share a case row ID. "
+              "hosts or runs. Multiple service or task targets can share a case row ID. "
               "Multiple sources may describe one event. Counts are not launch totals.")
 
 
@@ -76,13 +78,13 @@ def _account(data, prefix):
     return user or _text(data.get(prefix + "UserSid"))
 
 
-def _classify(row, *, service_field=None):
+def _classify(row, *, service_field=None, task_target=None):
     number, kind, action, path, when, raw = row
     source = ROLES.get((kind, action))
     if not source and (kind, action) != (case.EVENTS, "Process created"):
         return None
     try:
-        data = json.loads(raw)
+        data = raw if isinstance(raw, dict) else json.loads(raw)
     except (ValueError, TypeError, RecursionError):
         return None
     if not isinstance(data, dict):
@@ -116,6 +118,12 @@ def _classify(row, *, service_field=None):
         identity, role = _text(data.get("User SID")), "SID"
     elif kind == case.AMCACHE:
         sha1 = _text(data.get("Amcache SHA-1"))
+    elif kind == case.TASK_XML:
+        if not task_target:
+            return None
+        program, position = task_target
+        target_role = f"Task action {position}"
+        identity, role = _text(data.get("Principal")), "Configured principal"
     elif kind in (case.STARTUP, case.SERVICES):
         target_role = service_field or "Image path"
         program = _text(data.get(target_role))
@@ -141,6 +149,27 @@ def _classify(row, *, service_field=None):
             role if identity else None, host, pid, view, sha1, action, target_role)
 
 
+def _targets(row):
+    if row[1] != case.TASK_XML:
+        for field in (("Image path", "Service DLL") if row[1] == case.SERVICES else (None,)):
+            yield _classify(row, service_field=field)
+        return
+    try:
+        data = json.loads(row[-1])
+    except (TypeError, ValueError, RecursionError):
+        return
+    if not isinstance(data, dict):
+        return
+    commands = data.get("Executables")
+    order = data.get("Executable action numbers", [1])
+    if not (isinstance(commands, list) and isinstance(order, list) and len(commands) == len(order) <= 32
+            and all(type(n) is int and 1 <= n <= 32 for n in order) and len(set(order)) == len(order)):
+        return
+    for value, position in zip(commands, order):
+        if program := task_xml.command(value):
+            yield _classify((*row[:-1], data), task_target=(program, position))
+
+
 def build_index(db, check=lambda: None, *, target=None):
     """Keep UI filtering off the full timeline. Only read relevant source families."""
     out = db if target is None else target
@@ -154,10 +183,8 @@ def build_index(db, check=lambda: None, *, target=None):
         AND e.action IN ({','.join('?' for _ in actions)})""", (*kinds, *actions))
     for raw in rows:
         check()
-        fields = ("Image path", "Service DLL") if raw[1] == case.SERVICES else (None,)
         matched = False
-        for field in fields:
-            item = _classify(raw, service_field=field)
+        for item in _targets(raw):
             if item is not None:
                 out.execute("INSERT INTO program_index VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", item)
                 matched = True

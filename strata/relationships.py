@@ -40,12 +40,14 @@ def _same(a, b):
         return False
     if a.scope == b.scope:
         return True
-    # A SYSTEM hive supplies a service name without an event computer.
-    # Permit that name-only comparison in the same case. An unscoped
-    # Windows event never bridges two recorded computers.
-    return a.kind == "service" and (
-        (not a.scope and "Service name" in a.fields and "ServiceName" in b.fields) or
-        (not b.scope and "Service name" in b.fields and "ServiceName" in a.fields))
+    # Offline configuration supplies a name without an event computer.
+    # Permit that comparison in the same case. An unscoped Windows event
+    # cannot substitute for a configuration record or bypass host matching.
+    if a.kind in ("service", "task"):
+        configured, event = ("Service name", "ServiceName") if a.kind == "service" else ("Task name", "TaskName")
+        return ((not a.scope and configured in a.fields and event in b.fields) or
+                (not b.scope and configured in b.fields and event in a.fields))
+    return False
 
 
 def _permitted(key, source, target):
@@ -109,8 +111,16 @@ def _candidates(db, key):
     if key.kind == "ntfs":
         yield ("Checking NTFS references", "SELECT " + cols +
                "FROM events e JOIN sources s ON e.source_id=s.id WHERE e.entity=?", ("ntfs:" + key.key,))
-    elif key.kind in ("process", "activity", "session", "service", "task", "sid", "account", "tcp", "registry"):
-        kinds = list(case.REGISTRY_SOURCES) if key.kind == "registry" else [case.EVENTS]
+    elif key.kind in ("process", "activity", "session", "service", "task", "task_guid",
+                      "sid", "account", "tcp", "registry"):
+        if key.kind == "registry":
+            kinds = list(case.REGISTRY_SOURCES)
+        elif key.kind == "task_guid":
+            kinds = [case.TASK_CACHE]
+        elif key.kind == "task":
+            kinds = [case.EVENTS, case.TASK_XML, case.TASK_CACHE]
+        else:
+            kinds = [case.EVENTS]
         if key.kind in ("sid", "account", "tcp"):
             kinds.append(case.MEMORY)
         if key.kind in ("service", "account", "sid"):

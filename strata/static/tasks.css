@@ -1,0 +1,82 @@
+#taskView{padding-bottom:38px;font-size:13px;line-height:1.55;container-type:inline-size;overflow-wrap:anywhere}
+#taskView [hidden]{display:none!important}
+#taskView :is(.heading,.taskStats,.taskTools){display:flex;flex-wrap:wrap;gap:10px 17px;align-items:center}
+#taskIntro{margin:0 0 19px;max-width:103ch;color:#405970}
+#taskFilters{
+  display:grid;grid-template-columns:minmax(225px,1.7fr) minmax(194px,1fr) minmax(147px,.8fr) auto;
+  padding:17px 20px 19px;gap:14px 17px;background:#f5f7fa;border-radius:9px;align-items:end
+}
+#taskView label{display:block;color:#405970;font-size:12px;font-weight:560;min-width:0}
+#taskView :is(input,select,.ftChoice){
+  width:100%;min-width:0;height:37px;margin-top:6px;padding:7px 10px;background:white;color:var(--ink);
+  font:inherit;font-weight:420;font-size:13px;border:1px solid #becbd8;border-radius:7px
+}
+#taskView :is(input,select){display:block}
+#taskView .ftChoice{display:flex}
+#taskView :is(#taskBack,#taskReset,#taskToggle,#taskClear,.taskFollow){
+  color:var(--green);font-weight:560;padding:6px 8px;font-size:13px
+}
+#taskReset,#taskClear{min-height:37px}
+#taskDetail,#taskStatus{scroll-margin-top:calc(var(--bar) + 18px)}
+#taskView #taskBack{padding-left:0;margin-bottom:4px}
+#taskDetail h2{font-size:20px;letter-spacing:-.3px;color:var(--ink);line-height:1.4;margin:0 0 5px;white-space:pre-wrap}
+#taskContext{color:#47617b;margin:0;font-variant-numeric:tabular-nums;white-space:pre-wrap}
+#taskView .taskTools{margin:15px 0 4px;align-items:end}
+#taskView .taskTools label{width:204px;max-width:100%}
+#taskInstance{font:12px/1.55 var(--mono);padding-bottom:8px;color:#34536e;min-width:0}
+#taskCaution,#taskView .taskNotice,#taskError:not(:empty){color:#88501a;margin-top:7px}
+.taskStats{justify-content:space-between;margin:17px 0 12px;min-height:32px;font-variant-numeric:tabular-nums}
+#taskStatus{font-weight:560}
+#taskToggle::after{content:" +";margin-left:5px}
+#taskToggle[aria-expanded=true]::after{content:" −"}
+#taskCoverage{margin:0 0 23px;color:#405970}
+#taskCoverage>div{display:grid;grid-template-columns:1fr 1.5fr 1.5fr;padding:10px;gap:10px;border-bottom:1px solid var(--line)}
+#taskCoverage strong{font-weight:580}
+#taskCoverage p,.taskFoot{margin:10px 0;color:#50667c;font-size:12.5px;max-width:102ch}
+#taskRows .taskRow{
+  display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(110px,.64fr) 156px 11px;
+  gap:19px;align-items:center;width:100%;padding:16px 14px;text-align:left;line-height:1.55;
+  font-size:13px;color:#304d67;font-variant-numeric:tabular-nums;border-radius:0;position:relative
+}
+#taskRows>.taskRow,#taskRows>.taskEntry{border-bottom:1px solid var(--line)}
+#taskRows .taskRow>*{min-width:0}
+#taskRows .taskHead{background:#f4f7fa;color:#455e76;border:0;border-radius:7px;padding-block:10px;font-size:12px;font-weight:560}
+#taskRows .taskRow strong{display:block;color:var(--ink);font-size:14px;font-weight:590}
+#taskRows bdi{overflow-wrap:anywhere;white-space:pre-wrap}
+#taskRows small{display:block;margin-top:3px;color:#50667c;font-size:12.5px;line-height:1.55}
+#taskRows time{display:block;width:auto;font:12px/1.5 var(--mono);color:#405a74}
+#taskRows time span{display:block;white-space:nowrap}
+#taskRows .taskArrow{color:#486481;font-size:19px;text-align:right}
+#taskRows button:hover,#taskRows button:focus-visible{background:#f1f6fb}
+#taskRows.taskRecords .taskRow{grid-template-columns:minmax(140px,.72fr) minmax(0,1.24fr) minmax(0,1fr) 11px;align-items:start}
+#taskRows.taskRecords time{margin-top:4px}
+#taskRows.taskRecords time span{display:block}
+#taskRows .taskEntry{position:relative}
+#taskRows .taskEntry:has(.taskFollow) .taskRow{padding-bottom:5px}
+#taskRows .taskFollow{margin:0 0 8px 6px;font-size:12.5px}
+.taskEmpty{padding:20px 0;color:#405970}
+@container (max-width:805px){
+  #taskFilters{grid-template-columns:1fr 1fr auto}
+  #taskFilters label:first-child{grid-column:1/-1}
+  #taskRows .taskRow{grid-template-columns:1.2fr 1fr .8fr 104px 10px;gap:14px;padding-inline:10px}
+  #taskRows time span{display:block}
+}
+@container (max-width:635px){
+  #taskView #taskFilters{grid-template-columns:1fr 1fr;gap:11px;padding:14px}
+  #taskView #taskReset{grid-column:1/-1;justify-self:start;min-height:27px;padding:3px 0}
+  #taskRows .taskHead,#taskRows.taskRecords .taskHead{display:none}
+  #taskRows .taskRow,#taskRows.taskRecords .taskRow{grid-template-columns:minmax(0,1fr) 12px;gap:8px 12px;padding:16px 3px;align-items:baseline}
+  #taskRows .taskRow>span{grid-column:1}
+  #taskRows .taskRow .taskArrow{grid-column:2;grid-row:1}
+  #taskRows :is(time,.taskRow strong,.taskRow small),#taskRows time span,#taskRows.taskRecords time span{display:inline}
+  #taskRows time,#taskRows small{margin:0 0 0 9px}
+  #taskRows:not(.taskRecords) .taskRow>span:nth-child(2)::before{content:"Configuration · ";color:#50667c}
+  #taskRows:not(.taskRecords) .taskRow>span:nth-child(4)::before{content:"Latest event · UTC  ";color:#50667c}
+  #taskRows .taskFollow{margin-left:-5px}
+  #taskView .taskStats{gap:4px 12px}
+  #taskView #taskToggle{padding-left:0}
+  #taskCoverage>div{grid-template-columns:1fr;padding-inline:0;gap:3px}
+  #taskView .taskTools{gap:10px}
+  #taskView #taskInstance{width:100%;padding:0}
+  #taskDetail h2{font-size:17px}
+}

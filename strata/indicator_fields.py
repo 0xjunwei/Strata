@@ -8,7 +8,7 @@ import re
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from . import case, observables
+from . import case, observables, task_xml
 from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
@@ -159,12 +159,16 @@ def _registry(kinds, source, path, d):
             root = "HKLM\\SYSTEM\\"
         elif source == case.AMCACHE:
             root = "Amcache\\"
-        elif source == case.PROFILES or d.get("Scope") == "Machine":
+        elif source in (case.PROFILES, case.TASK_CACHE) or d.get("Scope") == "Machine":
             root = "HKLM\\SOFTWARE\\"
         elif d.get("Scope") == "User":
             root = "HKCU\\"
         if root:
             yield "registry", root + key, "Registry key"
+    if source == case.TASK_CACHE:
+        # A missing task path can leave a GUID as the display target.
+        # Neither a task path nor an identifier is a program filename.
+        return
     if source in (case.BAM, case.AMCACHE):
         if source == case.BAM and "account" in kinds and observables.sid(d.get("User SID")):
             yield "account", d["User SID"], "User SID"
@@ -252,6 +256,19 @@ def _event(kinds, d):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details):
     """Read only fields with known semantics in each source's parser."""
+    if source_kind in (case.TASK_XML, case.TASK_CACHE):
+        # Use the recorded task name. An XML registration URI can differ.
+        task = _text(details, "Task name")
+        if "task" in kinds and task.startswith("\\"):
+            yield "task", task, "Task name"
+        if source_kind == case.TASK_XML:
+            commands = details.get("Executables")
+            if (isinstance(commands, list) and len(commands) <= 32
+                    and any(k in kinds for k in ("filename", "path", "ip", "domain"))):
+                for command in commands:
+                    if command and task_xml.command(command) == command:
+                        yield from _file(kinds, command, "Executables")
+            return
     if source_kind in case.REGISTRY_SOURCES:
         # The row's display target may be a value name, service name or folder.
         yield from _registry(kinds, source_kind, path, details)

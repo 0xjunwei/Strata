@@ -46,7 +46,13 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(self.page(family="RDP", event_id="4624")["total"], 0)
         with self.assertRaises(ValueError):
             self.page(family="invalid")
-        log, = (s for s in case.summary(self.db)["sources"] if s["kind"] == case.EVENTS)
+        logs = [s for s in case.summary(self.db)["sources"] if s["kind"] == case.EVENTS]
+        log, = (s for s in logs if s["path"] == "Security.evtx")
+        scheduler, = (s for s in logs if "TaskScheduler" in s["path"])
+        self.assertEqual(scheduler["log_range"]["decoded"], 3)
+        self.assertEqual(self.page(activity="tasks")["total"], 7)
+        self.assertEqual(self.page(family="Task", activity="tasks")["total"], 3)
+        self.assertEqual(self.page(principal=r"NORTHWIND\Robin", kind=case.TASK_XML)["total"], 2)
         self.assertEqual(log["log_range"]["decoded"], 2)
         self.assertEqual(self.page(event_id="4688", activity="launch")["total"], 1)
         self.assertEqual(log["log_range"]["earliest"], log["first"])
@@ -164,7 +170,7 @@ class TimelineTests(unittest.TestCase):
         report = self.report(reference="08:03", activity="rename")
         self.assertEqual(report["strata"], __version__)
         self.assertEqual(report["filters"], {"reference": "8:3", "activity": "rename"})
-        self.assertEqual(len(report["case"]["sources"]), 18)
+        self.assertEqual(len(report["case"]["sources"]), 22)
         a, b = report["records"]
         self.assertEqual(a["name"], ' =1+1,"abc"\n')
         self.assertIsInstance(a["details"], dict)

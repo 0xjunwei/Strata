@@ -4,7 +4,7 @@
 
 STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.10.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.11.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -89,6 +89,22 @@ Select **Explore demo case** in the case manager. The command-line demo also rem
 For an independent check on Windows, work from copies with [Eric Zimmerman's tools](https://ericzimmerman.github.io/). Compare event record IDs in EvtxECmd, Prefetch slots in PECmd, file inventory in AmcacheParser and SID-specific values in Registry Explorer. Match the hive replay setting and UTC display before comparing outputs in Timeline Explorer.
 
 Cases created before 0.10 can review existing records using a temporary in-memory index rebuilt for each query. Import the originals into a fresh case for the persistent index and new BAM, DAM and Amcache readers. Opening a case leaves its existing index unchanged.
+
+## Compare scheduled tasks
+
+**Scheduled tasks** groups evidence by the full task name, ignoring case. One computer can reuse a task name. Several computers in a collection can use the same name. Use the group to find records worth reading together, then verify the computer and instance. Check full artifact paths for copies or alternate installations such as `Windows.old` before associating definitions with logs.
+
+![A synthetic Daily report definition, two TaskCache keys and its logged activity](docs/tasks.png)
+
+1. In a fresh demo, search **Scheduled tasks** for `report.exe`. Open `\Northwind\Daily report`. The XML file shows the configured program, principal, trigger type and explicit settings. **Compare program evidence** opens its entry in **Programs**. The current file cannot tell you which version was present during an earlier run.
+2. Compare **TaskCache · Tree** with **TaskCache · Tasks**. STRATA pairs the [Registry mappings](https://winreg-kb.readthedocs.io/en/latest/sources/system-keys/Task-scheduler.html) only when the path and GUID agree in the same SOFTWARE source. The last-write time belongs to the key. A stored TaskCache hash is separate from the digest of the source hive.
+3. In the event list, choose **Follow instance** on a task start or completion. The demo narrows to two records sharing the task name, host and instance GUID. The instance GUID is distinct from the registered task ID. A task start counts Scheduler event 100. Check action events, result codes and process creation records before describing the outcome.
+4. Return to **Task names** and select **Task file only**. The demo has a disabled entry with no matching logs or Registry keys. **Event logs only** reverses the question. **Unpaired Registry keys** shows missing counterparts, including incomplete IDs. **Conflicting names or IDs** includes conflicting URI and file paths, multiple names for one GUID, or different IDs for one path in the same hive. No mismatch alone establishes tampering.
+5. **Coverage** shows the whole case and flags parser or replay limits. Search selects groups and preserves all their supporting records. Once inside a group, filter by source or instance to narrow the export. CSV and JSON include all pages, with original locators, case IDs, source SHA-256 and selected artifact fields. In **Case timeline**, choose **Scheduled tasks** to apply a UTC window. Time filters exclude configuration snapshots.
+
+**Independent check on Windows.** Inspect a verified copy of the [task XML](https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-schema) as plain text. In Registry Explorer, follow the matching Tree ID to its Tasks key under `Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache`. Compare the same hive view and replay status. Use EvtxECmd and Timeline Explorer to check TaskScheduler Operational and [Security audit records](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4698) against STRATA's record IDs, computer and UTC times. A Security subject and the configured task principal can differ.
+
+**Scope.** Reimport evidence in 0.11 or later for task definitions and TaskCache. Older cases can still review their retained Windows events through a temporary index. Preserve the `Windows/System32/Tasks` directory structure for extracted files. Standalone XML exports from other directories, legacy binary jobs, binary Registry action or trigger blobs, and deleted task files are outside this reader. The XML reader limits each file to 1 MiB, omits arguments and free-text descriptions, and rejects document types and external entities. Trigger types describe the configured mechanism. STRATA does not calculate the next run time.
 
 ## Review Registry configuration
 
@@ -317,6 +333,8 @@ evidence/
   $Recycle.Bin/S-1-5-21-…/$RABC123.pdf
   Windows/System32/config/SYSTEM
   Windows/System32/config/SOFTWARE
+  Windows/System32/Tasks/Northwind/Daily report
+  Windows/System32/winevt/Logs/Microsoft-Windows-TaskScheduler%4Operational.evtx
   Windows/AppCompat/Programs/Amcache.hve
   Users/Casey/NTUSER.DAT
   Users/Casey/AppData/Local/Microsoft/Edge/User Data/Default/History
@@ -345,6 +363,8 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | `*.lnk` | LinkInfo local or network paths, relative paths and target times | No IDList-only targets. ANSI fallback uses Windows-1252. Target times cannot establish when the shortcut was used. |
 | Automatic and Custom Jump Lists | Embedded links in OLE streams or by signature in custom files | No DestList ranking or interaction times. Signature matches require verification. |
 | Chromium History (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | Main database only. No WAL or journal replay. Verify completion separately. The browser hash can describe partial content. |
+| Task definitions | Windows/System32/Tasks XML with recorded name, principal, action and trigger types, executable paths and COM class IDs | Current configuration only. Arguments and scripts are excluded. |
+| SOFTWARE, TaskCache | Separate Tree and Tasks records with original key locators, name, ID, available index and stored hash | A missing peer can reflect incomplete collection or Registry replay. |
 | EVTX | Selected Security, System, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
 | Prefetch | SCCA and MAM files up to 16 MiB. Run slots, count and candidate path | No reliable user attribution. Limited slots. An accessed path alone cannot establish execution. |
 | PcaAppLaunchDic.txt | Windows 11 application compatibility paths and last recorded times | No complete launch history or user identity. |

@@ -3,7 +3,7 @@
 (() => {
   const root=$("programView");
   const categories=["Process creation","Memory","Launch trace","Activity","Inventory","Configuration"];
-  const sources=["Sysmon","Security","Memory","Prefetch","PCA","BAM","DAM","UserAssist","Amcache","Startup","Services"];
+  const sources=["Sysmon","Security","Memory","Prefetch","PCA","BAM","DAM","UserAssist","Amcache","Startup","Services","Task XML"];
   const allLocations="All locations";
   root.innerHTML=
     '<div class="heading"><h1>Programs</h1><div class="exports" id="programExports" hidden>'+
@@ -63,9 +63,9 @@
       items.map(c=>'<tr><th scope="row">'+field(c.source)+'</th><td>'+field(c.category)+'</td><td>'+field(c.kind)+'</td>'+
         '<td>'+count(c.inputs)+'</td><td>'+count(c.issues)+'</td><td>'+count(c.partial)+'</td><td>'+count(c.n)+'</td></tr>').join("")+
       '</tbody></table></div>'+
-      (result.omitted?'<p>'+amount(result.omitted,"record")+' omitted because the program field was missing or unusable.</p>':'')+
+      (result.omitted?'<p>'+amount(result.omitted,"record")+' omitted because no usable program field was present. This includes task definitions with only COM handlers.</p>':'')+
       '<p>Inventory and configuration alone cannot establish execution. Prefetch observations use the program name. Open the record to check for a candidate path.</p>'+
-      '<p>Path counts distinguish exact spellings. Drive letters and device paths can refer to the same file. A service image and its DLL can share a case row ID.</p>';
+      '<p>Path counts distinguish exact spellings. Drive letters and device paths can refer to the same file. Multiple service or task targets can share a case row ID.</p>';
   }
   toggle.onclick=()=>{
     coverage.hidden=!coverage.hidden;

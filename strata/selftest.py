@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import (__version__, case, indicator_report, indicators, lead_report, leads,
-               observables, programs, relationship_report, relationships, sample, timeline)
+               observables, programs, relationship_report, relationships, sample, tasks, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
 from .web import HOME, STATIC, VIEW
@@ -57,6 +57,13 @@ def run():
             cited = json.loads(b"".join(programs.export(db, name, "json")))["records"]
             check(len(cited) == 9 and all(r["artifact_path"] and r["locator"] and r["sha256"] for r in cited),
                   "program export citations")
+            daily = tasks.page(db, {"task": r"\Northwind\Daily report"})
+            check(daily["total"] == 6 and daily["group"]["starts"] == 1 and not daily["group"]["unpaired"]
+                  and tasks.page(db, {"scope": "xml_only"})["total"] == 1,
+                  "task definitions, TaskCache pairs and recorded starts")
+            configured, = programs.page(db, {"program": "report.exe"})["records"]
+            check(configured["source"] == "Task XML" and configured["time"] is None,
+                  "scheduled executable configuration")
             check(timeline.page(db, {"kind": case.STARTUP, "registry_filter": "User"})["total"] == 1
                   and timeline.page(db, {"kind": case.PROFILES, "registry_q": "Casey"})["total"] == 1,
                   "Registry startup and profile mappings")

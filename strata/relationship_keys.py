@@ -31,6 +31,8 @@ _TYPES = {
     "ip": ("IP address", "Addresses may be shared or reassigned and can appear in queries without a connection."),
     "domain": ("Hostname", "Matching hostnames may resolve to different systems at different times."),
     "task": ("Scheduled task", "A task name can be reused, especially when the recorded computer is missing."),
+    "task_guid": ("TaskCache GUID", "Compare the Tree and Tasks entries in this SOFTWARE hive. "
+                  "A shared identifier does not establish that the task ran."),
     "service": ("Service name", "A service name can be reused, especially when the recorded computer is missing."),
     "registry": ("Registry key", "One key can hold many values, and its last write cannot prove execution or account use."),
     "path": ("File path", "A path may be reused, and a volume-relative path has no verified drive letter."),
@@ -40,12 +42,15 @@ _CONFIGURATION = {
     "account": "A configured account does not establish that anyone logged on or that a service ran under it.",
     "sid": "A SID may recur on different hosts, and registry storage does not establish account use.",
     "service": "Only the service name matches in this case, so verify the registry host and service activity separately.",
+    "task": "This link compares task names only. Check the original host, task identifier and "
+            "event sequence before attributing activity to this configuration.",
     "filename": "A configured name may refer to a different file and does not establish execution.",
     "path": "A configured path does not prove the file existed, the program ran or the profile was used.",
     "domain": "A server name in a configured path does not establish a connection.",
     "ip": "An address in a configured path does not establish a connection.",
 }
 _ORDER = {name: index for index, name in enumerate(_TYPES)}
+_CONFIG_SOURCES = frozenset((*case.REGISTRY, case.TASK_XML, case.TASK_CACHE))
 _ALL = frozenset(_TYPES)
 _SINGLE = {kind: frozenset((kind,)) for kind in _TYPES}
 _OBSERVABLES = frozenset(observables.KINDS)
@@ -121,6 +126,14 @@ def _observations(row, source, details, kinds):
             for kind, canonical, value, field in _identifiers(kinds, details):
                 yield kind, canonical, scope, value, field
 
+    if source == case.TASK_CACHE and "task_guid" in kinds:
+        # The Tree and Tasks keys describe a registration in one SOFTWARE
+        # hive. Other hives in a collection may repeat the same identifier.
+        value = details.get("Task GUID")
+        hive = _hive_scope(row)
+        if hive and (guid := _guid(value)) and value.isprintable():
+            yield "task_guid", guid, hive, value, "Task GUID"
+
     name = row.get("name") if isinstance(row.get("name"), str) else ""
     history = None
     if source in ("MFT", "USN Journal") and ("ntfs" in kinds or "path" in kinds):
@@ -163,7 +176,7 @@ def _observations(row, source, details, kinds):
 def caution(kind, *sources):
     """Explain the field and each relevant source once, in either pivot direction."""
     note = _TYPES[kind][1]
-    if any(source in case.REGISTRY for source in sources):
+    if not _CONFIG_SOURCES.isdisjoint(sources):
         note = _CONFIGURATION.get(kind, note)
     if case.BAM in sources:
         note += " BAM/DAM associates activity with a SID but cannot identify the person or prove a start time."

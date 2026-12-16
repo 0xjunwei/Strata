@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
 from . import registry_comparison, registry_recovery, registry_services, registry_startup
+from . import task_cache, task_xml
 from .images import open_image
 from .paths import build_paths
 
@@ -27,13 +28,15 @@ PREFETCH = "Prefetch"
 USERASSIST = "UserAssist"
 BAM = "BAM/DAM"
 AMCACHE = "Amcache"
+TASK_XML = "Task definitions"
+TASK_CACHE = "Registry TaskCache"
 SERVICES = "Registry services"
 STARTUP = "Registry startup"
 PROFILES = "Registry profiles"
 REGISTRY = (STARTUP, SERVICES, PROFILES)
-REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE)
+REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE, TASK_CACHE)
 # One physical hive can support several independent artifact inventories.
-HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP,), SERVICES: (BAM,)}
+HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP, TASK_CACHE), SERVICES: (BAM,)}
 HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
@@ -43,7 +46,8 @@ READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": reader
            BROWSER: downloads.read, EVENTS: evtx.read, MEMORY: memory.read,
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
-           PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read}
+           PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read,
+           TASK_CACHE: task_cache.read, TASK_XML: task_xml.read}
 
 SCHEMA = """
 CREATE TABLE provenance (image TEXT);
@@ -136,7 +140,20 @@ class _Progress:
                 raise
 
 
+def _task_name(parts):
+    """Require the scheduler directory, including when the file has no extension."""
+    for i in range(len(parts) - 3):
+        if (parts[i].casefold() == "windows" and parts[i+1].casefold() == "system32"
+                and parts[i+2].casefold() == "tasks"):
+            relative = parts[i+3:]
+            if any(not p or p in (".", "..") or any(c in p for c in "\\/:\0") for p in relative):
+                return None
+            return "\\" + "\\".join(relative)
+
+
 def identify(p):
+    if _task_name(p.parts):
+        return TASK_XML
     name = p.name.casefold()
     if name == "srudb.dat":
         return SRUM
@@ -232,6 +249,8 @@ def collect(root, *, check=lambda: None):
                         (part.casefold() for part in p.parent.parts), lambda: p.open("rb")):
                     continue
                 partner = _companion(kind, name, siblings, p.parent)
+                if kind == TASK_XML:
+                    partner = _task_name(p.parts)
                 if kind in HIVES:
                     partner = tuple(sorted(p.parent / f for f in files
                                            if HIVE_LOGS.get(f.casefold()) == name.casefold()
@@ -325,6 +344,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
         entity = "ntfs:" + identity if identity else "path:" + path.casefold()
         if kind == EVENTS:
             entity = "event:" + meta["Category"] + ":" + path.casefold()
+        elif kind == TASK_XML:
+            entity = f"task:{sid}:{count}"
         elif kind in REGISTRY_SOURCES:
             # A program may be configured by multiple users, values or services.
             # Keep each observation independent even with duplicate locators.
@@ -368,8 +389,10 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["coverage"] = {}
             if kind == PREFETCH:
                 options["filename"] = ntpath.basename(label)
+            if kind == TASK_XML:
+                options["task_name"] = partner or _task_name(label.replace("/", "\\").split("\\"))
             if kind in ("MFT", "USN Journal", BROWSER, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST,
-                        *REGISTRY_SOURCES):
+                        TASK_XML, *REGISTRY_SOURCES):
                 options["check"] = progress.check
             progress(f"Reading {kind}", force=size >= 4 * 1024 * 1024)
             reader = READERS[kind]
@@ -486,6 +509,7 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True):
         WHERE e.action='File record snapshot' AND
         (e.folded IN ('ntuser.dat','software','system','amcache.hve') OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
          OR e.folded LIKE '$i%' OR e.folded LIKE '$r%' OR e.folded LIKE '%.evtx'
+         OR (h.status='snapshot' AND h.path LIKE '%\\Windows\\System32\\Tasks\\%')
          OR e.folded LIKE '%.pf' OR e.folded IN ({','.join('?' for _ in HIVE_LOGS)})
          OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt'))
     """, tuple(HIVE_LOGS))
@@ -497,6 +521,10 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True):
             continue
         parent = meta["Parent reference"]
         folded = name.casefold()
+        if full and status == "snapshot" and not meta["Directory"] and _task_name(full.split("\\")):
+            if "$recycle.bin" not in full.casefold().split("\\"):
+                items.append((TASK_XML, entity, full, parent, name))
+            continue
         if folded.startswith("$r") or (folded in HISTORY_SIDECARS and not meta["Directory"]):
             siblings.setdefault(parent, {})[folded] = name
             continue
@@ -650,9 +678,11 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
             db.create_function("fold", 1, str.casefold, deterministic=True)
             db.executescript(INDEXES)
             db.execute("CREATE INDEX path_status ON historical(status)")
-            from . import programs
+            from . import programs, tasks
             progress("Indexing program observations")
             programs.build_index(db, progress.check)
+            progress("Comparing scheduled task evidence")
+            tasks.build_index(db, progress.check)
             db.commit()
             result = summary(db)
         _publish(staging, output, progress)
