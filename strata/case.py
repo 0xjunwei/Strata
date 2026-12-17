@@ -64,7 +64,12 @@ CREATE TABLE source_totals AS
     SELECT source_id, count(*) AS n, min(time) AS first, max(time) AS last
     FROM events GROUP BY source_id;
 """
+# The boot review and same-host correlation guards share this partial index.
+# The set comes exclusively from the compiled parser definitions.
+BOOT_PREDICATE = "action IN (" + ",".join(
+    "'" + label.replace("'", "''") + "'" for _, _, label in evtx.BOOT_EVENTS.values()) + ")"
 INDEXES = """
+CREATE INDEX boot_activity ON events(id) WHERE """ + BOOT_PREDICATE + """;
 CREATE INDEX by_entity ON events(entity,time);
 CREATE INDEX by_name ON events(folded);
 CREATE INDEX by_source ON events(source_id);

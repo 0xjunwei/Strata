@@ -4,7 +4,7 @@
 
 STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.14.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.15.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -182,6 +182,29 @@ A case can contain several computer names. Start with **Computer names** to see 
 Verify a proposed identity link with acquisition records and independent host artifacts. A computer name can be reused or abbreviated. STRATA never joins two names by prefix. It retains both payload labels only when a two-position array contains valid single labels. Inspect the original event if either is unavailable.
 
 Import the original logs into a new case for this view. Each log retains up to 1,024 distinct computer names, with missing and excess names counted separately from the displayed rows. Each view scans up to 50,000 rows or 32 MiB before filtering. Check any warnings before interpreting empty or partial results.
+
+## Check boot activity
+
+**Could the same logon ID belong to two sessions?** In **Case timeline**, open a Windows logon and choose **Check boot activity**. Compare the nearest earlier and later startup or shutdown observations for its exact recorded computer name. A missing or tied timestamp can leave either side unknown.
+
+![Synthetic shutdown record between two Windows startup observations](docs/boots.png)
+
+1. In a fresh demo, open **Boot activity → Shutdowns**. Select System record 213, then **Check boot activity**. The earlier and later links lead to records 212 and 214. Compare the time each event was logged with the time Windows reported inside its payload. STRATA retains seven fractional digits for both.
+2. Select **Unexpected**. Record 216 reports an earlier interruption. Its timestamp indicates when Windows wrote the report. It cannot establish the precise time or cause of the interruption. Use the source disclosure and SHA-256 to check the original record.
+3. Open Security record 40 from **Case timeline** by filtering for event 4624. **Check boot activity** leaves the earlier side unknown. A later startup cannot establish when that logon session began or ended.
+4. The event tabs filter the list and both exports. The comparison above the list still uses all direct startup and shutdown observations for the selected computer. JSON includes the surrounding records. **Clear selection** returns to the full list.
+
+| Evidence | Interpretation |
+|---|---|
+| System Kernel-General 12 and 13 | Operating system startup and shutdown initiation. A shutdown can begin without completing. |
+| Security 4608 | [Audit initialization](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4608) can describe the same startup as System 12. [Security 4609](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/audit-security-state-change) is defined but generally absent. STRATA flags it for verification and excludes it from the comparison. |
+| EventLog 6005 and 6006, User32 1074 | Event Log service changes and [restart or shutdown requests](https://learn.microsoft.com/en-us/troubleshoot/windows-server/performance/troubleshoot-unexpected-reboots-system-event-logs) provide supporting context. |
+| Kernel-Power 41 and EventLog 6008 | Reports of an earlier unclean shutdown. Check [event 41 and its bugcheck code](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart) alongside other evidence. |
+
+Windows can reuse a [logon ID after startup](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4634). STRATA excludes same-computer logon-ID links that cross or coincide with a logged Kernel-General 12 or Security 4608. This applies to relationship searches and their saved paths, network-logon and elevation leads, and local WinRM session matching in Connections. The check uses logged UTC and can split one startup into several observations. Verify excluded matches against the timeline when clocks disagree. Missing logs, changed computer names or time corrections can hide a boundary. A surviving match still needs corroboration.
+
+Use a new import for cases indexed before 0.15. Existing cases stay readable. Check **Evidence coverage** for omissions. The review reads up to 50,000 boot observations or 32 MiB before filtering. If the limit is exceeded, review a smaller set of logs.
+
 
 ## Check clock changes
 
@@ -424,7 +447,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Chromium History (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | Main database only. No WAL or journal replay. Verify completion separately. The browser hash can describe partial content. |
 | Task definitions | Windows/System32/Tasks XML with recorded name, principal, action and trigger types, executable paths and COM class IDs | Current configuration only. Arguments and scripts are excluded. |
 | SOFTWARE, TaskCache | Separate Tree and Tasks records with original key locators, name, ID, available index and stored hash | A missing peer can reflect incomplete collection or Registry replay. |
-| EVTX | Selected Security and System events including computer name and clock changes, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
+| EVTX | Selected Security and System events including startup, shutdown, computer name and clock changes, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
 | Prefetch | SCCA and MAM files up to 16 MiB. Run slots, count and candidate path | No reliable user attribution. Limited slots. An accessed path alone cannot establish execution. |
 | PcaAppLaunchDic.txt | Windows 11 application compatibility paths and last recorded times | No complete launch history or user identity. |
 | SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |

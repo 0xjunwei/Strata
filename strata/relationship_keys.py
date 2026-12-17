@@ -22,7 +22,9 @@ class Key:
 _TYPES = {
     "ntfs": ("NTFS reference", "The entry and sequence belong to one volume and may have several names or hard links."),
     "process": ("Process GUID", "Check the Sysmon field role because an event may refer to a parent or target process."),
-    "session": ("Logon ID", "Logon IDs can be reused after a reboot, so check boot times and account roles."),
+    "session": ("Logon ID", "A logon ID can recur after a reboot. STRATA excludes matches across indexed "
+                "startup markers on this computer. Missing times or logs can conceal a restart. "
+                "Check Boot activity and account roles before inferring a shared session."),
     "activity": ("Activity ID", "One correlation ID may span several operations on the recorded computer."),
     "sha256": ("SHA-256", "Check the hash scope because a browser may report the digest of a partial download."),
     "sid": ("Security identifier", "Check the issuing authority because local and well-known SIDs may recur across hosts."),

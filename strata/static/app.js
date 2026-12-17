@@ -342,6 +342,9 @@ function show(e,fromTask=null){
   $("processPivot").hidden=!canShowProcess;
   $("processPivot").onclick=()=>openProcess(e.id,details);
   $("reviewRecord").onclick=()=>reviewSelection("record",e);
+  $("bootPivot").hidden=e.kind!=="Windows events" || !e.time || !window.focusBoot ||
+    typeof details.Computer!=="string" || !validComputer(details.Computer) || !details["Record ID"];
+  $("bootPivot").onclick=()=>{$("record").close();window.focusBoot(e.id);};
   $("context").hidden=!e.time;
   $("context").onclick=()=>eventContext(e);
   $("pivot").hidden=!$("explorer").hidden && mode==="history";
@@ -465,7 +468,7 @@ function assess(){
     }).join("")+'</tbody></table></div>';
 }
 function page(name){
-  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["clock","clockView"],["hosts","hostView"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
+  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["boots","bootView"],["clock","clockView"],["hosts","hostView"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
     $(tab).classList.toggle("active",name===tab);
     if(name===tab) $(tab).setAttribute("aria-current","page");
     else $(tab).removeAttribute("aria-current");

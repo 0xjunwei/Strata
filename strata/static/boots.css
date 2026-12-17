@@ -1,0 +1,84 @@
+#bootView{container-type:inline-size;padding-bottom:32px;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#bootView .heading,.bootTools,#bootForm,#bootScopes,.bootSummary,.bootAnchorHead{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap}
+.bootTools,.bootSummary,.bootAnchorHead{justify-content:space-between}
+.bootTools{padding-bottom:6px}
+#bootHelp{flex:1;min-width:0;color:#405970;font-size:13.5px;max-width:96ch}
+#bootForm{flex:0 1 345px;min-width:0;gap:10px;flex-wrap:nowrap}
+#bootComputer{min-width:0;width:100%;height:36px;border:1px solid #becbd8;border-radius:6px;background:white;color:var(--ink);padding:7px 10px}
+#bootComputer:focus{outline:2px solid #286599;outline-offset:1px}
+#bootReset,#bootClearAnchor{flex:none;white-space:nowrap;min-height:36px;padding:5px;font-weight:560;color:var(--green)}
+#bootScopes{gap:0 24px;border-bottom:1px solid var(--line)}
+#bootScopes button{padding:11px 0;border-bottom:2px solid transparent;border-radius:0;color:#486079;font-weight:560;font-size:13.5px}
+#bootScopes button[aria-pressed=true]{color:var(--green);border-bottom-color:currentColor}
+#bootScopes span{margin-left:3px;font-size:12.5px;font-weight:460;font-variant-numeric:tabular-nums}
+#bootNotices,#bootError:not(:empty){margin:14px 0;padding:6px 14px;color:#774306;background:#fff7e8;border-left:3px solid #ad6d27}
+#bootNotices p{color:inherit;margin:4px 0}
+#bootError:empty,#bootLimit:empty,#bootContext:empty,#bootContextHint:empty{display:none}
+.bootSummary{gap:3px 15px;margin:14px 0;color:#405970}
+#bootStatus{font-size:14px;color:var(--ink);scroll-margin-top:calc(var(--bar) + 22px)}
+#bootLimit,#bootContextHint{color:#4a6279;font-size:12.5px;line-height:1.65;max-width:112ch;margin-top:16px}
+.bootGrid{display:grid;grid-template-columns:minmax(142px,.92fr) minmax(0,1.8fr) minmax(0,1.3fr) minmax(0,1.32fr);
+  column-gap:20px;align-items:start;padding:15px 14px;border-bottom:1px solid var(--line);color:#405970;line-height:1.75}
+.bootHead{font-size:12px;font-weight:560;padding-block:9px;color:#405970;background:#f3f6fa}
+.bootRow:hover{background:#f8fafc}
+#bootView :is(.bootRow,#bootContext) strong{display:block;font-size:13.5px;font-weight:590;color:var(--ink)}
+#bootView :is(.bootRow,#bootContext) button{display:block;padding-block:1px;color:var(--green);font-weight:560;line-height:1.75;
+  text-align:left;text-decoration:underline;text-underline-offset:3px;white-space:normal;overflow-wrap:anywhere}
+#bootView small,.bootMissing{margin:0;font-size:12px;color:#50667b}
+#bootView time{display:block;width:auto;min-width:0;font:12.5px/1.82 var(--mono);color:#233d55;direction:ltr;text-align:left;word-break:normal;white-space:normal}
+#bootView time span{display:inline-block}
+.bootLogged time span{display:block}
+.bootRow small{display:none}
+.bootMachine button,.bootPayload,.bootSource details{font-size:12.5px}
+.bootPayload{margin-top:6px}
+.bootSource summary{display:block;padding:0}
+.bootSource summary:after{display:none}
+.bootSource summary:before{content:"▸  "}
+.bootSource details[open] summary:before{content:"▾  "}
+.bootSource details>div{padding:6px 0 0 11px}
+#bootView .bootRow .bootSource strong{margin-top:5px;font-size:12px;color:#405970}
+.bootSource code{font:12px/1.6 var(--mono);white-space:normal;word-break:break-all}
+.bootEmpty{padding:16px 0;margin:0;border-top:1px solid var(--line);color:#405970}
+#bootAnchor{padding:0 0 15px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.bootAnchorHead{gap:3px 15px}
+#bootFocus{font-size:15px;font-weight:590;color:var(--ink)}
+#bootContext{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;padding-top:10px}
+#bootContext>div{position:relative;padding-top:12px}
+#bootContext>div:before,#bootContext>div:after{content:"";position:absolute;top:0;left:0}
+#bootContext>div:not(:last-child):before{width:calc(100% + 18px);height:1px;background:#bdccda}
+#bootContext>div:after{top:-3px;width:7px;height:7px;border:1px solid #788fa5;border-radius:50%;background:white}
+#bootContext>div:nth-child(2):after{background:var(--green);border-color:var(--green)}
+#bootContextHint{margin-top:8px}
+@container (max-width:820px){
+  .bootHead{display:none}
+  .bootHead+.bootRow{border-top:1px solid var(--line)}
+  .bootRow{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:12px 20px;padding-inline:6px}
+  .bootRow small{display:block}
+  .bootLogged time span{display:inline-block}
+  #bootScopes{gap:0 16px}
+  #bootScopes button{font-size:13px}
+  #bootForm{flex-basis:290px}
+}
+@container (max-width:665px){
+  .bootTools{align-items:stretch;flex-direction:column}
+  #bootForm{flex:auto;order:-1}
+  #bootScopes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px}
+  #bootScopes button{text-align:left;padding:8px 0}
+  #bootScopes span{margin-left:1px}
+  #bootContext{grid-template-columns:1fr;gap:0;padding-top:4px}
+  #bootContext>div{padding:0 0 12px 19px}
+  #bootContext>div:last-child{padding-bottom:0}
+  #bootContext>div:not(:last-child):before{left:4px;top:8px;width:1px;height:100%}
+  #bootContext>div:after{top:5px}
+  #bootContext time{display:inline}
+  #bootView #bootContext button{display:inline-block;margin-left:12px}
+}
+@container (max-width:470px){
+  .bootRow{grid-template-columns:minmax(0,1fr);gap:8px;padding:17px 0}
+  .bootLogged{display:flex;gap:6px 12px;flex-wrap:wrap;align-items:baseline}
+  .bootMachine strong{margin-top:0}
+}
+@container (max-width:355px){
+  #bootScopes{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #bootView #bootContext button{display:block;margin-left:0}
+}

@@ -8,7 +8,7 @@ import re
 
 from . import case, evtx
 from .connections import SECURITY, SYSMON
-from .lead_access import _account, _number, _text
+from .lead_access import _account, _number, _startup_boundaries, _text
 from .lead_process import SECOND, _path, _ticks
 from .leads import CoverageLimit
 from .lineage import _guid
@@ -27,22 +27,23 @@ class _Row:
     when: int
     host: str
     data: dict
+    segment: int
 
     def user(self, prefix=""):
         name = self.data.get(prefix + "UserName" if prefix else "User")
         return _account(name, self.data.get(prefix + "DomainName"), self.host)
 
     def session(self, prefix=""):
-        return self.host, _number(self.data.get(prefix + "LogonId"))
+        return self.host, _number(self.data.get(prefix + "LogonId")), self.segment
 
     def key(self, prefix=""):
-        return self.host, _guid(self.data.get(prefix + "ProcessGuid"))
+        return self.host, _guid(self.data.get(prefix + "ProcessGuid")), self.segment
 
     def image(self):
         return ntpath.basename(_path(_text(self.data.get("Image"))))
 
 
-def _rows(db, check, provider, codes):
+def _rows(db, check, boundaries, provider, codes):
     actions = {code: evtx.PROVIDERS[provider][code][1] for code in codes}
     query = f"""SELECT e.id,e.time,e.action,e.details FROM sources s CROSS JOIN events e ON e.source_id=s.id
         WHERE s.kind=? AND e.action IN ({','.join('?' * len(actions))}) AND length(e.details)<=65536"""
@@ -62,7 +63,12 @@ def _rows(db, check, provider, codes):
         host = _text(d.get("Computer")).rstrip(".").casefold()
         code = _number(d.get("Event ID"))
         if host and actions.get(code) == action:
-            yield code, _Row(eid, when, host, d), len(raw)
+            # Apply the same partition to logons, privileges, process parents,
+            # terminations and optional registry or child observations. A tie
+            # with a startup marker cannot be assigned to either side.
+            segment = boundaries.segment(host, when)
+            if segment is not None:
+                yield code, _Row(eid, when, host, d, segment), len(raw)
 
 
 def _unique(index, key, row):
@@ -81,10 +87,10 @@ def _same_process(parent, data, prefix):
             and user.casefold() == parent.user().casefold())
 
 
-def _processes(db, check):
+def _processes(db, check, boundaries):
     starts, ends, changes = {}, {}, defaultdict(list)
     size = 0
-    for index, (code, row, length) in enumerate(_rows(db, check, SYSMON, (1, 5, 13))):
+    for index, (code, row, length) in enumerate(_rows(db, check, boundaries, SYSMON, (1, 5, 13))):
         size += length
         if index >= MAX_RECORDS or size > MAX_BYTES:
             raise CoverageLimit("Too many Sysmon process and registry records for linked logon review.")
@@ -122,10 +128,10 @@ def _processes(db, check):
     return candidates, parents, children, changes
 
 
-def _security(db, check, wanted):
+def _security(db, check, boundaries, wanted):
     logons, privileges, ends = {}, {}, {}
     size = 0
-    for code, row, length in _rows(db, check, SECURITY, (4624, 4634, 4647, 4672)):
+    for code, row, length in _rows(db, check, boundaries, SECURITY, (4624, 4634, 4647, 4672)):
         key = row.session("Subject" if code == 4672 else "Target")
         if code == 4647 and not key[1]:
             key = row.session("Subject")
@@ -171,11 +177,12 @@ def _proof(parent, child, logons, privileges, ends):
 
 
 def detect(db, emit, check):
-    candidates, parents, children, changes = _processes(db, check)
+    boundaries = _startup_boundaries(db, check)
+    candidates, parents, children, changes = _processes(db, check, boundaries)
     if not candidates:
         return
     wanted = {p.session() for pair in candidates for p in pair}
-    logons, privileges, ends = _security(db, check, wanted)
+    logons, privileges, ends = _security(db, check, boundaries, wanted)
     for parent, child in sorted(candidates, key=lambda pair: (pair[1].when, pair[1].eid)):
         check()
         proof = _proof(parent, child, logons, privileges, ends)
@@ -213,5 +220,6 @@ def detect(db, emit, check):
         if chain:
             summary += " The elevated process chain continues to " + " → ".join(chain) + "."
         emit("linked-elevation", "Process crossed into a linked elevated logon", summary,
-             "Legitimate elevation can produce this pattern, and the records cannot establish "
+             "Startup evidence can be incomplete. Legitimate elevation can produce this pattern, "
+             "and the records cannot establish "
              "user consent, a UAC bypass or SYSTEM access.", ids)

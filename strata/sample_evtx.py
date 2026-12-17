@@ -1,6 +1,7 @@
 """Generate an offline, synthetic EVTX sample with inline BinXML names."""
 import struct
 from datetime import datetime, timezone
+from typing import NamedTuple
 from zlib import crc32
 
 
@@ -9,12 +10,33 @@ DEMO = ((40, 4624, (("TargetUserName", "Casey"), ("TargetDomainName", "NORTHWIND
          "2026-03-12T08:00:15.0000000Z"),)
 
 
+class _Substitution(NamedTuple):
+    type_id: int
+    raw: bytes
+
+
+def _ticks(timestamp):
+    delta = datetime.fromisoformat(timestamp) - datetime(1601, 1, 1, tzinfo=timezone.utc)
+    ticks = (delta.days * 86400 + delta.seconds) * 10000000 + delta.microseconds * 10
+    if timestamp.endswith("Z") and timestamp[-9:-8] == ".":
+        ticks += int(timestamp[-2])
+    return ticks
+
+
+def filetime(timestamp):
+    return _Substitution(0x11, struct.pack("<Q", _ticks(timestamp)))
+
+
+def uint32(value):
+    return _Substitution(0x08, struct.pack("<I", value))
+
+
 def _record(start, number, code, values, timestamp, entry_provider=None, *, provider, channel):
-    """Use a template only for records containing string-array substitutions."""
+    """Use a template for typed fields and string-array substitutions."""
     body = bytearray(b"\x0f\x01\x01\0")
     values = tuple(values)
-    templated = any(isinstance(text, list) for _, text in values)
-    arrays = []
+    templated = any(isinstance(text, (list, _Substitution)) for _, text in values)
+    substitutions = []
     if templated:
         # An inline template reference points at the following definition.
         body.extend(struct.pack("<BBII", 0x0c, 1, start, start + 24 + len(body) + 10))
@@ -29,8 +51,10 @@ def _record(start, number, code, values, timestamp, entry_provider=None, *, prov
 
     def value(text):
         if isinstance(text, list):
-            body.extend(struct.pack("<BHB", 0x0d, len(arrays), 0x81))
-            arrays.append(b"".join((item + "\0").encode("utf-16-le") for item in text))
+            text = _Substitution(0x81, b"".join((item + "\0").encode("utf-16-le") for item in text))
+        if isinstance(text, _Substitution):
+            body.extend(struct.pack("<BHB", 0x0d, len(substitutions), text.type_id))
+            substitutions.append(text)
             return
         units = str(text).encode("utf-16-le")
         body.extend(struct.pack("<BBH", 5, 1, len(units) // 2))
@@ -82,18 +106,14 @@ def _record(start, number, code, values, timestamp, entry_provider=None, *, prov
     body.append(0)
     if templated:
         struct.pack_into("<I", body, template_start - 4, len(body) - template_start)
-        body.extend(struct.pack("<I", len(arrays)))
-        for raw in arrays:
-            body.extend(struct.pack("<HBB", len(raw), 0x81, 0))
-        body.extend(b"".join(arrays))
+        body.extend(struct.pack("<I", len(substitutions)))
+        for type_id, raw in substitutions:
+            body.extend(struct.pack("<HBB", len(raw), type_id, 0))
+        body.extend(b"".join(sub.raw for sub in substitutions))
         body.append(0)
     body.extend(bytes(-(len(body) + 28) % 8))
     length = len(body) + 28
-    delta = datetime.fromisoformat(timestamp) - datetime(1601, 1, 1, tzinfo=timezone.utc)
-    ticks = (delta.days * 86400 + delta.seconds) * 10000000 + delta.microseconds * 10
-    if timestamp.endswith("Z") and timestamp[-9:-8] == ".":
-        ticks += int(timestamp[-2])
-    return struct.pack("<IIQQ", 0x2a2a, length, number, ticks) + body + struct.pack("<I", length)
+    return struct.pack("<IIQQ", 0x2a2a, length, number, _ticks(timestamp)) + body + struct.pack("<I", length)
 
 
 def generate(entries=DEMO, *, scheduler=False, provider="Microsoft-Windows-Security-Auditing", channel="Security"):

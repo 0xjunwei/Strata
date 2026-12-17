@@ -7,7 +7,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
-from . import __version__, case, indicators, jobs, notebook
+from . import __version__, boots, case, indicators, jobs, notebook
 from .manager import readonly
 from .relationship_keys import caution, extract
 
@@ -81,6 +81,7 @@ class PathReview:
             raise ValueError("The practice case cannot be combined with an evidence case.")
 
         keys = []
+        starts = {}
         for side, eid, field in self.steps:
             row = rows.get((side, eid))
             if not row:
@@ -96,9 +97,21 @@ class PathReview:
                 if not match:
                     raise ValueError("The records do not share this field value and scope.")
                 scope = key.scope if key.scope == match.scope else ""
+                note = caution(key.kind, prior["kind"], row["kind"])
+                if key.kind == "session":
+                    # Follow and export must enforce the same rule as candidate
+                    # search, even when a caller supplies a row ID directly.
+                    if side not in starts:
+                        with closing(readonly(self.paths[side])) as db:
+                            starts[side] = boots.boundaries(db)
+                    if starts[side].separates(scope, prior["time"], row["time"]):
+                        raise ValueError("A startup marker intersects these records. "
+                                         "Check Boot activity before comparing logon IDs.")
+                    if not boots.logged_utc(prior["time"]) or not boots.logged_utc(row["time"]):
+                        note = "A missing or invalid timestamp prevents checking for an intervening startup. " + note
                 links.append(dict(kind=key.kind, label=key.label, value=key.value, scope=scope,
                                   to_value=match.value, canonical=key.key, from_fields=list(key.fields),
-                                  to_fields=list(match.fields), caution=caution(key.kind, prior["kind"], row["kind"])))
+                                  to_fields=list(match.fields), caution=note))
             keys = current
             records.append(_ref(row, side))
         self.check()
@@ -138,16 +151,32 @@ def _scan(review, key, target, *, progress, stopped):
     review.check()
     hits = []
     focus = review.steps[-1][:2]
+    _permitted(key, focus[0], target)
+    starts = None
+    anchor_time = None
+    boot_excluded = 0
     seen = 0
+
+    def check():
+        if stopped():
+            raise jobs.Cancelled
+
     with closing(readonly(review.paths[target])) as db:
         db.set_progress_handler(lambda: int(stopped()), 5000)
         issues = db.execute("SELECT sum(issues) FROM sources").fetchone()[0] or 0
+        if key.kind == "session":
+            check()
+            progress(1, "Checking startup markers", seen)
+            anchor = db.execute("SELECT time FROM events WHERE id=?", (focus[1],)).fetchone()
+            if anchor is None:
+                raise ValueError("Case row not found.")
+            anchor_time = boots.logged_utc(anchor[0])
+            starts = boots.boundaries(db, check)
         for phase, sql, args in _candidates(db, key):
             progress(1, phase, seen)
             for eid, kind, name, path, _, time, _, raw, history, status, _, _, entity in db.execute(sql, args):
                 if seen % 1024 == 0:
-                    if stopped():
-                        raise jobs.Cancelled
+                    check()
                     progress(1, phase, seen)
                 seen += 1
                 if (target, eid) == focus:
@@ -158,17 +187,20 @@ def _scan(review, key, target, *, progress, stopped):
                     raise ValueError("Invalid case metadata. Search stopped.")
                 for observed in extract(row, key.kind):
                     if _same(key, observed):
+                        if starts is not None and starts.separates(key.scope, anchor_time, time):
+                            boot_excluded += 1
+                            break
                         if len(hits) >= MAX_HITS:
                             raise ValueError(f"More than {MAX_HITS:,} rows match. Select a more specific field.")
                         hits.append((time, eid, kind, observed.fields))
                         break
     hits.sort(key=lambda item: (not item[0], item[0] or "", item[1]))
     review.check()
-    return target, hits, issues
+    return target, hits, issues, boot_excluded, starts is not None and anchor_time is None
 
 
 def _page(review, result, args):
-    target, hits, issues = result
+    target, hits, issues, boot_excluded, boot_anchor_undated = result
     offset = args.get("offset", 0)
     role, source = args.get("role", ""), args.get("kind", "")
     if type(offset) is not int or not 0 <= offset <= MAX_HITS or not all(isinstance(x, str) for x in (role, source)):
@@ -184,7 +216,8 @@ def _page(review, result, args):
     review.check()
     return dict(rows=[dict(rows[eid], fields=list(fields)) for _, eid, _, fields in selected],
                 target=target, total=len(matches), all=len(hits), offset=offset, kinds=kinds, roles=roles,
-                issues=issues, undated=len(matches)-dated, first=matches[0][0] if dated else None,
+                issues=issues, boot_excluded=boot_excluded, boot_anchor_undated=boot_anchor_undated,
+                undated=len(matches)-dated, first=matches[0][0] if dated else None,
                 last=matches[dated-1][0] if dated else None)
 
 

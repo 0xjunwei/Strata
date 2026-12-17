@@ -17,9 +17,10 @@ class HostDemoTests(unittest.TestCase):
         sample.generate(self.inputs)
         self.system = self.inputs / "System.evtx"
 
-    def test_unnamed_string_array_precedes_both_kernel_records(self):
+    def test_unnamed_string_array_precedes_both_clock_records(self):
         with self.system.open("rb") as stream:
-            rename, rollback, adjustment = evtx.events(stream, self.fail)
+            rename, rollback, adjustment = [e for e in evtx.events(stream, self.fail)
+                                            if e["event_id"] in (6011, 1)]
         self.assertEqual((rename["provider"], rename["channel"], rename["event_id"]),
                          ("EventLog", "System", 6011))
         self.assertEqual(rename["data"], {"Data": ["DEMO-OLD", "DEMO"]})
@@ -34,7 +35,7 @@ class HostDemoTests(unittest.TestCase):
         case.build(self.inputs, out, demo=True)
         with closing(readonly(out)) as db:
             source, = (s for s in case.summary(db)["sources"] if s["path"] == "System.evtx")
-            self.assertEqual((source["log_range"]["decoded"], source["n"]), (3, 3))
+            self.assertEqual((source["log_range"]["decoded"], source["n"]), (8, 8))
             scope = {"family": "Host", "provider": "EventLog", "event_id": "6011"}
             row, = timeline.page(db, {**scope, "computer": "demo.invalid"})["records"]
             for name in ("DEMO-OLD", "DEMO"):

@@ -47,8 +47,10 @@ code{font:.94em/1.45 ui-monospace,Consolas,monospace}
 
 
 def _delta(pair):
-    # Already rounded to microsecond precision by the comparison engine.
-    return f'<span class="delta">{pair["delta_ms"]:+.3f} ms</span>'
+    # Keep a fourth decimal place when the source times differ by a partial microsecond.
+    value = pair["delta_ms"]
+    places = 3 if round(value, 3) == value else 4
+    return f'<span class="delta">{value:+.{places}f} ms</span>'
 
 
 def _case(side, summary):
@@ -168,6 +170,10 @@ A negative value means the server timestamp is earlier. The delta cannot measure
 <p>STRATA compares client and server events in the indicated direction. A pair requires a single eligible
 counterpart on both sides within the time tolerance. Supporting records can fall outside this window.
 The counts above cover selected events only. Missing matches cannot rule out a connection.</p>
+<p><strong>Startup evidence.</strong> On each named computer, a Kernel-General 12 or Security 4608
+record at or between two event times prevents a local process, logon or activity ID link.
+STRATA checks the two computers separately. An absence of startup records cannot prove uninterrupted uptime.
+Verify IP assignment separately when the supporting traffic and the session span a restart.</p>
 <p><strong>RDP.</strong> Compare client 1025 with server 21 or 25. Find the last matching 1024 or 1102
 in the preceding 120 seconds using client activity and process IDs. Check outbound Sysmon 3 within ±5 seconds
 of 1025 for that process, the same client address and a single matching TCP 3389 destination.

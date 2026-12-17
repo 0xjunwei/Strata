@@ -3,7 +3,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from ipaddress import ip_address
 import hashlib
 import json
@@ -11,7 +11,7 @@ import ntpath
 from pathlib import Path
 from uuid import UUID
 
-from . import __version__, case, evtx
+from . import __version__, boots, case, clock, evtx
 from .manager import readonly
 
 SYSMON = "microsoft-windows-sysmon"
@@ -80,7 +80,8 @@ def _single(items):
 class Event:
     id: int
     time: str
-    when: datetime
+    when: int  # 100 ns ticks, preserving the final FILETIME digit
+    segment: int | None
     source: str
     sha: str
     code: int
@@ -107,6 +108,7 @@ class Evidence:
         if not row or not isinstance(row[0], str) or row[1]:
             raise ValueError("Use two evidence cases. Demo data is excluded from comparisons.")
         self.title, self.demo = row
+        self.boundaries = boots.boundaries(db)
         self.load(rules)
 
     def load(self, rules, interval=None):
@@ -132,9 +134,12 @@ class Evidence:
                 host = _host(d["Computer"])
                 if code not in rules.get(str(d["Provider"]).casefold(), ()):
                     continue
-                when = datetime.fromisoformat(time)
-                if not host or host == "-" or when.tzinfo != timezone.utc:
+                # Earlier comparisons also accepted explicit UTC offsets.
+                # Keep the original spelling in the evidence citation.
+                stamp = boots.logged_utc(time)
+                if not host or host == "-" or not stamp:
                     raise ValueError
+                when = clock._ticks(stamp)
             except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
                 self.invalid += 1
                 continue
@@ -146,7 +151,8 @@ class Evidence:
             self.size += len(raw)
             if self.total > LIMIT or self.size > 64 * 1024 * 1024:
                 raise ValueError(f"Comparison limit reached ({LIMIT:,} relevant records or 64 MiB). Use a smaller collection.")
-            self.events[code].append(Event(key, time, when, source, sha, code, host, d))
+            segment = self.boundaries.segment(host, when)
+            self.events[code].append(Event(key, time, when, segment, source, sha, code, host, d))
 
     def prepare(self, anchor_code, rules):
         anchors = sorted(self.events[anchor_code], key=lambda e: e.when)
@@ -154,7 +160,12 @@ class Evidence:
             raise ValueError(f"Over {ANCHORS:,} WinRM anchors. Use a smaller collection.")
         intervals = []
         for anchor in anchors:
-            start, end = anchor.when - timedelta(seconds=10), anchor.when + timedelta(seconds=11)
+            # Read whole seconds around the anchor. near() will check exact ticks.
+            second = datetime.fromisoformat(anchor.time[:19])
+            try:
+                start, end = second - timedelta(seconds=10), second + timedelta(seconds=11)
+            except OverflowError as exc:
+                raise ValueError("WinRM timestamp outside the supported comparison range.") from exc
             if intervals and start <= intervals[-1][1]:
                 intervals[-1] = intervals[-1][0], end
             else:
@@ -167,7 +178,11 @@ class Evidence:
             self.addresses[flow.host, _ip(flow.data["SourceIp"])].append(flow)
 
     def near(self, codes, anchor, seconds, local=True):
-        delta = timedelta(seconds=seconds)
+        # Only a local relationship depends on a shared interval. A tie with
+        # startup is ambiguous. Never compare segment numbers across machines.
+        if local and anchor.segment is None:
+            return
+        delta = seconds * clock.TICKS
         for code in codes:
             rows = self.events[code]
             left = bisect_left(rows, anchor.when - delta, key=lambda e: e.when)
@@ -175,14 +190,16 @@ class Evidence:
             if right - left > 5000 and seconds < 3600:
                 raise ValueError("Too many simultaneous events. Narrow the evidence collection.")
             for i in range(left, right):
-                if not local or rows[i].host == anchor.host:
+                if not local or (rows[i].host == anchor.host and rows[i].segment == anchor.segment):
                     yield rows[i]
 
     def address(self, anchor, addr, seconds):
+        # Independent outbound traffic supports address association only.
+        # This is not evidence of process or logon continuity.
         rows = self.addresses.get((anchor.host, addr), ())
         i = bisect_left(rows, anchor.when, key=lambda e: e.when)
         nearest = min(rows[max(0, i - 1):i + 1], key=lambda r: abs(r.when - anchor.when), default=None)
-        if nearest and abs(nearest.when - anchor.when) <= timedelta(seconds=seconds):
+        if nearest and abs(nearest.when - anchor.when) <= seconds * clock.TICKS:
             return nearest
 
     def summary(self, codes):
@@ -337,7 +354,7 @@ def _assemble(client, server, window):
             if result:
                 result.update(client_id=start.id, server_id=end.id, client_time=start.time, server_time=end.time,
                               client_host=start.data["Computer"], server_host=end.data["Computer"],
-                              delta_ms=round((end.when - start.when).total_seconds() * 1000, 3))
+                              delta_ms=(end.when - start.when) / (clock.TICKS // 1000))
                 candidates[start.id].append(result)
                 refs[end.id] += 1
     matches, unmatched = [], []
@@ -372,6 +389,8 @@ def compare(client, server, window=3):
                 "server": target.summary((21, 25, 1149, 91, 3)),
                 "matches": matches, "unmatched": unmatched,
                 "limits": "Only selected Windows records are compared. Times are recorded UTC without clock correction. "
+                          "Local identifier links stop at startup markers on the same computer. Earlier indexes or "
+                          "gaps can miss restarts. Separate IP observations can span a restart. "
                           "Check coverage, IP reassignment, shared addresses and clock differences. "
                           "A session does not establish who operated it or whether it was authorized."}
 

@@ -186,9 +186,14 @@
       (target===focus().case?" other":"")+" matching "+(r.total===1?"record":"records")+
       (r.first?" · "+stamp(r.first)+(r.last!==r.first?" – "+stamp(r.last):"")+" UTC":"")+
       (r.undated?" · "+num(r.undated)+" undated":"")+
+      (r.boot_anchor_undated?" · The selected record lacks a valid time. Startup boundaries could not be checked.":"")+
+      (r.boot_excluded?" · Startup markers excluded "+num(r.boot_excluded)+
+        (r.boot_excluded===1?" logon ID match":" logon ID matches")+" across all field roles.":"")+
       (r.issues?" · "+num(r.issues)+" import issues in this index. Check Evidence coverage.":"");
-    $("relRows").innerHTML=r.rows.map(item=>row(item)).join("") ||
-      '<p>'+(r.all?"No matches with those filters.":"No other indexed rows share this value in the permitted fields and scope. Verify source coverage before ruling out activity.")+'</p>';
+    const empty=r.all?"No matches with those filters.":r.boot_excluded?
+      "All other matches cross a recorded startup. Check Boot activity and compare the original records.":
+      "No other indexed rows share this value in the permitted fields and scope. Verify source coverage before ruling out activity.";
+    $("relRows").innerHTML=r.rows.map(item=>row(item)).join("") || '<p>'+empty+'</p>';
     const end=offset+r.rows.length;
     $("relPages").hidden=!offset && end>=r.total;
     $("relRange").textContent=num(offset+1)+"–"+num(end)+" of "+num(r.total);

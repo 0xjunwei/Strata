@@ -134,11 +134,17 @@ def clock_time(value):
 
 def _normalize(row):
     provider = str(_plain(row.get("Provider_Name")) or "")
-    event_id = int(_plain(row["EventID"]))
+    key = provider.casefold()
+    raw_id = _plain(row["EventID"])
+    event_id = int(raw_id)
+    # int() accepts signed strings, non-ASCII digits and truncated floats.
+    # Never turn those into a startup, clock or name-change observation.
+    if (key, event_id) in REQUIRED_CHANNELS and not _uint32(raw_id):
+        raise ValueError("Invalid event identifier")
     # Client event 1029 contains an account-derived fingerprint. Even the
     # low-level iterator returns only the record context for this event.
-    private = event_id == 1029 and provider.casefold() in RDP_CLIENT_PROVIDERS
-    fields = _activity_fields(provider.casefold(), event_id, row)
+    private = event_id == 1029 and key in RDP_CLIENT_PROVIDERS
+    fields = _activity_fields(key, event_id, row)
     if fields is None:
         fields = {str(key): _plain(value) for key, value in row.items()
                   if key not in SYSTEM and (not private or key in CLIENT_CONTEXT)}
@@ -234,7 +240,23 @@ CLOCK_CHANNELS = {
     ("microsoft-windows-security-auditing", 4616): "security",
     ("microsoft-windows-kernel-general", 1): "system",
 }
-REQUIRED_CHANNELS = {**CLOCK_CHANNELS, ("eventlog", 6011): "system"}
+# Key by provider as well as ID. Requests, service state and retrospective
+# reports are distinct from Windows startup and shutdown observations.
+BOOT_EVENTS = {
+    ("microsoft-windows-kernel-general", 12): ("system", "start", "Operating system started"),
+    ("microsoft-windows-kernel-general", 13): ("system", "stop", "Operating system shutting down"),
+    ("microsoft-windows-security-auditing", 4608): ("security", "start", "Windows starting up"),
+    # Microsoft defines 4609 but documents that Windows does not generate it.
+    # https://learn.microsoft.com/windows/security/threat-protection/auditing/audit-security-state-change
+    ("microsoft-windows-security-auditing", 4609): ("security", "stop", "Shutdown audit marker recorded"),
+    ("eventlog", 6005): ("system", "service_start", "Event log service started"),
+    ("eventlog", 6006): ("system", "service_stop", "Event log service stopped"),
+    ("eventlog", 6008): ("system", "unexpected", "Unexpected previous shutdown reported"),
+    ("microsoft-windows-kernel-power", 41): ("system", "unexpected", "Restart after unclean shutdown reported"),
+    ("user32", 1074): ("system", "request", "Shutdown or restart requested"),
+}
+REQUIRED_CHANNELS = {**CLOCK_CHANNELS, ("eventlog", 6011): "system",
+                     **{key: spec[0] for key, spec in BOOT_EVENTS.items()}}
 CLOCK_CHANGE = ("Clock", "System time change recorded")
 SECURITY = {
     4616: CLOCK_CHANGE,
@@ -352,6 +374,10 @@ LOGS = {"security", "system", "windows powershell"} | {
     if (name.startswith("microsoft-windows-") and name != "microsoft-windows-kernel-general")
     or name == "powershellcore"
 }
+# These providers write to System or Security. Registering them after LOGS
+# avoids selecting hypothetical per-provider Operational logs on disk.
+for (_provider, _code), (_, _, _action) in BOOT_EVENTS.items():
+    PROVIDERS.setdefault(_provider, {})[_code] = ("Boot", _action)
 
 
 def supported_log(name):
@@ -476,6 +502,36 @@ def _clock_id(value, bits):
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**bits
 
 
+def _boot_fields(code, data):
+    """Keep provider timestamps separate from the creation time of the event.
+
+    The Kernel-General SystemStartArgs and SystemStopArgs templates use
+    FILETIME. Leave localized EventLog 6008 strings, request comments and
+    other free text out of both the raw iterator and the timeline.
+    """
+    if not isinstance(data, dict):
+        return {}
+
+    def unique(key):
+        prefix = key + "_"
+        if any(isinstance(k, str) and k.startswith(prefix) and k[len(prefix):].isdigit() for k in data):
+            return None
+        value = data.get(key)
+        return value.get() if isinstance(value, BxmlSub) else value
+
+    out = {}
+    if code in (12, 13):
+        key = "StartTime" if code == 12 else "StopTime"
+        if stamp := clock_time(unique(key)):
+            out[key] = stamp
+    if code in (12, 41):
+        key = "BootMode" if code == 12 else "BugcheckCode"
+        value = unique(key)
+        if _uint32(value):
+            out[key] = value
+    return out
+
+
 def _clock_fields(code, data):
     """Keep the clock pair separate from the event creation time and writer.
 
@@ -583,13 +639,15 @@ def _task_fields(code, data):
 
 
 def _activity_fields(provider, code, data):
-    """Strict allowlists for process, service, task, host and clock records.
+    """Strict allowlists for process, service, task, host, boot and clock records.
 
     Applied to new BinXML records and direct compact() callers. Keep the same
     output keys on a second pass, including normalized SCM insertion strings.
     """
     if (provider, code) == ("eventlog", 6011):
         return _host_fields(data)
+    if (provider, code) in BOOT_EVENTS:
+        return _boot_fields(code, data)
     if (provider, code) in CLOCK_CHANNELS:
         return _clock_fields(code, data)
     out = {}
@@ -678,6 +736,8 @@ def _client_details(data, event_id):
 
 def compact(event):
     """Return a targeted STRATA observation with an allowlisted metadata subset."""
+    if not isinstance(event.get("provider"), str) or type(event.get("event_id")) is not int:
+        return None
     provider = event["provider"].casefold()
     activity = PROVIDERS.get(provider, {}).get(event["event_id"])
     if not activity:
@@ -686,8 +746,7 @@ def compact(event):
     required = REQUIRED_CHANNELS.get((provider, event["event_id"]))
     if required:
         channel = event.get("channel")
-        if (type(event["event_id"]) is not int or not event["provider"].isascii()
-                or not isinstance(channel, str) or not channel.isascii()
+        if (not event["provider"].isascii() or not isinstance(channel, str) or not channel.isascii()
                 or channel.casefold() != required):
             return None
     meta = {

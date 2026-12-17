@@ -6,7 +6,7 @@ import json
 import ntpath
 import re
 
-from . import case, evtx
+from . import boots, case, evtx
 from .connections import LSM, RCM, SECURITY, SYSMON, WINRM, _ip
 from .leads import CoverageLimit
 from .lineage import _guid
@@ -55,6 +55,13 @@ def _account(name, domain, host):
     return domain + "\\" + user if domain else user
 
 
+def _startup_boundaries(db, check):
+    try:
+        return boots.boundaries(db, check)
+    except ValueError as error:
+        raise CoverageLimit(f"Could not check startup evidence. {error}") from error
+
+
 def _rows(db, check):
     actions = sorted({evtx.PROVIDERS[p][n][1] for p, codes in EVENTS.items() for n in codes})
     # The source index excludes potentially millions of unrelated NTFS events.
@@ -83,7 +90,9 @@ def _rows(db, check):
         provider = _text(fields.get("Provider")).casefold()
         code = _number(fields.get("Event ID"))
         if host and code in EVENTS.get(provider, ()) and evtx.PROVIDERS[provider][code][1] == action:
-            yield eid, when, host, code, fields
+            # datetime truncates the seventh FILETIME digit. Keep the original
+            # event timestamp for comparisons with recorded startup times.
+            yield eid, when, host, code, fields, time
 
 
 @dataclass
@@ -123,13 +132,15 @@ class _Logon:
             records.append((eid, image))
         return method == "WinRM" and image.casefold() == "wsmprovhost.exe"
 
-    def report(self, host, luid, emit):
+    def report(self, key, emit):
+        host, luid, _ = key
         for method, records in self.groups.items():
             names = ", ".join(dict.fromkeys(image for _, image in records))
             emit(method.lower() + "-logon", f"{method} activity after a network logon",
                  f"{host} recorded a type 3 logon for {self.account} from {self.address}. "
                  f"Sysmon recorded {names} under the same logon ID {luid:#x}.",
-                 "The account and process context do not identify an operator or establish misuse.",
+                 "Startup evidence can be incomplete. The account and process context do not identify "
+                 "an operator or establish misuse.",
                  [self.eid, *(eid for eid, _ in records)])
 
 
@@ -137,18 +148,19 @@ def _expire(entries, before, report=None):
     while entries and next(iter(entries.values()))[0] < before:
         key, (_, value, *_) = entries.popitem(last=False)
         if report and value:
-            value.report(*key, report)
+            value.report(key, report)
 
 
 def detect(db, emit, check):
     """Find leads on one case, with bounded per-window state and citations."""
+    boundaries = _startup_boundaries(db, check)
     logons = OrderedDict()
     providers = OrderedDict()
     failures = OrderedDict()
     auth = OrderedDict()
     sessions = {}
     attempts_by_id, clients = OrderedDict(), {}
-    for eid, when, host, code, d in _rows(db, check):
+    for eid, when, host, code, d, stamp in _rows(db, check):
         _expire(logons, when - SESSION, emit)
         _expire(providers, when - SESSION)
         _expire(failures, when - RETRY)
@@ -201,31 +213,36 @@ def detect(db, emit, check):
                     ids.append(match)
             continue
 
+        # LUIDs and PIDs can be reused after startup. Keep earlier leads but
+        # never attach a process logged exactly at a startup marker.
+        segment = boundaries.segment(host, stamp) if code != 4625 else None
         if code in (1, 5):
+            if segment is None:
+                continue
             # A termination or any later process creation with this PID ends
             # the old provider's lifetime, even if the new LUID is different.
             pid = _number(d.get("ProcessId"))
-            prior = providers.pop((host, pid), None)
+            prior = providers.pop((host, pid, segment), None)
             if prior and prior[1].provider[0] == pid:
                 prior[1].provider = (0, "")
             if code == 5:
                 continue
             luid = _number(d.get("LogonId"))
-            entry = logons.get((host, luid))
+            entry = logons.get((host, luid, segment))
             if entry and entry[1]:
                 start, logon = entry
                 user = _account(d.get("User"), None, host)
                 if user.casefold() == logon.account.casefold():
                     if logon.process(eid, d, when - start) and pid:
-                        providers[host, pid] = when, logon
+                        providers[host, pid, segment] = when, logon
             continue
 
         luid = _number(d.get("TargetLogonId"))
-        key = host, luid
+        key = host, luid, segment
         if code in (4634, 4647):
             ended = logons.pop(key, None)
             if ended and ended[1]:
-                ended[1].report(*key, emit)
+                ended[1].report(key, emit)
             continue
         account = _account(d.get("TargetUserName"), d.get("TargetDomainName"), host)
         address = _ip(_text(d.get("IpAddress")))
@@ -244,12 +261,14 @@ def detect(db, emit, check):
             continue
         previous = logons.pop(key, None)
         if previous and previous[1]:
-            previous[1].report(*key, emit)
+            previous[1].report(key, emit)
         # Even an unrelated successful logon with this LUID invalidates a join.
         if not network or previous and when - previous[0] <= START:
-            logons[key] = when, None
+            if segment is not None:
+                logons[key] = when, None
             continue
-        logons[key] = when, _Logon(eid, account, address)
+        if segment is not None:
+            logons[key] = when, _Logon(eid, account, address)
         attempts = failures.pop(principal, (None, ()))[1]
         failed = [row for stamp, row, _ in attempts if when - RETRY <= stamp < when]
         if len(failed) >= 3 and "\\" in account and not account.endswith("$"):
@@ -264,7 +283,7 @@ def detect(db, emit, check):
         if i % 256 == 0:
             check()
         if logon:
-            logon.report(*key, emit)
+            logon.report(key, emit)
     for (host, _, address), (user, starts, reconnects, ids) in sessions.items():
         check()
         emit("rdp-session", "Remote Desktop session activity",

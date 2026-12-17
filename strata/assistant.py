@@ -21,6 +21,8 @@ Return one JSON object only. All keys are optional. Do not use SQL, markdown or 
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.
 For Windows logs, event_id is a string of up to 16 comma-separated numeric codes.
 family limits Windows logs to one category from {sorted(timeline.EVENT_FAMILIES)}.
+Use family Boot for Windows startup and shutdown observations, including log service
+events, shutdown requests and unexpected shutdown reports.
 Use family Clock for system time changes. Event ID 1 can mean Kernel-General clock change
 or Sysmon process creation. Use family Process with event_id "1" for the latter.
 Use family Host only for computer name changes (EventLog 6011). The investigator
@@ -39,6 +41,8 @@ paths, users, motives, completion or execution. Distinguish direct observations,
 and verification steps. State the scope. A partial selection cannot prove absence. Times are UTC.
 Keep event timestamps separate from previous and new clock values. A clock change alone
 cannot establish intent or justify shifting other timestamps.
+Distinguish operating system starts from event log service changes and shutdown requests.
+Do not equate event counts with reboots or treat a report time as the time of a prior shutdown.
 A record snapshot is undated. Identical names are not proof of identity. No tools are available."""
 
 

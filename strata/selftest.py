@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import (__version__, case, clock, hosts, indicator_report, indicators, lead_report, leads, log_coverage,
+from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, lead_report, leads, log_coverage,
                observables, programs, relationship_report, relationships, sample, task_process, tasks, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
@@ -64,6 +64,14 @@ def run():
             check((change["previous"], change["current"], change["computer"]) == ("DEMO-OLD", "DEMO", "demo.invalid")
                   and timeline.page(db, {"computer": "DEMO.INVALID", "family": "Host"})["total"] == 1
                   and timeline.page(db, {"computer": "DEMO"})["total"] == 0, "literal computer and name change")
+            startup = boots.page(db, {"scope": "start"})
+            check(startup["total"] == 2 and startup["records"][0]["reported_time"].endswith(".1234567Z"),
+                  "Windows start markers with distinct reported and logged timestamps")
+            shutdown, = boots.page(db, {"scope": "stop"})["records"]
+            selected = json.loads(b"".join(boots.export(db, {"anchor": shutdown["id"]}, "json")))
+            check(selected["total"] == 5 and selected["anchor"]["before"]["record_id"] == "212"
+                  and selected["anchor"]["after"]["record_id"] == "214"
+                  and timeline.page(db, {"family": "Boot"})["total"] == 5, "boot context and exports")
             changes = clock.page(db, {"direction": "backward"})
             check(changes["total"] == changes["counts"]["paired"] == 2
                   and all(r["delta_seconds"] == "-300.0000000" for r in changes["records"]),

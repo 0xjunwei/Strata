@@ -107,7 +107,20 @@ def _system_and_security_logs(root, security):
                 "2026-03-12T09:09:00.1240000Z"),
                (211, 1, (("NewTime", "2026-03-12T10:14:20.1250001Z"),
                          ("OldTime", "2026-03-12T10:14:20.0000001Z"), ("Reason", "1")),
-                "2026-03-12T10:14:20.1260000Z"))
+                "2026-03-12T10:14:20.1260000Z"),
+               # A shutdown begins after the first observed start. At the
+               # next startup EventLog reports that the last stop was unclean.
+               (212, 12, (("BootMode", sample_evtx.uint32(0)),
+                          ("StartTime", sample_evtx.filetime("2026-03-12T10:32:00.1234567Z"))),
+                "2026-03-12T10:32:00.2000000Z"),
+               (213, 13, (("StopTime", sample_evtx.filetime("2026-03-12T11:30:00.7654321Z")),),
+                "2026-03-12T11:30:00.8000000Z"),
+               (214, 12, (("BootMode", sample_evtx.uint32(0)),
+                          ("StartTime", sample_evtx.filetime("2026-03-12T11:50:00.1234567Z"))),
+                "2026-03-12T11:50:00.2000000Z"),
+               (215, 6005, (), "2026-03-12T11:50:05.0000000Z", "EventLog"),
+               (216, 6008, ((None, ["11:30:03 AM", "3/12/2026", "", "", "3483", "", ""]),),
+                "2026-03-12T11:50:06.0000000Z", "EventLog"))
     (root / "System.evtx").write_bytes(sample_evtx.generate(
         entries, provider="Microsoft-Windows-Kernel-General", channel="System"))
 

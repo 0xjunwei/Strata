@@ -40,6 +40,8 @@
 <script src="clock.js" defer></script>
 <link rel="stylesheet" href="hosts.css">
 <script src="hosts.js" defer></script>
+<link rel="stylesheet" href="boots.css">
+<script src="boots.js" defer></script>
 <script src="activity.js" defer></script>
 </head>
 <body data-look="bench" class="ftShell ftCase">
@@ -57,6 +59,7 @@
     <span class="ftGroup">Investigation</span>
     <button id="history" class="active" aria-current="page"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h10l5 5v4M4 3v18h7M14 3v6h5M8 12h3m10 5.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0ZM16.5 15.5v2.3l1.5 1"/></svg><span>File history</span></button>
     <button id="timeline"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v2m0 4v6m0 4v2M4 5h4v4H4zM4 15h4v4H4zM12 6h9m-9 3h5m-5 7h9m-9 3h5"/></svg><span>Case timeline</span></button>
+    <button id="boots"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.5 5.8a9 9 0 1 0 11 0"/></svg><span>Boot activity</span></button>
     <button id="clock"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5M3.7 8.6a9 9 0 1 1-.5 5.4M12 7v5l3.5 2"/></svg><span>Clock changes</span></button>
     <button id="hosts"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4M7 9h6m-6 4h3"/></svg><span>Computer names</span></button>
     <button id="relationships" hidden><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8 11 7-5M8 13l7 5"/></svg><span>Relationships</span></button>
@@ -83,6 +86,7 @@
 <section id="notebook" hidden></section>
 <section id="review" hidden></section>
 <section id="ancestry" hidden></section>
+<section id="bootView" hidden></section>
 <section id="clockView" hidden></section>
 <section id="hostView" hidden></section>
 <section id="programView" hidden></section>
@@ -145,6 +149,7 @@
             <option value="WinRM">Windows Remote Management</option><option value="Process">Process start and exit</option>
             <option value="Sysmon">Other Sysmon events</option><option value="Defender">Microsoft Defender</option>
             <option value="Task">Scheduled tasks</option><option value="Service">Service installation</option>
+            <option value="Boot">Boot activity</option>
             <option value="Clock">Clock changes</option>
             <option value="Host">Computer name changes</option>
             <option value="Share">Share access</option><option value="Audit">Account and audit changes</option>
@@ -182,6 +187,6 @@
   <p class="note">Collection, retention and parser limits can leave gaps. A matching time range cannot establish continuous coverage. Snapshot and reference metadata do not date user actions.</p>
 </section>
 </main>
-<dialog id="record"><div class="modalhead"><h2>Record details</h2><button id="close" aria-label="Close">✕</button></div><div class="recordTools"><button id="context">View ±5 minutes</button><button id="pivot">Open file history</button><button id="taskPivot" hidden>Compare task evidence</button><button id="programPivot" hidden>Compare program evidence</button><button id="processPivot" hidden>Show process tree</button><button id="relationshipPivot" hidden>Explore links</button><button id="reviewRecord" hidden>Review with AI</button></div><div id="noteTools" hidden></div><div id="content"></div></dialog>
+<dialog id="record"><div class="modalhead"><h2>Record details</h2><button id="close" aria-label="Close">✕</button></div><div class="recordTools"><button id="context">View ±5 minutes</button><button id="pivot">Open file history</button><button id="bootPivot" hidden>Check boot activity</button><button id="taskPivot" hidden>Compare task evidence</button><button id="programPivot" hidden>Compare program evidence</button><button id="processPivot" hidden>Show process tree</button><button id="relationshipPivot" hidden>Explore links</button><button id="reviewRecord" hidden>Review with AI</button></div><div id="noteTools" hidden></div><div id="content"></div></dialog>
 </body>
 </html>
