@@ -10,7 +10,7 @@ from . import __version__, case, evtx, indicator_fields, zone
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip", "history_source", "zone_id"}
+SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key"}
 
 PAGE_SIZE = 75
 ACTIONS = {
@@ -181,10 +181,14 @@ def _filter(db, args, *, times_only=False):
         params.extend(kinds)
     if args.get("principal") or args.get("ip"):
         db.create_function("log_match", 4, _log_match, deterministic=True)
-    zone_only = "zone_id" in args or args.get("activity") == "zone"
+    grouped = "zone_anchor" in args or "zone_key" in args
+    zone_only = grouped or "zone_id" in args or args.get("activity") == "zone"
     if zone_only:
-        clauses.append("s.kind=? AND e.action=?")
+        clauses.append("s.kind=? COLLATE BINARY AND e.action=? COLLATE BINARY")
         params.extend((case.ZONE, zone.ACTION))
+    if grouped:
+        from . import zone_groups
+        zone_groups.select(db, args, clauses, params, conditions)
     if "zone_id" in args:
         value = args["zone_id"]
         predicate = "json_type(e.details,'$.ZoneId')='integer' AND json_extract(e.details,'$.ZoneId')"

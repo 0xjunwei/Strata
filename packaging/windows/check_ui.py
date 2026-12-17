@@ -61,7 +61,7 @@ def check(exe, root, manager, url):
             if (record["locator"] != expected or data.get("History view") != "Committed WAL"
                     or not data.get("History sidecar SHA-256") or not data.get("History view SHA-256")):
                 raise RuntimeError("Incorrect browser WAL comparison or provenance.")
-    with client.open(base + "timeline.json?zone_id=3", timeout=15) as response:
+    with client.open(base + "timeline.json?zone_id=3&q=Travel.pdf", timeout=15) as response:
         mark, = json.load(response)["records"]
         if mark["time"] is not None or mark["details"]["Stream storage"] != "Resident":
             raise RuntimeError("Incorrect Zone.Identifier export.")
@@ -69,17 +69,27 @@ def check(exe, root, manager, url):
         linked, = json.load(response)["records"]
         if linked["weak"] or linked["id"] != download["id"] or not linked["differences"]:
             raise RuntimeError("Incorrect comparison with browser downloads.")
+    with client.open(base + "zone-groups?record=" + str(mark["id"]), timeout=15) as response:
+        if {g["key"]: g["count"] for g in json.load(response)["groups"]} != {
+                "host": 1, "referrer": 2, "digest": 1}:
+            raise RuntimeError("Incorrect related stream counts.")
+    group = f"timeline.json?zone_anchor={mark['id']}&zone_key=referrer"
+    with client.open(base + group, timeout=15) as response:
+        rows = json.load(response)["records"]
+        listed, = (r for r in rows if r["name"] == "Receipts.zip")
+        if len(rows) != 2 or listed["details"]["Attribute list FILEs"] != ["6:3", "10:2"]:
+            raise RuntimeError("Incorrect extension FILE provenance or scoped export.")
     target = base + "#record=" + str(child["id"])
     process = subprocess.run([exe, "--headless", "--no-first-run", "--no-default-browser-check",
                               "--disable-background-networking", "--disable-extensions", "--disable-sync",
                               "--user-data-dir=" + str(root / "browser"), "--virtual-time-budget=10000",
                               "--dump-dom", target], capture_output=True, timeout=75)
     if process.returncode or not all(marker in process.stdout for marker in
-                                     (b'id="sessionQuery"', b'id="pidForm"', b"75 records",
+                                     (b'id="sessionQuery"', b'id="pidForm"', b"76 records",
                                       b"<strong>Northwind</strong>", b'<dialog id="record" open',
                                       b'<button id="pidPivot">', b'NewProcessId', b'0xcd0')):
         raise RuntimeError(f"{exe.name} did not render the bundled demo (exit {process.returncode}).")
-    print(f"{exe.name} rendered the 75-record demo. Inspector, session, PID, browser history and zone checks passed.")
+    print(f"{exe.name} rendered the 76-record demo. Inspector, session, PID, browser history and related stream checks passed.")
 
 
 def main():

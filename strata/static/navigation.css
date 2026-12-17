@@ -19,8 +19,15 @@
 .originContext{margin:18px 24px;font-size:13px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
 .originTop,.zoneControls{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px}
 .originTop h3{font-size:16px;letter-spacing:-.01em;margin:0 auto 0 0;color:var(--ink)}
-.ftShell .originTop button,.ftShell .zoneInventory button{border:0;box-shadow:none;padding:4px 0;color:var(--accent);font-size:13px;font-weight:590;background:none;min-height:30px}
-.originTop button:hover,.zoneInventory button:enabled:hover{text-decoration:underline;text-underline-offset:3px}
+.ftShell .originTop button,.ftShell .zoneMatches button,.ftShell .zoneInventory button{border:0;box-shadow:none;padding:4px 0;color:var(--accent);font-size:13px;font-weight:590;background:none;min-height:30px}
+.originTop button:hover,.zoneMatches button:hover,.zoneInventory button:enabled:hover{text-decoration:underline;text-underline-offset:3px}
+.zoneMatches p{margin:6px 0}
+.zoneMatches ul{list-style:none;padding:0;margin:8px 0;border-bottom:1px solid var(--line)}
+.zoneMatches li{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:0 12px;border-top:1px solid var(--line);padding:3px 4px;font-variant-numeric:tabular-nums}
+.zoneMatches li>span{line-height:30px}
+.zoneMatches li strong{color:var(--ink);font-weight:570}
+.zoneMatches li>:last-child{margin-left:auto}
+.zoneMatches button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .originAnchor bdi{color:var(--ink);font-weight:560}
 .originOutput p{margin:6px 0}
 .originOutput ol{list-style:none;margin:8px 0;padding:0;max-height:285px;overflow:auto;overscroll-behavior:contain;border-bottom:1px solid var(--line)}

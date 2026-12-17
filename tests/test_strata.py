@@ -35,7 +35,8 @@ class CaseTests(unittest.TestCase):
             if s["kind"] == case.ZONE:
                 # A resident stream is a logical source inside the $MFT.
                 mft, _ = before[self.root / "$MFT"]
-                offset = mft.index(b"[ZoneTransfer]")
+                physical = 2 if "Travel.pdf" in s["path"] else 10
+                offset = mft.index(b"[ZoneTransfer]", physical * 1024, (physical+1) * 1024)
                 self.assertEqual(s["sha256"], hashlib.sha256(mft[offset:offset+s["bytes"]]).hexdigest())
                 self.assertEqual(s["n"], 1)
                 continue

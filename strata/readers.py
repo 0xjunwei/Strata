@@ -29,7 +29,19 @@ def ref(number):
     return f"{number & ((1 << 48) - 1)}:{number >> 48}"
 
 
-def mft(f, emit, warn, *, check=lambda: None, zone_sink=None):
+def detached_file(raw):
+    """Reparse a staged group member with no MFT or volume attached."""
+    try:
+        record = MftRecord.from_bytes(raw)
+        # Force lazy parsing under the same exception boundary.
+        for fn in record.attributes.FILE_NAME:
+            _ = fn.flags, fn.file_name
+        return record
+    except (ValueError, EOFError, OverflowError, IndexError, AttributeError, struct.error, NtfsError) as exc:
+        raise ValueError("Invalid FILE record in attribute group") from exc
+
+
+def mft(f, emit, warn, *, check=lambda: None, zone_sink=None, list_sink=None):
     header = f.read(32)
     size = struct.unpack_from("<I", header, 28)[0]
     if header[:4] != b"FILE" or size not in (1024, 2048, 4096):
@@ -62,11 +74,15 @@ def mft(f, emit, warn, *, check=lambda: None, zone_sink=None):
                             meta[f"{prefix} {key}"] = utc(getattr(attr.attr, key))
                 emit(fn.file_name, "File record snapshot", f"FILE {index} · offset {index * size}",
                      meta, identity=identity)
+            if list_sink is not None:
+                related = bool(r.header.Flags & 1 and (base.SequenceNumber or r.attributes.ATTRIBUTE_LIST))
             if zone_sink is not None:
                 stream = zone_ntfs.find(r, index, identity)
         except (ValueError, EOFError, OverflowError, IndexError, AttributeError, struct.error, NtfsError) as exc:
             warn(f"FILE {index}: {exc}")
         else:
+            if list_sink is not None and related:
+                list_sink(identity, f"{index}:{seq}", block)
             if zone_sink is not None and stream is not None:
                 zone_sink(stream)
 

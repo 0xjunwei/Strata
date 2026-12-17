@@ -128,6 +128,7 @@
   <div class="panel filters">
     <div id="scope" hidden><strong id="scopeName"></strong> <button id="removeScope">Show all files ×</button></div>
     <div id="sourceScope" hidden><div><strong id="sourceScopeName"></strong><span id="sourceScopeProvider"></span></div>
+      <button id="zoneSource" type="button" hidden>Source record</button>
       <button id="backToCoverage">Back to coverage</button><button id="removeLogScope">All logs ×</button></div>
     <div id="historyCompare" hidden>
       <div role="group" aria-label="Compare this profile with its main database">
@@ -171,7 +172,7 @@
           <option value="other">Other IDs</option>
         </select></label>
         <label id="zoneExact" hidden>Exact ID (optional)<input id="zoneNumber" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10" placeholder="All IDs above 4" disabled></label>
-        <p>Zone streams are undated. Leave the UTC range empty to include them. Open a record to compare browser downloads.</p>
+        <p>Zone streams are undated. Leave the UTC range empty to include them. Open a record to find related streams or compare browser downloads.</p>
       </div>
       <details id="eventFilters">
         <summary>Windows events, account, IP address and record details</summary>

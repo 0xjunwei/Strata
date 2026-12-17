@@ -200,6 +200,10 @@ const reviewSelection=(()=>{
         throw new Error("Open Case timeline and apply your filters before previewing a page.");
       const data={...projection(),scope:$("aiScope").value,id:selectedId,filters:isScope("timeline")?timelineResult.filters:{}};
       render(await post("preview",data));
+      if(data.filters.zone_anchor){
+        // Display the reviewed scope locally without changing the JSON projection.
+        $("aiSummary").textContent=zoneScopeTitle(data.filters)+". "+$("aiSummary").textContent;
+      }
     },"Preparing an offline preview…");
   }
   function select(scope,record){

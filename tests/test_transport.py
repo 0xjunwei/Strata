@@ -43,7 +43,7 @@ class TransportTests(unittest.TestCase):
 
     def test_zone_review_and_strict_selection(self):
         route = json.loads(self.request("api/demo", body=b"{}"))["url"]
-        zone, = json.loads(self.request(route+"timeline.json?zone_id=3"))["records"]
+        zone, = json.loads(self.request(route+"timeline.json?zone_id=3&q=Travel.pdf"))["records"]
         self.assertEqual(zone["kind"], "Zone.Identifier")
         self.assertIsNone(zone["time"])
         get = lambda key: json.loads(self.request(route+"origins?record="+str(key)))["records"]
@@ -52,7 +52,20 @@ class TransportTests(unittest.TestCase):
         self.assertTrue(download["differences"])
         reverse, = get(download["id"])
         self.assertEqual(reverse["id"], zone["id"])
-        for suffix in ("timeline?zone_id=", "timeline.csv?zone_id=-1", "timeline.json?zone_id=3&zone_id=0",
+        anchor = str(zone["id"])
+        raw = self.request(route+"zone-groups?record="+anchor)
+        self.assertNotIn(b"https://", raw)
+        groups = json.loads(raw)["groups"]
+        self.assertEqual({g["key"]: g["count"] for g in groups}, {"host": 1, "referrer": 2, "digest": 1})
+        scope = "?zone_anchor="+anchor+"&zone_key=referrer"
+        self.assertEqual(json.loads(self.request(route+"timeline"+scope))["total"], 2)
+        self.assertEqual(json.loads(self.request(route+"histogram"+scope))["dated"], 0)
+        rows = json.loads(self.request(route+"timeline.json"+scope))["records"]
+        self.assertEqual({row["name"] for row in rows}, {"Travel.pdf", "Receipts.zip"})
+        for suffix in ("zone-groups", "zone-groups?record=", "zone-groups?record=1&record=2",
+                       "timeline.csv?zone_anchor=&zone_key=host", "histogram?zone_key=host",
+                       "timeline.json?zone_anchor="+anchor, "timeline"+scope+"&zone_key=host",
+                       "timeline?zone_id=", "timeline.csv?zone_id=-1", "timeline.json?zone_id=3&zone_id=0",
                        "origins", "origins?record=", "origins?record=0", "origins?record=2&record=3"):
             self.request(route+suffix, 400)
 

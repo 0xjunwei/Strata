@@ -82,7 +82,7 @@ class ZoneImportTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM events").fetchone()[0], 0)
 
     def test_multiple_names_have_one_stream_and_no_asserted_path(self):
-        def hardlink(f, emit, warn, *, check, zone_sink):
+        def hardlink(f, emit, warn, *, check, zone_sink, list_sink):
             for name in ("one.txt", "two.txt"):
                 emit(name, "File record snapshot", "FILE 23", {"Directory": False, "In use": True,
                      "Parent reference": "5:1"}, identity="23:2")
@@ -97,7 +97,7 @@ class ZoneImportTests(unittest.TestCase):
         self.assertIn("Several", fields["Path limitation"])
 
     def test_staging_queue_preserves_late_records_and_repeated_digest(self):
-        def many(f, emit, warn, *, check, zone_sink):
+        def many(f, emit, warn, *, check, zone_sink, list_sink):
             for i in range(10_006):
                 ref = f"{i+6}:1"
                 name = f"file{i}.bin"

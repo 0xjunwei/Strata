@@ -31,27 +31,52 @@ def usn(name, file, mask, clock, number=1, seq=3, parent=5, directory=False):
                  number, stamp(clock), mask, 0, 0, 16 if directory else 32, len(text), 60) + text).ljust(size, b"\0")
 
 
-def file_record(index, name, clock, seq=3, parent=5, directory=False, zone=None):
-    def attr(code, value):
-        n = align(24 + len(value))
-        return (pack("<IIBBHHHIHBB", code, n, 0, 0, 0, 0, 0, len(value), 24, 0, 0)
-                + value).ljust(n, b"\0")
+def _resident(code, value, instance, name=""):
+    label = wide(name)
+    start = align(24 + len(label))
+    n = align(start + len(value))
+    head = pack("<IIBBHHHIHBB", code, n, 0, len(label)//2, 24 if name else 0, 0, instance,
+                len(value), start, 0, 0)
+    return ((head + label).ljust(start, b"\0") + value).ljust(n, b"\0")
+
+
+def _block(index, seq, directory, attributes, base=0):
     block = bytearray(1024)
+    data = attributes + b"\xff" * 4 + bytes(4)
+    assert 56 + len(data) <= 1022
+    pack_into("<4sHHQHHHHIIQ", block, 0, b"FILE", 48, 3, 0, seq, 0 if base else 1, 56,
+              3 if directory else 1, 56 + len(data), 1024, base)
+    pack_into("<I", block, 44, index)
+    block[56:56+len(data)] = data
+    block[50:52] = block[510:512]
+    block[48:50] = block[510:512] = block[1022:1024] = b"ab"
+    return block
+
+
+def file_record(index, name, clock, seq=3, parent=5, directory=False, zone=None, *, attribute_list=None):
     times = pack("<4Q", *[stamp(clock)] * 4)
     fn = pack("<Q", parent | 1 << 48) + times + bytes(24) + bytes([len(wide(name))//2, 1]) + wide(name)
-    data = attr(16, times + bytes(40)) + attr(48, fn)
+    data = _resident(16, times + bytes(40), 0)
+    if attribute_list is not None:
+        data += _resident(32, attribute_list, 2)
+    data += _resident(48, fn, 1)
     if zone:
-        label = wide("Zone.Identifier")
-        start = align(24 + len(label))
-        length = align(start + len(zone))
-        stream = pack("<IIBBHHHIHBB", 128, length, 0, len(label)//2, 24, 0, 2, len(zone), start, 0, 0)
-        data += ((stream + label).ljust(start, b"\0") + zone).ljust(length, b"\0")
-    data += b"\xff" * 4 + bytes(4)
-    pack_into("<4sHHQHHHHII", block, 0, b"FILE", 48, 3, 0, seq, 1, 56, 3 if directory else 1, 56+len(data), 1024)
-    pack_into("<I", block, 44, index)
-    block[48:50] = block[510:512] = block[1022:1024] = b"ab"
-    block[56:56+len(data)] = data
-    return block
+        data += _resident(128, zone, 2, "Zone.Identifier")
+    return _block(index, seq, directory, data)
+
+
+def _receipt(index, extension, name, content):
+    # Two FILE segments, one logical file. The stream is in the extension.
+    base = index | 3 << 48
+    owner = extension | 2 << 48
+    def entry(kind, instance, ref, label=""):
+        length = align(26 + len(wide(label)))
+        head = pack("<IHBBQQH", kind, length, len(label), 26, 0, ref, instance)
+        return (head + wide(label)).ljust(length, b"\0")
+    listing = entry(16, 0, base) + entry(48, 1, base) + entry(128, 0, owner, "Zone.Identifier")
+    first = file_record(index, name, "08:04:15", attribute_list=listing)
+    other = _block(extension, 2, False, _resident(128, content, 0, "Zone.Identifier"), base)
+    return first, other
 
 
 def link(target):
@@ -233,10 +258,14 @@ def generate(root):
              ".", "Receipts.zip", "Contacts.csv", new, "Finance"]
     mark = (b"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.org/docs/Travel.pdf\r\n"
             b"ReferrerUrl=https://intranet.northwind.invalid/policies/travel\r\n")
-    (root / "$MFT").write_bytes(b"".join(
-        file_record(i, name, "08:04:15", seq=1 if i in (5, 9) else 3,
-                    directory=i in (5, 9), parent=9 if i == 8 else 5, zone=mark if i == 2 else None)
-        for i, name in enumerate(names)))
+    receipt = (b"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://assets.northwind.invalid/receipts.zip\r\n"
+               b"ReferrerUrl=https://intranet.northwind.invalid/policies/travel\r\n")
+    table = [file_record(i, name, "08:04:15", seq=1 if i in (5, 9) else 3,
+                         directory=i in (5, 9), parent=9 if i == 8 else 5,
+                         zone=mark if i == 2 else None) for i, name in enumerate(names)]
+    table[6], extension = _receipt(6, len(table), names[6], receipt)
+    table.append(extension)
+    (root / "$MFT").write_bytes(b"".join(table))
     journal = bytearray()
     journal.extend(usn("Planning", 9, 256, "08:01:00", len(journal), seq=1, directory=True))
     for i, name in enumerate(names[1:8], 1):

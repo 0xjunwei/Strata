@@ -1,5 +1,6 @@
 "use strict";
 let timelineResult=null, scopeId=null, logScope=null, timelineRequest=0;
+const zoneGroupFields=new Map([["host","HostUrl"],["referrer","ReferrerUrl"],["digest","Stream SHA-256"]]);
 for(const [status,label] of pathLabels) $("status").add(new Option(label,status));
 
 function initTimeline(){
@@ -126,7 +127,8 @@ async function timelinePage(offset=0){
   } catch {
     if(request!==timelineRequest) return;
     $("matches").textContent="";
-    warnTimeline("Check the UTC range, event IDs, IP address and local case connection.");
+    warnTimeline(filters.zone_anchor?"Check the source record and filters, or clear the stream match.":
+      "Check the UTC range, event IDs, IP address and local case connection.");
   }
 }
 function clearFilters(){
@@ -141,11 +143,36 @@ function clearFilters(){
 }
 function clearLogScope(){
   logScope=null;
+  $("zoneSource").hidden=true;
+  $("zoneSource").onclick=null;
   $("historyCompare").hidden=true;
   $("kind").disabled=false;
   $("sourceScope").hidden=true;
   $("backToCoverage").hidden=false;
   $("removeLogScope").textContent="All logs ×";
+}
+function zoneScopeTitle(filters){
+  return "Same "+zoneGroupFields.get(filters.zone_key)+" as case row "+filters.zone_anchor;
+}
+function focusZoneGroup(anchor,key,context){
+  if(!zoneGroupFields.has(key)) return;
+  $("record").close();
+  initTimeline();
+  clearFilters();
+  logScope={zone_anchor:String(anchor.id),zone_key:key,kind:"Zone.Identifier"};
+  $("kind").value=logScope.kind;
+  $("kind").disabled=true;
+  $("sourceScopeName").textContent=zoneScopeTitle(logScope);
+  $("sourceScopeProvider").textContent=key==="digest"?
+    "Same stream metadata hash. Check file contents separately.":
+    "Exact, case-sensitive match on this field only. Additional filters may exclude the source record.";
+  $("zoneSource").hidden=false;
+  $("zoneSource").onclick=()=>show(anchor,null,null,context);
+  $("backToCoverage").hidden=true;
+  $("removeLogScope").textContent="Clear match ×";
+  $("sourceScope").hidden=false;
+  timelinePage();
+  window.scrollTo(0,0);
 }
 function selectHistoryChange(change){
   for(const button of $("historyCompare").querySelectorAll("button")){

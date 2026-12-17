@@ -54,9 +54,22 @@ def zone_citation(kind, details):
             value = details.get(field)
             if isinstance(value, str) and value:
                 citation[field] = value if len(value) <= 768 else value[:767] + "…"
-        digest = details.get("MFT SHA-256")
-        if isinstance(digest, str) and re.fullmatch(r"[a-fA-F0-9]{64}", digest):
-            citation["MFT SHA-256"] = digest
+        for field in ("MFT SHA-256", "Attribute list SHA-256"):
+            digest = details.get(field)
+            if isinstance(digest, str) and re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+                citation[field] = digest
+        if "Attribute list SHA-256" in citation:
+            from .paths import _valid
+            for field in ("Attribute list base", "Stream FILE reference"):
+                if _valid(details.get(field)):
+                    citation[field] = details[field]
+            for field in ("Attribute list instance", "Attribute list entries", "Attribute list offset",
+                          "Attribute list bytes", "Attribute list entry offset", "Stream attribute instance"):
+                value = details.get(field)
+                if type(value) is int and 0 <= value <= 256 * 1024:
+                    citation[field] = value
+            if details.get("Attribute list storage") in ("Resident", "Nonresident"):
+                citation["Attribute list storage"] = details["Attribute list storage"]
     return citation
 
 

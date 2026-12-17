@@ -389,20 +389,59 @@ class _ZoneStreams:
         self.db = db
         self.folder = folder
         self.count = 0
+        self.staged = False
 
-    def add(self, item):
-        if not self.count:
+    def _stage(self):
+        if not self.staged:
             self.db.execute("ATTACH DATABASE ? AS streams", (str(Path(self.folder) / "streams.sqlite"),))
             self.db.execute("""CREATE TABLE streams.queue (
                 event_id INTEGER, identity TEXT, locator TEXT, name TEXT, size TEXT, data BLOB,
-                error TEXT, record_hash BLOB, runs TEXT, allocated TEXT)""")
+                error TEXT, record_hash BLOB, runs TEXT, allocated TEXT, listed_ref TEXT)""")
+            self.db.execute("""CREATE TABLE streams.related (
+                base TEXT, ref TEXT, event_id INTEGER, raw BLOB, PRIMARY KEY(base,ref)) WITHOUT ROWID""")
+            self.staged = True
+
+    def related(self, base, ref, block):
+        # An extension can precede its base. Preserve exact, pre-fixup bytes
+        # from the same scan, never reopen a supplied path for list lookups.
+        self._stage()
+        self.db.execute("""INSERT INTO streams.related
+                           VALUES (?,?,(SELECT max(id) FROM main.events),?)""", (base, ref, block))
+
+    def _listed(self, item, sid, fs):
+        from . import zone_list
+
+        records, names = {}, []
+        rows = self.db.execute("""SELECT ref, event_id, raw FROM streams.related
+                                 WHERE base=? LIMIT 129""", (item.identity,))
+        for ref, event, raw in rows:
+            if len(records) >= 128:
+                raise ValueError("More than 128 FILE records in this attribute group")
+            r = readers.detached_file(raw)
+            records[ref] = r
+            names.extend((event, fn.file_name) for fn in r.attributes.FILE_NAME if fn.flags != 2)
+        resolved, fields = zone_list.resolve(item, records, fs)
+        # Only a single existing FILE_NAME observation in this exact group
+        # can identify the snapshot path. The stream may live elsewhere.
+        target = None
+        if len(names) == 1 and names[0][1] == resolved.name:
+            path = self.db.execute("""
+                SELECT h.path FROM historical h JOIN events e ON h.event_id=e.id
+                WHERE e.id=? AND e.source_id=? AND e.entity=? AND e.name=? AND h.status='snapshot'""",
+                (names[0][0], sid, "ntfs:" + item.identity, resolved.name)).fetchone()
+            if path:
+                target = path[0]
+        return resolved, fields, target, len(names) > 1
+
+    def add(self, item):
+        self._stage()
         # The sink runs after all non-DOS names in this FILE. Link the last
         # name to its path row, checking the source, identity and any sibling
         # names again below before attributing a path to an entire stream.
         self.db.execute("""INSERT INTO streams.queue VALUES (
-                        (SELECT max(id) FROM main.events),?,?,?,?,?,?,?,?,?)""",
+                        (SELECT max(id) FROM main.events),?,?,?,?,?,?,?,?,?,?)""",
                         (item.identity, item.locator, item.name, str(item.size), item.data,
-                         item.error, item.record_hash, json.dumps(item.runs), str(item.allocated)))
+                         item.error, item.record_hash, json.dumps(item.runs), str(item.allocated), item.listed_ref))
         self.count += 1
 
     def ingest(self, progress, fs=None):
@@ -415,7 +454,7 @@ class _ZoneStreams:
         progress("Checking Zone.Identifier streams")
         entries = db.execute("""
             SELECT q.identity, q.locator, q.name, q.size, q.data, q.error, q.record_hash, q.runs,
-                   q.allocated, h.path, p.entity=e.entity
+                   q.allocated, q.listed_ref, h.path, p.entity=e.entity
             FROM streams.queue q
             LEFT JOIN events e ON e.id=q.event_id AND e.source_id=? AND e.entity='ntfs:'||q.identity
             LEFT JOIN events p ON p.id=e.id-1 AND p.source_id=e.source_id
@@ -423,21 +462,27 @@ class _ZoneStreams:
             ORDER BY q.rowid""", (sid,))
         for i, row in enumerate(entries, 1):
             progress(f"Zone.Identifier · {i:,} of {self.count:,}", force=False)
-            ref, locator, name, size, data, error, digest_bytes, runs, allocated, path, several = row
+            ref, locator, name, size, data, error, digest_bytes, runs, allocated, listed_ref, path, several = row
             item = zone_ntfs.Candidate(ref, locator, name, int(size), data, error, digest_bytes,
-                                       tuple(map(tuple, json.loads(runs))), int(allocated))
+                                       tuple(map(tuple, json.loads(runs))), int(allocated), listed_ref)
             entity = "ntfs:" + item.identity
             target = None if several else path
-            source = f"[{entity}] {target or item.name or '(unnamed)'}:Zone.Identifier"
+            list_fields = {}
+            if listed_ref:
+                target = None
             try:
+                if listed_ref:
+                    item, list_fields, target, several = self._listed(item, sid, fs)
                 raw = zone_ntfs.read_bytes(item, fs)
             except ValueError as exc:
+                source = f"[{entity}] {target or item.name or '(unnamed)'}:Zone.Identifier"
                 # Unsupported, stale or truncated data must remain visible.
                 db.execute("""INSERT INTO sources(kind,path,issues,warnings)
                               VALUES (?,?,1,?)""",
                            (ZONE, source, json.dumps([f"{item.locator} · {exc}"])))
                 continue
-            context = {"NTFS reference": item.identity, "MFT source": mft, "MFT SHA-256": digest,
+            source = f"[{entity}] {target or item.name}:Zone.Identifier"
+            context = {**list_fields, "NTFS reference": item.identity, "MFT source": mft, "MFT SHA-256": digest,
                        "Stream storage": "Resident" if item.data is not None else "Nonresident",
                        "Hash scope": "Zone.Identifier stream"}
             if target:
@@ -595,6 +640,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                                    "Hash scope": "Zone.Identifier stream"})
             if kind == "MFT" and zones is not None:
                 options["zone_sink"] = zones.add
+                options["list_sink"] = zones.related
             if kind == EVENTS:
                 from .log_coverage import Tally
                 options["coverage"] = {}

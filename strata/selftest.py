@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, lead_report, leads, log_coverage,
                navigation, observables, origins, pids, programs, relationship_report, relationships, sample, sessions,
-               task_process, tasks, timeline)
+               task_process, tasks, timeline, zone_groups)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
 from .web import HOME, STATIC, VIEW
@@ -118,7 +118,19 @@ def run():
                   "Registry startup and profile mappings")
             download, = timeline.page(db, {"activity": "download"})["records"]
             check(download["time"] == "2026-03-12T07:59:30.0000000Z", "browser download time")
-            mark, = timeline.page(db, {"zone_id": "3"})["records"]
+            mark, = timeline.page(db, {"zone_id": "3", "q": "Travel.pdf"})["records"]
+            groups = zone_groups.page(db, {"record": mark["id"]})
+            check({g["key"]: g["count"] for g in groups["groups"]} ==
+                  {"host": 1, "referrer": 2, "digest": 1}, "same-field stream counts")
+            grouped = timeline.page(db, {"zone_anchor": mark["id"], "zone_key": "referrer"})["records"]
+            receipt, = (r for r in grouped if r["name"] == "Receipts.zip")
+            listed = json.loads(receipt["details"])
+            check(len(grouped) == 2 and receipt["entity"] == "ntfs:6:3"
+                  and listed["Stream FILE reference"] == "10:2"
+                  and listed["Attribute list FILEs"] == ["6:3", "10:2"]
+                  and listed["Attribute list entries"] == 3
+                  and len(listed["Attribute list SHA-256"]) == 64,
+                  "attribute-list stream ownership and citations")
             same, = origins.page(db, {"record": str(download["id"])})["records"]
             check(mark["time"] is None and mark["entity"] == "ntfs:2:3" and same["id"] == mark["id"]
                   and same["sha256"] == mark["sha256"] and same["differences"] and not same["weak"],

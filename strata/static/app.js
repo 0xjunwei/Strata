@@ -92,6 +92,8 @@ function eventLabel(e, related) {
     context.push("Zone "+esc(data.ZoneId)+" · "+esc(data.Zone));
     if(data["Stream storage"]) context.push(esc(data["Stream storage"]));
     if(data.HostUrl) context.push("HostUrl recorded");
+    else if(data.ReferrerUrl) context.push("ReferrerUrl recorded");
+    if(data["Attribute list SHA-256"]) context.push("Attribute list");
   }
   if(browserKind(e.kind)){
     const data=JSON.parse(e.details);
@@ -245,6 +247,12 @@ function evidenceDetails(container, row, data, caseLabel) {
   const browser = browserKind(row.kind);
   const zone = row.kind==="Zone.Identifier";
   const zoneFields=["ZoneId","Zone","HostUrl","ReferrerUrl","Target path","Stream storage","NTFS reference"];
+  const ntfsListFields=["Attribute list base","Stream FILE reference","Stream attribute instance",
+    "Attribute list FILEs","Attribute list names","Attribute list entries","Attribute list entry offset",
+    "Attribute list instance","Attribute list offset","Attribute list storage",
+    "Attribute list bytes","Attribute list SHA-256"];
+  const listEvidence=zone?ntfsListFields.map(key=>[key,key==="Attribute list FILEs" && Array.isArray(data[key])
+    && data[key].every(ref=>typeof ref==="string")?data[key].join(" · "):data[key]]):[];
   const history = browser ? historyFields.map(key=>[key,
     key==="Changed History fields" && Array.isArray(data[key])?data[key].join(", "):data[key]]) : [];
   if(browser && !data["History view"]) history.push(["History view","No view information in this index. Check Evidence coverage."]);
@@ -311,9 +319,10 @@ function evidenceDetails(container, row, data, caseLabel) {
       ["Explanation",row.path_explanation]
     ]],
     ["Browser database",history],
+    ["NTFS attribute list",listEvidence],
     ["Recorded fields",Object.entries(data).filter(([key])=>
       (!recovered || !provenance.has(key)) && (!browser || !historyFields.includes(key)) &&
-      (!zone || !zoneFields.includes(key)))],
+      (!zone || !zoneFields.includes(key) && !ntfsListFields.includes(key)))],
     ["Registry reconstruction",recovered?[
       ["Recovered hive SHA-256",data["Recovered hive SHA-256"]],
       ...data["Applied Registry logs"].flatMap(log=>[

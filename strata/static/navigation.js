@@ -79,6 +79,66 @@ async function browserContext(anchor, origin, details, originContext){
   }
 }
 
+// Only case-local record IDs and role names go into the request or export link.
+// An exact URL can contain credentials. Never put it in a form or location.
+function relatedStreams(anchor,panel,context){
+  const toggle=document.createElement("button");
+  toggle.type="button";
+  toggle.dataset.zoneCompare="";
+  toggle.textContent="Find related streams ›";
+  toggle.setAttribute("aria-expanded","false");
+  const output=document.createElement("div");
+  output.className="zoneMatches";
+  output.setAttribute("role","status");
+  output.id="zoneMatches";
+  toggle.setAttribute("aria-controls",output.id);
+  panel.querySelector(".originTop").append(toggle);
+  panel.querySelector(".originAnchor").after(output);
+
+  function render(data){
+    if(data.record!==anchor.id || !Array.isArray(data.groups) || !data.groups.length) throw new Error();
+    const rows=data.groups.map(group=>{
+      const label=zoneGroupFields.get(group.key);
+      if(!label || !Number.isSafeInteger(group.count) || group.count<1) throw new Error();
+      const note=group.type==="local"?" · Local path":group.type==="web"?" · Web URL":"";
+      const value=group.count===1?'<span>This stream only</span>':
+        '<button type="button" data-zone-key="'+group.key+'" aria-label="Review '+num(group.count)+
+        ' streams with the same '+label+'">'+num(group.count)+' streams ›</button>';
+      return '<li><span><strong>'+label+'</strong>'+note+'</span>'+value+'</li>';
+    }).join("");
+    const warnings=data.warnings.map(w=>'<p class="originWarning">'+esc(w)+'</p>').join("");
+    const shared=data.groups.some(g=>g.count>1);
+    output.innerHTML='<p>Counts include this stream.'+
+      (shared?' Select a count to review exact matches in the timeline.':'')+'</p><ul>'+rows+'</ul>'+warnings+
+      '<p>A shared stream hash does not identify the file contents.</p>';
+    output.onclick=event=>{
+      const button=event.target.closest("button[data-zone-key]");
+      if(button) focusZoneGroup(anchor,button.dataset.zoneKey,context);
+    };
+    context.zoneGroups=data;
+    toggle.disabled=false;
+    toggle.textContent="Hide related streams";
+    toggle.setAttribute("aria-expanded","true");
+    toggle.onclick=()=>{
+      output.hidden=!output.hidden;
+      toggle.setAttribute("aria-expanded",String(!output.hidden));
+      toggle.textContent=output.hidden?"Show related streams":"Hide related streams";
+    };
+  }
+  if(context.zoneGroups) return render(context.zoneGroups);
+  toggle.onclick=async ()=>{
+    toggle.disabled=true;
+    output.textContent="Checking zone streams in this case…";
+    try{
+      const data=await api("zone-groups",{record:anchor.id});
+      if(panel.isConnected && $("record").open) render(data);
+    }catch{
+      toggle.disabled=false;
+      output.textContent="Related streams unavailable. Check this record and Evidence coverage.";
+    }
+  };
+}
+
 // This comparison can scan many profiles. Run it only when requested and
 // keep the result for one return trip, scoped to the current inspector.
 function downloadOrigin(anchor,details,context){
@@ -104,6 +164,7 @@ function downloadOrigin(anchor,details,context){
     back.onclick=()=>show(context.parent,null,null,{results:context.previous});
     compare.before(back);
   }
+  if(zone) relatedStreams(anchor,panel,context);
   function render(data){
     if(data.kind!==anchor.kind || data.target_kind!==other) throw new Error();
     const warnings=data.warnings.map(w=>'<p class="originWarning">'+esc(w)+'</p>').join("");

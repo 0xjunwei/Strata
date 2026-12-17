@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.20.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.21.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -68,7 +68,7 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. A fresh demo contains 75 synthetic timeline records, including 25 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 76 synthetic timeline records, including 25 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
@@ -131,9 +131,27 @@ In a fresh demo choose **Evidence coverage → Zone.Identifier → Review in tim
 - **Verify the bytes.** The source SHA-256 identifies just the named stream. For MFT-derived rows, compare the separate MFT hash, entry and sequence, attribute offset and instance. A filename from an exported stream supplies no NTFS identity. Inspect a download's original browser record for its completion state, profile and database view.
 - **Protect the evidence.** URLs and local paths remain inert. Review detailed exports and AI selections before sharing them. They may contain sensitive paths, query strings and credentials. IP filtering can match a literal address in a browser or stream URL. Check the field role before drawing a conclusion about network activity.
 
-**Acquisition.** Reimport into a new case for these observations. STRATA reads resident named data directly from a supplied `$MFT`. A disk image can also provide nonresident bytes. The reader checks allocated base records, stream bounds, complete initialized data runs and record identity. It skips unsupported cases including extension records, attribute lists, reparse points, ambiguous attributes and sparse, compressed or encrypted streams. In **Evidence coverage**, choose **Issues only** to isolate unavailable streams or records with warnings. Missing streams cannot exclude a download.
+**Acquisition.** Reimport into a new case for these observations. STRATA reads resident named data directly from a supplied `$MFT`. A disk image can also provide nonresident bytes. The reader checks allocated base records, stream bounds, complete initialized data runs and record identity. It checks [attribute lists](#check-the-ntfs-owner) and skips unsupported cases including reparse points, ambiguous attributes and sparse, compressed or encrypted streams. In **Evidence coverage**, choose **Issues only** to isolate unavailable streams or records with warnings. Missing streams cannot exclude a download.
 
 For a folder import, export the stream separately as `Report.pdf.Zone.Identifier`. Where the filesystem permits literal colons, `Report.pdf:Zone.Identifier` and `Report.pdf:Zone.Identifier:$DATA` are also accepted as separate files. A normal target file in the folder does not trigger a search for live alternate streams. The reader accepts up to 64 KiB per stream in UTF-8 or BOM-marked UTF-16. It requires one unambiguous numeric ZoneId in a single ZoneTransfer section. A malformed export remains visible in coverage. If you supply a separate export alongside the MFT, review both sources for duplication.
+
+### Find related streams
+
+To investigate a collection without browser history, open any **Zone.Identifier** record and choose **Find related streams**. In the demo, select **Travel.pdf → ReferrerUrl → 2 streams**. Compare the two files. Both name the same referring page. Their HostUrl values and stream digests differ.
+
+![A synthetic pair of files with a shared referrer](docs/related-streams.png)
+
+Each count includes the source record. Counts refer to stream observations. A separate export and the same stream inside an MFT can both appear. The comparison uses the exact same field, including case and query strings, for supported HTTP(S) URLs or literal absolute drive paths. It can also compare the SHA-256 of the named stream. Two documents can carry identical zone metadata while their contents differ.
+
+The case server receives a row ID and field choice. **Source record** returns to the original observation. **Clear match** retains your other filters. Timeline exports include every row in the filtered group. An AI preview includes at most the current page. Check detailed records for sensitive paths and URLs before sharing.
+
+### Check the NTFS owner
+
+Select the demo’s **Receipts.zip** record from the referrer group. The **NTFS attribute list** section identifies the base file as `6:3` and the stream location as `10:2`. File history follows the base reference. To verify the stream, use its physical FILE, attribute instance and locator. The attribute list, the named stream and the entire MFT each have a separate SHA-256.
+
+STRATA reconciles [list entries](https://learn.microsoft.com/en-us/windows/win32/devnotes/attribute-list-entry) with the physical attributes and checks [FILE references and back pointers](https://learn.microsoft.com/en-us/windows/win32/devnotes/file-record-segment-header). The stream can be a single complete resident or nonresident attribute on the base or an extension. The reader supports a single complete list of up to 256 KiB, 4,096 entries and 128 FILE records including the base. It reads logical bytes, excluding allocation slack. A missing extension, mismatched sequence, conflicting ownership, unsupported flags or split zone stream leaves the candidate unverified. Multiple non-DOS names prevent assignment of a unique snapshot path.
+
+Case indexes created before 0.21 can use stream grouping if they already contain the required fields. Reimport the original evidence into a new case to verify previously unresolved attribute lists.
 
 ## Compare program evidence
 

@@ -15,7 +15,8 @@ PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
                "event_id", "record_id", "family", "ip", "principal", "detail", "zone_id"}
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
-PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer"}
+PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer",
+                                "zone_key", "zone_anchor"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.
@@ -49,6 +50,7 @@ Distinguish the process creator from its target account and privilege assignment
 A local logon ID may recur across boots or computers. A logoff request or disconnect alone cannot confirm an end.
 Do not equate event counts with reboots or treat a report time as the time of a prior shutdown.
 Zone.Identifier is undated, mutable stream metadata. Its source hash identifies the stream alone.
+A shared referrer or stream digest does not establish that two target files share contents or origin.
 A record snapshot is undated. Identical names are not proof of identity. No tools are available."""
 
 
@@ -96,7 +98,7 @@ def preview(path, book, args):
             if not isinstance(filters, dict) or set(filters) - PREVIEW_FIELDS:
                 raise ValueError("Invalid timeline filters.")
             for key, value in filters.items():
-                if key in ("log_source", "history_source", "provider", "computer"):
+                if key in ("log_source", "history_source", "provider", "computer", "zone_key", "zone_anchor"):
                     # The same source and exact-name checks apply as in the
                     # timeline. In particular, an empty scope must be rejected.
                     continue

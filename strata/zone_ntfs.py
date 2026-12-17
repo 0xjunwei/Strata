@@ -1,4 +1,4 @@
-"""Collect Zone.Identifier from live base FILE records without resolving a path.
+"""Collect Zone.Identifier from live FILE records without resolving a path.
 
 The record supplied by readers.mft has already undergone NTFS sector fixups.
 Keep each resident value or nonresident mapping inside its own $DATA attribute.
@@ -26,6 +26,9 @@ class Candidate:
     record_hash: bytes = b""
     runs: tuple[tuple[int, int], ...] = ()
     allocated: int = 0
+    # Physical owner when an attribute list links this stream to a base
+    # record. The base remains the file identity, even on an extension.
+    listed_ref: str | None = None
 
 
 def _mapping(raw, highest):
@@ -59,13 +62,13 @@ def _mapping(raw, highest):
 def _validate(record, index, identity, name, stream):
     h = record.header
     if h.BaseFileRecordSegment.SequenceNumber or segment_reference(h.BaseFileRecordSegment):
-        raise ValueError("Zone.Identifier in an extension FILE record is unsupported")
+        raise ValueError("Zone.Identifier in an extension FILE requires attribute list verification")
     if not h.SequenceNumber or identity != f"{index}:{h.SequenceNumber}":
         raise ValueError("Invalid Zone.Identifier file reference")
     if not (h.Flags & 1) or record.is_dir():
         raise ValueError("Zone.Identifier is not on an allocated file")
     if record.attributes.ATTRIBUTE_LIST:
-        raise ValueError("Zone.Identifier on a file with an attribute list is unsupported")
+        raise ValueError("Zone.Identifier requires attribute list verification")
     if record.is_reparse_point():
         raise ValueError("Skipped Zone.Identifier on a reparse point")
     info = record.attributes.STANDARD_INFORMATION
@@ -74,8 +77,14 @@ def _validate(record, index, identity, name, stream):
         raise ValueError("Missing or ambiguous file information, directory, reparse, offline or encrypted file")
     if not name or name in (".", "..") or any(c in name for c in ("/", "\\", ":", "\0")):
         raise ValueError("Missing or invalid Zone.Identifier target name")
+    _record_bounds(record, stream)
+    return _stream_value(record, stream)
+
+
+def _record_bounds(record, stream=None):
     # Do not let a malformed size or offset direct us into record slack or
     # a different attribute. Require a complete walk through the end marker.
+    h = record.header
     pos = h.FirstAttributeOffset
     usa = h.MultiSectorHeader
     if (not 48 <= pos < h.BytesInUse <= h.BytesAllocated == len(record.data)
@@ -87,7 +96,7 @@ def _validate(record, index, identity, name, stream):
         if (attr.offset != pos or pos % 8 or attr.record_length % 8
                 or attr.record_length < (24 if attr.resident else 64)):
             raise ValueError("Invalid FILE attribute boundaries")
-        if attr is not stream and attr.header.Instance == stream.header.Instance:
+        if stream is not None and attr is not stream and attr.header.Instance == stream.header.Instance:
             raise ValueError("Ambiguous Zone.Identifier attribute instance")
         if attr.resident and attr is not stream:
             start = attr.header.Form.Resident.ValueOffset
@@ -96,6 +105,10 @@ def _validate(record, index, identity, name, stream):
         pos += attr.record_length
     if pos + 4 > h.BytesInUse or record.data[pos:pos+4] != b"\xff" * 4:
         raise ValueError("Invalid FILE attribute end marker")
+    return attrs
+
+
+def _stream_value(record, stream):
     if stream.header.FormCode not in (0, 1) or stream.flags:
         raise ValueError("Unsupported Zone.Identifier attribute form, compression, encryption or sparse flags")
     if not 0 < stream.size <= zone.LIMIT:
@@ -138,6 +151,11 @@ def find(record, index, identity):
             raise ValueError("Duplicate Zone.Identifier attributes on the same file")
         data, runs, allocated = _validate(record, index, identity, name, stream)
     except ValueError as exc:
+        base = record.header.BaseFileRecordSegment
+        if base.SequenceNumber or segment_reference(base) or record.attributes.ATTRIBUTE_LIST:
+            return Candidate(identity, locator, name, stream.size, error=str(exc),
+                             record_hash=sha256(record.data).digest(),
+                             listed_ref=f"{index}:{record.header.SequenceNumber}")
         return Candidate(identity, locator, name, stream.size, error=str(exc))
     return Candidate(identity, locator, name, stream.size, data, record_hash=sha256(record.data).digest(),
                      runs=runs, allocated=allocated)
@@ -149,7 +167,7 @@ def _read(candidate, fs):
     if not 0 < candidate.size <= zone.LIMIT:
         raise ValueError("Invalid Zone.Identifier stream size")
     if fs is not None:
-        index, seq = map(int, candidate.identity.split(":"))
+        index, seq = map(int, (candidate.listed_ref or candidate.identity).split(":"))
         current = fs.mft.get(index)
         if (current.segment != index or current.header.SequenceNumber != seq
                 or sha256(current.data).digest() != candidate.record_hash):
