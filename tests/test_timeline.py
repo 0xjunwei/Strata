@@ -36,11 +36,12 @@ class TimelineTests(unittest.TestCase):
         return query(self.db, "timeline", args)
 
     def test_windows_event_family_and_log_coverage(self):
-        self.assertEqual(self.page(family="Logon", event_id="4624")["total"], 1)
-        row, = self.page(family="Logon")["records"]
+        self.assertEqual(self.page(family="Logon", event_id="4624")["total"], 2)
+        row, = self.page(family="Logon", event_id="4624", principal="Casey")["records"]
         record = json.loads(row["details"])["Record ID"]
         self.assertEqual(self.page(record_id=str(record), event_id="4624")["total"], 1)
-        self.assertEqual(self.page(record_id=str(record+1))["total"], 0)
+        self.assertEqual(self.page(record_id=str(record+1), event_id="4624")["total"], 0)
+        self.assertEqual(self.page(record_id=str(record-1))["total"], 0)
         with self.assertRaises(ValueError):
             self.page(record_id="0")
         self.assertEqual(self.page(family="RDP", event_id="4624")["total"], 0)
@@ -54,8 +55,8 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(self.page(activity="tasks")["total"], 10)
         self.assertEqual(self.page(family="Task", activity="tasks")["total"], 6)
         self.assertEqual(self.page(principal=r"NORTHWIND\Robin", kind=case.TASK_XML)["total"], 2)
-        self.assertEqual(log["log_range"]["decoded"], 4)
-        self.assertEqual(self.page(event_id="4688", activity="launch")["total"], 2)
+        self.assertEqual(log["log_range"]["decoded"], 11)
+        self.assertEqual(self.page(event_id="4688", activity="launch")["total"], 3)
         self.assertEqual(log["log_range"]["earliest"], log["first"])
         self.db.execute("DROP TABLE log_ranges")
         self.assertNotIn("log_range", next(s for s in case.summary(self.db)["sources"] if s["kind"] == case.EVENTS))

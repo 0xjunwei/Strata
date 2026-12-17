@@ -709,11 +709,13 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
             db.create_function("fold", 1, str.casefold, deterministic=True)
             db.executescript(INDEXES)
             db.execute("CREATE INDEX path_status ON historical(status)")
-            from . import programs, tasks
+            from . import programs, sessions, tasks
             progress("Indexing program observations")
             programs.build_index(db, progress.check)
             progress("Comparing scheduled task evidence")
             tasks.build_index(db, progress.check)
+            progress("Reconstructing logon sessions")
+            sessions.build_index(db, progress.check)
             db.commit()
             result = summary(db)
         progress("Saving case")

@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, lead_report, leads, log_coverage,
-               observables, programs, relationship_report, relationships, sample, task_process, tasks, timeline)
+               observables, programs, relationship_report, relationships, sample, sessions, task_process, tasks, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
 from .web import HOME, STATIC, VIEW
@@ -64,6 +64,14 @@ def run():
             check((change["previous"], change["current"], change["computer"]) == ("DEMO-OLD", "DEMO", "demo.invalid")
                   and timeline.page(db, {"computer": "DEMO.INVALID", "family": "Host"})["total"] == 1
                   and timeline.page(db, {"computer": "DEMO"})["total"] == 0, "literal computer and name change")
+            remote, = sessions.page(db, {"logon_type": "10"})["records"]
+            check(remote["state"] == "no_end" and remote["reconnects"] == remote["disconnects"] == 1
+                  and remote["end"] is None, "logoff request without end evidence")
+            network, = sessions.page(db, {"scope": "ended"})["records"]
+            review = json.loads(b"".join(sessions.export(db, {"group": network["id"]}, "json")))
+            target, = [r for r in review["records"] if r["record_id"] == "42"]
+            check(network["observations"] == 4 and network["privileges"] == 1 and target["role"] == "Target"
+                  and sessions.page(db, {"anchor": target["id"]})["total"] == 2, "process creator and target")
             startup = boots.page(db, {"scope": "start"})
             check(startup["total"] == 2 and startup["records"][0]["reported_time"].endswith(".1234567Z"),
                   "Windows start markers with distinct reported and logged timestamps")
@@ -105,7 +113,7 @@ def run():
             check(len(list(csv.DictReader(io.StringIO(exported)))) == 4, "CSV export")
         review = leads.scan(out)
         check(review["indexed"] == __version__ and any(
-            t["provider"] == "Security" and t["code"] == 4624 and t["count"] == 1
+            t["provider"] == "Security" and t["code"] == 4624 and t["count"] == 2
             for t in review["telemetry"]), "review coverage")
         check("Investigation leads" in lead_report.render(review), "lead report")
         matches = indicators.scan([out], observables.parse("Travel.pdf\ndomain,example.org"))

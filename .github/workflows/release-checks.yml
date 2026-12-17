@@ -65,3 +65,8 @@ jobs:
         run: |
           $app = Start-Process -FilePath '.\check\STRATA\STRATA.exe' -ArgumentList '--smoke-test' -Wait -PassThru
           if ($app.ExitCode -ne 0) { throw "STRATA.exe exited with code $($app.ExitCode)" }
+      - name: Render the packaged demo and check session exports on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & '.\check\STRATA\runtime\python.exe' -I -B '.\check\STRATA\packaging\windows\check_ui.py'

@@ -1,0 +1,95 @@
+#sessionView{container-type:inline-size;font-size:13px;line-height:1.6;padding-bottom:32px;color:#344f68;overflow-wrap:anywhere}
+#sessionView .heading,.sessionSummary,.sessionTitle,#sessionAnchor,#sessionScopes{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap}
+#sessionView h1,#sessionView h2,#sessionView strong{color:var(--ink)}
+#sessionView strong{font-weight:590}
+#sessionForm{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr) minmax(118px,.48fr) auto;align-items:end;gap:12px 16px}
+#sessionForm label{display:block;min-width:0;font-size:12px;color:#405970;font-weight:560}
+#sessionForm input{display:block;min-width:0;width:100%;height:37px;border:1px solid #becbd8;border-radius:6px;color:var(--ink);
+  background:white;padding:7px 10px;font:inherit;font-size:13px;font-weight:430;margin-top:5px}
+#sessionForm input:focus{outline:2px solid #286599;outline-offset:1px}
+#sessionReset,#sessionClearAnchor{white-space:nowrap;min-height:37px;padding:5px;color:var(--green);font-weight:560}
+#sessionScopes{gap:0 25px;border-bottom:1px solid var(--line);margin-top:12px}
+#sessionScopes button{padding:11px 0;color:#486079;font-size:13.5px;font-weight:560;border-radius:0;border-bottom:2px solid transparent}
+#sessionScopes button[aria-pressed=true]{color:var(--green);border-bottom-color:currentColor}
+#sessionScopes span{margin-left:3px;font-size:12.5px;font-weight:460;font-variant-numeric:tabular-nums}
+#sessionAnchor{border-bottom:1px solid var(--line);padding-bottom:8px}
+#sessionClearAnchor{margin-left:auto}
+#sessionHint,#sessionCoverage,#sessionLimit{color:#475f77;font-size:13px;line-height:1.65;max-width:112ch;margin:12px 0}
+#sessionCoverage,#sessionLimit{font-size:12.5px}
+#sessionNotices,#sessionError:not(:empty),#sessionInfo ul{margin:14px 0;padding:6px 14px;background:#fff7e8;border-left:3px solid #ad6d27;color:#774306}
+#sessionNotices p{margin:4px 0;color:inherit}
+#sessionError:empty,#sessionCoverage:empty,#sessionLimit:empty{display:none}
+.sessionSummary{justify-content:space-between;gap:4px 15px;padding:3px 0 12px;color:#455e74;font-size:12.5px}
+#sessionStatus{font-size:14px;scroll-margin-top:calc(var(--bar) + 22px)}
+.sessionGrid{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr) minmax(255px,1.45fr) minmax(121px,.75fr);
+  align-items:start;column-gap:18px;padding:15px 14px;line-height:1.75;color:#36526d;border-bottom:1px solid var(--line)}
+.sessionGrid>*,.sessionFacts>*{min-width:0}
+.sessionHead{padding-block:9px;font-size:12px;font-weight:560;background:#f3f6fa;color:#405970}
+#sessionView .sessionGroup{width:100%;text-align:left;border-radius:0;white-space:normal;overflow-wrap:anywhere}
+#sessionView :is(.sessionGroup,.sessionEvent):hover{background:#f7f9fc}
+.sessionGrid strong,.sessionGroup bdi,.sessionIdentity>span,.sessionAccess>span,.sessionEvidence>span{display:block}
+.sessionGrid strong{font-size:13.5px}
+.sessionIdentity code,.sessionAction code,.sessionFacts code{font:12.5px/1.7 var(--mono);color:#233d55}
+.sessionMissing,.sessionPeriod>span>span,.sessionAction>span,.sessionFields>div>span:first-child,.sessionFacts>div>div>span:first-child{color:#53697e;font-size:12.5px}
+.sessionGrid small{display:none;color:#53697e;font-size:12px;margin:0}
+.sessionPeriod>span{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:baseline}
+#sessionView time{display:block;color:#233d55;font:12.5px/1.82 var(--mono);width:auto;min-width:0;direction:ltr;text-align:left}
+#sessionView time span{display:inline-block}
+#sessionView .sessionState{font-size:13px}
+#sessionView .sessionState[data-state=review]{color:#8a4c0b}
+#sessionView .sessionState:before{display:inline-block;vertical-align:2px;content:"";width:6px;height:6px;border-radius:50%;margin-right:7px;background:#6683a2}
+#sessionView .sessionState[data-state=review]:before{background:#b26b18}
+#sessionView .sessionState[data-state=ended]:before{background:#25736b}
+#sessionSelected,#sessionBoot,#sessionBack,.sessionOpen,.sessionSource button{color:var(--green);font-weight:560;line-height:1.75;text-align:left;
+  white-space:normal;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px}
+#sessionBack{padding-block:4px}
+.sessionTitle{margin:13px 0 8px}
+#sessionView .sessionTitle h2{font-size:19px;letter-spacing:-.35px}
+.sessionFacts{display:grid;grid-template-columns:1fr 1fr minmax(245px,.95fr);gap:12px 20px;line-height:1.8;border-bottom:1px solid var(--line);padding-bottom:14px}
+#sessionInfo ul{padding-inline-start:30px;list-style:disc}
+.sessionEvent,.sessionDetailsHead{grid-template-columns:minmax(144px,.92fr) minmax(0,1.34fr) minmax(0,1.65fr) minmax(0,1.18fr)}
+.sessionLogged time span{display:block}
+.sessionAction>span{display:block;margin-bottom:5px}
+.sessionSource details{margin-top:3px;font-size:12.5px}
+.sessionSource summary{display:block;padding:0;color:#405970}
+.sessionSource summary:after{display:none}
+.sessionSource summary:before{content:"▸  "}
+.sessionSource details[open] summary:before{content:"▾  "}
+.sessionSource details>strong{margin-top:5px;color:#405970;font-size:12px}
+.sessionSource code{font:12px/1.65 var(--mono);white-space:normal;word-break:break-all}
+.sessionEmpty{padding:16px 0;border-top:1px solid var(--line);color:#405970}
+@container (max-width:840px){
+  .sessionHead{display:none}
+  .sessionHead+:is(.sessionGroup,.sessionEvent){border-top:1px solid var(--line)}
+  .sessionGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 20px;padding-inline:6px}
+  .sessionGrid small{display:block}
+  .sessionEvent .sessionLogged{grid-area:1/1}
+  .sessionEvent .sessionAction{grid-area:2/1}
+  .sessionEvent .sessionSource{grid-area:1/2}
+  .sessionEvent .sessionFields{grid-area:2/2}
+  .sessionLogged time span{display:inline-block}
+  #sessionScopes{gap:0 15px}
+  .sessionFacts{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .sessionBounds{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:end;gap:8px 20px}
+}
+@container (max-width:690px){
+  #sessionForm{grid-template-columns:minmax(0,1fr) minmax(92px,.45fr) auto;gap:10px}
+  #sessionForm label:first-child{grid-column:1/-1}
+  #sessionScopes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px}
+  #sessionScopes button{text-align:left;font-size:13px;padding:8px 0}
+  #sessionScopes span{margin-left:1px}
+}
+@container (max-width:530px){
+  .sessionGrid,.sessionFacts{grid-template-columns:minmax(0,1fr);gap:9px;padding:16px 0}
+  .sessionEvent .sessionAction,.sessionEvent .sessionFields,.sessionEvent .sessionSource{grid-area:auto}
+  .sessionFacts{padding-top:0}
+  .sessionTitle{gap:5px 12px}
+  .sessionEvidence{display:flex;align-items:baseline;gap:3px 15px;flex-wrap:wrap}
+  .sessionOpen{margin-left:auto}
+  .sessionLogged{display:flex;align-items:baseline;gap:2px 10px;flex-wrap:wrap}
+  #sessionScopes{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container (max-width:405px){
+  #sessionForm{grid-template-columns:minmax(0,1fr) auto}
+  #sessionForm label:nth-child(2){grid-column:1/-1}
+}

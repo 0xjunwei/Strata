@@ -4,7 +4,7 @@
 
 STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Logon sessions](#review-logon-sessions) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.15.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.16.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -68,7 +68,7 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 71 synthetic timeline records, including 25 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
@@ -191,7 +191,7 @@ Import the original logs into a new case for this view. Each log retains up to 1
 
 1. In a fresh demo, open **Boot activity → Shutdowns**. Select System record 213, then **Check boot activity**. The earlier and later links lead to records 212 and 214. Compare the time each event was logged with the time Windows reported inside its payload. STRATA retains seven fractional digits for both.
 2. Select **Unexpected**. Record 216 reports an earlier interruption. Its timestamp indicates when Windows wrote the report. It cannot establish the precise time or cause of the interruption. Use the source disclosure and SHA-256 to check the original record.
-3. Open Security record 40 from **Case timeline** by filtering for event 4624. **Check boot activity** leaves the earlier side unknown. A later startup cannot establish when that logon session began or ended.
+3. Open Security record 40 from **Case timeline** by filtering for event 4624. **Check boot activity** leaves the earlier side unknown. Use [Logon sessions](#review-logon-sessions) to check for a recorded end.
 4. The event tabs filter the list and both exports. The comparison above the list still uses all direct startup and shutdown observations for the selected computer. JSON includes the surrounding records. **Clear selection** returns to the full list.
 
 | Evidence | Interpretation |
@@ -205,6 +205,19 @@ Windows can reuse a [logon ID after startup](https://learn.microsoft.com/en-us/p
 
 Use a new import for cases indexed before 0.15. Existing cases stay readable. Check **Evidence coverage** for omissions. The review reads up to 50,000 boot observations or 32 MiB before filtering. If the limit is exceeded, review a smaller set of logs.
 
+## Review logon sessions
+
+**Did the session end?** Open **Logon sessions** in a fresh demo. STRATA groups observations by recorded computer, logon ID and available startup markers. Inspect each field’s role before attributing activity to an account.
+
+![Logon session evidence from the synthetic case](docs/sessions.png)
+
+1. Choose **Start and end** and open Casey’s group. Security record 40 shows a [network logon (4624, type 3)](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4624). Record 43 marks the [end of that session (4634)](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4634).
+2. Inspect record 42. In this [process creation event (4688)](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4688), SYSTEM is the creator and Casey is the target. The same record can appear in two groups. Count the process creation once.
+3. Close the record, choose **Back to results → No end record** and open Morgan’s group. Records 54 and 55 show a [disconnect](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4779) and [reconnection](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4778). Record 56 shows [logoff initiation (4647)](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4647). Without a matching 4634, the end time remains unknown.
+
+CSV and JSON export all matching groups across pages. Open a group before exporting to include its individual observations and source citations. Missing startup records can hide logon ID reuse. Check account SIDs, source logs and clock changes. These records alone cannot identify the person using an account.
+
+If your case predates 0.16, reimport the original logs into a new case. If the import exceeds 500,000 candidate events or 512 MiB of combined event details, STRATA shows a notice and leaves session review unavailable. Try a smaller set of logs.
 
 ## Check clock changes
 

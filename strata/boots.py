@@ -108,11 +108,19 @@ def _host(host):
 
 class _Starts:
     """A conservative veto on a candidate link. Equal segments cannot prove a session."""
-    def __init__(self, groups):
-        self._times = {host: sorted(set(values)) for host, values in groups.items()}
+    def __init__(self, groups, key):
+        self._key = key
+        self._times = {host: sorted(values) for host, values in groups.items()}
+        self._ids = {host: [groups[host][t] for t in times] for host, times in self._times.items()}
+
+    def preceding_id(self, host, segment):
+        """A unique preceding recorded marker, never an inferred boot number."""
+        if not segment:
+            return None
+        return self._ids[self._key(host)][segment - 1]
 
     def segment(self, host, when):
-        times = self._times.get(_host(host), ())
+        times = self._times.get(self._key(host), ())
         value = _ticks(when)
         if value is None:
             return None
@@ -120,7 +128,7 @@ class _Starts:
         return None if index < len(times) and times[index] == value else index
 
     def separates(self, host, a, b):
-        times = self._times.get(_host(host))
+        times = self._times.get(self._key(host))
         if not times:
             return False
         first, last = _ticks(a), _ticks(b)
@@ -130,15 +138,17 @@ class _Starts:
         return i < len(times) and times[i] <= max(first, last)
 
 
-def boundaries(db, check=None):
+def boundaries(db, check=None, *, exact=False):
     """Only direct startup events limit automatic reuse of a local logon ID."""
-    groups = defaultdict(list)
+    key = computer_key if exact else _host
+    groups = defaultdict(dict)
     if check:
         check()
     for row in _read(db, check=check):
-        if row["kind"] == "start" and row["time"] and (host := _host(row["computer"])):
-            groups[host].append(clock._ticks(row["time"]))
-    return _Starts(groups)
+        if row["kind"] == "start" and row["time"] and (host := key(row["computer"])):
+            stamp = clock._ticks(row["time"])
+            groups[host][stamp] = None if stamp in groups[host] else row["id"]
+    return _Starts(groups, key)
 
 
 def _coverage(db, notices):

@@ -134,24 +134,29 @@ def clock_time(value):
 
 def _normalize(row):
     provider = str(_plain(row.get("Provider_Name")) or "")
+    channel = str(_plain(row.get("Channel")) or "")
     key = provider.casefold()
     raw_id = _plain(row["EventID"])
     event_id = int(raw_id)
     # int() accepts signed strings, non-ASCII digits and truncated floats.
-    # Never turn those into a startup, clock or name-change observation.
+    # Never turn those into observations with strict provider/channel rules.
     if (key, event_id) in REQUIRED_CHANNELS and not _uint32(raw_id):
         raise ValueError("Invalid event identifier")
     # Client event 1029 contains an account-derived fingerprint. Even the
     # low-level iterator returns only the record context for this event.
     private = event_id == 1029 and key in RDP_CLIENT_PROVIDERS
-    fields = _activity_fields(key, event_id, row)
+    if (key, event_id) in SESSION_CHANNELS and not (
+            provider.isascii() and channel.isascii() and channel.lower() == "security"):
+        fields = {}
+    else:
+        fields = _activity_fields(key, event_id, row)
     if fields is None:
         fields = {str(key): _plain(value) for key, value in row.items()
                   if key not in SYSTEM and (not private or key in CLIENT_CONTEXT)}
     return {
         "time": _time(row["TimeCreated_SystemTime"]),
         "provider": provider,
-        "channel": str(_plain(row.get("Channel")) or ""),
+        "channel": channel,
         "event_id": event_id,
         "record_id": int(_plain(row["EventRecordID"])),
         "computer": str(_plain(row.get("Computer")) or ""),
@@ -255,7 +260,11 @@ BOOT_EVENTS = {
     ("microsoft-windows-kernel-power", 41): ("system", "unexpected", "Restart after unclean shutdown reported"),
     ("user32", 1074): ("system", "request", "Shutdown or restart requested"),
 }
-REQUIRED_CHANNELS = {**CLOCK_CHANNELS, ("eventlog", 6011): "system",
+SESSION_CHANNELS = {("microsoft-windows-security-auditing", code): "security"
+                    for code in (4647, 4672, 4778, 4779)}
+SESSION_CONTEXT = {("microsoft-windows-security-auditing", 4624), ("microsoft-windows-security-auditing", 4634),
+                   ("microsoft-windows-security-auditing", 4688), ("microsoft-windows-sysmon", 1)}
+REQUIRED_CHANNELS = {**CLOCK_CHANNELS, **SESSION_CHANNELS, ("eventlog", 6011): "system",
                      **{key: spec[0] for key, spec in BOOT_EVENTS.items()}}
 CLOCK_CHANGE = ("Clock", "System time change recorded")
 SECURITY = {
@@ -490,7 +499,7 @@ def _host_fields(data):
     return {}
 
 
-def _clock_id(value, bits):
+def _unsigned_id(value, bits, *, minimum=0):
     """Check the ID width without changing a recorded hex or decimal spelling."""
     if isinstance(value, str):
         if re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}", value):
@@ -499,7 +508,99 @@ def _clock_id(value, bits):
             value = int(value)
         else:
             return False
-    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**bits
+    return isinstance(value, int) and not isinstance(value, bool) and minimum <= value < 2**bits
+
+
+def session_id(value):
+    """Retain the original nonzero LUID, including any hexadecimal spelling."""
+    return value if _unsigned_id(value, 64, minimum=1) else None
+
+
+# WinNT.h privilege names and the ten logon rights in the Windows SDK.
+# https://learn.microsoft.com/en-us/windows/win32/secauthz/privilege-constants
+# https://learn.microsoft.com/en-us/windows/win32/secauthz/account-rights-constants
+_PRIVILEGES = frozenset("""
+    SeCreateTokenPrivilege SeAssignPrimaryTokenPrivilege SeLockMemoryPrivilege SeIncreaseQuotaPrivilege
+    SeUnsolicitedInputPrivilege SeMachineAccountPrivilege SeTcbPrivilege SeSecurityPrivilege
+    SeTakeOwnershipPrivilege SeLoadDriverPrivilege SeSystemProfilePrivilege SeSystemtimePrivilege
+    SeProfileSingleProcessPrivilege SeIncreaseBasePriorityPrivilege SeCreatePagefilePrivilege
+    SeCreatePermanentPrivilege SeBackupPrivilege SeRestorePrivilege SeShutdownPrivilege SeDebugPrivilege
+    SeAuditPrivilege SeSystemEnvironmentPrivilege SeChangeNotifyPrivilege SeRemoteShutdownPrivilege
+    SeUndockPrivilege SeSyncAgentPrivilege SeEnableDelegationPrivilege SeManageVolumePrivilege
+    SeImpersonatePrivilege SeCreateGlobalPrivilege SeTrustedCredManAccessPrivilege SeRelabelPrivilege
+    SeIncreaseWorkingSetPrivilege SeTimeZonePrivilege SeCreateSymbolicLinkPrivilege
+    SeDelegateSessionUserImpersonatePrivilege
+    SeBatchLogonRight SeInteractiveLogonRight SeNetworkLogonRight SeRemoteInteractiveLogonRight
+    SeServiceLogonRight SeDenyBatchLogonRight SeDenyInteractiveLogonRight SeDenyNetworkLogonRight
+    SeDenyRemoteInteractiveLogonRight SeDenyServiceLogonRight
+""".split())
+
+
+def privilege_list(value):
+    """Validate a complete Security 4672 list before collapsing its line breaks."""
+    if not isinstance(value, str) or len(value) > 4096 or not re.fullmatch(r"[A-Za-z \t\r\n]+", value):
+        return None
+    tokens = value.split()
+    if 1 <= len(tokens) <= 64 and all(token in _PRIVILEGES for token in tokens):
+        return " ".join(tokens)
+    return None
+
+
+def _session_names(data):
+    """Identify ambiguous names before compacting can discard duplicate fields."""
+    # Dissect adds a numeric suffix to duplicate fields. Never select a
+    # preferred alias if two values could describe this observation.
+    names = {}
+    for key in data:
+        if not isinstance(key, str):
+            continue
+        folded = key.lower()
+        base, sep, number = folded.rpartition("_")
+        duplicate = sep and number.isdigit()
+        if duplicate:
+            folded = base
+        # _selected also recognizes nested UserData SubjectLogonId fields.
+        if folded.endswith("_subjectlogonid"):
+            folded = "subjectlogonid"
+        names[folded] = None if duplicate or folded in names else key
+    return names
+
+
+def _session_fields(code, data):
+    """Select Security logon fields by their role in the event template."""
+    if not isinstance(data, dict):
+        return {}
+    names = _session_names(data)
+
+    def unique(key, *aliases):
+        actual = names.get(key.lower())
+        if actual != key and actual not in aliases:
+            return None
+        value = data[actual]
+        return value.get() if isinstance(value, BxmlSub) else value
+
+    context = ("Level", "Execution_ProcessID", "Execution_ThreadID", "Security_UserID", "Correlation_ActivityID")
+    if code in (4778, 4779):
+        fields = ("AccountName", "AccountDomain", "SessionName", "ClientName", "ClientAddress")
+        role = "LogonId"
+        # Windows spells this LogonID in 4778/4779. A second pass through
+        # compact() receives our canonical LogonId instead.
+        value = unique(role, "LogonID")
+    else:
+        fields = ("SubjectUserName", "SubjectDomainName", "SubjectUserSid")
+        role = "SubjectLogonId"
+        if code == 4647:
+            fields += ("TargetUserName", "TargetDomainName", "TargetUserSid")
+            # A malformed target is not an invitation to use the subject.
+            if "targetlogonid" in names:
+                role = "TargetLogonId"
+        value = unique(role)
+    out = _selected({k: _plain(unique(k)) for k in context + fields if k in data}, SECURITY[code][0])
+    if (luid := session_id(value)) is not None:
+        out[role] = luid
+    if code == 4672 and (privileges := privilege_list(unique("PrivilegeList"))):
+        out["PrivilegeList"] = privileges
+    return out
 
 
 def _boot_fields(code, data):
@@ -573,7 +674,7 @@ def _clock_fields(code, data):
             out["SubjectUserSid"] = sid
     for key, bits in (("ProcessId", 32), ("SubjectLogonId", 64)):
         value = raw(key)
-        if _clock_id(value, bits):
+        if _unsigned_id(value, bits):
             out[key] = value
     return out
 
@@ -639,7 +740,7 @@ def _task_fields(code, data):
 
 
 def _activity_fields(provider, code, data):
-    """Strict allowlists for process, service, task, host, boot and clock records.
+    """Strict allowlists for process, service, task, host, boot, session and clock records.
 
     Applied to new BinXML records and direct compact() callers. Keep the same
     output keys on a second pass, including normalized SCM insertion strings.
@@ -650,6 +751,8 @@ def _activity_fields(provider, code, data):
         return _boot_fields(code, data)
     if (provider, code) in CLOCK_CHANNELS:
         return _clock_fields(code, data)
+    if (provider, code) in SESSION_CHANNELS:
+        return _session_fields(code, data)
     out = {}
 
     def keep(key, pattern, *aliases):
@@ -763,6 +866,11 @@ def compact(event):
         meta.update(_client_details(event["data"], event["event_id"]))
     else:
         meta.update(_selected(event["data"], category))
+        if (provider, event["event_id"]) in SESSION_CONTEXT:
+            names = _session_names(event["data"])
+            for role in ("LogonId", "SubjectLogonId", "TargetLogonId", "TargetLinkedLogonId"):
+                if names.get(role.lower()) is None:
+                    meta.pop(role, None)
         for key, pattern in TOKEN_FIELDS.get((provider, event["event_id"]), {}).items():
             value = event["data"].get(key)
             if isinstance(value, (int, str)) and re.fullmatch(pattern, str(value), re.I):

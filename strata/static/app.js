@@ -342,6 +342,14 @@ function show(e,fromTask=null){
   $("processPivot").hidden=!canShowProcess;
   $("processPivot").onclick=()=>openProcess(e.id,details);
   $("reviewRecord").onclick=()=>reviewSelection("record",e);
+  const provider=typeof details.Provider==="string" && details.Provider.toLowerCase();
+  const channel=typeof details.Channel==="string" && details.Channel.toLowerCase();
+  const eventID=details["Event ID"];
+  $("sessionPivot").hidden=e.kind!=="Windows events" || !window.focusSession ||
+    !((provider==="microsoft-windows-security-auditing" && channel==="security" &&
+       [4624,4634,4647,4672,4688,4778,4779].includes(eventID)) ||
+      (provider==="microsoft-windows-sysmon" && channel==="microsoft-windows-sysmon/operational" && eventID===1));
+  $("sessionPivot").onclick=()=>{$("record").close();window.focusSession(e.id);};
   $("bootPivot").hidden=e.kind!=="Windows events" || !e.time || !window.focusBoot ||
     typeof details.Computer!=="string" || !validComputer(details.Computer) || !details["Record ID"];
   $("bootPivot").onclick=()=>{$("record").close();window.focusBoot(e.id);};
@@ -468,7 +476,7 @@ function assess(){
     }).join("")+'</tbody></table></div>';
 }
 function page(name){
-  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["boots","bootView"],["clock","clockView"],["hosts","hostView"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
+  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["sessions","sessionView"],["boots","bootView"],["clock","clockView"],["hosts","hostView"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
     $(tab).classList.toggle("active",name===tab);
     if(name===tab) $(tab).setAttribute("aria-current","page");
     else $(tab).removeAttribute("aria-current");

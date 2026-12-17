@@ -48,5 +48,14 @@ $process = Start-Process -FilePath "$folder\STRATA\STRATA.exe" -ArgumentList '--
 if ($process.ExitCode -ne 0) { throw "Native launcher check failed" }
 ```
 
+To render the packaged demo in a temporary headless Edge or Chrome profile
+and verify a session query and JSON export, use the same extracted folder.
+The release workflow runs this check on Windows x64.
+
+```powershell
+& "$folder\STRATA\runtime\python.exe" -I -B "$folder\STRATA\packaging\windows\check_ui.py"
+if ($LASTEXITCODE -ne 0) { throw "Packaged browser check failed" }
+```
+
 For an interactive check, open STRATA.exe from the extracted folder,
 try the file and folder choosers, load the example and quit STRATA.

@@ -37,7 +37,7 @@ def run(*cmd, cwd=ROOT, env=None):
 def copy_sources(resources):
     # Do not package a checkout recursively. Case files and local settings must stay local.
     source = resources / "Source"
-    files = [ROOT / s for s in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png", "docs/boots.png")]
+    files = [ROOT / s for s in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png")]
     for folder, patterns in {
         "strata": ["*.py"], "strata/static": ["*.html", "*.css", "*.js", "*.svg"],
         "macos": ["*.m", "*.sh", "*.py", "*.txt", "*.plist", "*.md"],

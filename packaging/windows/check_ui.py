@@ -1,0 +1,64 @@
+"""Verify the extracted Windows application with a temporary synthetic case."""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.request import build_opener, ProxyHandler
+
+import strata
+from strata.manager import Manager
+from strata.web import server
+
+
+def browser():
+    for relative in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+        for key in ("ProgramFiles(x86)", "ProgramFiles"):
+            if key in os.environ and (exe := Path(os.environ[key]) / relative).is_file():
+                return exe
+    raise RuntimeError("Install Microsoft Edge or Google Chrome to run the browser check.")
+
+
+def check(exe, root, manager, url):
+    # No existing browser profile, recent cases or remote test service.
+    base = url + manager.demo()
+    client = build_opener(ProxyHandler({}))
+    with client.open(base + "sessions?logon_type=10", timeout=15) as response:
+        group, = json.load(response)["records"]
+        if group["state"] != "no_end" or group["observations"] != 4:
+            raise RuntimeError("Unexpected session overview.")
+    with client.open(base + "sessions.json?group=" + str(group["id"]), timeout=15) as response:
+        if [r["event_id"] for r in json.load(response)["records"]] != [4624, 4779, 4778, 4647]:
+            raise RuntimeError("Session export did not match the demo.")
+    process = subprocess.run([exe, "--headless", "--no-first-run", "--no-default-browser-check",
+                              "--disable-background-networking", "--disable-extensions", "--disable-sync",
+                              "--user-data-dir=" + str(root / "browser"), "--virtual-time-budget=10000",
+                              "--dump-dom", base], capture_output=True, timeout=75)
+    if process.returncode or not all(marker in process.stdout for marker in
+                                     (b'id="sessionQuery"', b"71 records", b"<strong>Northwind</strong>")):
+        raise RuntimeError(f"{exe.name} did not render the bundled demo (exit {process.returncode}).")
+    print(f"{exe.name} rendered the 71-record demo. Session query and export passed.")
+
+
+def main():
+    runtime = Path(sys.executable).resolve().parent
+    if sys.platform != "win32" or not Path(strata.__file__).resolve().is_relative_to(runtime):
+        raise RuntimeError("Run this check with the extracted Windows runtime.")
+    exe = browser()
+    with TemporaryDirectory(ignore_cleanup_errors=True) as tmp, closing(Manager(Path(tmp) / "cases", recent_limit=0)) as manager:
+        http, url = server(manager=manager)
+        worker = Thread(target=http.serve_forever, daemon=True)
+        worker.start()
+        try:
+            check(exe, Path(tmp), manager, url)
+        finally:
+            http.shutdown()
+            worker.join()
+            http.server_close()
+
+
+if __name__ == "__main__":
+    main()

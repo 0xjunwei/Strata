@@ -87,6 +87,41 @@ def _tasks(root):
         sample_evtx.generate(entries, scheduler=True))
 
 
+def _network_session():
+    # Reuse the standalone 4624 fixture and the SID from Casey's ProfileList entry.
+    (number, code, fields, logged), = sample_evtx.DEMO
+    sid = ("TargetUserSid", sample_registry.SID)
+    target = (sid, *((key, value) for key, value in fields if key.startswith("Target")))
+    subject = tuple((key.replace("Target", "Subject"), value) for key, value in target)
+    creator = (("SubjectUserSid", "S-1-5-18"), ("SubjectUserName", "SYSTEM"),
+               ("SubjectDomainName", "NT AUTHORITY"), ("SubjectLogonId", "0x3e7"))
+    image = (("NewProcessName", r"C:\Northwind\Inventory.exe"), ("NewProcessId", "0x7ac"))
+    return (
+        (number, code, (sid, *fields), logged),
+        (41, 4672, (*subject, ("PrivilegeList", "SeBackupPrivilege\r\n\t\tSeRestorePrivilege")),
+         "2026-03-12T08:00:15.0100000Z"),
+        (42, 4688, (*creator, *image, *target), "2026-03-12T08:00:19.0000000Z"),
+        (43, 4634, (*target, ("LogonType", "3")), "2026-03-12T08:06:00.0000000Z"),
+    )
+
+
+def _remote_session():
+    # After the second startup, the station disconnects and reconnects.
+    # A logoff is initiated but the sample has no matching session-end event.
+    sid = sample_registry.SID.rsplit("-", 1)[0] + "-1002"
+    target = (("TargetUserSid", sid), ("TargetUserName", "Morgan"),
+              ("TargetDomainName", "NORTHWIND"), ("TargetLogonId", "0x72bc"))
+    station = (("AccountName", "Morgan"), ("AccountDomain", "NORTHWIND"), ("LogonID", "0x72bc"),
+               ("ClientName", "TRAINING-02"), ("ClientAddress", "192.0.2.42"))
+    return (
+        (53, 4624, (*target, ("LogonType", "10"), ("IpAddress", "192.0.2.42")),
+         "2026-03-12T12:00:00.0000000Z"),
+        (54, 4779, (*station, ("SessionName", "RDP-Tcp#5")), "2026-03-12T12:05:00.0000000Z"),
+        (55, 4778, (*station, ("SessionName", "RDP-Tcp#6")), "2026-03-12T12:10:00.0000000Z"),
+        (56, 4647, target, "2026-03-12T12:15:00.0000000Z"),
+    )
+
+
 def _system_and_security_logs(root, security):
     # The clock went back five minutes. Security record 52 follows record 51
     # in the log even though its recorded UTC time sorts before record 51.
@@ -98,7 +133,8 @@ def _system_and_security_logs(root, security):
                         ("PreviousTime", old), ("NewTime", new),
                         ("ProcessId", "0x4c8"), ("ProcessName", process)),
              "2026-03-12T09:09:00.1250000Z")
-    (root / "Security.evtx").write_bytes(sample_evtx.generate((*security, audit)))
+    entries = (*_network_session(), *security, audit, *_remote_session())
+    (root / "Security.evtx").write_bytes(sample_evtx.generate(entries))
     # Classic EventLog stores both names as one unnamed string array.
     # The second clock adjustment appears in the System log alone.
     entries = ((209, 6011, ((None, ["DEMO-OLD", "DEMO"]),), "2026-03-12T08:50:00.0000000Z", "EventLog"),
@@ -179,7 +215,7 @@ def generate(root):
     report = (50, 4688, (("NewProcessName", r"C:\Northwind\report.exe"), ("NewProcessId", "0xcd0"),
                          ("SubjectUserName", "Robin"), ("SubjectDomainName", "NORTHWIND")),
               "2026-03-12T09:02:00.1040000Z")
-    _system_and_security_logs(root, (*sample_evtx.DEMO, report, created))
+    _system_and_security_logs(root, (report, created))
     (root / "demo-pslist.csv").write_bytes(memory.sample())
     browser = profile / "AppData/Local/Microsoft/Edge/User Data/Default"
     browser.mkdir(parents=True)

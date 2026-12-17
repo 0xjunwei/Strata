@@ -14,7 +14,7 @@ from . import programs, tasks
 from .manager import readonly
 
 STATIC = Path(__file__).with_name("static")
-BOOT_ROUTES = ("boots", "boots.csv", "boots.json")
+STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json", "sessions", "sessions.csv", "sessions.json")
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
@@ -38,6 +38,8 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "hosts.css": ("hosts.css", "text/css"),
         "boots.js": ("boots.js", "text/javascript"),
         "boots.css": ("boots.css", "text/css"),
+        "sessions.js": ("sessions.js", "text/javascript"),
+        "sessions.css": ("sessions.css", "text/css"),
         "lineage.css": ("lineage.css", "text/css"),
         "connections.js": ("connections.js", "text/javascript"),
         "connections.css": ("connections.css", "text/css"),
@@ -90,6 +92,9 @@ def query(db, route, args):
     if route == "boots":
         from . import boots
         return boots.page(db, args)
+    if route == "sessions":
+        from . import sessions
+        return sessions.page(db, args)
     if route == "lineage":
         return lineage.page(db, args)
     if route == "record":
@@ -298,20 +303,23 @@ def server(path=None, port=0, *, manager=None):
                                                "tasks", "tasks.csv", "tasks.json", "task-process",
                                                "clock", "clock.csv", "clock.json",
                                                "hosts", "hosts.csv", "hosts.json",
-                                               *BOOT_ROUTES,
+                                               *STRICT_REVIEW_ROUTES,
                                                "log-coverage", "log-coverage.csv", "log-coverage.json"):
                     raise KeyError(route)
-                # A missing boot filter is optional. Dropping a supplied blank anchor
-                # or computer would silently export activity from every computer.
-                boot_review = route in BOOT_ROUTES
+                # Dropping an explicit blank anchor, computer or group could
+                # silently expand the review or its export to the entire case.
+                strict = route in STRICT_REVIEW_ROUTES
                 values = parse_qs(urlsplit(self.path).query, max_num_fields=24, keep_blank_values=True,
-                                  strict_parsing=boot_review, errors="strict" if boot_review else "replace")
+                                  strict_parsing=strict, errors="strict" if strict else "replace")
                 if any(len(v) != 1 for v in values.values()):
                     raise ValueError("Duplicate query parameters")
-                if boot_review and any(not v[0].strip() for v in values.values()):
-                    raise ValueError("Empty boot filter")
+                if strict and any(not v[0].strip() for v in values.values()):
+                    raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items() if v[0] or k in ("log_source", "provider", "computer")}
                 with closing(readonly(source)) as db:
+                    if route in ("sessions.csv", "sessions.json"):
+                        from . import sessions
+                        return self.download(sessions.export(db, args, route.split(".")[1]), route)
                     if route in ("boots.csv", "boots.json"):
                         from . import boots
                         return self.download(boots.export(db, args, route.split(".")[1]), route)
