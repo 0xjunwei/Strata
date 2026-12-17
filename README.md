@@ -4,7 +4,7 @@
 
 STRATA brings filesystem and browser history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Browser history](#follow-a-download-through-browser-history) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Logon sessions](#review-logon-sessions) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [PID history](#compare-pid-history) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Browser history](#follow-a-download-through-browser-history) · [Download origin](#check-the-origin-of-a-downloaded-file) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Logon sessions](#review-logon-sessions) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [PID history](#compare-pid-history) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.19.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.20.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -68,7 +68,7 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. A fresh demo contains 74 synthetic timeline records, including 25 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 75 synthetic timeline records, including 25 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
@@ -119,6 +119,21 @@ In **New case**, inspect an artifact folder or disk image. Choose the **Browser 
 The candidate must pass [SQLite quick_check](https://sqlite.org/pragma.html#pragma_quick_check) and Chromium table checks. Recovery is limited to 512 MiB each for the main database, sidecar and rebuilt view. STRATA keeps the original database as the fallback, reports skipped files, and never applies a journal to the evidence. It does not replay shared memory, carve free space or interpret trailing bytes as deleted records.
 
 **Privacy.** URLs are displayed as text. History, timeline exports and reports can contain access tokens, search terms and private page titles. The default AI projection hides visit sites, titles and URLs even with file paths enabled. Including raw details discloses them. Inspect the exact selection before sharing.
+
+## Check the origin of a downloaded file
+
+In a fresh demo choose **Evidence coverage → Zone.Identifier → Review in timeline**. Open `Travel.pdf` and select **Compare browser downloads**. The stream's `HostUrl` agrees with the recorded URL, and its `ReferrerUrl` agrees with the browser tab. The MFT snapshot places the file at `\Travel.pdf` while the browser recorded `C:\Documents\Travel.pdf`. Check the NTFS reference, other names and journal activity before explaining that difference. Open the candidate and choose **Compare zone streams** to check the reverse direction.
+
+![Synthetic stream and download with matching URLs and different paths](docs/origins.png)
+
+- **Read the zone.** In **Case timeline** select **Zone identifier**, choose a Zone ID and clear the date filters. These snapshots have no download time. The [Windows stream](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/6e3f7352-d11c-4d76-8c39-2516a9df36e8) records an assigned [security zone](https://learn.microsoft.com/en-us/previous-versions/windows/internet-explorer/ie-developer/platform-apis/ms537175(v=vs.85)). A file can lose or acquire this metadata. A zone alone establishes neither origin nor execution.
+- **Compare the fields.** STRATA compares literal HTTP(S) HostUrl values with the recorded download URL and redirect chain. A matching tab or referrer URL alone cannot identify a download. A matching filename alone is a weak lead. Snapshot and browser paths are compared case-insensitively below the drive letter. An exact local drive path in ReferrerUrl can also point to a different downloaded file such as an archive. This separate local path reference does not establish extraction. The review checks up to 50,000 counterpart rows or 32 MiB of selected fields within the case, shows up to 24 candidates and flags limits or unusable rows.
+- **Verify the bytes.** The source SHA-256 identifies just the named stream. For MFT-derived rows, compare the separate MFT hash, entry and sequence, attribute offset and instance. A filename from an exported stream supplies no NTFS identity. Inspect a download's original browser record for its completion state, profile and database view.
+- **Protect the evidence.** URLs and local paths remain inert. Review detailed exports and AI selections before sharing them. They may contain sensitive paths, query strings and credentials. IP filtering can match a literal address in a browser or stream URL. Check the field role before drawing a conclusion about network activity.
+
+**Acquisition.** Reimport into a new case for these observations. STRATA reads resident named data directly from a supplied `$MFT`. A disk image can also provide nonresident bytes. The reader checks allocated base records, stream bounds, complete initialized data runs and record identity. It skips unsupported cases including extension records, attribute lists, reparse points, ambiguous attributes and sparse, compressed or encrypted streams. In **Evidence coverage**, choose **Issues only** to isolate unavailable streams or records with warnings. Missing streams cannot exclude a download.
+
+For a folder import, export the stream separately as `Report.pdf.Zone.Identifier`. Where the filesystem permits literal colons, `Report.pdf:Zone.Identifier` and `Report.pdf:Zone.Identifier:$DATA` are also accepted as separate files. A normal target file in the folder does not trigger a search for live alternate streams. The reader accepts up to 64 KiB per stream in UTF-8 or BOM-marked UTF-16. It requires one unambiguous numeric ZoneId in a single ZoneTransfer section. A malformed export remains visible in coverage. If you supply a separate export alongside the MFT, review both sources for duplication.
 
 ## Compare program evidence
 
@@ -519,6 +534,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | --- | --- | --- |
 | `$MFT`, `$MFT.bin`, `mft.bin` | Non-DOS file names, parent references, allocation state, $SI and $FN timestamps | Starts at record zero. Supports common 1, 2 and 4 KiB records with 512-byte fixups. Metadata appears under undated snapshots. |
 | `$J`, `$J.bin`, `$UsnJrnl:$J`, `$UsnJrnl_$J`, `$UsnJrnl.$J` | USN v2 names, file and parent IDs, times, change flags and offsets | Expects 4 KiB journal pages. Unsupported versions and damaged pages generate warnings. One record may combine multiple reasons. |
+| [Zone.Identifier](#check-the-origin-of-a-downloaded-file) | Zone, recorded URLs, local references and browser download comparisons | The stream hash refers only to the metadata. No independent timestamp. |
 | Recycle Bin `$I` v1/v2 | Original path, size and time sent to the bin | A paired $R name is checked in the same folder only. Its contents are neither hashed nor recovered. |
 | `*.lnk` | LinkInfo local or network paths, relative paths and target times | No IDList-only targets. ANSI fallback uses Windows-1252. Target times cannot establish when the shortcut was used. |
 | Automatic and Custom Jump Lists | Embedded links in OLE streams or by signature in custom files | No DestList ranking or interaction times. Signature matches require verification. |

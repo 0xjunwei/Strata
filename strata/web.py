@@ -16,7 +16,7 @@ from .manager import readonly
 STATIC = Path(__file__).with_name("static")
 STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json",
                         "sessions", "sessions.csv", "sessions.json",
-                        "pids", "pids.csv", "pids.json", "navigation")
+                        "pids", "pids.csv", "pids.json", "navigation", "origins")
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
@@ -104,6 +104,9 @@ def query(db, route, args):
     if route == "pids":
         from . import pids
         return pids.page(db, args)
+    if route == "origins":
+        from . import origins
+        return origins.page(db, args)
     if route == "navigation":
         from . import navigation
         return navigation.page(db, args)
@@ -328,7 +331,7 @@ def server(path=None, port=0, *, manager=None):
                 if strict and any(not v[0].strip() for v in values.values()):
                     raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items()
-                        if v[0] or k in ("log_source", "history_source", "history_change", "provider", "computer")}
+                        if v[0] or k in ("log_source", "history_source", "history_change", "zone_id", "provider", "computer")}
                 with closing(readonly(source)) as db:
                     if route in ("pids.csv", "pids.json"):
                         from . import pids

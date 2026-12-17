@@ -41,6 +41,21 @@ class TransportTests(unittest.TestCase):
         finally:
             client.close()
 
+    def test_zone_review_and_strict_selection(self):
+        route = json.loads(self.request("api/demo", body=b"{}"))["url"]
+        zone, = json.loads(self.request(route+"timeline.json?zone_id=3"))["records"]
+        self.assertEqual(zone["kind"], "Zone.Identifier")
+        self.assertIsNone(zone["time"])
+        get = lambda key: json.loads(self.request(route+"origins?record="+str(key)))["records"]
+        download, = get(zone["id"])
+        self.assertIn("HostUrl matches URL [0]", download["reasons"])
+        self.assertTrue(download["differences"])
+        reverse, = get(download["id"])
+        self.assertEqual(reverse["id"], zone["id"])
+        for suffix in ("timeline?zone_id=", "timeline.csv?zone_id=-1", "timeline.json?zone_id=3&zone_id=0",
+                       "origins", "origins?record=", "origins?record=0", "origins?record=2&record=3"):
+            self.request(route+suffix, 400)
+
     def test_demo_and_filtered_exports(self):
         self.assertIn(b"Case manager", self.request(""))
         self.assertTrue(self.request("manager.js"))
@@ -148,7 +163,7 @@ class TransportTests(unittest.TestCase):
         hits = result["cases"][0]["results"]
         self.assertGreater(hits[0]["count"], 0)
         self.assertEqual(hits[1]["count"], 0)
-        self.assertEqual(hits[2]["count"], 1)
+        self.assertEqual(hits[2]["count"], 2)  # Browser download and NTFS zone stream
         for row in hits:
             self.assertEqual(row["count"], sum(row["by_field"].values()))
         with patch("strata.indicators.scan", side_effect=AssertionError("Unexpected re-scan")):

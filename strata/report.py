@@ -26,7 +26,38 @@ _LIMITS = {
                       "cannot establish a local connection, user intent or download.",
     "Browser downloads": "The event time records the download start. Check the recorded state and corroborate "
                          "completion, file contents and later use separately.",
+    "Zone.Identifier": "This stream contains editable, undated metadata. Its SHA-256 covers the stream alone. "
+                       "Verify the file contents, transfer and any subsequent execution separately.",
 }
+
+
+def source_hash_label(kind):
+    return "Zone.Identifier stream SHA-256" if kind == "Zone.Identifier" else "Source SHA-256"
+
+
+def zone_citation(kind, details):
+    """Keep the stream and MFT provenance without carrying URLs into compact reports."""
+    if kind != "Zone.Identifier" or not isinstance(details, dict):
+        return {}
+    citation = {"Hash scope": "Zone.Identifier stream"}
+    value = details.get("ZoneId")
+    if type(value) is int and 0 <= value < 2**32:
+        citation["ZoneId"] = value
+    zone = details.get("Zone")
+    if isinstance(zone, str) and 0 < len(zone) <= 80:
+        citation["Zone"] = zone
+    storage = details.get("Stream storage")
+    if storage in ("Resident", "Nonresident", "Export"):
+        citation["Stream storage"] = storage
+    if storage in ("Resident", "Nonresident"):
+        for field in ("NTFS reference", "Target path", "MFT source"):
+            value = details.get(field)
+            if isinstance(value, str) and value:
+                citation[field] = value if len(value) <= 768 else value[:767] + "…"
+        digest = details.get("MFT SHA-256")
+        if isinstance(digest, str) and re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+            citation["MFT SHA-256"] = digest
+    return citation
 
 
 def history_citation(kind, details):
@@ -92,7 +123,7 @@ def _finding(number, entry):
         ("Case record ID", record["id"]),
         ("Source", record["source"]),
         ("Record locator", record["locator"]),
-        ("Source SHA-256", record["sha256"]),
+        (source_hash_label(record["kind"]), record["sha256"]),
     ])
     details = record.get("details")
     citation = history_citation(record["kind"], details)

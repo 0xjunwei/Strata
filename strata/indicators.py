@@ -11,7 +11,7 @@ from . import __version__, case, observables
 from .indicator_fields import fields
 from .manager import readonly
 from .jobs import Cancelled, identity
-from .report import history_citation
+from .report import history_citation, zone_citation
 
 LIMIT = 25
 
@@ -59,6 +59,8 @@ def _record(bucket, kind, row, observed, field, details):
                   observed=clip(observed), field=field, record=clip(details.get("Record ID"), 64))
     if citation := history_citation(kind, details):
         sample["history"] = citation
+    if citation := zone_citation(kind, details):
+        sample["zone"] = citation
     samples.append(sample)
 
 
@@ -137,6 +139,9 @@ def _search(db, wanted, progress, stopped):
     if sources.get(case.VISITS) and kinds.intersection(("ip", "domain")):
         warnings.append("A host in browser history may come from a redirect, sync or import. "
                         "Corroborate local network activity independently.")
+    if sources.get(case.ZONE) and kinds.intersection(("ip", "domain", "filename", "path", "sha256")):
+        warnings.append("Zone.Identifier is editable, undated metadata. An exported filename may differ from the "
+                        "original. Verify transfers and connections independently. Stream hashes identify metadata only.")
     if sources.get(case.AMCACHE) and kinds.intersection(("registry", "path", "filename", "sha256")):
         warnings.append("Amcache file inventory does not establish execution or identify a user. "
                         "Amcache SHA-1 values are excluded from SHA-256 matching.")
@@ -159,12 +164,12 @@ def _search(db, wanted, progress, stopped):
                     raise Cancelled
                 progress(phase, seen)
             seen += 1
-            _, kind, name, path, _, _, _, raw, historical_path, status, _, _, _ = row
+            _, kind, name, path, _, _, _, raw, historical_path, status, _, _, entity = row
             info = json.loads(raw) if raw else {}
             if not isinstance(info, dict):
                 raise ValueError("Invalid record metadata.")
             matched = set()
-            for k, value, field in fields(kinds, kind, name, path, historical_path, status, info):
+            for k, value, field in fields(kinds, kind, name, path, historical_path, status, info, entity=entity):
                 index = identify(k, value)
                 if index is not None and index not in matched:
                     _record(result[index], kind, row, value, field, info)

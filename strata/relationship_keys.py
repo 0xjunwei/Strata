@@ -99,18 +99,6 @@ def _identifiers(kinds, details):
                 yield "session", logon, str(value), field
 
 
-def _history(path, name):
-    # STRATA reconstructs volume-relative names only. Never turn an
-    # unrelated basename, UNC location or guessed drive into an NTFS pivot.
-    if not isinstance(path, str) or not path.startswith("\\") or len(path) > 32767:
-        return None
-    parts = path[1:].split("\\")
-    if parts[-1].casefold() != name.casefold() or any(p in ("", ".", "..") for p in parts):
-        return None
-    if "/" not in path and ":" not in path and path == path.rstrip():
-        return path
-
-
 def _hive_scope(row):
     # The registry entity records source ID and row ordinal. Two user hives
     # may expose exactly the same HKCU path in a single collection.
@@ -145,7 +133,10 @@ def _observations(row, source, details, kinds):
             if "ntfs" in kinds:
                 yield "ntfs", ref, "", ref, "entity"
             if "path" in kinds and row.get("path_status") in ("snapshot", "reconstructed"):
-                history = _history(row.get("historical_path"), name)
+                history = indicator_fields.volume_path(row.get("historical_path"), name)
+    elif source == case.ZONE and "ntfs" in kinds:
+        if ref := indicator_fields.zone_reference(row.get("entity"), details):
+            yield "ntfs", ref, "", ref, "NTFS reference"
 
     requested = kinds & _OBSERVABLES
     if "sid" in kinds:
@@ -154,7 +145,7 @@ def _observations(row, source, details, kinds):
         return
     path = row.get("path") if isinstance(row.get("path"), str) else ""
     for kind, value, field in indicator_fields.fields(
-            requested, source, name, path, history, row.get("path_status"), details):
+            requested, source, name, path, history, row.get("path_status"), details, entity=row.get("entity")):
         if kind == "account" and re.fullmatch(r"[Ss]-[0-9]+(?:-[0-9]+){2,18}", value):
             # The IOC reader includes named SIDs under account. Keep them
             # distinct here even during a filtered search for names alone.
@@ -184,6 +175,8 @@ def caution(kind, *sources):
         note += " BAM/DAM associates activity with a SID but cannot identify the person or prove a start time."
     if case.AMCACHE in sources:
         note += " Amcache file inventory does not establish execution or identify a user."
+    if case.ZONE in sources:
+        note += " Zone.Identifier is editable, undated metadata. Verify the transfer and any network activity separately."
     return note
 
 

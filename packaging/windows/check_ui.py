@@ -61,17 +61,25 @@ def check(exe, root, manager, url):
             if (record["locator"] != expected or data.get("History view") != "Committed WAL"
                     or not data.get("History sidecar SHA-256") or not data.get("History view SHA-256")):
                 raise RuntimeError("Incorrect browser WAL comparison or provenance.")
+    with client.open(base + "timeline.json?zone_id=3", timeout=15) as response:
+        mark, = json.load(response)["records"]
+        if mark["time"] is not None or mark["details"]["Stream storage"] != "Resident":
+            raise RuntimeError("Incorrect Zone.Identifier export.")
+    with client.open(base + "origins?record=" + str(mark["id"]), timeout=15) as response:
+        linked, = json.load(response)["records"]
+        if linked["weak"] or linked["id"] != download["id"] or not linked["differences"]:
+            raise RuntimeError("Incorrect comparison with browser downloads.")
     target = base + "#record=" + str(child["id"])
     process = subprocess.run([exe, "--headless", "--no-first-run", "--no-default-browser-check",
                               "--disable-background-networking", "--disable-extensions", "--disable-sync",
                               "--user-data-dir=" + str(root / "browser"), "--virtual-time-budget=10000",
                               "--dump-dom", target], capture_output=True, timeout=75)
     if process.returncode or not all(marker in process.stdout for marker in
-                                     (b'id="sessionQuery"', b'id="pidForm"', b"74 records",
+                                     (b'id="sessionQuery"', b'id="pidForm"', b"75 records",
                                       b"<strong>Northwind</strong>", b'<dialog id="record" open',
                                       b'<button id="pidPivot">', b'NewProcessId', b'0xcd0')):
         raise RuntimeError(f"{exe.name} did not render the bundled demo (exit {process.returncode}).")
-    print(f"{exe.name} rendered the 74-record demo. Inspector, session, PID and browser history checks passed.")
+    print(f"{exe.name} rendered the 75-record demo. Inspector, session, PID, browser history and zone checks passed.")
 
 
 def main():

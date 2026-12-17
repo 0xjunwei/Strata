@@ -9,7 +9,28 @@ function initTimeline(){
   page("timeline");
 }
 
+function syncZoneFilter(){
+  const zone=$("kind").value==="Zone.Identifier" || $("filters").elements.activity.value==="zone";
+  $("zoneFilter").hidden=!zone;
+  $("zoneId").disabled=!zone;
+  if(!zone) $("zoneId").value="";
+  const exact=zone && $("zoneId").value==="other";
+  $("zoneExact").hidden=!exact;
+  $("zoneNumber").disabled=!exact;
+  if(!exact) $("zoneNumber").value="";
+}
+
+$("families").addEventListener("click",event=>{
+  if(!event.target.closest("button[data-zone-review]")) return;
+  initTimeline();
+  clearFilters();
+  $("kind").value="Zone.Identifier";
+  timelinePage();
+  window.scrollTo(0,0);
+});
+
 function filterChanged(){
+  syncZoneFilter();
   activity.clear();
   ++timelineRequest;
   $("exports").hidden=true;
@@ -31,6 +52,7 @@ function validComputer(name){
 }
 
 async function timelinePage(offset=0){
+  syncZoneFilter();
   const request=++timelineRequest;
   $("activityScale").hidden=true;
   timelineResult=null;
@@ -39,6 +61,15 @@ async function timelinePage(offset=0){
   $("matches").textContent="Searching…";
   $("results").replaceChildren();
   const filters=Object.fromEntries([...new FormData($("filters"))].filter(([,value])=>value));
+  if(filters.zone_id==="other" && $("zoneNumber").value){
+    const id=$("zoneNumber").value;
+    if(!/^[0-9]{1,10}$/.test(id) || Number(id)<5 || Number(id)>4294967295){
+      filterChanged();
+      warnTimeline("Enter an ID between 5 and 4294967295 or leave Exact ID empty for all other IDs.");
+      return;
+    }
+    filters.zone_id=String(Number(id));
+  }
   if(filters.computer && !validComputer(filters.computer)){
     filterChanged();
     $("eventFilters").open=true;
@@ -87,6 +118,7 @@ async function timelinePage(offset=0){
     $("exports").hidden=!total;
     $("exportNote").textContent=(dated?"UTC filters exclude undated records. ":"")+
       (total?"Exports include all matches across pages.":"")+
+      (total && !$("zoneFilter").hidden?" Exports may include sensitive URLs.":"")+
       (total && (filters.activity==="visit" || filters.kind==="Browser visits")?" Includes full URLs and titles.":"");
     const params=new URLSearchParams(filters);
     for(const fmt of ["csv","json"]) $(fmt).href="timeline."+fmt+"?"+params;
@@ -100,6 +132,7 @@ async function timelinePage(offset=0){
 function clearFilters(){
   activity.clear();
   $("filters").reset();
+  syncZoneFilter();
   familyHint();
   $("reference").disabled=false;
   scopeId=null;

@@ -16,6 +16,7 @@ const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
   key.startsWith("observation:") ? "Matching name in one source" :
   key.startsWith("visit:") ? "Same URL in one History view" :
+  key.startsWith("zone:") ? "Exported zone stream" :
   key.startsWith("task:") ? "Task definition" :
   key.startsWith("registry:") ? "Registry snapshot" :
   key.startsWith("memory:") ? "Memory observation" : "Path or name only";
@@ -47,6 +48,7 @@ const hints = {
   "Jump Lists":"An embedded link records a destination. It cannot establish an open or edit on its own.",
   "Browser visits":"History can include redirects, synced visits and imports. Check the visit source before attributing activity. Titles reflect the URL table in the indexed view.",
   "Browser downloads":"Time is the browser's recorded download start. Check status, redirects and destination. Corroborate completion and execution separately.",
+  "Zone.Identifier":"This stream records an assigned security zone and may include URLs. Its contents can change. It cannot date a download or prove file origin or execution. The stream hash identifies only this metadata.",
   "RecentDocs":"The Registry key timestamp is shared across values. It does not date this reference."
 };
 const browserKind=kind=>kind==="Browser visits" || kind==="Browser downloads";
@@ -85,6 +87,12 @@ function eventLabel(e, related) {
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "";
+  if(e.kind==="Zone.Identifier"){
+    const data=JSON.parse(e.details);
+    context.push("Zone "+esc(data.ZoneId)+" · "+esc(data.Zone));
+    if(data["Stream storage"]) context.push(esc(data["Stream storage"]));
+    if(data.HostUrl) context.push("HostUrl recorded");
+  }
   if(browserKind(e.kind)){
     const data=JSON.parse(e.details);
     for(const key of ["History view","History comparison"]){
@@ -195,6 +203,7 @@ async function loadEvents(append=false){
   const explanation=visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"Same filename as this record or a former name. Verify the path, volume and file reference before linking these observations.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
+    f.entity.startsWith("zone:")?hints["Zone.Identifier"]:
     f.entity.startsWith("registry:")?(hints[batch[0]?.kind] || "Check the original Registry key and corroborate activity independently."):
     ntfs?"":"Grouped by matching path or name only. Different files may have used this location.";
   let html='<div class="subject">'+fileIcon(f.name)+'<div><h2>'+esc(f.name)+'</h2><p>'+subtitle+'</p></div></div>'+
@@ -234,6 +243,8 @@ function evidenceDetails(container, row, data, caseLabel) {
   const hint = logon ? logonGuidance(data) : hints[row.kind];
   const registry = row.entity?.startsWith("registry:");
   const browser = browserKind(row.kind);
+  const zone = row.kind==="Zone.Identifier";
+  const zoneFields=["ZoneId","Zone","HostUrl","ReferrerUrl","Target path","Stream storage","NTFS reference"];
   const history = browser ? historyFields.map(key=>[key,
     key==="Changed History fields" && Array.isArray(data[key])?data[key].join(", "):data[key]]) : [];
   if(browser && !data["History view"]) history.push(["History view","No view information in this index. Check Evidence coverage."]);
@@ -271,6 +282,11 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Service name",data["Service name"]], ["Start mode",data["Start mode"]], ["Account",data.Account],
     ["Image path",data["Image path"]], ["Service DLL",data["Service DLL"]],
     ["Profile SID",data["Profile SID"]], ["Profile path",data["Profile path"]]
+  ] : zone ? [
+    ["Name",row.name], ["Security zone",data.ZoneId+" · "+data.Zone],
+    ["HostUrl",data.HostUrl], ["ReferrerUrl",data.ReferrerUrl],
+    ["Target path",data["Target path"]], ["NTFS reference",data["NTFS reference"]],
+    ["Stream storage",data["Stream storage"]]
   ] : row.kind==="Browser visits" ? [
     ["Site",row.name], ["Visit ID",data["Visit ID"]], ["Visit source",data["Visit source"]],
     ["Transition",data.Transition], ["Transition qualifiers",data["Transition qualifiers"]]
@@ -296,7 +312,8 @@ function evidenceDetails(container, row, data, caseLabel) {
     ]],
     ["Browser database",history],
     ["Recorded fields",Object.entries(data).filter(([key])=>
-      (!recovered || !provenance.has(key)) && (!browser || !historyFields.includes(key)))],
+      (!recovered || !provenance.has(key)) && (!browser || !historyFields.includes(key)) &&
+      (!zone || !zoneFields.includes(key)))],
     ["Registry reconstruction",recovered?[
       ["Recovered hive SHA-256",data["Recovered hive SHA-256"]],
       ...data["Applied Registry logs"].flatMap(log=>[
@@ -305,7 +322,8 @@ function evidenceDetails(container, row, data, caseLabel) {
       ])
     ]:[]],
     ["Source and verification",[
-      ["Source",row.source], ["Record locator",row.locator], [browser?"Main database SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
+      ["Source",row.source], ["Record locator",row.locator],
+      [browser?"Main database SHA-256":zone?"Stream SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
   container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+
@@ -313,7 +331,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     '<span role="status"></span></div>'+
     groups.map(([title,pairs])=>{
       const entries=pairs.filter(([,value])=>value!=null).map(([k,v])=>{
-        const digest=browser && k.endsWith("SHA-256") && /^[0-9a-f]{64}$/i.test(v);
+        const digest=(browser || zone) && k.endsWith("SHA-256") && /^[0-9a-f]{64}$/i.test(v);
         return '<div><dt><bdi>'+esc(k)+'</bdi></dt><dd><bdi'+(digest?' class="historyDigest"':"")+'>'+
           esc(typeof v==="object"?JSON.stringify(v):v)+'</bdi></dd></div>';
       });
@@ -339,7 +357,7 @@ function evidenceDetails(container, row, data, caseLabel) {
   filter();
 }
 
-function show(e,fromTask=null,browserOrigin=null){
+function show(e,fromTask=null,browserOrigin=null,originContext={}){
   findingTools(e);
   window.relationshipTools?.(e.id);
   const details=JSON.parse(e.details);
@@ -404,7 +422,8 @@ function show(e,fromTask=null,browserOrigin=null){
   $("pivot").onclick=()=>pivotFile(e);
   evidenceDetails($("content"),e,details,info?.title);
   window.compareTaskProcess?.(e,details,fromTask);
-  if(browserKind(e.kind)) browserContext(e,browserOrigin,details);
+  if(browserKind(e.kind)) browserContext(e,browserOrigin,details,originContext);
+  if(e.kind==="Zone.Identifier" || e.kind==="Browser downloads") downloadOrigin(e,details,originContext);
   $("record").showModal();
   $("record").scrollTop=0;
 }
@@ -494,12 +513,49 @@ function coverageSource(s){
   const issues=s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue · ':' issues · ')+
     JSON.parse(s.warnings).map(esc).join(" · ")+'</p>':"";
   if(browserKind(s.kind)) return browserInventory(s,issues);
+  if(s.kind==="Zone.Identifier"){
+    return '<div><bdi>'+esc(s.path)+'</bdi> · '+(s.n?"Parsed":"No record")+
+      (s.bytes==null?"":" · "+num(s.bytes)+" bytes")+
+      '<code>Stream SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+issues+'</div>';
+  }
   if(s.registry && window.registryHiveDetails){
     return '<section class="hiveInventory">'+window.registryHiveDetails(s)+issues+'</section>';
   }
   return '<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+' records · '+num(s.bytes||0)+
     ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+issues+'</div>';
 }
+// Each mark is a separate source. Paginate the digests even when an image
+// has thousands of streams so the case summary stays inexpensive to render.
+function zoneInventory(all,n,start=0,issuesOnly=false){
+  const issues=all.filter(s=>s.issues || !s.n || !s.sha256 || s.bytes==null);
+  const sources=issuesOnly?issues:all;
+  const size=25, end=Math.min(start+size,sources.length);
+  const review=n && !issuesOnly?'<button type="button" data-zone-review>Review in timeline ›</button>':"";
+  const toggle=issues.length?'<button type="button" data-zone-page="0" data-step="issues">'+
+    (issuesOnly?"Show all ("+num(all.length):"Issues only ("+num(issues.length))+')</button>':"";
+  const pager=sources.length>size?'<button type="button" data-zone-page="'+(start-size)+'" data-step="prev"'+
+    (start===0?" disabled":"")+'>← Previous</button><button type="button" data-zone-page="'+end+'" data-step="next"'+
+    (end===sources.length?" disabled":"")+'>Next →</button>':"";
+  const count=pager?num(start+1)+"–"+num(end)+" of ":"";
+  return '<section class="zoneInventory" data-issues-only="'+issuesOnly+'"><div class="zoneControls">'+review+toggle+
+    '<span role="status">'+count+num(sources.length)+(sources.length===1?" stream":" streams")+
+    (issuesOnly?" with issues":"")+'</span>'+pager+'</div>'+
+    sources.slice(start,end).map(coverageSource).join("")+'</section>';
+}
+$("families").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-zone-page]");
+  if(!button || button.disabled) return;
+  const sources=info.sources.filter(s=>s.kind==="Zone.Identifier");
+  const list=button.closest(".zoneInventory"), holder=list.parentElement;
+  const start=Number(button.dataset.zonePage);
+  const issuesOnly=list.dataset.issuesOnly==="true";
+  list.outerHTML=zoneInventory(sources,sources.some(s=>s.n),start,
+    button.dataset.step==="issues"?!issuesOnly:issuesOnly);
+  const control=holder.querySelector('button[data-step="'+button.dataset.step+'"]:enabled') ||
+    holder.querySelector('button[data-zone-page]:not([data-step="issues"]):enabled');
+  control?.focus({preventScroll:true});
+  holder.scrollTop=0;
+});
 function coverage(){
   const loaded=info.sources, kinds=info.kinds;
   imageDetails(info.image);
@@ -517,7 +573,7 @@ function coverage(){
     return '<details><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
       '<span class="total">'+num(n)+(n===1?' record':' records')+'</span><span class="badge '+(label==="Parsed"?"ok":"")+'">'+label+
       '</span></summary><div class="sources'+(browserKind(k)?' historySources':'')+'"><p>'+esc(hints[k])+'</p>'+
-      (sources.length?sources.map(coverageSource).join(""):
+      (sources.length?(k==="Zone.Identifier"?zoneInventory(sources,n):sources.map(coverageSource).join("")):
         '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
   }).join("");
   assess();

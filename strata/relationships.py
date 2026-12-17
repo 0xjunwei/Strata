@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from . import __version__, boots, case, indicators, jobs, notebook
 from .manager import readonly
 from .relationship_keys import caution, extract
-from .report import history_citation
+from .report import history_citation, zone_citation
 
 MAX_STEPS = 24
 PAGE = 30
@@ -36,6 +36,8 @@ def _ref(row, side):
                   path=path or row["path"], path_status=row["path_status"], record=row["details"].get("Record ID"))
     if citation := history_citation(row["kind"], row["details"]):
         record["history"] = citation
+    if citation := zone_citation(row["kind"], row["details"]):
+        record["zone"] = citation
     return record
 
 

@@ -7,7 +7,7 @@ const { runInNewContext } = require("node:vm");
 
 const page = {
   window: { addEventListener() {} },
-  document: { getElementById: () => ({}) },
+  document: { getElementById: () => ({ addEventListener() {} }) },
   location: { pathname: "/" },
   URLSearchParams,
   fetch: () => new Promise(() => {})  // Hold initialization at the summary request.
@@ -54,4 +54,19 @@ test("large record citations retain the source locator's exact decimal digits", 
   assert.equal(page.exactRecordId(data, "EVTX record "+exact+" · event 129"), exact);
   assert.equal(page.exactRecordId(data, null), "See source locator");
   assert.equal(page.exactRecordId({"Record ID":54}, "EVTX record 55 · event 1"), 54);
+});
+
+test("zone inventory paginates streams and isolates issues outside the first page", () => {
+  const sources = Array.from({length: 37}, (_, i) => ({
+    kind: "Zone.Identifier", path: "file-" + i, n: 1, bytes: 73, sha256: "a".repeat(64), issues: 0
+  }));
+  const clean = page.zoneInventory(sources, 37);
+  assert.doesNotMatch(clean, /Issues only|file-36/);
+  sources[36] = {...sources[36], path: "<unavailable>", bytes: null, sha256: null, n: 0,
+    issues: 1, warnings: '["<missing>"]'};
+  assert.match(page.zoneInventory(sources, 36), /Issues only \(1\)/);
+  const review = page.zoneInventory(sources, 36, 0, true);
+  assert.match(review, /Show all \(37\)/);
+  assert.match(review, /&lt;unavailable&gt;.*&lt;missing&gt;/);
+  assert.doesNotMatch(review, /<missing>|file-0|data-zone-review/);
 });

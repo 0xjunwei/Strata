@@ -16,10 +16,11 @@ from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
 from . import registry_comparison, registry_recovery, registry_services, registry_startup
-from . import history_recovery, task_cache, task_xml, visits
+from . import history_recovery, task_cache, task_xml, visits, zone, zone_ntfs
 from .images import open_image
 from .paths import build_paths, _valid as valid_reference
 
+ZONE = zone.KIND
 BROWSER = "Browser downloads"
 VISITS = "Browser visits"
 EVENTS = "Windows events"
@@ -45,7 +46,7 @@ HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat"
 HISTORY_SIDECARS = history_recovery.NAMES
 READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
            "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
-           BROWSER: downloads.read, VISITS: visits.read, EVENTS: evtx.read, MEMORY: memory.read,
+           ZONE: zone.read, BROWSER: downloads.read, VISITS: visits.read, EVENTS: evtx.read, MEMORY: memory.read,
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
            PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read,
@@ -165,6 +166,8 @@ def _task_name(parts):
 
 
 def identify(p):
+    if zone.exported_target(p.name):
+        return ZONE
     if _task_name(p.parts):
         return TASK_XML
     name = p.name.casefold()
@@ -285,6 +288,8 @@ def collect(root, *, check=lambda: None):
             if p.is_symlink() or not p.is_file() or (in_bin and name.casefold().startswith("$r")):
                 continue
             if kind := identify(p):
+                if kind == ZONE and (not _regular(p.lstat()) or (os.name == "nt" and ":" in name)):
+                    continue
                 if kind == BROWSER and p.parent != root and not _history_candidate(
                         (part.casefold() for part in p.parent.parts), lambda: _open_regular(p)):
                     continue
@@ -367,6 +372,79 @@ def _ingest_memory(db, folder, files, progress):
             ingest(db, MEMORY, "Memory/" + name, lambda: nullcontext(stream), local=True, progress=progress)
 
 
+class _ZoneStreams:
+    """Queue stream descriptors alongside the private, unpublished case.
+
+    A random fs.mft.get during the sequential MFT pass can move its input
+    cursor. Delay reads until import stability checks and path reconstruction
+    finish. The separate staging database never enters the published case.
+    """
+    def __init__(self, db, folder):
+        self.db = db
+        self.folder = folder
+        self.count = 0
+
+    def add(self, item):
+        if not self.count:
+            self.db.execute("ATTACH DATABASE ? AS streams", (str(Path(self.folder) / "streams.sqlite"),))
+            self.db.execute("""CREATE TABLE streams.queue (
+                event_id INTEGER, identity TEXT, locator TEXT, name TEXT, size TEXT, data BLOB,
+                error TEXT, record_hash BLOB, runs TEXT, allocated TEXT)""")
+        # The sink runs after all non-DOS names in this FILE. Link the last
+        # name to its path row, checking the source, identity and any sibling
+        # names again below before attributing a path to an entire stream.
+        self.db.execute("""INSERT INTO streams.queue VALUES (
+                        (SELECT max(id) FROM main.events),?,?,?,?,?,?,?,?,?)""",
+                        (item.identity, item.locator, item.name, str(item.size), item.data,
+                         item.error, item.record_hash, json.dumps(item.runs), str(item.allocated)))
+        self.count += 1
+
+    def ingest(self, progress, fs=None):
+        from io import BytesIO
+
+        if not self.count:
+            return
+        db = self.db
+        sid, mft, digest = db.execute("SELECT id,path,sha256 FROM sources WHERE kind='MFT'").fetchone()
+        progress("Checking Zone.Identifier streams")
+        entries = db.execute("""
+            SELECT q.identity, q.locator, q.name, q.size, q.data, q.error, q.record_hash, q.runs,
+                   q.allocated, h.path, p.entity=e.entity
+            FROM streams.queue q
+            LEFT JOIN events e ON e.id=q.event_id AND e.source_id=? AND e.entity='ntfs:'||q.identity
+            LEFT JOIN events p ON p.id=e.id-1 AND p.source_id=e.source_id
+            LEFT JOIN historical h ON h.event_id=e.id AND h.status='snapshot' AND e.name=q.name
+            ORDER BY q.rowid""", (sid,))
+        for i, row in enumerate(entries, 1):
+            progress(f"Zone.Identifier · {i:,} of {self.count:,}", force=False)
+            ref, locator, name, size, data, error, digest_bytes, runs, allocated, path, several = row
+            item = zone_ntfs.Candidate(ref, locator, name, int(size), data, error, digest_bytes,
+                                       tuple(map(tuple, json.loads(runs))), int(allocated))
+            entity = "ntfs:" + item.identity
+            target = None if several else path
+            source = f"[{entity}] {target or item.name or '(unnamed)'}:Zone.Identifier"
+            try:
+                raw = zone_ntfs.read_bytes(item, fs)
+            except ValueError as exc:
+                # Unsupported, stale or truncated data must remain visible.
+                db.execute("""INSERT INTO sources(kind,path,issues,warnings)
+                              VALUES (?,?,1,?)""",
+                           (ZONE, source, json.dumps([f"{item.locator} · {exc}"])))
+                continue
+            context = {"NTFS reference": item.identity, "MFT source": mft, "MFT SHA-256": digest,
+                       "Stream storage": "Resident" if item.data is not None else "Nonresident",
+                       "Hash scope": "Zone.Identifier stream"}
+            if target:
+                context["Target path"] = target
+            elif several:
+                context["Path limitation"] = "Several MFT names. Showing the first name only."
+            else:
+                context["Path limitation"] = "No complete snapshot path."
+            options = dict(target=target or item.name, identity=item.identity,
+                           locator=item.locator + " · [ZoneTransfer]", context=context)
+            ingest(db, ZONE, source, lambda: BytesIO(raw), options, progress=progress)
+
+
 class _Hive(NamedTuple):
     size: int
     digest: str
@@ -376,7 +454,7 @@ class _Hive(NamedTuple):
 
 
 def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None,
-           history_mode="wal", browser=None):
+           history_mode="wal", browser=None, zones=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -418,6 +496,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             raise ValueError("Missing or invalid target name")
         if kind == EVENTS:
             entity = "event:" + meta["Category"] + ":" + path.casefold()
+        elif kind == ZONE and not identity:
+            # An exported stream can share a filename with an unrelated target.
+            entity = f"zone:{sid}:{count}"
         elif kind == TASK_XML:
             entity = f"task:{sid}:{count}"
         elif kind in REGISTRY_SOURCES:
@@ -475,7 +556,19 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             else:
                 size = f.seek(0, os.SEEK_END)
                 f.seek(0)
-                digest = progress.digest(f, size, label)
+                if kind == ZONE:
+                    if size > zone.LIMIT:
+                        db.execute("UPDATE sources SET bytes=? WHERE id=?", (size, sid))
+                        raise ValueError("Zone.Identifier exceeds the 64 KiB limit")
+                    # Parse exactly the bytes we hash, even for local exports.
+                    from io import BytesIO
+                    raw = f.read(zone.LIMIT + 1)
+                    if len(raw) != size:
+                        raise ValueError("Incomplete Zone.Identifier stream")
+                    data = BytesIO(raw)
+                    digest = hashlib.sha256(raw).hexdigest()
+                else:
+                    digest = progress.digest(f, size, label)
                 f.seek(0)
             db.execute("UPDATE sources SET bytes=?, sha256=? WHERE id=?", (size, digest, sid))
             if hive:
@@ -485,6 +578,17 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                                    browser=browser)
                 db.execute("INSERT INTO browser_profiles VALUES (?,?)", (sid, visit_sid))
             options = {"partner": partner} if kind == "Recycle Bin" else {}
+            if kind == ZONE:
+                if partner:
+                    options.update(partner)
+                else:
+                    target = zone.exported_target(label)
+                    if not target:
+                        raise ValueError("Invalid exported stream name")
+                    options.update(target=target, context={"Stream storage": "Export",
+                                   "Hash scope": "Zone.Identifier stream"})
+            if kind == "MFT" and zones is not None:
+                options["zone_sink"] = zones.add
             if kind == EVENTS:
                 from .log_coverage import Tally
                 options["coverage"] = {}
@@ -525,6 +629,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                     db.execute("DELETE FROM events WHERE source_id=?", (sid,))
                     warn("Input changed while reading. Records discarded")
                     options.pop("coverage", None)
+                    if zones is not None:
+                        zones.count = 0
             if "coverage" in options:
                 options["tally"].save(db, sid, options["coverage"])
     except (sqlite3.Error, ImportCancelled):
@@ -653,7 +759,7 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
             continue
         kind = identify(Path(name))
         # Volatility exports are deliberately supplied in an evidence folder.
-        if not kind or kind == MEMORY:
+        if not kind or kind in (MEMORY, ZONE):
             continue
         if kind == EVENTS and not evtx.supported_log(name):
             continue
@@ -688,14 +794,14 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
         ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode)
 
 
-def _ingest_image(db, path, fmt, number, progress, *, registry_replay=True, history_mode="wal"):
+def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=True, history_mode="wal"):
     progress("Opening disk image")
     with open_image(path, fmt, progress=progress) as image:
         volume = image.select(number)
         metadata = image.metadata(volume, progress, hash_stream=progress.digest)
         fs = image.filesystem(volume)
         progress(f"Reading NTFS volume {volume.number} at byte {volume.offset:,}")
-        ingest(db, "MFT", r"\$MFT", lambda: nullcontext(fs.mft.fh), progress=progress)
+        ingest(db, "MFT", r"\$MFT", lambda: nullcontext(fs.mft.fh), progress=progress, zones=zones)
         if not db.execute("SELECT 1 FROM events LIMIT 1").fetchone():
             issues = db.execute("SELECT warnings FROM sources").fetchone()[0]
             raise ValueError(f"No MFT records could be read. {issues}")
@@ -704,6 +810,7 @@ def _ingest_image(db, path, fmt, number, progress, *, registry_replay=True, hist
             ingest(db, "USN Journal", r"\$Extend\$UsnJrnl:$J", lambda: nullcontext(fs.usnjrnl.fh),
                    progress=progress)
         _reconstruct(db, progress)
+        zones.ingest(progress, fs)
         metadata["file_hashes"] = filehash.collect(db, fs, progress)
         progress("Locating additional artifacts")
         _additional_artifacts(db, fs, progress, registry_replay=registry_replay, history_mode=history_mode)
@@ -786,8 +893,9 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
             if title is None:
                 title = "Northwind" if demo else root.name
             db.execute("INSERT INTO info VALUES (?, ?)", (title, demo))
+            zones = _ZoneStreams(db, folder)
             if inputs is None:
-                _ingest_image(db, root, fmt, volume, progress, registry_replay=registry_replay,
+                _ingest_image(db, root, fmt, volume, progress, zones=zones, registry_replay=registry_replay,
                               history_mode=history_mode)
                 if memory_dir is not None:
                     _ingest_memory(db, memory_dir, memory_inputs, progress)
@@ -800,9 +908,11 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                                      progress=progress, registry_replay=registry_replay, local=True)
                         continue
                     ingest(db, kind, p.relative_to(root).as_posix(),
-                           lambda: _open_regular(p) if kind == BROWSER else p.open("rb"),
-                           partner, True, progress=progress, history_mode=history_mode)
+                           lambda: _open_regular(p) if kind in (BROWSER, ZONE, "MFT") else p.open("rb"),
+                           partner, True, progress=progress, history_mode=history_mode,
+                           zones=zones if kind == "MFT" else None)
                 _reconstruct(db, progress)
+                zones.ingest(progress)
             progress("Indexing the case")
             db.create_function("fold", 1, str.casefold, deterministic=True)
             db.executescript(INDEXES)

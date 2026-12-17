@@ -148,6 +148,7 @@
         <option value="delete">Deleted</option><option value="references">References</option>
         <option value="download">Browser downloads</option>
         <option value="visit">Browser visits</option>
+        <option value="zone">Zone identifiers</option>
         <option value="launch">Program activity</option>
         <option value="network">Network activity</option>
         <option value="snapshot">MFT snapshots</option>
@@ -159,6 +160,19 @@
       <label>To (UTC)<input type="datetime-local" id="end" name="end" step="1"></label>
       <label>NTFS reference<input type="text" name="reference" id="reference" placeholder="e.g. 8:3" pattern="[0-9]{1,15}:[0-9]{1,5}" title="Record number followed by a colon and sequence number" spellcheck="false"></label>
       <div class="apply"><button type="submit">Apply filters</button><button id="resetFilters" type="button">Reset</button></div>
+      <div id="zoneFilter" hidden>
+        <label>Zone ID<select id="zoneId" name="zone_id" disabled>
+          <option value="">Any zone</option>
+          <option value="0">0 · Local machine</option>
+          <option value="1">1 · Local intranet</option>
+          <option value="2">2 · Trusted sites</option>
+          <option value="3">3 · Internet</option>
+          <option value="4">4 · Restricted sites</option>
+          <option value="other">Other IDs</option>
+        </select></label>
+        <label id="zoneExact" hidden>Exact ID (optional)<input id="zoneNumber" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10" placeholder="All IDs above 4" disabled></label>
+        <p>Zone streams are undated. Leave the UTC range empty to include them. Open a record to compare browser downloads.</p>
+      </div>
       <details id="eventFilters">
         <summary>Windows events, account, IP address and record details</summary>
         <div>
@@ -181,7 +195,7 @@
           <label>IP address<input name="ip" placeholder="IPv4 or IPv6" spellcheck="false"></label>
           <label>Details contain<input name="detail" placeholder="Hash, URL or logon ID" spellcheck="false"></label>
         </div>
-        <p id="familyHint">Families, IDs and Computer filter Windows logs. Include the domain if recorded. Account and IP searches include memory exports. A SID also matches SRUM. Details searches all sources.</p>
+        <p id="familyHint">Families, event IDs and Computer filter Windows logs. Include the domain if recorded. Account and IP searches include memory exports. A SID also matches SRUM. IP addresses in URLs alone cannot establish a connection. Details searches all sources.</p>
       </details>
     </form>
     <p class="notice" id="filterWarning" role="status" hidden></p>

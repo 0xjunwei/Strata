@@ -1,5 +1,5 @@
 """Print an investigator's selected path with inert, source-level citations."""
-from .report import _STYLE, _text, history_citation
+from .report import _STYLE, _text, history_citation, source_hash_label, zone_citation
 
 
 _CSS = """
@@ -65,8 +65,9 @@ def _step(number, record):
     if record["record"] is not None:
         fields.append(("EVTX EventRecordID", record["record"]))
     fields.extend([("Source", record["source"]), ("Record locator", record["locator"]),
-                   ("Source SHA-256", record["sha256"] or "Unavailable")])
+                   (source_hash_label(record["kind"]), record["sha256"] or "Unavailable")])
     fields.extend(history_citation(record["kind"], record.get("history")).items())
+    fields.extend(zone_citation(record["kind"], record.get("zone")).items())
     return f"""<article><div class="strip">
 <span class="step">Step {number:02d}</span><span>{_case(record)}</span>
 <span>Case row ID {_value(record['id'])}</span>

@@ -8,7 +8,7 @@ import re
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from . import case, evtx, observables, task_xml
+from . import case, evtx, observables, paths, task_xml
 from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
@@ -111,24 +111,65 @@ def _host(kinds, value, field):
         yield "domain", value, field
 
 
-def _urls(kinds, d):
+def url_host(value):
+    """Return a literal host without userinfo, port or brackets. No name lookups."""
+    if (not isinstance(value, str) or not re.match(r"(?:https?|ftp)://", value, re.I | re.ASCII)
+            or any(c in value for c in "\r\n\t\0")):
+        return None
+    try:
+        url = urlsplit(value)
+        if "\\" in url.netloc or not url.hostname or url.port == 0:
+            return None
+        authority = url.netloc.rpartition("@")[2]
+        if (url.netloc.count("@") > 1 or any(c.isspace() or not c.isprintable() for c in url.netloc)
+                or authority.endswith(":")):
+            return None
+        if authority.startswith("["):
+            # urlsplit can accept extra text immediately after a closing bracket.
+            host, _, suffix = authority[1:].partition("]")
+            if (suffix and not re.fullmatch(r":[0-9]+", suffix)) or ":" not in host:
+                return None
+            observables.key("ip", host)
+        else:
+            host = authority.partition(":")[0]
+            observables.key("ip" if host.replace(".", "").isdigit() else "domain", host)
+    except ValueError:
+        return None
+    return host
+
+
+def url_hosts(kinds, d, *, zone=False):
+    """Yield only the host in a recognized URL role. Never infer a connection."""
     for field, value in d.items():
-        if not isinstance(field, str) or not _URL.fullmatch(field) or not isinstance(value, str):
+        if not isinstance(field, str) or not isinstance(value, str):
             continue
-        if any(c in value for c in "\r\n\t"):
-            continue
-        try:
-            url = urlsplit(value)
-            if url.scheme not in ("http", "https", "ftp") or "\\" in url.netloc or not url.hostname:
+        if zone:
+            if field not in ("HostUrl", "ReferrerUrl") or not re.match(r"https?://", value, re.I | re.ASCII):
                 continue
-            if url.port == 0:  # Access also validates out-of-range or nonnumeric ports.
-                continue
-        except ValueError:
+        elif not _URL.fullmatch(field):
             continue
-        # Preserve the recorded host's spelling, excluding userinfo and port.
-        host = url.netloc.rpartition("@")[2]
-        host = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
-        yield from _host(kinds, host, field)
+        if host := url_host(value):
+            yield from _host(kinds, host, field)
+
+
+def volume_path(path, name):
+    # Reconstructed paths are volume-relative. Never turn an unrelated basename,
+    # UNC location or guessed drive into an NTFS pivot.
+    if not isinstance(path, str) or not path.startswith("\\") or len(path) > 32767:
+        return None
+    parts = path[1:].split("\\")
+    if parts[-1].casefold() != name.casefold() or any(p in ("", ".", "..") for p in parts):
+        return None
+    if "/" not in path and ":" not in path and path == path.rstrip():
+        return path
+
+
+def zone_reference(entity, details):
+    """An exported stream has no verified file reference, even if its name resembles one."""
+    ref = details.get("NTFS reference")
+    if (details.get("Stream storage") in ("Resident", "Nonresident")
+            and paths._valid(ref) and entity == "ntfs:" + ref):
+        return ref
 
 
 def _path(kinds, value, field):
@@ -276,7 +317,7 @@ def _event(kinds, d):
             yield from _path(kinds, d["ShareLocalPath"], "ShareLocalPath")
 
 
-def fields(kinds, source_kind, name, path, historical_path, path_status, details):
+def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None):
     """Read only fields with known semantics in each source's parser."""
     if source_kind in (case.TASK_XML, case.TASK_CACHE):
         # Use the recorded task name. An XML registration URI can differ.
@@ -314,7 +355,16 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
         return
     if source_kind == case.VISITS:
         if "ip" in kinds or "domain" in kinds:
-            yield from _urls(kinds, details)
+            yield from url_hosts(kinds, details)
+        return
+    if source_kind == case.ZONE:
+        if "filename" in kinds and name:
+            yield "filename", name, "Name"
+        if "path" in kinds and name and zone_reference(entity, details):
+            if target := volume_path(details.get("Target path"), name):
+                yield "path", target, "Target path"
+        if "ip" in kinds or "domain" in kinds:
+            yield from url_hosts(kinds, details, zone=True)
         return
     if source_kind not in _FILES:
         return
@@ -336,7 +386,7 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
     if source_kind == case.BROWSER:
         yield from _file(kinds, _text(details, "Current path"), "Current path")
         if "ip" in kinds or "domain" in kinds:
-            yield from _urls(kinds, details)
+            yield from url_hosts(kinds, details)
     elif source_kind == case.PREFETCH and _text(details, "Candidate executable path"):
         yield from _path(kinds, details["Candidate executable path"], "Candidate executable path")
     elif source_kind == case.SRUM and "account" in kinds and _SID.fullmatch(_text(details, "UserID")):

@@ -1,5 +1,5 @@
 """Printable IOC sweep. Only generated ordinal numbers become fragment links."""
-from .report import _STYLE, _text, history_citation
+from .report import _STYLE, _text, history_citation, source_hash_label, zone_citation
 
 
 _CSS = """
@@ -90,10 +90,11 @@ def _sample(number, sample):
         fields.append(("EVTX EventRecordID", sample.get("record")))
     fields.extend([
         ("Source file", sample["source"]),
-        ("Source SHA-256", sample["sha256"] or "Unavailable"),
+        (source_hash_label(sample["kind"]), sample["sha256"] or "Unavailable"),
         ("Record locator", sample["locator"]),
     ])
     fields.extend(history_citation(sample["kind"], sample.get("history")).items())
+    fields.extend(zone_citation(sample["kind"], sample.get("zone")).items())
     rows = "".join(f"<div><dt>{key}</dt><dd>{_value(value)}</dd></div>" for key, value in fields)
     return (f'<section class="sample"><h4>Sample {number} · {_value(sample["kind"])}</h4>'
             f"<dl>{rows}</dl></section>")

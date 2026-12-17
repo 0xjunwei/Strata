@@ -12,7 +12,7 @@ from .manager import readonly
 TTL = 900
 MAX_BYTES = 96 * 1024
 PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
-               "event_id", "record_id", "family", "ip", "principal", "detail"}
+               "event_id", "record_id", "family", "ip", "principal", "detail", "zone_id"}
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
 PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer"}
@@ -28,7 +28,9 @@ or Sysmon process creation. Use family Process with event_id "1" for the latter.
 Use family Host only for computer name changes (EventLog 6011). The investigator
 selects a specific computer locally in the timeline.
 record_id is one Windows EventRecordID as a decimal string. It is local to a single log.
-For Windows logs and memory exports, ip is one exact IP address. principal is an exact account name or SID.
+ip is one exact IP address. A literal IP in a URL does not establish network activity.
+principal is an exact account name or SID. zone_id is a decimal string for Zone.Identifier
+(e.g. "3" for Internet), or "other" for IDs outside 0 to 4.
 Registry startup, services and profiles are undated configuration snapshots. They cannot establish execution.
 detail searches all sources for a literal metadata substring.
 kind must be one of {list(case.READERS)}. activity must be one of {list(timeline.ACTIONS)}.
@@ -46,6 +48,7 @@ Check for PID reuse and verify source field roles. A WinRM event writer PID by i
 Distinguish the process creator from its target account and privilege assignment from use.
 A local logon ID may recur across boots or computers. A logoff request or disconnect alone cannot confirm an end.
 Do not equate event counts with reboots or treat a report time as the time of a prior shutdown.
+Zone.Identifier is undated, mutable stream metadata. Its source hash identifies the stream alone.
 A record snapshot is undated. Identical names are not proof of identity. No tools are available."""
 
 

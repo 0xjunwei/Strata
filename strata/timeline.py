@@ -6,11 +6,11 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, evtx
+from . import __version__, case, evtx, indicator_fields, zone
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip", "history_source"}
+SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip", "history_source", "zone_id"}
 
 PAGE_SIZE = 75
 ACTIONS = {
@@ -22,6 +22,7 @@ ACTIONS = {
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download",),
     "visit": ("Browser visit",),
+    "zone": (zone.ACTION,),
     "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
                "BAM activity", "DAM activity"),
     "network": ("Network usage interval", "Network connection recorded"),
@@ -79,13 +80,20 @@ def _fold_provider(raw):
     return value.casefold() if value.isprintable() and len(value) <= 256 else None
 
 
-def _log_match(raw, key, needle):
+def _log_match(raw, source, key, needle):
     try:
         fields = json.loads(raw)
     except (TypeError, ValueError, RecursionError):
         return 0
     if not isinstance(fields, dict):
         return 0
+    if source in (case.ZONE, case.VISITS, case.BROWSER):
+        # A URL host is a mention. Do not treat its query string, userinfo,
+        # redirect text or port as an address, a principal or a connection.
+        if key != "ip":
+            return 0
+        hosts = indicator_fields.url_hosts({"ip"}, fields, zone=source == case.ZONE)
+        return int(any(_address(value) == needle for _, value, _ in hosts))
     if key == "principal":
         for field in USER_FIELDS:
             name = fields.get(field)
@@ -166,10 +174,30 @@ def _filter(db, args, *, times_only=False):
         clauses.append("s.kind=?")
         params.append(case.EVENTS)
     elif args.get("principal") or args.get("ip"):
-        clauses.append("s.kind IN (?,?,?,?,?,?,?)")
-        params.extend((case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML))
+        kinds = [case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML]
+        if args.get("ip") and not args.get("principal"):
+            kinds.extend((case.ZONE, case.VISITS, case.BROWSER))
+        clauses.append("s.kind IN (" + ",".join("?" for _ in kinds) + ")")
+        params.extend(kinds)
     if args.get("principal") or args.get("ip"):
-        db.create_function("log_match", 3, _log_match, deterministic=True)
+        db.create_function("log_match", 4, _log_match, deterministic=True)
+    zone_only = "zone_id" in args or args.get("activity") == "zone"
+    if zone_only:
+        clauses.append("s.kind=? AND e.action=?")
+        params.extend((case.ZONE, zone.ACTION))
+    if "zone_id" in args:
+        value = args["zone_id"]
+        predicate = "json_type(e.details,'$.ZoneId')='integer' AND json_extract(e.details,'$.ZoneId')"
+        if value == "other":
+            predicate += " BETWEEN 5 AND 4294967295"
+        elif isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value) and int(value) < 2**32:
+            predicate += "=?"
+            params.append(int(value))
+            value = str(int(value))
+        else:
+            raise ValueError("Choose a numeric ZoneId or other.")
+        clauses.append(_event_test(predicate))
+        conditions["zone_id"] = value
     if "history_source" in args:
         from .navigation import profile_sources
         profile = profile_sources(db, args["history_source"])
@@ -242,7 +270,7 @@ def _filter(db, args, *, times_only=False):
             params.extend(int(code) for code in codes)
         elif key in ("principal", "ip"):
             value = _address(value.strip()) if key == "ip" else value.strip().casefold().replace("/", "\\")
-            clauses.append(_event_test("log_match(e.details,?,?)=1"))
+            clauses.append(_event_test("log_match(e.details,s.kind,?,?)=1"))
             params.extend([key, value])
         elif key == "detail":
             # Details are stored as json.dumps output. Match an escaped fragment
@@ -260,7 +288,7 @@ def _filter(db, args, *, times_only=False):
             clauses.append("h.status=?" if has_paths else "0")
             if has_paths:
                 params.append(value)
-        elif key == "activity":
+        elif key == "activity" and value != "zone":
             if value not in ACTIONS:
                 raise ValueError("Unknown activity")
             reasons = ACTIONS[value]
@@ -308,8 +336,9 @@ def _filter(db, args, *, times_only=False):
         raise ValueError("End precedes start.")
     # Keep restricted event searches on by_source. A chronological scan here
     # can otherwise deserialize millions of unrelated MFT and USN rows.
-    narrow = conditions.get("kind") not in (None, "MFT", "USN Journal") or SOURCE_FILTERS.intersection(conditions)
-    if times_only and not (SOURCE_FILTERS | {"kind"}).intersection(conditions):
+    narrow = (zone_only or conditions.get("kind") not in (None, "MFT", "USN Journal")
+              or SOURCE_FILTERS.intersection(conditions))
+    if times_only and not zone_only and not (SOURCE_FILTERS | {"kind"}).intersection(conditions):
         # Timestamp-only queries don't need per-row lookups in the source table.
         sql = " FROM events e" + join
     elif narrow and not {"file", "reference", "start", "end"}.intersection(conditions):

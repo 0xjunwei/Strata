@@ -11,6 +11,8 @@ from dissect.ntfs.mft import MftRecord
 from dissect.ntfs.util import segment_reference
 from dissect.regf.regf import RegistryHive, RegistryKeyNotFoundError
 
+from . import zone_ntfs
+
 EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
 LINK = bytes.fromhex("4c0000000114020000000000c000000000000046")
 RECENT = r"Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs"
@@ -27,7 +29,7 @@ def ref(number):
     return f"{number & ((1 << 48) - 1)}:{number >> 48}"
 
 
-def mft(f, emit, warn, *, check=lambda: None):
+def mft(f, emit, warn, *, check=lambda: None, zone_sink=None):
     header = f.read(32)
     size = struct.unpack_from("<I", header, 28)[0]
     if header[:4] != b"FILE" or size not in (1024, 2048, 4096):
@@ -60,8 +62,13 @@ def mft(f, emit, warn, *, check=lambda: None):
                             meta[f"{prefix} {key}"] = utc(getattr(attr.attr, key))
                 emit(fn.file_name, "File record snapshot", f"FILE {index} · offset {index * size}",
                      meta, identity=identity)
+            if zone_sink is not None:
+                stream = zone_ntfs.find(r, index, identity)
         except (ValueError, EOFError, OverflowError, IndexError, AttributeError, struct.error, NtfsError) as exc:
             warn(f"FILE {index}: {exc}")
+        else:
+            if zone_sink is not None and stream is not None:
+                zone_sink(stream)
 
 
 REASONS = {

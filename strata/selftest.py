@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, lead_report, leads, log_coverage,
-               navigation, observables, pids, programs, relationship_report, relationships, sample, sessions,
+               navigation, observables, origins, pids, programs, relationship_report, relationships, sample, sessions,
                task_process, tasks, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
@@ -118,6 +118,11 @@ def run():
                   "Registry startup and profile mappings")
             download, = timeline.page(db, {"activity": "download"})["records"]
             check(download["time"] == "2026-03-12T07:59:30.0000000Z", "browser download time")
+            mark, = timeline.page(db, {"zone_id": "3"})["records"]
+            same, = origins.page(db, {"record": str(download["id"])})["records"]
+            check(mark["time"] is None and mark["entity"] == "ntfs:2:3" and same["id"] == mark["id"]
+                  and same["sha256"] == mark["sha256"] and same["differences"] and not same["weak"],
+                  "Zone.Identifier comparison and hash scope")
             match, = navigation.page(db, {"record": str(download["id"])})["records"]
             check(match["roles"] == ["Tab URL"] and match["time"] == "2026-03-12T07:59:12.0000000Z",
                   "browser download tab and visit comparison")
@@ -134,7 +139,7 @@ def run():
             for t in review["telemetry"]), "review coverage")
         check("Investigation leads" in lead_report.render(review), "lead report")
         matches = indicators.scan([out], observables.parse("Travel.pdf\ndomain,example.org"))
-        check([row["count"] for row in matches["cases"][0]["results"]] == [4, 1],
+        check([row["count"] for row in matches["cases"][0]["results"]] == [5, 2],
               "exact filename and domain matches")
         check("Travel.pdf" in indicator_report.render(matches), "indicator report")
         explorer = relationships.Explorer()

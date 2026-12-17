@@ -31,7 +31,7 @@ def usn(name, file, mask, clock, number=1, seq=3, parent=5, directory=False):
                  number, stamp(clock), mask, 0, 0, 16 if directory else 32, len(text), 60) + text).ljust(size, b"\0")
 
 
-def file_record(index, name, clock, seq=3, parent=5, directory=False):
+def file_record(index, name, clock, seq=3, parent=5, directory=False, zone=None):
     def attr(code, value):
         n = align(24 + len(value))
         return (pack("<IIBBHHHIHBB", code, n, 0, 0, 0, 0, 0, len(value), 24, 0, 0)
@@ -39,7 +39,14 @@ def file_record(index, name, clock, seq=3, parent=5, directory=False):
     block = bytearray(1024)
     times = pack("<4Q", *[stamp(clock)] * 4)
     fn = pack("<Q", parent | 1 << 48) + times + bytes(24) + bytes([len(wide(name))//2, 1]) + wide(name)
-    data = attr(16, times + bytes(40)) + attr(48, fn) + b"\xff" * 4 + bytes(4)
+    data = attr(16, times + bytes(40)) + attr(48, fn)
+    if zone:
+        label = wide("Zone.Identifier")
+        start = align(24 + len(label))
+        length = align(start + len(zone))
+        stream = pack("<IIBBHHHIHBB", 128, length, 0, len(label)//2, 24, 0, 2, len(zone), start, 0, 0)
+        data += ((stream + label).ljust(start, b"\0") + zone).ljust(length, b"\0")
+    data += b"\xff" * 4 + bytes(4)
     pack_into("<4sHHQHHHHII", block, 0, b"FILE", 48, 3, 0, seq, 1, 56, 3 if directory else 1, 56+len(data), 1024)
     pack_into("<I", block, 44, index)
     block[48:50] = block[510:512] = block[1022:1024] = b"ab"
@@ -224,9 +231,11 @@ def generate(root):
     old, new = "Budget draft.xlsx", "Budget Q1.xlsx"
     names = ["$MFT", "Suppliers.csv", "Travel.pdf", "Minutes.docx", "Forecast.xlsx",
              ".", "Receipts.zip", "Contacts.csv", new, "Finance"]
+    mark = (b"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.org/docs/Travel.pdf\r\n"
+            b"ReferrerUrl=https://intranet.northwind.invalid/policies/travel\r\n")
     (root / "$MFT").write_bytes(b"".join(
         file_record(i, name, "08:04:15", seq=1 if i in (5, 9) else 3,
-                    directory=i in (5, 9), parent=9 if i == 8 else 5)
+                    directory=i in (5, 9), parent=9 if i == 8 else 5, zone=mark if i == 2 else None)
         for i, name in enumerate(names)))
     journal = bytearray()
     journal.extend(usn("Planning", 9, 256, "08:01:00", len(journal), seq=1, directory=True))
