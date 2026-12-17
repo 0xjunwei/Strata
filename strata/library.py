@@ -60,7 +60,9 @@ def _case_size(root, path):
 def _counts(db):
     # Reading two bounded tables separately avoids a quadratic join if a
     # database has missing indexes or duplicate source IDs.
-    limit = 16384
+    # Legacy cases can contain a source per alternate data stream. Keep
+    # the same SQL instruction, row-length and wall-clock budgets.
+    limit = 65536
     totals = {}
     for key, n, first, last in db.execute(
             "SELECT source_id,n,first,last FROM source_totals NOT INDEXED LIMIT ?", (limit + 1,)):
@@ -95,6 +97,24 @@ def _counts(db):
     return records, [kinds[k] for k in sorted(kinds)]
 
 
+def _inventory_totals(db):
+    """Bound the library preview by artifact kinds, independent of stream count."""
+    records, kinds = 0, {}
+    for name, inputs, n, issues, first, last in db.execute(
+            "SELECT kind,inputs,n,issues,first,last FROM inventory_totals NOT INDEXED LIMIT 65"):
+        name = _text(name)
+        if len(kinds) >= 64 or name in kinds or not _number(inputs):
+            raise ValueError("Invalid inventory totals")
+        for stamp in (first, last):
+            if stamp is not None:
+                _text(stamp, 64)
+        if (first is None) != (last is None) or first and (not n or first > last):
+            raise ValueError("Invalid inventory range")
+        records = _number(records + _number(n))
+        kinds[name] = dict(kind=name, inputs=inputs, n=n, issues=_number(issues), first=first, last=last)
+    return records, [kinds[k] for k in sorted(kinds)]
+
+
 def _metadata(db):
     # No events fallback. Opening a legacy case is an explicit user action.
     budget = 1000
@@ -113,7 +133,7 @@ def _metadata(db):
     tables = {}
     for name, table_type, page in db.execute(
             "SELECT name,type,rootpage FROM sqlite_schema WHERE name COLLATE NOCASE IN "
-            "('info','sources','events','provenance','source_totals') LIMIT 6"):
+            "('info','sources','events','provenance','source_totals','inventory_totals') LIMIT 7"):
         if table_type != "table" or not page or page < 2:
             raise ValueError("Invalid table")
         tables[name] = page
@@ -133,7 +153,8 @@ def _metadata(db):
                     result[field] = (_text(data[field]) if field in ("format", "serial")
                                      else _number(data[field]))
     if "source_totals" in tables:
-        result["records"], result["kinds"] = _counts(db)
+        result["records"], result["kinds"] = (
+            _inventory_totals(db) if "inventory_totals" in tables else _counts(db))
         result["status"] = "ready"
     return result
 

@@ -98,7 +98,13 @@ CREATE TABLE search_paths (
 INSERT OR IGNORE INTO search_paths
     SELECT e.entity, fold(COALESCE(h.path, e.path))
     FROM events e LEFT JOIN historical h ON h.event_id=e.id;
-""" + SOURCE_TOTALS
+""" + SOURCE_TOTALS + """
+CREATE UNIQUE INDEX totals_by_source ON source_totals(source_id);
+CREATE TABLE inventory_totals AS
+    SELECT s.kind, count(*) AS inputs, sum(coalesce(t.n,0)) AS n, sum(s.issues) AS issues,
+           min(t.first) AS first, max(t.last) AS last
+    FROM sources s LEFT JOIN source_totals t ON t.source_id=s.id GROUP BY s.kind;
+"""
 
 
 class ImportCancelled(Exception):

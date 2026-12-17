@@ -62,6 +62,48 @@ class LibraryTest(unittest.TestCase):
         self.assertNotIn("events", reads)
         self.assertEqual(self.path.stat().st_mtime_ns, before.st_mtime_ns)
 
+    def test_large_legacy_inventory_preserves_totals(self):
+        self.change("""WITH RECURSIVE seq(i) AS (
+                       VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<20000)
+                       INSERT INTO sources(kind) SELECT 'Zone.Identifier' FROM seq;
+                       INSERT INTO source_totals SELECT id,1,NULL,NULL FROM sources WHERE id>4;""")
+        card = self.query()
+        self.assertEqual(card["status"], "ready")
+        self.assertEqual(card["records"], 20010)
+        self.assertEqual(card["kinds"][-1]["inputs"], 20000)
+
+    def test_new_inventory_is_bounded_by_kind_instead_of_stream_count(self):
+        self.change("""DROP TABLE source_totals;
+                       CREATE TABLE historical(event_id INTEGER PRIMARY KEY,path TEXT,status TEXT);
+                       WITH RECURSIVE seq(i) AS (
+                       VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<100000)
+                       INSERT INTO sources(kind) SELECT 'Zone.Identifier' FROM seq;
+                       INSERT INTO events(source_id,entity,name,path,action)
+                       SELECT id,'zone:'||id,'x','x','Zone identifier' FROM sources WHERE id>4;""")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.create_function("fold", 1, str.casefold)
+            db.executescript(case.INDEXES)
+        with patch("strata.library._counts", side_effect=AssertionError("Unbounded source scan")):
+            card = self.query()
+        self.assertEqual(card["status"], "ready")
+        self.assertEqual(card["records"], 100000)
+        self.assertEqual(card["kinds"][-1], dict(kind="Zone.Identifier", n=100000,
+                         inputs=100000, issues=0, first=None, last=None))
+        self.assertEqual(card["kinds"][0]["issues"], 5)
+
+    def test_rejects_invalid_inventory_totals(self):
+        self.change("CREATE TABLE inventory_totals(kind,inputs,n,issues,first,last)")
+        for row in (("MFT", 0, 1, 0, None, None), ("MFT", 1, -1, 1, None, None),
+                    ("MFT", 1, 1, -1, None, None), ("MFT", 1, 1, 0, "later", "earlier")):
+            with self.subTest(row=row), closing(sqlite3.connect(self.path)) as db:
+                db.execute("DELETE FROM inventory_totals")
+                db.execute("INSERT INTO inventory_totals VALUES (?,?,?,?,?,?)", row)
+                db.commit()
+                self.assertEqual(self.query()["status"], "unavailable")
+        self.change("""DROP TABLE inventory_totals;
+                       CREATE VIEW inventory_totals AS SELECT * FROM events""")
+        self.assertEqual(self.query()["status"], "unavailable")
+
     def test_provenance_exposes_only_volume_fields(self):
         image = dict(format="VMDK", disk_size=1024, serial="A000", volume=2)
         with closing(sqlite3.connect(self.path)) as db, db:
