@@ -129,6 +129,15 @@
     <div id="scope" hidden><strong id="scopeName"></strong> <button id="removeScope">Show all files ×</button></div>
     <div id="sourceScope" hidden><div><strong id="sourceScopeName"></strong><span id="sourceScopeProvider"></span></div>
       <button id="backToCoverage">Back to coverage</button><button id="removeLogScope">All logs ×</button></div>
+    <div id="historyCompare" hidden>
+      <div role="group" aria-label="Compare this profile with its main database">
+        <button type="button" data-compare="" aria-pressed="true">All records</button>
+        <button type="button" data-compare="added" aria-pressed="false">View only</button>
+        <button type="button" data-compare="changed" aria-pressed="false">Changed from main</button>
+        <button type="button" data-compare="unchanged" aria-pressed="false">Same as main</button>
+      </div>
+      <p>Choose All records to include uncompared rows. Other filters compare parsed fields at the same visit or download ID.</p>
+    </div>
     <form id="filters" autocomplete="off">
       <label>File, site or page title<input type="search" id="match" name="q" spellcheck="false" placeholder="Search these records…"></label>
       <label>Artifact<select name="kind" id="kind"><option value="">All sources</option></select></label>

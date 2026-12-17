@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.18.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.19.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -89,7 +89,34 @@ In a fresh demo, open **Case timeline** and choose **Activity → Browser downlo
 
 **Interpretation.** URL comparisons use literal equality for the tab, referrers, download URL and recorded redirect chain within one acquisition. Results show up to 24 candidates nearest the start time, or the most recent dated visits first when the start is unknown. Visit trails stop at missing or ambiguous references, cycles or 24 records. A time difference and a shared URL support further investigation. Check file creation and process evidence before concluding that a download completed or a program ran.
 
-Distinguish [visit sources](https://github.com/chromium/chromium/blob/main/components/history/core/browser/history_types.h) such as sync and import from the recorded [navigation transition](https://github.com/chromium/chromium/blob/main/ui/base/page_transition_types.h). A typed transition alone cannot identify who supplied the address. A URL table title is a snapshot at acquisition. Duration may include inactive time. Visit and download readers share the same source hash and may each flag the same unreplayed sidecar. Cases indexed before 0.18 need a fresh import to add visits. Keep the old case and its notes.
+Distinguish [visit sources](https://github.com/chromium/chromium/blob/main/components/history/core/browser/history_types.h) such as sync and import from the recorded [navigation transition](https://github.com/chromium/chromium/blob/main/ui/base/page_transition_types.h). A typed transition alone cannot identify who supplied the address. A URL table title reflects the selected database view. Duration may include inactive time. The two readers share one acquisition and can flag the same issue. Preserve prior indexes and notes. Build a new case to add visits to pre-0.18 cases or to use reconstruction on pre-0.19 cases.
+
+## Compare browser history with its transaction logs
+
+When a browser updates its History database, committed changes can still be in a separate write-ahead log (WAL). A rollback journal serves a different purpose. It can hold page contents from before an in-progress change. Preserve the full directory, including sidecars. Only use files acquired together.
+
+In **New case**, inspect an artifact folder or disk image. Choose the **Browser history** setting for this import.
+
+| Setting | CLI equivalent | What reaches the timeline |
+| --- | --- | --- |
+| **Committed WAL** (default) | `--history-mode wal` | The last verified commit in the continuous WAL sequence when available. Otherwise the main database. |
+| **WAL or rollback journal** | `--history-mode both` | Also allows a possible earlier view from a validated rollback journal. Two nonempty log types together cause a fallback to the main database. |
+| **Main file only** | `--history-mode main` | The original main database. Adjacent names are reported without opening the sidecar files. |
+
+**Try it in the demo.** Open **Evidence coverage → Browser visits**. Check **Source files and SHA-256**, then open **Profile timeline**.
+
+1. **View only** returns visit 211. **Same as main** returns 201 and 205.
+2. **Changed from main** returns the download of `Travel.pdf`. Open it to inspect the changed field names, state, recorded end time and byte count.
+3. **All records** shows the four observations together. Export CSV or JSON to preserve the selected rows and reconstruction metadata. The source SHA-256 identifies the physical main file. Cite the sidecar, derived SHA-256, locator and commit frame as applicable.
+4. If the comparison finds **Main only** rows, coverage lists the count and up to 12 example locators. Use **Main file only** in a separate case to review those records. They do not appear twice on a reconstructed timeline.
+
+![Demo profile timeline with a recorded visit present only in the WAL view](docs/history-recovery.png)
+
+**How to interpret the differences.** STRATA compares the parsed fields at the same visit or download ID within one acquisition. A changed page title can affect multiple visit rows. A shared ID alone cannot establish continuity, the time of a change or its cause. Read warnings before drawing conclusions. If either reader reports incomplete data, STRATA withholds comparisons for that reader. Rows without a completed comparison are visible under **All records**.
+
+**Validation and limits.** STRATA checks same-folder names or allocated NTFS parent references, works on isolated copies and uses one view for both readers. It checks [WAL headers, salts and cumulative checksums](https://sqlite.org/fileformat2.html#walformat), stops at a broken chain and reports excluded tails. Commit frame numbers start at one. They do not establish a time. The end offset is exclusive. [Rollback journal recovery](https://sqlite.org/fileformat2.html#the_rollback_journal) requires complete, checksummed segments, a compatible first page and a supported generation. An offline copy cannot establish [the original lock state](https://www.sqlite.org/lockingv3.html#the_rollback_journal). Treat rollback output as a candidate and verify that the files belong together. Checksums alone cannot prove that association.
+
+The candidate must pass [SQLite quick_check](https://sqlite.org/pragma.html#pragma_quick_check) and Chromium table checks. Recovery is limited to 512 MiB each for the main database, sidecar and rebuilt view. STRATA keeps the original database as the fallback, reports skipped files, and never applies a journal to the evidence. It does not replay shared memory, carve free space or interpret trailing bytes as deleted records.
 
 **Privacy.** URLs are displayed as text. History, timeline exports and reports can contain access tokens, search terms and private page titles. The default AI projection hides visit sites, titles and URLs even with file paths enabled. Including raw details discloses them. Inspect the exact selection before sharing.
 
@@ -470,6 +497,7 @@ evidence/
   Windows/AppCompat/Programs/Amcache.hve
   Users/Casey/NTUSER.DAT
   Users/Casey/AppData/Local/Microsoft/Edge/User Data/Default/History
+  Users/Casey/AppData/Local/Microsoft/Edge/User Data/Default/History-wal
   Users/Casey/AppData/Roaming/Microsoft/Windows/Recent/
     Budget.lnk
     AutomaticDestinations/example.automaticDestinations-ms
@@ -494,8 +522,8 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Recycle Bin `$I` v1/v2 | Original path, size and time sent to the bin | A paired $R name is checked in the same folder only. Its contents are neither hashed nor recovered. |
 | `*.lnk` | LinkInfo local or network paths, relative paths and target times | No IDList-only targets. ANSI fallback uses Windows-1252. Target times cannot establish when the shortcut was used. |
 | Automatic and Custom Jump Lists | Embedded links in OLE streams or by signature in custom files | No DestList ranking or interaction times. Signature matches require verification. |
-| Chromium History, visits (Edge, Chrome) | Visit and URL IDs, URL, title, time, supported source, transition flags, duration and recorded referrer IDs | Main database only. No WAL or journal replay. Missing or ambiguous URL joins raise warnings. |
-| Chromium History, downloads (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | Main database only. No WAL or journal replay. Verify completion separately. The browser hash can describe partial content. |
+| Chromium History, visits (Edge, Chrome) | Visit and URL IDs, URL, title, time, supported source, transition flags, duration and recorded referrer IDs | One selected History view. Check the recovery status and input hashes. Missing or ambiguous URL joins raise warnings. |
+| Chromium History, downloads (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | One selected History view. Check the recovery status and input hashes. Verify completion separately. The browser hash can describe partial content. |
 | Task definitions | Windows/System32/Tasks XML with recorded name, principal, action and trigger types, executable paths and COM class IDs | Current configuration only. Arguments and scripts are excluded. |
 | SOFTWARE, TaskCache | Separate Tree and Tasks records with original key locators, name, ID, available index and stored hash | A missing peer can reflect incomplete collection or Registry replay. |
 | EVTX | Selected Security and System events including startup, shutdown, computer name and clock changes, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
@@ -511,7 +539,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 
 Disk import looks for machine hives in resolved System32\\config directories, Amcache.hve under Windows\\AppCompat\\Programs and active NTUSER.DAT files by filename. Check the full hive path for copies and alternate installations. Extracted collections use filenames. Independent readers can report the same source hash for a single hive.
 
-To load a browser database on its own, choose **Artifact folder** and point to the directory containing the file named **History**. Keep the profile path for attribution. Image imports discover available History databases through active MFT records. STRATA uses a temporary private copy for SQLite and needs enough free space for the main file. Warnings flag detected sidecars and oversized fields. URLs are inert text. The demo shows a browser download for Travel.pdf, a file record and a Recycle Bin entry. A matching name or path requires corroboration.
+To load a browser database on its own, choose **Artifact folder** and point to the directory containing the file named **History**. Keep the profile path for attribution. Image imports discover available History databases through active MFT records. Allow scratch space for private copies of the main file, the adjacent logs and a possible reconstructed view. Check [browser recovery](#compare-browser-history-with-its-transaction-logs) before interpreting a missing row. URLs are inert text. The demo shows a browser download for Travel.pdf, a file record and a Recycle Bin entry. A matching name or path requires corroboration.
 
 ## Historical paths
 

@@ -23,10 +23,38 @@ _LIMITS = {
     "Jump Lists": "A destination reference alone cannot establish whether a person opened the target.",
     "RecentDocs": "The Registry key shares its last-write time across entries. Individual references are undated.",
     "Browser visits": "History can include redirects, imported or synced visits. A URL or page title alone "
-                      "cannot establish a local connection, user intent or download. Only the main database was read.",
+                      "cannot establish a local connection, user intent or download.",
     "Browser downloads": "The event time records the download start. Check the recorded state and corroborate "
                          "completion, file contents and later use separately.",
 }
+
+
+def history_citation(kind, details):
+    """Project only the reconstruction fields into bounded samples and path exports."""
+    if kind not in ("Browser downloads", "Browser visits") or not isinstance(details, dict):
+        return {}
+    view = details.get("History view")
+    if view not in ("Committed WAL", "Rollback candidate"):
+        return {}
+    citation = {"History view": view}
+    comparison = details.get("History comparison")
+    if comparison in ("View only", "Changed from main", "Same as main"):
+        citation["History comparison"] = comparison
+    sidecar = details.get("History sidecar")
+    if isinstance(sidecar, str) and sidecar.casefold() in ("history-wal", "history-journal"):
+        citation["History sidecar"] = sidecar
+    frame = details.get("WAL commit frame")
+    if view == "Committed WAL" and type(frame) is int and 0 < frame < 2**32:
+        citation["WAL commit frame"] = frame
+    for key in ("History sidecar SHA-256", "History view SHA-256"):
+        value = details.get(key)
+        if isinstance(value, str) and re.fullmatch(r"[a-fA-F0-9]{64}", value):
+            citation[key] = value
+    caution = details.get("History caution")
+    if isinstance(caution, str) and caution:
+        citation["History caution"] = caution if len(caution) <= 512 else caution[:511] + "…"
+    return citation
+
 
 # Prevent invisible direction changes in names and metadata from disguising extensions.
 _UNSAFE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
@@ -67,8 +95,14 @@ def _finding(number, entry):
         ("Source SHA-256", record["sha256"]),
     ])
     details = record.get("details")
+    citation = history_citation(record["kind"], details)
+    if citation:
+        facts.extend(citation.items())
+        details = {k: v for k, v in details.items() if k not in citation or v != citation[k]}
     metadata = "<h4>Parser details</h4>" + _fields(details.items()) if details else ""
     limit = _LIMITS.get(record["kind"])
+    if citation:
+        limit += " Check the main file and sidecar hashes. Verify the locator in the reconstructed History view."
     caution = f'<p class="limit">{_text(limit)}</p>' if limit else ""
     return f"""<article>
 <div class="label">Finding {number:02d} &nbsp; / &nbsp; {_text(record['kind'])}</div>
@@ -204,6 +238,6 @@ def render(report):
 Confirm significant findings against the original artifacts. A shared path or name alone cannot establish file identity.</p>
 <h2>Selected records</h2>{entries or '<p>No findings selected.</p>'}
 {_image(case.get('image'))}{_coverage(case)}
-<footer>Source hashes cover the parsed artifact streams. Control and direction marks may appear as escaped code points.
+<footer>Source hashes identify the acquired artifacts. Control and direction marks may appear as escaped code points.
 Handle this report as sensitive case material.</footer>{demo}
 </main></body></html>""".encode("utf-8")

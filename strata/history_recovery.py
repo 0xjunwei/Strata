@@ -1,0 +1,295 @@
+"""Select one source-scoped, read-only Chromium History view for both readers.
+
+Only private, inert copies are passed to the page readers. Copied sidecars
+never receive a SQLite-recognized companion name. The main database and the
+chosen view always have separate hashes, even if already checkpointed.
+"""
+from contextlib import closing
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from typing import Callable
+
+from . import downloads, history_journal, history_wal, visits
+
+NAMES = ("history-wal", "history-journal")
+LIMIT = 512 * 1024 * 1024
+CHANGES = {"added": "View only", "changed": "Changed from main", "unchanged": "Same as main"}
+LABELS = {"wal": "Committed WAL", "rollback": "Rollback candidate"}
+
+
+@dataclass(frozen=True)
+class Companion:
+    name: str
+    open: Callable
+    reference: str = ""
+
+
+@dataclass(frozen=True)
+class Inputs:
+    members: list[Companion]
+    unique: bool = True
+    verify: Callable = lambda: None
+
+
+@dataclass(frozen=True)
+class View:
+    main: downloads.Snapshot
+    selected: downloads.Snapshot
+    report: dict
+    fields: dict
+    warning: str = ""
+
+
+def _copy(member, path, info, check):
+    with member.open() as source:
+        length = source.seek(0, os.SEEK_END)
+        info["bytes"] = length
+        if length < 0 or length > LIMIT:
+            raise ValueError("Outside the 512 MiB recovery limit")
+        source.seek(0)
+        digest = hashlib.sha256()
+        with path.open("xb") as dest:
+            while dest.tell() < length:
+                check()
+                block = source.read(min(1024 * 1024, length - dest.tell()))
+                if not block:
+                    raise ValueError("Incomplete sidecar copy")
+                dest.write(block)
+                digest.update(block)
+            if dest.tell() != length or source.read(1):
+                raise ValueError("Sidecar size changed while copying")
+        info["sha256"] = digest.hexdigest()
+
+
+def _check_database(snapshot, check):
+    """Read with the same SQLite restrictions as the Chromium readers."""
+    def probe(db, warn, check):
+        if db.execute("PRAGMA main.quick_check(1)").fetchone() != ("ok",):
+            raise ValueError("SQLite quick_check failed")
+        sources = set()
+        for name in ("downloads", "visits", "urls", "downloads_url_chains", "visit_source"):
+            columns = downloads._columns(db, name)
+            if name == "downloads" and "id" in columns and {"target_path", "current_path", "full_path"} & columns:
+                sources.add("downloads")
+            if name == "visits" and {"id", "url", "visit_time"} <= columns:
+                sources.add("visits")
+            if name == "urls" and "visits" in sources and not {"id", "url"} <= columns:
+                sources.remove("visits")
+        yield sources
+
+    with closing(downloads._history(snapshot.path, None, check, probe)) as result:
+        return next(result)
+
+
+def _file(path, check):
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        while data := f.read(1024 * 1024):
+            check()
+            digest.update(data)
+        return downloads.Snapshot(path, f.tell(), digest.hexdigest())
+
+
+def _dimensions(main, facts):
+    """Distinguish the size declared by SQLite from physical allocation."""
+    with main.path.open("rb") as stream:
+        header = stream.read(100)
+    if len(header) != 100 or header[:16] != b"SQLite format 3\0":
+        return ""
+    page = int.from_bytes(header[16:18], "big")
+    page = 65536 if page == 1 else page
+    pages = int.from_bytes(header[28:32], "big")
+    if page < 512 or page & (page - 1):
+        return ""
+    physical, tail = divmod(main.size, page)
+    facts.update({"Main page size": page, "Main physical pages": physical})
+    if tail:
+        facts["Partial page bytes"] = tail
+    if not pages or header[24:28] != header[92:96]:
+        facts["Main header pages"] = "Unconfirmed"
+        return "SQLite cannot confirm the main header page count."
+    facts["Main header pages"] = pages
+    difference = main.size - pages * page
+    if difference > 0:
+        facts["Bytes beyond declared size"] = difference
+        return f"{difference:,} bytes beyond the declared main size. Extra bytes do not establish additional records."
+    if difference < 0:
+        facts["Missing main bytes"] = -difference
+        return f"Main file is {-difference:,} bytes shorter than its declared size."
+    return ""
+
+
+def prepare(main, inputs, mode, check):
+    """Select a validated candidate or explain why the main file was retained."""
+    check()
+    sidecars = []
+    report = dict(state="main", mode=mode, sidecars=sidecars, view_sha256=main.sha256,
+                  view_bytes=main.size, facts={}, comparison=None)
+    fields = {"History view": "Main database"}
+    dimensions = _dimensions(main, report["facts"])
+
+    def baseline(reason, *, skipped=False):
+        if dimensions:
+            reason += " " + dimensions
+        report["reason"] = reason
+        if skipped:
+            report["state"] = "skipped"
+        if skipped or dimensions:
+            fields["History caution"] = reason
+        return View(main, main, report, fields, fields.get("History caution", ""))
+
+    if not inputs.members:
+        return baseline("No adjacent WAL or rollback journal found.")
+    for member in inputs.members:
+        entry = dict(name=member.name, bytes=None, sha256=None)
+        if member.reference:
+            entry["reference"] = member.reference
+        sidecars.append(entry)
+    names = ", ".join(x["name"] for x in sidecars[:3])
+    if mode == "main":
+        return baseline(f"{names} present. Main database only selected. Sidecars were not read.", skipped=True)
+    if not inputs.unique or len({s["name"].casefold() for s in sidecars}) != len(sidecars):
+        return baseline(f"{names} present. Ambiguous names or unresolved parent. No pairing.", skipped=True)
+    if main.size > LIMIT:
+        return baseline(f"{names} present. Main database exceeds the 512 MiB recovery limit.", skipped=True)
+
+    active = []
+    for i, (member, item) in enumerate(zip(inputs.members, sidecars)):
+        check()
+        path = main.path.parent / f"aux-{i}.bin"
+        try:
+            _copy(member, path, item, check)
+        except Exception as exc:
+            check()
+            item["error"] = str(exc)[:110] if isinstance(exc, ValueError) else f"Cannot read file ({type(exc).__name__})"
+            continue
+        if item["bytes"]:
+            if item["name"].casefold() == NAMES[1]:
+                with path.open("rb") as stream:
+                    if stream.read(8) == bytes(8):
+                        report["facts"]["Rollback journal header"] = "First eight bytes are zero"
+            active.append((item, path))
+    errors = [s["error"] for s in sidecars if "error" in s]
+    if errors:
+        return baseline(f"{names} · {errors[0]}. Pairing skipped.", skipped=True)
+    if not active:
+        return baseline(f"{names} empty. No pages to apply.")
+    if len(active) != 1:
+        return baseline(f"{names} both contain data. Conflicting journal modes. No pairing.", skipped=True)
+
+    item, source = active[0]
+    state = "wal" if item["name"].casefold() == NAMES[0] else "rollback"
+    if state == "rollback" and "Rollback journal header" in report["facts"]:
+        return baseline(f"{item['name']} · Zeroed rollback journal header. No verifiable transaction.", skipped=True)
+    if state == "rollback" and mode != "both":
+        return baseline(f"{names} present. Rollback reconstruction requires explicit selection.", skipped=True)
+    output = main.path.parent / "selected.sqlite"
+    engine = history_wal if state == "wal" else history_journal
+    try:
+        facts = engine.recover(main.path, source, output, check)
+        selected = _file(output, check)
+        try:
+            supported = _check_database(selected, check)
+        except ValueError as exc:
+            raise ValueError("Candidate failed SQLite or table validation") from exc
+        if not supported:
+            raise ValueError("No supported History tables in candidate")
+        try:
+            prior = _check_database(main, check)
+        except ValueError:
+            prior = None
+        if prior is not None and not prior <= supported:
+            raise ValueError("Candidate lacks a supported History table found in the main database")
+    except (ValueError, OSError) as exc:
+        check()
+        why = str(exc)[:180] if isinstance(exc, ValueError) else f"Input or output error ({type(exc).__name__})"
+        return baseline(f"{item['name']} · {why}. Kept the main database.", skipped=True)
+
+    reason = ("Latest verified commit in the continuous WAL prefix. Verify that both files belong together."
+              if state == "wal" else
+              "Possible pre-transaction state. The journal cannot establish whether rollback was pending.")
+    warning = " ".join(filter(None, (facts.get("Caution"), dimensions)))
+    if prior is None:
+        warning = (warning + " Main database validation failed. Comparison unavailable.").strip()
+    if warning:
+        warning = f"{item['name']} · {warning}"
+        reason += " " + warning
+    report.update(state=state, reason=reason, view_bytes=selected.size,
+                  view_sha256=selected.sha256, facts={**report["facts"], **facts}, main_checked=prior is not None)
+    fields.update({"History view": LABELS[state], "History view SHA-256": selected.sha256,
+                   "History sidecar": item["name"], "History sidecar SHA-256": item["sha256"],
+                   "History caution": reason})
+    if state == "wal":
+        fields["WAL commit frame"] = facts["Commit frame"]
+    return View(main, selected, report, fields, warning)
+
+
+def compare(db, sid, first, view, visit_reader, incomplete, check):
+    """Merge two monotonically ordered, source-local ID streams.
+
+    Only update existing event details. A failed or lossy comparison must not
+    leave partial labels or turn missing observations into claims of deletion.
+    """
+    if view.selected is view.main:
+        return None
+    if incomplete or not view.report["main_checked"]:
+        return {"state": "unavailable", "reason": "Reader issues or an unverified main database."}
+
+    def stop(message):
+        raise ValueError("Cannot establish a complete baseline")
+
+    def number(locator):
+        return int(locator.rsplit("=", 1)[1])
+
+    def baseline(conn, warn, check):
+        table = "visits" if visit_reader else "downloads"
+        if downloads._columns(conn, table):
+            reader = visits._records if visit_reader else downloads._records
+            yield from reader(conn, warn, check)
+
+    counts = dict(state="complete", added=0, changed=0, unchanged=0, main_only=0)
+    def missing(record):
+        counts["main_only"] += 1
+        if counts["main_only"] <= 12:
+            counts.setdefault("main_only_locators", []).append(record[2])
+
+    db.execute("SAVEPOINT history_compare")
+    try:
+        with closing(downloads._history(view.main.path, stop, check, baseline)) as before:
+            old = next(before, None)
+            rows = db.execute("""SELECT id,locator,path,time,details FROM events
+                                 WHERE id>=? AND source_id=? ORDER BY id""", (first, sid))
+            for key, locator, path, time, details in rows:
+                check()
+                current = json.loads(details)
+                while old and number(old[2]) < number(locator):
+                    missing(old)
+                    old = next(before, None)
+                if not old or locator != old[2]:
+                    category = "added"
+                else:
+                    prior_path, _, _, meta, prior_time = old
+                    keys = (current.keys() - view.fields.keys()) | meta.keys()
+                    changes = sorted(k for k in keys if k not in current or k not in meta or current[k] != meta[k])
+                    if not visit_reader and prior_path != path:
+                        changes.append("Recorded path")
+                    if time != prior_time:
+                        changes.append("Event time (UTC)")
+                    category = "changed" if changes else "unchanged"
+                    if changes:
+                        current["Changed History fields"] = changes
+                    old = next(before, None)
+                counts[category] += 1
+                current["History comparison"] = CHANGES[category]
+                db.execute("UPDATE events SET details=? WHERE id=?", (json.dumps(current), key))
+            while old:
+                check()
+                missing(old)
+                old = next(before, None)
+    except ValueError:
+        db.execute("ROLLBACK TO history_compare")
+        counts = {"state": "unavailable", "reason": "Main database reader reported incomplete evidence."}
+    db.execute("RELEASE history_compare")
+    return counts

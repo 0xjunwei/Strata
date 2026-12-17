@@ -15,7 +15,7 @@ PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
                "event_id", "record_id", "family", "ip", "principal", "detail"}
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
-PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "provider", "computer"}
+PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.

@@ -173,5 +173,5 @@ def _records(db, warn, check):
 
 
 def read(stream, emit, warn, *, check=lambda: None):
-    """Parse only the private main-file copy. Never navigate, fetch or decode a URL."""
+    """Parse only the private database copy. Never navigate, fetch or decode a URL."""
     downloads.read(stream, emit, warn, check=check, reader=_records)

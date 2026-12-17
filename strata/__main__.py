@@ -61,6 +61,10 @@ def main():
     ingest.add_argument("--volume", type=int, help="NTFS volume number shown by inspect")
     ingest.add_argument("--no-registry-replay", dest="registry_replay", action="store_false",
                         help="Read only the main Registry hives and skip adjacent .LOG1 and .LOG2 files")
+    ingest.add_argument("--history-mode", choices=("wal", "both", "main"), default="wal",
+                        help="Chromium History view. Use validated WAL commits by default (wal), "
+                             "also consider a pre-transaction rollback journal view (both), or "
+                             "read only the main database (main). Recovery uses private copies.")
     ingest.add_argument("--memory-dir", type=Path,
                         help="Include same-host Volatility CSVs from this folder with a disk image")
     ingest.add_argument("--memory-file", action="append", metavar="NAME",
@@ -135,11 +139,12 @@ def main():
             args.format, args.volume = "auto", None
             args.memory_dir, args.memory_file = None, None
             args.registry_replay = True
+            args.history_mode = "wal"
             sample.generate(args.source)
         if args.command != "view":
             summary = case.build(args.source, args.case, args.command == "demo", fmt=args.format,
                                  volume=args.volume, memory_dir=args.memory_dir, memory_files=args.memory_file,
-                                 registry_replay=args.registry_replay,
+                                 registry_replay=args.registry_replay, history_mode=args.history_mode,
                                  progress=lambda msg: print(msg, flush=True))
             if summary["path_counts"]:
                 print("Paths · " + " · ".join(f"{n:,} {k}" for k, n in summary["path_counts"].items()))

@@ -88,6 +88,15 @@
         <div id="checking" role="status" hidden>Inspecting evidence…</div>
         <div class="error" id="sourceError" role="alert" hidden></div>
         <div id="volumes" hidden></div>
+        <fieldset id="historyPanel" aria-describedby="historyHelp" hidden>
+          <legend>Browser history <span id="historyCount"></span></legend>
+          <div class="historyModes">
+            <label><input type="radio" id="historyWal" name="historyMode" value="wal" checked>Committed WAL</label>
+            <label><input type="radio" id="historyBoth" name="historyMode" value="both">WAL or rollback journal</label>
+            <label><input type="radio" id="historyMain" name="historyMode" value="main">Main file only</label>
+          </div>
+          <p id="historyHelp" aria-live="polite"></p>
+        </fieldset>
         <div id="registryPanel" hidden>
           <label><input type="checkbox" id="registryReplay" checked aria-describedby="registryHelp">Recover pending Registry changes</label>
           <p id="registryHelp">Compare the main hive with an in-memory copy rebuilt from matching .LOG1 and .LOG2 files. Gaps before the first transaction are flagged as partial replay. Clear to read only the main hive.</p>

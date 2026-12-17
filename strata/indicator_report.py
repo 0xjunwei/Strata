@@ -1,5 +1,5 @@
 """Printable IOC sweep. Only generated ordinal numbers become fragment links."""
-from .report import _STYLE, _text
+from .report import _STYLE, _text, history_citation
 
 
 _CSS = """
@@ -93,6 +93,7 @@ def _sample(number, sample):
         ("Source SHA-256", sample["sha256"] or "Unavailable"),
         ("Record locator", sample["locator"]),
     ])
+    fields.extend(history_citation(sample["kind"], sample.get("history")).items())
     rows = "".join(f"<div><dt>{key}</dt><dd>{_value(value)}</dd></div>" for key, value in fields)
     return (f'<section class="sample"><h4>Sample {number} · {_value(sample["kind"])}</h4>'
             f"<dl>{rows}</dl></section>")
@@ -152,8 +153,9 @@ The same record may match multiple indicators. Counts cannot establish unique ex
 <table><thead><tr><th scope="col">Indicator</th>{columns}</tr></thead><tbody>{''.join(rows)}</tbody></table>
 <h2>Evidence samples</h2>
 <p>Samples are limited to {limit:,} per indicator per case. Counts include all matching records.
-First and last times refer to dated observations only. Verify the source file hash and locator against the
-original evidence. Case row IDs are local to each database. EVTX record IDs are specific to a log.</p>
+First and last times refer to dated observations only. Check input hashes against the original evidence.
+For recovered History rows, verify the locator in the reconstructed view.
+Case row IDs are local to each database. EVTX record IDs are specific to a log.</p>
 {''.join(details) or '<p>No matching records to display.</p>'}
 <footer>Control characters and direction marks may appear as escaped code points. Handle this report as sensitive case material.</footer>
 </main></body></html>"""

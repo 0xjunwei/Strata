@@ -34,6 +34,10 @@ def run():
               and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")
         check({s["kind"] for s in info["sources"]} == set(case.READERS) - {case.SRUM} and all(s["n"] and not s["issues"] for s in info["sources"]),
               "artifact parser coverage")
+        history = {s["kind"]: s["history"] for s in info["sources"] if s["kind"] in (case.BROWSER, case.VISITS)}
+        check(history[case.BROWSER]["state"] == "wal" and history[case.BROWSER]["comparison"]["changed"] == 1
+              and history[case.VISITS]["comparison"]["added"] == 1
+              and history[case.VISITS]["comparison"]["unchanged"] == 2, "committed History WAL comparison")
         with closing(readonly(out)) as db:
             check(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "database integrity")
             item, = case.search(db, r"Planning\Budget")

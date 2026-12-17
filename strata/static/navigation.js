@@ -1,13 +1,23 @@
 "use strict";
 
+$("families").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-history-source]");
+  if(!button) return;
+  const source=info.sources.find(s=>s.id===Number(button.dataset.historySource) && browserKind(s.kind));
+  if(source) focusHistory({source_id:source.id,source:source.path});
+});
+
 // The case server receives local record IDs only. Never fetch a recorded URL.
-async function browserContext(anchor, origin){
+async function browserContext(anchor, origin, details){
   const trail=anchor.kind==="Browser visits";
+  const view=details["History view"];
+  const label=[view,details["History comparison"]].filter(Boolean).join(" · ");
   const panel=document.createElement("section");
   panel.className="visitContext";
   panel.innerHTML='<div class="visitHead"><h3>'+(trail?"Visit trail":"Visits matching this download")+'</h3></div>'+
-    '<p class="visitGuide">'+(trail?"Selected visit first. Each step follows the recorded from_visit ID within this History file.":
-      "Exact URL matches in this History file, nearest to download start first. A match alone cannot establish what triggered the download.")+'</p>'+
+    (label?'<p class="historyState">Selected record · '+esc(label)+'</p>':"")+
+    '<p class="visitGuide">'+(trail?"Selected visit first. Each step follows the recorded from_visit ID within the same History view.":
+      "Exact URL matches in this History view, nearest to download start first. A match alone cannot establish what triggered the download.")+'</p>'+
     '<div class="visitOutput" role="status">Reading browser records…</div>';
   $("content").querySelector(".notice").after(panel);
   if(origin){

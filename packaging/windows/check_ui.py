@@ -53,6 +53,14 @@ def check(exe, root, manager, url):
     with client.open(base + "timeline.json?history_source=" + str(trail["source_id"]), timeout=15) as response:
         if len(json.load(response)["records"]) != 4:
             raise RuntimeError("Incorrect History export.")
+    profile = base + "timeline.json?history_source=" + str(trail["source_id"])
+    for change, expected in (("added", "visits.id=211"), ("changed", "downloads.id=1")):
+        with client.open(profile + "&history_change=" + change, timeout=15) as response:
+            record, = json.load(response)["records"]
+            data = record["details"]
+            if (record["locator"] != expected or data.get("History view") != "Committed WAL"
+                    or not data.get("History sidecar SHA-256") or not data.get("History view SHA-256")):
+                raise RuntimeError("Incorrect browser WAL comparison or provenance.")
     target = base + "#record=" + str(child["id"])
     process = subprocess.run([exe, "--headless", "--no-first-run", "--no-default-browser-check",
                               "--disable-background-networking", "--disable-extensions", "--disable-sync",

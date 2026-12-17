@@ -33,6 +33,31 @@ function go(url) {
 }
 let kind="image",inspected=null,revision=0,autoName="",busy=false,job=null,poll;
 let memorySelection=null, memoryRevision=0;
+function historyMode(){
+  return $("newCase").elements.historyMode.value;
+}
+function historyCount(data){
+  if(!data.history_mains) return "";
+  const n=data.history_mains, journals=data.history_journals, wals=data.history_sidecars-journals;
+  const items=[n+" History file"+(n===1?"":"s")];
+  if(wals) items.push(wals+" WAL file"+(wals===1?"":"s"));
+  if(journals) items.push(journals+" rollback journal"+(journals===1?"":"s"));
+  if(!data.history_sidecars) items.push("No adjacent WAL or journal");
+  return items.join(" · ");
+}
+function historyHelp(){
+  $("historyHelp").textContent={
+    wal:"Use the last valid commit in the write-ahead log (WAL) when available. Verify that the log belongs to this profile. STRATA works on copies.",
+    both:"Use a valid WAL or try to reconstruct the state before a transaction from a rollback journal. Verify the file pairing. A valid journal alone cannot prove it was active at capture. STRATA works on copies.",
+    main:"Skip adjacent logs and journals. The main database may lack recent commits or include an interrupted write. STRATA reads a copy."
+  }[historyMode()];
+}
+$("historyPanel").onchange=historyHelp;
+function resetRecovery(){
+  $("registryReplay").checked=true;
+  $("historyWal").checked=true;
+  historyHelp();
+}
 function memoryFiles(){
   return [...$("memoryFiles").querySelectorAll("input:checked")].map(input=>input.value);
 }
@@ -87,7 +112,8 @@ $("memoryBrowse").onclick=async()=>{
 function clearSelection(){
   inspected=null;
   hidden("registryPanel");
-  $("registryReplay").checked=true;
+  hidden("historyPanel");
+  resetRecovery();
   hidden("memoryPanel");hidden("memoryOptions");
   $("attachMemory").checked=false;
   $("memoryPath").value="";
@@ -183,6 +209,8 @@ async function inspectSource(path) {
       $("name").value=autoName;
     }
     showVolumes(result);
+    $("historyCount").textContent=historyCount(result);
+    hidden("historyPanel",kind==="folder" && !result.history_mains);
     hidden("registryPanel",false);
     hidden("memoryPanel",kind!=="image");
     hidden("manual");
@@ -285,7 +313,7 @@ function renderJob(entry){
   message("jobTitle",job.title);
   message("jobPath",job.path);
   const issues=job.issues?" · "+job.issues+(job.issues===1?" issue":" issues")+". Review Evidence coverage.":"";
-  message("jobMessage",done?job.records.toLocaleString("en-US")+" records indexed"+issues:job.message);
+  message("jobMessage",done?job.records.toLocaleString("en-US")+" record"+(job.records===1?"":"s")+" indexed"+issues:job.message);
   hidden("progress",!active);
   $("progress").removeAttribute("value");
   const percent=job.message.match(/· (\d+)%/);
@@ -309,6 +337,7 @@ $("newCase").onsubmit=async e=>{
     const memory=$("attachMemory").checked?{memory_key:memorySelection.memory_key,memory_files:memoryFiles()}:{};
     const result=await api("create",{key:inspected.key,volume,title:$("name").value.trim(),
                                     registry_replay:$("registryReplay").checked,
+                                    history_mode:historyMode(),
                                     directory:$("destination").value.trim(),...memory});
     $("cancel").disabled=false;
     renderJob(result);
@@ -321,7 +350,7 @@ $("cancel").onclick=async()=>{
 };
 async function dismiss(){
   await api("dismiss",{id:job.id});
-  $("registryReplay").checked=true;
+  resetRecovery();
   if(job.state==="done"){
     $("name").value="";
     evidenceType("image");

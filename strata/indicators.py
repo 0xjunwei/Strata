@@ -11,6 +11,7 @@ from . import __version__, case, observables
 from .indicator_fields import fields
 from .manager import readonly
 from .jobs import Cancelled, identity
+from .report import history_citation
 
 LIMIT = 25
 
@@ -52,10 +53,13 @@ def _record(bucket, kind, row, observed, field, details):
         s = str(value)
         return s if len(s) <= size else s[:size] + "…"
 
-    samples.append(dict(id=eid, time=time, action=clip(action, 120), kind=kind, name=clip(name, 256),
-                        path=clip(history if history and status in ("snapshot", "reconstructed") else path),
-                        source=clip(source), sha256=digest, locator=clip(locator, 256),
-                        observed=clip(observed), field=field, record=clip(details.get("Record ID"), 64)))
+    sample = dict(id=eid, time=time, action=clip(action, 120), kind=kind, name=clip(name, 256),
+                  path=clip(history if history and status in ("snapshot", "reconstructed") else path),
+                  source=clip(source), sha256=digest, locator=clip(locator, 256),
+                  observed=clip(observed), field=field, record=clip(details.get("Record ID"), 64))
+    if citation := history_citation(kind, details):
+        sample["history"] = citation
+    samples.append(sample)
 
 
 def _queries(db, wanted):

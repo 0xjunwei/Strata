@@ -166,7 +166,10 @@ def _browser(profile):
     browser.mkdir(parents=True)
     portal = "https://intranet.northwind.invalid/"
     policy = portal + "policies/travel"
-    with closing(sqlite3.connect(browser / "History")) as db:
+    # Capture a real committed WAL before SQLite checkpoints on close.
+    # Preserve an earlier download state and two visits in the main database.
+    working = browser / "working"
+    with closing(sqlite3.connect(working)) as db:
         db.executescript("""
             CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT);
             CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER,
@@ -190,11 +193,20 @@ def _browser(profile):
         db.executemany("INSERT INTO visits VALUES (?,?,?,?,?,?)", (
             (201, 7, stamp("07:58:00") // 10, 0, no_redirect | address_bar, 45_000_000),
             (205, 19, stamp("07:58:45") // 10, 201, no_redirect, 27_000_000),
-            (211, 26, stamp("07:59:12") // 10, 205, no_redirect, 60_000_000),
         ))
-        db.execute("INSERT INTO downloads VALUES (1,?,?,?,1,8712,8712,?)",
-                   (r"C:\Documents\Travel.pdf", stamp("07:59:30") // 10, stamp("07:59:34") // 10, policy))
+        db.execute("INSERT INTO downloads VALUES (1,?,?,NULL,0,0,8712,?)",
+                   (r"C:\Documents\Travel.pdf", stamp("07:59:30") // 10, policy))
         db.commit()
+        db.execute("PRAGMA journal_mode=WAL").fetchone()
+        db.execute("PRAGMA wal_autocheckpoint=0")
+        db.execute("INSERT INTO visits VALUES (211,26,?,205,?,60000000)",
+                   (stamp("07:59:12") // 10, no_redirect))
+        db.execute("UPDATE downloads SET end_time=?, state=1, received_bytes=8712 WHERE id=1",
+                   (stamp("07:59:34") // 10,))
+        db.commit()
+        (browser / "History").write_bytes(working.read_bytes())
+        (browser / "History-wal").write_bytes((browser / "working-wal").read_bytes())
+    working.unlink()
 
 
 def generate(root):

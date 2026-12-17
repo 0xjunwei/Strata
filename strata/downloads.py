@@ -1,4 +1,4 @@
-"""Chromium History downloads. Read a private copy of the SQLite main file only.
+"""Chromium History downloads. Read the chosen isolated SQLite view.
 
 Schema, URL chain ordering and legacy timestamp migration are documented in
 Chromium's components/history/core/browser/download_{database.cc,row.h,constants.h}.
@@ -223,7 +223,7 @@ def _history(path, warn, check, reader=_records):
 
 @dataclass(frozen=True)
 class Snapshot:
-    """A private main-file copy shared by the two History readers."""
+    """A private database copy shared by the two History readers."""
     path: Path
     size: int
     sha256: str

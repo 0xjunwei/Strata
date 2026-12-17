@@ -176,6 +176,15 @@ def _filter(db, args, *, times_only=False):
         conditions["history_source"] = int(args["history_source"])
         clauses.append("s.id IN (" + ",".join("?" for _ in profile) + ")")
         params.extend(profile)
+    if "history_change" in args:
+        from .history_recovery import CHANGES
+        value = args["history_change"]
+        if ("history_source" not in args or not isinstance(value, str) or value not in CHANGES):
+            raise ValueError("Choose a History profile and a supported comparison.")
+        # Only select parser labels. A matching title, URL or path is irrelevant.
+        conditions["history_change"] = value
+        clauses.append(_event_test("""json_extract(e.details,'$."History comparison"')=?"""))
+        params.append(CHANGES[value])
     if "log_source" in args:
         # Paths and event record numbers can recur in multiple collected logs.
         conditions["log_source"] = _log_source(db, args["log_source"])

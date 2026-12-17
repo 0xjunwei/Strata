@@ -328,7 +328,7 @@ def server(path=None, port=0, *, manager=None):
                 if strict and any(not v[0].strip() for v in values.values()):
                     raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items()
-                        if v[0] or k in ("log_source", "history_source", "provider", "computer")}
+                        if v[0] or k in ("log_source", "history_source", "history_change", "provider", "computer")}
                 with closing(readonly(source)) as db:
                     if route in ("pids.csv", "pids.json"):
                         from . import pids

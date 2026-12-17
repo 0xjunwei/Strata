@@ -108,18 +108,35 @@ function clearFilters(){
 }
 function clearLogScope(){
   logScope=null;
+  $("historyCompare").hidden=true;
   $("kind").disabled=false;
   $("sourceScope").hidden=true;
   $("backToCoverage").hidden=false;
   $("removeLogScope").textContent="All logs ×";
 }
+function selectHistoryChange(change){
+  for(const button of $("historyCompare").querySelectorAll("button")){
+    button.setAttribute("aria-pressed",String(button.dataset.compare===change));
+  }
+  if(change) logScope.history_change=change;
+  else delete logScope.history_change;
+}
+$("historyCompare").onclick=event=>{
+  const button=event.target.closest("button[data-compare]");
+  if(!button || !logScope?.history_source || !$("filters").reportValidity()) return;
+  selectHistoryChange(button.dataset.compare);
+  timelinePage();
+};
 function focusHistory(data){
   $("record").close();
   initTimeline();
   clearFilters();
   logScope={history_source:String(data.source_id)};
   $("sourceScopeName").textContent=data.source;
-  $("sourceScopeProvider").textContent="Visits and downloads from this History file. Exports include sensitive URLs and titles.";
+  const current=info.sources.find(s=>s.id===Number(data.source_id))?.history;
+  $("sourceScopeProvider").textContent=historyView(current)+" · Visits and downloads from this profile. Exports include sensitive URLs and titles.";
+  $("historyCompare").hidden=!["wal","rollback"].includes(current?.state);
+  selectHistoryChange("");
   $("backToCoverage").hidden=true;
   $("removeLogScope").textContent="All sources ×";
   $("sourceScope").hidden=false;

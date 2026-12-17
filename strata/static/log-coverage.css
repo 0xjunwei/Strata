@@ -49,3 +49,15 @@
 }
 @container (max-width:440px){#logFilter{gap:10px;padding:12px}#logFilter button[type=reset]{justify-self:start;min-height:25px;padding:4px 0}}
 @container (max-width:352px){#logFilter{grid-template-columns:1fr}}
+
+#historyCompare[hidden]{display:none}
+#historyCompare{margin:0 0 20px;color:var(--muted);font-size:13px}
+#historyCompare>div{display:flex;gap:3px 17px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+#historyCompare button{background:none;box-shadow:none;border-radius:0;border:0;border-bottom:2px solid transparent;padding:9px 1px;color:inherit;line-height:1.4;font-size:13px;min-height:38px}
+#historyCompare button:is([aria-pressed=true],:hover){color:var(--green);border-color:currentColor}
+#historyCompare button[aria-pressed=true]{font-weight:650}
+#historyCompare p{margin:9px 0 0;max-width:88ch;line-height:1.5}
+@media(max-width:560px){
+  #historyCompare>div{display:grid;grid-template-columns:1fr 1fr;gap:3px 10px}
+  #historyCompare button{white-space:normal;padding-inline:2px}
+}

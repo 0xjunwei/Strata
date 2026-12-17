@@ -1,5 +1,5 @@
 """Print an investigator's selected path with inert, source-level citations."""
-from .report import _STYLE, _text
+from .report import _STYLE, _text, history_citation
 
 
 _CSS = """
@@ -66,6 +66,7 @@ def _step(number, record):
         fields.append(("EVTX EventRecordID", record["record"]))
     fields.extend([("Source", record["source"]), ("Record locator", record["locator"]),
                    ("Source SHA-256", record["sha256"] or "Unavailable")])
+    fields.extend(history_citation(record["kind"], record.get("history")).items())
     return f"""<article><div class="strip">
 <span class="step">Step {number:02d}</span><span>{_case(record)}</span>
 <span>Case row ID {_value(record['id'])}</span>
@@ -122,5 +123,6 @@ def render(result) -> str:
 <p class="guide">Steps follow the investigator’s selection order. Check the timestamps to establish chronology.
 Shared fields alone cannot establish causation, transfer or identity.</p>
 <div class="cases">{legend}</div>{''.join(path)}
-<footer>Verify each record at its locator in the original source. The SHA-256 identifies the source artifact.</footer>
+<footer>Source SHA-256 identifies the original artifact. For recovered History rows, check the sidecar hash
+and verify the locator in the reconstructed view.</footer>
 </main></body></html>"""

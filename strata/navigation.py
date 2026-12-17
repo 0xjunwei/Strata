@@ -196,6 +196,26 @@ def _matches(db, sid, data, when, records, warnings):
         records.append(item)
 
 
+def _same_view(db, downloads_id, visits_id):
+    """Identical main databases can have different committed WALs."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_recovery'").fetchone():
+        return True  # pre-0.19 case
+    rows = db.execute("""SELECT CASE WHEN length(CAST(report AS BLOB))<=131072 THEN report END
+                         FROM history_recovery WHERE source_id IN (?,?) LIMIT 3""",
+                      (downloads_id, visits_id)).fetchall()
+    if not rows:
+        return True
+    if len(rows) != 2:
+        return False
+    try:
+        versions = [json.loads(raw, object_pairs_hook=distinct_fields) for raw, in rows]
+        a, b = versions
+        return (bool(re.fullmatch("[0-9a-f]{64}", a["view_sha256"])) and
+                all(a[k] == b[k] for k in ("state", "view_sha256", "sidecars")))
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return False
+
+
 def profile_sources(db, source_id):
     """Resolve both reader IDs from one acquisition, never a path or hash alone."""
     sid = _number(source_id, 2**53)
@@ -208,7 +228,8 @@ def profile_sources(db, source_id):
         if pairs:
             download, visit = pairs[0]
             if (len(pairs) != 1 or _source(db, download, []) != (case.BROWSER, path, sha)
-                    or _source(db, visit, []) != (case.VISITS, path, sha)):
+                    or _source(db, visit, []) != (case.VISITS, path, sha)
+                    or not _same_view(db, download, visit)):
                 raise ValueError("Cannot verify the paired History readers.")
             return download, visit
     return (sid,)
@@ -238,7 +259,8 @@ def page(db, args):
             pair = db.execute("SELECT visits FROM browser_profiles WHERE downloads=?", (sid,)).fetchone()
             if not pair:
                 warnings.append("No visit source was indexed for this History file.")
-            elif _source(db, pair[0], warnings) != (case.VISITS, source, sha):
+            elif (_source(db, pair[0], warnings) != (case.VISITS, source, sha)
+                  or not _same_view(db, sid, pair[0])):
                 raise ValueError("The paired source does not match this History file.")
             else:
                 _matches(db, pair[0], data, boots.logged_utc(time), records, warnings)

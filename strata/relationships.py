@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from . import __version__, boots, case, indicators, jobs, notebook
 from .manager import readonly
 from .relationship_keys import caution, extract
+from .report import history_citation
 
 MAX_STEPS = 24
 PAGE = 30
@@ -30,9 +31,12 @@ def _stamp(path):
 
 def _ref(row, side):
     path = row["historical_path"] if row["path_status"] in ("snapshot", "reconstructed") else None
-    return dict(case=side, id=row["id"], time=row["time"], kind=row["kind"], action=row["action"],
-                name=row["name"], source=row["source"], locator=row["locator"], sha256=row["sha256"],
-                path=path or row["path"], path_status=row["path_status"], record=row["details"].get("Record ID"))
+    record = dict(case=side, id=row["id"], time=row["time"], kind=row["kind"], action=row["action"],
+                  name=row["name"], source=row["source"], locator=row["locator"], sha256=row["sha256"],
+                  path=path or row["path"], path_status=row["path_status"], record=row["details"].get("Record ID"))
+    if citation := history_citation(row["kind"], row["details"]):
+        record["history"] = citation
+    return record
 
 
 def _same(a, b):

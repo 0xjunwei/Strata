@@ -15,7 +15,7 @@ const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
 const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
   key.startsWith("observation:") ? "Matching name in one source" :
-  key.startsWith("visit:") ? "Same URL in one History file" :
+  key.startsWith("visit:") ? "Same URL in one History view" :
   key.startsWith("task:") ? "Task definition" :
   key.startsWith("registry:") ? "Registry snapshot" :
   key.startsWith("memory:") ? "Memory observation" : "Path or name only";
@@ -45,10 +45,13 @@ const hints = {
   "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion.",
   "Shortcuts":"Target timestamps belong to the target. A shortcut alone cannot establish an open or edit.",
   "Jump Lists":"An embedded link records a destination. It cannot establish an open or edit on its own.",
-  "Browser visits":"History can include redirects, synced visits and imports. Check the visit source before attributing activity. The title comes from the URL table at acquisition. STRATA reads the main database only.",
-  "Browser downloads":"Time is the browser's recorded download start. Check status, redirects and destination. Corroborate completion and execution separately. STRATA reads the main History database only.",
+  "Browser visits":"History can include redirects, synced visits and imports. Check the visit source before attributing activity. Titles reflect the URL table in the indexed view.",
+  "Browser downloads":"Time is the browser's recorded download start. Check status, redirects and destination. Corroborate completion and execution separately.",
   "RecentDocs":"The Registry key timestamp is shared across values. It does not date this reference."
 };
+const browserKind=kind=>kind==="Browser visits" || kind==="Browser downloads";
+const historyFields=["History view","History comparison","Changed History fields","History caution","History sidecar",
+  "WAL commit frame","History sidecar SHA-256","History view SHA-256"];
 const pathLabels = new Map([
   ["reconstructed", "Reconstructed"],
   ["snapshot", "MFT snapshot"],
@@ -82,6 +85,12 @@ function eventLabel(e, related) {
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "";
+  if(browserKind(e.kind)){
+    const data=JSON.parse(e.details);
+    for(const key of ["History view","History comparison"]){
+      if(data[key]) context.push(esc(data[key]));
+    }
+  }
   if(e.kind==="Windows events"){
     const a=JSON.parse(e.details);
     logon=logonLabel(a);
@@ -129,7 +138,7 @@ function eventLabel(e, related) {
     const parent = JSON.parse(e.details)["Parent reference"];
     if (parent) context.push("Parent "+esc(parent));
   }
-  if (related && !logon && e.kind!=="Memory observations") context.push(esc(ident(e.entity)));
+  if (related && !logon && e.kind!=="Memory observations" && e.kind!=="Browser visits") context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
     '<small><bdi class="event-path">'+esc(e.historical_path || e.path)+'</bdi>'+
@@ -183,7 +192,7 @@ async function loadEvents(append=false){
   const ntfs=f.entity.startsWith("ntfs:"), memory=f.entity.startsWith("memory:");
   const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const visit=f.entity.startsWith("visit:");
-  const explanation=visit?"Same exact URL in a single History file. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
+  const explanation=visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"Same filename as this record or a former name. Verify the path, volume and file reference before linking these observations.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("registry:")?(hints[batch[0]?.kind] || "Check the original Registry key and corroborate activity independently."):
@@ -224,6 +233,15 @@ function evidenceDetails(container, row, data, caseLabel) {
   const logon = row.kind === "Windows events" && logonLabel(data);
   const hint = logon ? logonGuidance(data) : hints[row.kind];
   const registry = row.entity?.startsWith("registry:");
+  const browser = browserKind(row.kind);
+  const history = browser ? historyFields.map(key=>[key,
+    key==="Changed History fields" && Array.isArray(data[key])?data[key].join(", "):data[key]]) : [];
+  if(browser && !data["History view"]) history.push(["History view","No view information in this index. Check Evidence coverage."]);
+  if(browser && data["History comparison"]==="View only"){
+    history.push(["Interpretation","The main database lacks this locator. The comparison cannot date the change."]);
+  }else if(browser && data["History comparison"]==="Changed from main"){
+    history.push(["Interpretation","The same locator has different indexed fields. Import a new case with Main file only to compare values."]);
+  }
   const recovered=(registry || row.kind==="RecentDocs" || row.kind==="UserAssist") &&
     Array.isArray(data["Applied Registry logs"]) && data["Applied Registry logs"].every(log=>log && typeof log==="object");
   const provenance=new Set(["Registry view","Registry recovery note","Applied Registry logs","Recovered hive SHA-256"]);
@@ -276,7 +294,9 @@ function evidenceDetails(container, row, data, caseLabel) {
       ["Status",pathLabels.get(row.path_status)], ["Volume path",row.historical_path],
       ["Explanation",row.path_explanation]
     ]],
-    ["Recorded fields",Object.entries(data).filter(([key])=>!recovered || !provenance.has(key))],
+    ["Browser database",history],
+    ["Recorded fields",Object.entries(data).filter(([key])=>
+      (!recovered || !provenance.has(key)) && (!browser || !historyFields.includes(key)))],
     ["Registry reconstruction",recovered?[
       ["Recovered hive SHA-256",data["Recovered hive SHA-256"]],
       ...data["Applied Registry logs"].flatMap(log=>[
@@ -285,15 +305,18 @@ function evidenceDetails(container, row, data, caseLabel) {
       ])
     ]:[]],
     ["Source and verification",[
-      ["Source",row.source], ["Record locator",row.locator], ["Source SHA-256",row.sha256 || "Unavailable"]
+      ["Source",row.source], ["Record locator",row.locator], [browser?"Main database SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
   container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+
     '<div class="fieldFilter"><input type="search" aria-label="Filter record fields" placeholder="Find a field or value…" autocomplete="off" spellcheck="false">'+
     '<span role="status"></span></div>'+
     groups.map(([title,pairs])=>{
-      const entries=pairs.filter(([,value])=>value!=null).map(([k,v])=>
-        '<div><dt><bdi>'+esc(k)+'</bdi></dt><dd><bdi>'+esc(typeof v==="object"?JSON.stringify(v):v)+'</bdi></dd></div>');
+      const entries=pairs.filter(([,value])=>value!=null).map(([k,v])=>{
+        const digest=browser && k.endsWith("SHA-256") && /^[0-9a-f]{64}$/i.test(v);
+        return '<div><dt><bdi>'+esc(k)+'</bdi></dt><dd><bdi'+(digest?' class="historyDigest"':"")+'>'+
+          esc(typeof v==="object"?JSON.stringify(v):v)+'</bdi></dd></div>';
+      });
       return entries.length?'<section class="recordGroup"><h3>'+title+'</h3><dl>'+entries.join("")+'</dl></section>':"";
     }).join("");
   const input=container.querySelector("input"), status=container.querySelector('[role="status"]');
@@ -381,7 +404,7 @@ function show(e,fromTask=null,browserOrigin=null){
   $("pivot").onclick=()=>pivotFile(e);
   evidenceDetails($("content"),e,details,info?.title);
   window.compareTaskProcess?.(e,details,fromTask);
-  if(["Browser visits","Browser downloads"].includes(e.kind)) browserContext(e,browserOrigin);
+  if(browserKind(e.kind)) browserContext(e,browserOrigin,details);
   $("record").showModal();
   $("record").scrollTop=0;
 }
@@ -425,9 +448,52 @@ function pathReport(counts) {
       '<div><strong>'+esc(num(counts[key] ?? 0))+'</strong><span class="path-state '+key+'">'+label+'</span></div>'
     ).join("")+'</div>';
 }
+function historyComparison(c){
+  if(!c) return "";
+  if(c.state!=="complete") return '<p>Comparison unavailable. '+esc(c.reason||"")+'</p>';
+  const values=[["View only",c.added],["Changed from main",c.changed],["Same as main",c.unchanged],["Main only",c.main_only]];
+  const locators=Array.isArray(c.main_only_locators)?c.main_only_locators.slice(0,12):[];
+  return '<dl class="historyCounts">'+values.map(([label,n])=>'<div><dt>'+label+'</dt><dd>'+num(n)+'</dd></div>').join("")+'</dl>'+
+    (c.added || c.changed?'<p>Open <strong>Profile timeline</strong> and choose <strong>View only</strong> or <strong>Changed from main</strong> to inspect the differences.</p>':"")+
+    (c.main_only?'<p>Main-only records are outside this timeline. Import a new case with <strong>Main file only</strong> to review them.</p>':"")+
+    (locators.length?'<details><summary>Main-only locators · '+num(locators.length)+' of '+num(c.main_only)+'</summary>'+
+      '<code>'+locators.map(esc).join(" · ")+'</code></details>':"");
+}
+function historyView(r){
+  if(r?.state==="wal") return "Committed WAL";
+  if(r?.state==="rollback") return "Rollback candidate";
+  if(r?.state==="skipped") return "Main database · Recovery skipped";
+  if(r?.state==="main") return "Main database";
+  return "No view information in this index";
+}
+function browserInventory(s,issues){
+  const r=s.history;
+  const applied=r?.state==="wal" || r?.state==="rollback";
+  const request=r?.mode==="wal"?"Committed WAL":r?.mode==="both"?"WAL or rollback journal":
+    r?.mode==="main"?"Main file only":null;
+  const bytes=n=>typeof n==="number"?num(n)+" bytes":"Size unavailable";
+  const inputs=[{name:"Main database",bytes:s.bytes,sha256:s.sha256}];
+  if(Array.isArray(r?.sidecars)) inputs.push(...r.sidecars.filter(file=>file && typeof file==="object"));
+  if(applied) inputs.push({name:"Reconstructed view",bytes:r.view_bytes,sha256:r.view_sha256});
+  const documents=inputs.map(file=>'<dt><bdi>'+esc(file.name)+'</bdi></dt><dd>'+bytes(file.bytes)+
+    (file.reference?' · <bdi>'+esc(file.reference)+'</bdi>':"")+
+    '<code>'+esc(file.sha256||"SHA-256 unavailable")+'</code>'+
+    (file.error?'<p class="warning">'+esc(file.error)+'</p>':"")+'</dd>').join("");
+  const facts=Object.entries(r?.facts||{}).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd>').join("");
+  const canOpen=Number.isSafeInteger(s.id) && s.id>0 && /^[0-9a-f]{64}$/i.test(s.sha256);
+  const profile=canOpen && s.n?'<button type="button" data-history-source="'+s.id+'" aria-label="Profile timeline for '+esc(s.path)+'">Profile timeline ›</button>':"";
+  const path=esc(s.path).replace(/[\\/]/g,"$&<wbr>");
+  return '<article class="historyInventory"><div class="historyHeading"><strong><bdi>'+path+'</bdi></strong>'+profile+'</div>'+
+    '<div class="historyState">'+historyView(r)+' · '+num(s.n)+(s.n===1?" record":" records")+'</div>'+
+    (r?.reason && !issues.includes(esc(r.reason))?'<p>'+esc(r.reason)+'</p>':"")+issues+
+    historyComparison(r?.comparison)+
+    '<details><summary>Source files and SHA-256</summary><dl class="historyFacts">'+
+    (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
+}
 function coverageSource(s){
   const issues=s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue · ':' issues · ')+
     JSON.parse(s.warnings).map(esc).join(" · ")+'</p>':"";
+  if(browserKind(s.kind)) return browserInventory(s,issues);
   if(s.registry && window.registryHiveDetails){
     return '<section class="hiveInventory">'+window.registryHiveDetails(s)+issues+'</section>';
   }
@@ -445,11 +511,12 @@ function coverage(){
     const n=sources.reduce((a,s)=>a+s.n,0), errors=sources.reduce((a,s)=>a+s.issues,0);
     const label=!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":"No records";
     const dates=sources.filter(s=>s.first);
-    const range=dates.length?stamp(dates.map(s=>s.first).sort()[0])+" → "+stamp(dates.map(s=>s.last).sort().pop())+" UTC":
+    const range=dates.length?"<time>"+esc(stamp(dates.map(s=>s.first).sort()[0]))+"</time> → <time>"+
+      esc(stamp(dates.map(s=>s.last).sort().pop()))+" UTC</time>":
       n?"Snapshot or undated reference":"No dated records";
     return '<details><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
-      '<span class="total">'+num(n)+' records</span><span class="badge '+(label==="Parsed"?"ok":"")+'">'+label+
-      '</span></summary><div class="sources"><p>'+esc(hints[k])+'</p>'+
+      '<span class="total">'+num(n)+(n===1?' record':' records')+'</span><span class="badge '+(label==="Parsed"?"ok":"")+'">'+label+
+      '</span></summary><div class="sources'+(browserKind(k)?' historySources':'')+'"><p>'+esc(hints[k])+'</p>'+
       (sources.length?sources.map(coverageSource).join(""):
         '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
   }).join("");

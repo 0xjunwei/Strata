@@ -16,9 +16,9 @@ from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
 from . import registry_comparison, registry_recovery, registry_services, registry_startup
-from . import task_cache, task_xml, visits
+from . import history_recovery, task_cache, task_xml, visits
 from .images import open_image
-from .paths import build_paths
+from .paths import build_paths, _valid as valid_reference
 
 BROWSER = "Browser downloads"
 VISITS = "Browser visits"
@@ -42,7 +42,7 @@ HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP, TASK_CA
 HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
-HISTORY_SIDECARS = ("history-wal", "history-journal")
+HISTORY_SIDECARS = history_recovery.NAMES
 READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
            "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
            BROWSER: downloads.read, VISITS: visits.read, EVENTS: evtx.read, MEMORY: memory.read,
@@ -57,6 +57,7 @@ CREATE TABLE info (title TEXT, demo INTEGER);
 CREATE TABLE sources (id INTEGER PRIMARY KEY, kind TEXT, path TEXT, bytes INTEGER, sha256 TEXT,
                       issues INTEGER DEFAULT 0, warnings TEXT DEFAULT '[]');
 CREATE TABLE browser_profiles (downloads INTEGER PRIMARY KEY, visits INTEGER UNIQUE);
+CREATE TABLE history_recovery (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
 CREATE TABLE events (id INTEGER PRIMARY KEY, source_id INTEGER, entity TEXT, name TEXT,
                      folded TEXT, path TEXT, action TEXT, time TEXT, locator TEXT, details TEXT);
 """
@@ -215,12 +216,10 @@ def _history_candidate(ancestors, opener):
         return True
 
 
-def _companion(kind, name, siblings, folder=None):
+def _companion(kind, name, siblings):
     if kind == "Recycle Bin":
         return siblings.get("$r" + name[2:].casefold())
-    if kind == BROWSER:
-        return tuple(siblings[n] for n in HISTORY_SIDECARS
-                     if n in siblings and (folder is None or (folder / siblings[n]).is_file()))
+
 
 
 def _link(path):
@@ -245,6 +244,30 @@ def _open_regular(path):
         return result
 
 
+def _history_inventory(folder):
+    """Capture the whole equivalence class, including case-colliding names."""
+    files = {}
+    for p in folder.iterdir():
+        if p.name.casefold() in ("history", *HISTORY_SIDECARS):
+            status = p.lstat()
+            if _regular(status) and not _link(p):
+                files[p.name] = _memory_stamp(status)
+    return files
+
+
+def _local_history(path):
+    original = _history_inventory(path.parent)
+
+    def stable():
+        if path.name not in original or _history_inventory(path.parent) != original:
+            raise ValueError("History inputs changed during collection. Records discarded")
+
+    entries = [history_recovery.Companion(n, lambda p=path.parent/n: _open_regular(p))
+               for n in sorted(original) if n.casefold() in HISTORY_SIDECARS]
+    mains = sum(n.casefold() == "history" for n in original)
+    return history_recovery.Inputs(entries, mains == 1, stable)
+
+
 def collect(root, *, check=lambda: None):
     def fail(exc):
         raise exc
@@ -263,9 +286,9 @@ def collect(root, *, check=lambda: None):
                 continue
             if kind := identify(p):
                 if kind == BROWSER and p.parent != root and not _history_candidate(
-                        (part.casefold() for part in p.parent.parts), lambda: p.open("rb")):
+                        (part.casefold() for part in p.parent.parts), lambda: _open_regular(p)):
                     continue
-                partner = _companion(kind, name, siblings, p.parent)
+                partner = _local_history(p) if kind == BROWSER else _companion(kind, name, siblings)
                 if kind == TASK_XML:
                     partner = _task_name(p.parts)
                 if kind in HIVES:
@@ -352,7 +375,8 @@ class _Hive(NamedTuple):
     raw: object
 
 
-def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None):
+def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None,
+           history_mode="wal", browser=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -361,6 +385,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
     issues = 0
     count = 0
     comparison = None
+    browser_report = None
 
     def warn(message):
         nonlocal issues
@@ -406,6 +431,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             # The source and row identify one observation, never a process lifetime.
             entity = f"memory:{sid}:{locator}"
         stored = {**meta, **hive.details} if hive else meta
+        if browser:
+            stored = {**meta, **browser.fields}
         row_id = db.execute("""INSERT INTO events(source_id,entity,name,folded,path,action,time,locator,details)
                        VALUES (?,?,?,?,?,?,?,?,?)""",
                    (sid, entity, name, name.casefold(), path, action, time, locator, json.dumps(stored))).lastrowid
@@ -415,9 +442,6 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
         if count % 256 == 0:
             progress(f"Reading {kind} · {count:,} records", force=False)
 
-    if kind in (BROWSER, VISITS) and partner:
-        warn(f"Found {', '.join(partner)} alongside History. These files were not replayed "
-             "and may contain additional or pending changes.")
     try:
         with opener() as f, ExitStack() as temporary:
             before = os.fstat(f.fileno()) if local else None
@@ -429,16 +453,25 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 if report["state"] in ("skipped", "partial"):
                     warn(report["reason"])
             elif kind in (BROWSER, VISITS):
-                # Hash while copying once. Both readers see identical immutable
-                # bytes, even when the acquisition contains duplicate path names.
-                data = temporary.enter_context(downloads.snapshot(f, progress.check))
-                size, digest = data.size, data.sha256
-                if not isinstance(f, downloads.Snapshot) and f.seek(0, os.SEEK_END) != size:
-                    raise ValueError("Incomplete Chromium History copy")
-                if local:
-                    after = os.fstat(f.fileno())
-                    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                if browser is None:
+                    inputs = partner or history_recovery.Inputs([])
+                    inputs.verify()
+                    main = temporary.enter_context(downloads.snapshot(f, progress.check))
+                    if f.seek(0, os.SEEK_END) != main.size:
+                        raise ValueError("Incomplete Chromium History copy")
+                    if inputs.members:
+                        progress(f"Checking browser database · {label}", force=False)
+                    browser = history_recovery.prepare(main, inputs, history_mode, progress.check)
+                    inputs.verify()
+                    if local and _memory_stamp(before) != _memory_stamp(os.fstat(f.fileno())):
                         raise ValueError("Input changed while copying History. Records discarded")
+                # The acquisition identity always describes the physical main.
+                # Keep both readers on the same independently identified view.
+                size, digest = browser.main.size, browser.main.sha256
+                data = browser.selected
+                browser_report = browser.report.copy()
+                if browser.warning:
+                    warn(browser.warning)
             else:
                 size = f.seek(0, os.SEEK_END)
                 f.seek(0)
@@ -448,7 +481,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if hive:
                 f.seek(0)
             if kind == BROWSER and downloads.has_visits(data, progress.check):
-                visit_sid = ingest(db, VISITS, label, lambda: nullcontext(data), partner, progress=progress)
+                visit_sid = ingest(db, VISITS, label, lambda: nullcontext(data), progress=progress,
+                                   browser=browser)
                 db.execute("INSERT INTO browser_profiles VALUES (?,?)", (sid, visit_sid))
             options = {"partner": partner} if kind == "Recycle Bin" else {}
             if kind == EVENTS:
@@ -478,7 +512,13 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                     comparison.stop(str(exc))
                 except Exception:
                     comparison.stop("The main hive reader could not complete the comparison.")
+            if browser:
+                first = db.execute("SELECT COALESCE(MAX(id), 0)+1 FROM events").fetchone()[0]
+                prior_issues = issues
             reader(data, emit, warn, **options)
+            if browser:
+                browser_report["comparison"] = history_recovery.compare(
+                    db, sid, first, browser, kind == VISITS, issues != prior_issues, progress.check)
             if local and kind not in (BROWSER, VISITS):
                 after = os.fstat(f.fileno())
                 if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
@@ -491,6 +531,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
         raise
     except Exception as exc:  # Isolate corrupt inputs and report failures in the source inventory.
         warn(f"{type(exc).__name__}: {exc}")
+    if browser_report:
+        db.execute("INSERT INTO history_recovery VALUES (?,?)", (sid, json.dumps(browser_report)))
     if hive:
         if comparison:
             report["comparison"] = comparison.finish(db)
@@ -556,7 +598,7 @@ def _ingest_hive(db, kind, label, opener, logs, *, progress=None, registry_repla
                                (json.dumps(["Hive changed while reading. Records discarded."]), sid))
 
 
-def _additional_artifacts(db, fs, progress, *, registry_replay=True):
+def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mode="wal"):
     """Discover secondary artifacts from live MFT names. Never mount or follow reparse targets."""
     def stream(entity):
         segment, sequence = map(int, entity.removeprefix("ntfs:").split(":"))
@@ -568,7 +610,7 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True):
         return closing(record.open())
 
     candidates = db.execute(f"""
-        SELECT e.entity, e.name, e.details, h.path, h.status
+        SELECT e.entity, e.name, e.details, h.path, h.status, e.path
         FROM events e JOIN historical h ON h.event_id=e.id
         WHERE e.action='File record snapshot' AND
         (e.folded IN ('ntuser.dat','software','system','amcache.hve') OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
@@ -578,7 +620,8 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True):
          OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt'))
     """, tuple(HIVE_LOGS))
     items, siblings, hive_logs = [], {}, {}
-    for entity, name, data, full, status in candidates:
+    history_logs, history_mains = {}, {}
+    for entity, name, data, full, status, raw_name in candidates:
         progress.check()
         meta = json.loads(data)
         if not meta["In use"]:
@@ -589,7 +632,16 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True):
             if "$recycle.bin" not in full.casefold().split("\\"):
                 items.append((TASK_XML, entity, full, parent, name))
             continue
-        if folded.startswith("$r") or (folded in HISTORY_SIDECARS and not meta["Directory"]):
+        if folded == "history" or folded in HISTORY_SIDECARS:
+            if meta["Directory"] or name != raw_name:
+                continue
+            if folded == "history":
+                history_mains[parent] = history_mains.get(parent, 0) + 1
+            else:
+                history_logs.setdefault(parent, []).append(
+                    history_recovery.Companion(name, lambda ref=entity: stream(ref), entity))
+                continue
+        if folded.startswith("$r"):
             siblings.setdefault(parent, {})[folded] = name
             continue
         if meta["Directory"]:
@@ -627,10 +679,16 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True):
                          progress=progress, registry_replay=registry_replay)
             continue
         partner = _companion(kind, name, siblings.get(parent, {}))
-        ingest(db, kind, label, lambda: stream(entity), partner, progress=progress)
+        if kind == BROWSER:
+            # Both the segment and sequence must agree. Never pair unresolved
+            # locations by a reconstructed path or a matching main-file digest.
+            valid = (valid_reference(parent) and history_mains.get(parent) == 1
+                     and not label.startswith("[ntfs:"))
+            partner = history_recovery.Inputs(history_logs.get(parent, []), valid)
+        ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode)
 
 
-def _ingest_image(db, path, fmt, number, progress, *, registry_replay=True):
+def _ingest_image(db, path, fmt, number, progress, *, registry_replay=True, history_mode="wal"):
     progress("Opening disk image")
     with open_image(path, fmt, progress=progress) as image:
         volume = image.select(number)
@@ -648,7 +706,7 @@ def _ingest_image(db, path, fmt, number, progress, *, registry_replay=True):
         _reconstruct(db, progress)
         metadata["file_hashes"] = filehash.collect(db, fs, progress)
         progress("Locating additional artifacts")
-        _additional_artifacts(db, fs, progress, registry_replay=registry_replay)
+        _additional_artifacts(db, fs, progress, registry_replay=registry_replay, history_mode=history_mode)
         db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(metadata),))
 
 
@@ -681,10 +739,13 @@ def _publish(staging, output, progress):
 
 
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
-          title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True):
+          title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True,
+          history_mode="wal"):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
+    if history_mode not in ("wal", "main", "both"):
+        raise ValueError("Choose a valid History mode.")
     if not isinstance(registry_replay, bool):
         raise ValueError("Registry replay must be a boolean.")
     root = Path(root).absolute()
@@ -726,7 +787,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                 title = "Northwind" if demo else root.name
             db.execute("INSERT INTO info VALUES (?, ?)", (title, demo))
             if inputs is None:
-                _ingest_image(db, root, fmt, volume, progress, registry_replay=registry_replay)
+                _ingest_image(db, root, fmt, volume, progress, registry_replay=registry_replay,
+                              history_mode=history_mode)
                 if memory_dir is not None:
                     _ingest_memory(db, memory_dir, memory_inputs, progress)
             else:
@@ -737,8 +799,9 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         _ingest_hive(db, kind, p.relative_to(root).as_posix(), lambda: _open_regular(p), logs,
                                      progress=progress, registry_replay=registry_replay, local=True)
                         continue
-                    ingest(db, kind, p.relative_to(root).as_posix(), lambda: p.open("rb"),
-                           partner, True, progress=progress)
+                    ingest(db, kind, p.relative_to(root).as_posix(),
+                           lambda: _open_regular(p) if kind == BROWSER else p.open("rb"),
+                           partner, True, progress=progress, history_mode=history_mode)
                 _reconstruct(db, progress)
             progress("Indexing the case")
             db.create_function("fold", 1, str.casefold, deterministic=True)
@@ -791,6 +854,11 @@ def summary(db):
         for source in result["sources"]:
             if source["id"] in reports:
                 source["registry"] = json.loads(reports[source["id"]])
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_recovery'").fetchone():
+        histories = dict(db.execute("SELECT source_id,report FROM history_recovery"))
+        for source in result["sources"]:
+            if source["id"] in histories:
+                source["history"] = json.loads(histories[source["id"]])
     result["kinds"] = list(READERS)
     result["image"] = None
     result["path_counts"] = {}
