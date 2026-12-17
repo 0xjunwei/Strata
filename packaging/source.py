@@ -42,6 +42,18 @@ def sources():
 def check_archive(path, files):
     prefix = PACKAGES[path.name]
     wanted = {prefix + name: data for name, data in files.items() if name.startswith("strata/")}
+    if path.name.startswith(("STRATA-macOS", "STRATA-Windows")):
+        windows = path.name.startswith("STRATA-Windows")
+        root = "STRATA/" if windows else prefix
+        for name, data in files.items():
+            if name == "README.md" or name.startswith("docs/"):
+                wanted[root + name] = data
+        if windows:
+            wanted.update({"STRATA/" + name: data for name, data in files.items()
+                           if name.startswith("packaging/windows/")})
+            for name in wanted:
+                if not name.endswith((".png", ".ico")):
+                    wanted[name] = wanted[name].replace(b"\r\n", b"\n")
     if path.name.startswith("STRATA-macOS"):
         static = "STRATA.app/Contents/Resources/engine/_internal/"
         wanted.update({static + name: data for name, data in files.items() if name.startswith("strata/static/")})

@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import sys
@@ -99,13 +100,24 @@ def pack(temp, python, notices, wheels):
             info.external_attr = 0x20
             out.writestr(info, payload)
 
+        def project(name, path):
+            # Keep the project's UTF-8 sources identical across Git checkout
+            # line-ending settings. Never alter the pinned wheels or runtime.
+            data = path.read_bytes()
+            if path.suffix not in {".png", ".ico"}:
+                data = data.replace(b"\r\n", b"\n")
+            add(name, data)
+
         add("STRATA.exe", (BUILD / "STRATA.exe").read_bytes())
-        for name in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png", "docs/pids.png"):
-            add(name, (ROOT / name).read_bytes())
-        add("Start here.txt", (HERE / "Start here.txt").read_bytes())
+        for name in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png",
+                     "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png",
+                     "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png", "docs/pids.png",
+                     "docs/visits.png"):
+            project(name, ROOT / name)
+        project("Start here.txt", HERE / "Start here.txt")
         for name in ("launcher.c", "STRATA.rc", "STRATA.ico", "build.py", "check_ui.py", "Start here.txt",
                      "build-requirements.txt", "windows.lock", "README.md"):
-            add("packaging/windows/" + name, (HERE / name).read_bytes())
+            project("packaging/windows/" + name, HERE / name)
         zig_root = Path(ziglang.__file__).parent
         add("licenses/launcher/zig-LICENSE", (zig_root / "LICENSE").read_bytes())
         add("licenses/launcher/mingw-COPYING", (zig_root / "lib/libc/mingw/COPYING").read_bytes())
@@ -143,13 +155,23 @@ def pack(temp, python, notices, wheels):
                 continue
             if not path.is_file() or path.resolve() != path:
                 raise ValueError(f"Unexpected application file or symbolic link: {path}")
-            add(site + path.relative_to(app.parent).as_posix(), path.read_bytes())
+            project(site + path.relative_to(app.parent).as_posix(), path)
+
+
+def contents_digest(z):
+    """Hash names and uncompressed bytes, independent of the builder's zlib."""
+    result = hashlib.sha256()
+    for name in sorted(z.namelist()):
+        result.update(name.encode("utf-8") + b"\0")
+        with z.open(name) as stream:
+            result.update(hashlib.file_digest(stream, "sha256").digest())
+    return result.hexdigest()
 
 
 def verify(archive):
     runtime = "STRATA/runtime/"
     site = runtime + "Lib/site-packages/"
-    required = {"STRATA/STRATA.exe", "STRATA/LICENSE", runtime + "LICENSE.txt",
+    required = {"STRATA/STRATA.exe", "STRATA/LICENSE", "STRATA/README.md", runtime + "LICENSE.txt",
                 "STRATA/packaging/windows/launcher.c", "STRATA/packaging/windows/windows.lock",
                 "STRATA/licenses/launcher/zig-LICENSE", "STRATA/licenses/launcher/mingw-COPYING",
                 "STRATA/licenses/runtime/LICENSE.tcl.txt", "STRATA/licenses/runtime/LICENSE.openssl-3.txt",
@@ -169,6 +191,12 @@ def verify(archive):
         names = z.namelist()
         if len(set(n.casefold() for n in names)) != len(names) or z.testzip():
             raise RuntimeError("ZIP contains duplicate or damaged entries")
+        readme = "STRATA/README.md"
+        if readme in names:
+            # References are checks only. Never use a Markdown path to select
+            # files for inclusion from the host.
+            links = re.findall(r"!\[[^\]]*\]\((docs/[^)]+)\)", z.read(readme).decode("utf-8"))
+            required.update("STRATA/" + link for link in links)
         if required - set(names):
             raise RuntimeError("Bundle is incomplete: " + repr(required - set(names)))
         native = {PurePosixPath(n).name.lower(): n for n in names if n.endswith((".exe", ".pyd", ".dll"))}
@@ -188,6 +216,9 @@ def verify(archive):
         if unresolved:
             raise RuntimeError(f"Unexpected imports: {sorted(unresolved)}")
         print(f"Verified {len(names)} ZIP entries and {len(native)} x64 PE modules")
+        payload = contents_digest(z)
+        print("Contents SHA-256", payload)
+        return payload
 
 
 def main():
@@ -205,9 +236,12 @@ def main():
     with TemporaryDirectory(dir=BUILD) as folder:
         temp = Path(folder) / OUTPUT.name
         pack(temp, python, notices, wheels)
-        verify(temp)
+        payload = verify(temp)
         temp.replace(OUTPUT)
-    print(f"{OUTPUT.name}: {OUTPUT.stat().st_size:,} bytes, SHA-256 {digest(OUTPUT)}")
+    sha = digest(OUTPUT)
+    print(f"{OUTPUT.name}: {OUTPUT.stat().st_size:,} bytes, SHA-256 {sha}")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::notice file=packaging/windows/build.py,title=Windows SHA-256::ZIP {sha} contents {payload}")
 
 
 if __name__ == "__main__":

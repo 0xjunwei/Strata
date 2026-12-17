@@ -33,6 +33,17 @@ GUI subsystem and DLL imports. Repeat those checks without rebuilding with
 `python packaging/windows/build.py --verify-only`. Compare the digest with
 your trusted release checksum. This build does not apply a code signature.
 
+### Compare Windows builds
+
+Each Windows build prints two SHA-256 values. The GitHub Actions build also
+writes them in a notice. **ZIP** covers the archive byte for byte. **Contents**
+covers every entry name and uncompressed file, so it can be compared across
+different compression libraries. For each name in Unicode code point order,
+feed its UTF-8 bytes, a zero byte and the 32 raw bytes of that file’s SHA-256
+into one SHA-256 hash. This excludes ZIP metadata. The build uses LF for
+project source and documentation text and preserves dependency bytes.
+A checksum only verifies agreement with a trusted reference.
+
 ## Windows smoke check
 
 Run in PowerShell from the project root using a new temporary
