@@ -33,14 +33,24 @@ def check(exe, root, manager, url):
     with client.open(base + "sessions.json?group=" + str(group["id"]), timeout=15) as response:
         if [r["event_id"] for r in json.load(response)["records"]] != [4624, 4779, 4778, 4647]:
             raise RuntimeError("Session export did not match the demo.")
+    with client.open(base + "pids.json?computer=demo.invalid&pid=0xcd0", timeout=15) as response:
+        child, task = json.load(response)["records"]
+        if child["field"] != "NewProcessId" or task["field"] != "ProcessID":
+            raise RuntimeError("Unexpected PID field roles.")
+    with client.open(base + "pids?anchor=" + str(task["id"]), timeout=15) as response:
+        if json.load(response)["records"][0]["delta_seconds"] != "-0.0210000":
+            raise RuntimeError("Incorrect PID comparison interval.")
+    target = base + "#record=" + str(child["id"])
     process = subprocess.run([exe, "--headless", "--no-first-run", "--no-default-browser-check",
                               "--disable-background-networking", "--disable-extensions", "--disable-sync",
                               "--user-data-dir=" + str(root / "browser"), "--virtual-time-budget=10000",
-                              "--dump-dom", base], capture_output=True, timeout=75)
+                              "--dump-dom", target], capture_output=True, timeout=75)
     if process.returncode or not all(marker in process.stdout for marker in
-                                     (b'id="sessionQuery"', b"71 records", b"<strong>Northwind</strong>")):
+                                     (b'id="sessionQuery"', b'id="pidForm"', b"71 records",
+                                      b"<strong>Northwind</strong>", b'<dialog id="record" open',
+                                      b'<button id="pidPivot">', b'NewProcessId', b'0xcd0')):
         raise RuntimeError(f"{exe.name} did not render the bundled demo (exit {process.returncode}).")
-    print(f"{exe.name} rendered the 71-record demo. Session query and export passed.")
+    print(f"{exe.name} rendered the 71-record demo. Inspector, sessions and PID checks passed.")
 
 
 def main():

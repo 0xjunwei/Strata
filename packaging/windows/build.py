@@ -100,7 +100,7 @@ def pack(temp, python, notices, wheels):
             out.writestr(info, payload)
 
         add("STRATA.exe", (BUILD / "STRATA.exe").read_bytes())
-        for name in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png"):
+        for name in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png", "docs/pids.png"):
             add(name, (ROOT / name).read_bytes())
         add("Start here.txt", (HERE / "Start here.txt").read_bytes())
         for name in ("launcher.c", "STRATA.rc", "STRATA.ico", "build.py", "check_ui.py", "Start here.txt",
@@ -162,7 +162,8 @@ def verify(archive):
                 site + "strata/__main__.py",
                 site + "strata/selftest.py", site + "strata/dialogs.py",
                 "STRATA/packaging/windows/check_ui.py", site + "strata/static/sessions.js",
-                site + "strata/static/sessions.css", site + "strata/static/manager.html", site + "strata/static/index.html"}
+                site + "strata/static/sessions.css", site + "strata/static/pids.js",
+                site + "strata/static/pids.css", site + "strata/static/manager.html", site + "strata/static/index.html"}
     with ZipFile(archive) as z:
         names = z.namelist()
         if len(set(n.casefold() for n in names)) != len(names) or z.testzip():

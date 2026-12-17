@@ -49,7 +49,7 @@ if ($process.ExitCode -ne 0) { throw "Native launcher check failed" }
 ```
 
 To render the packaged demo in a temporary headless Edge or Chrome profile
-and verify a session query and JSON export, use the same extracted folder.
+and verify the record inspector, session export and PID comparison, use the same extracted folder.
 The release workflow runs this check on Windows x64.
 
 ```powershell

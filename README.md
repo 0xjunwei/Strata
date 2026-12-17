@@ -4,7 +4,7 @@
 
 STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Logon sessions](#review-logon-sessions) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Logon sessions](#review-logon-sessions) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [PID history](#compare-pid-history) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.16.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.17.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -298,6 +298,26 @@ Both **Processes** and **Connections** use the Windows events already indexed in
 STRATA matches a parent GUID or connection's process GUID to one process creation on the same computer. Missing, invalid or duplicated GUIDs and conflicting PIDs leave the link unresolved. STRATA removes cyclic parent links. A recorded parent path or reused PID alone cannot establish ancestry. The tree shows up to 24 ancestors at once. Select the oldest visible ancestor to continue.
 
 The [process reader](strata/lineage.py) warns when the view is partial. It scans up to 500,000 indexed Windows events, prioritizing logs named for Sysmon in larger cases. Additional limits include 50,000 candidate rows and 256 computers. Treat links in a partial view as provisional because an omitted record can change which GUIDs are unique.
+
+## Compare PID history
+
+In **Processes → PID history**, enter the exact recorded computer name and a decimal or hexadecimal PID. You can also choose **Compare PID history** in a supported record, or compare the selected process in the tree. STRATA keeps every matching record in the case visible across startup intervals. Different Sysmon start GUIDs flag possible reuse.
+
+1. Try **3280** on **demo.invalid** in a fresh demo. Security 4688 records the new process as `0xcd0`. Task Scheduler 129 records `3280`. Open the task record and choose **Compare PID history**. The Security event is 0.021 seconds earlier. The matching path and short interval support a possible link.
+2. Compare signed differences from the selected event, the earlier recorded startup, image, account role and process GUID. Times are logged UTC. The Sysmon payload time appears separately. Missing startup events can conceal a reboot. Check **Clock changes** before interpreting the order.
+3. Open the individual record for the original fields, or expand **Source** for the log and its SHA-256. CSV and JSON include every matching row across pages. The review reads the current case without modifying the index. Reimport older evidence into a new case if required fields are missing.
+
+| Windows event | PID field and role |
+| --- | --- |
+| [Sysmon 1, 3, 5](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon) | `ProcessId` on a creation, network connection or termination. Compare `ProcessGuid` across the three. |
+| [Security 4688](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4688) | `NewProcessId` identifies the child. The creator has a separate PID and may have a different account. |
+| [Security 4689](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4689) | `ProcessId` identifies the exited process. The subject records the termination requester. |
+| Task Scheduler 129 | The event payload's `ProcessID` is the recorded task process. |
+| WinRM 91 | [System / Execution / ProcessID](https://learn.microsoft.com/en-us/windows/win32/wes/eventschema-execution-systempropertiestype-element) identifies the event writer. Independently check the account and session. |
+
+Only positive 32-bit PIDs qualify. A missing exit leaves the end time open. STRATA stops the comparison if a scan exceeds 500,000 candidate events or 512 MiB of details, or if the result exceeds 20,000 events or 32 MiB of text. Reduce the input set if this occurs.
+
+![A separate synthetic test case with two Sysmon start GUIDs on one PID](docs/pids.png)
 
 ## Compare remote sessions
 

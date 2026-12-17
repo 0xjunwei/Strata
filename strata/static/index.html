@@ -44,6 +44,8 @@
 <script src="boots.js" defer></script>
 <link rel="stylesheet" href="sessions.css">
 <script src="sessions.js" defer></script>
+<link rel="stylesheet" href="pids.css">
+<script src="pids.js" defer></script>
 <script src="activity.js" defer></script>
 </head>
 <body data-look="bench" class="ftShell ftCase">
@@ -88,6 +90,7 @@
 <div id="error" role="alert" hidden></div>
 <section id="notebook" hidden></section>
 <section id="review" hidden></section>
+<section id="pidView" hidden></section>
 <section id="ancestry" hidden></section>
 <section id="sessionView" hidden></section>
 <section id="bootView" hidden></section>
@@ -191,6 +194,6 @@
   <p class="note">Collection, retention and parser limits can leave gaps. A matching time range cannot establish continuous coverage. Snapshot and reference metadata do not date user actions.</p>
 </section>
 </main>
-<dialog id="record"><div class="modalhead"><h2>Record details</h2><button id="close" aria-label="Close">✕</button></div><div class="recordTools"><button id="context">View ±5 minutes</button><button id="pivot">Open file history</button><button id="sessionPivot" hidden>Check logon sessions</button><button id="bootPivot" hidden>Check boot activity</button><button id="taskPivot" hidden>Compare task evidence</button><button id="programPivot" hidden>Compare program evidence</button><button id="processPivot" hidden>Show process tree</button><button id="relationshipPivot" hidden>Explore links</button><button id="reviewRecord" hidden>Review with AI</button></div><div id="noteTools" hidden></div><div id="content"></div></dialog>
+<dialog id="record"><div class="modalhead"><h2>Record details</h2><button id="close" aria-label="Close">✕</button></div><div class="recordTools"><button id="context">View ±5 minutes</button><button id="pivot">Open file history</button><button id="sessionPivot" hidden>Check logon sessions</button><button id="bootPivot" hidden>Check boot activity</button><button id="taskPivot" hidden>Compare task evidence</button><button id="programPivot" hidden>Compare program evidence</button><button id="pidPivot" hidden>Compare PID history</button><button id="processPivot" hidden>Show process tree</button><button id="relationshipPivot" hidden>Explore links</button><button id="reviewRecord" hidden>Review with AI</button></div><div id="noteTools" hidden></div><div id="content"></div></dialog>
 </body>
 </html>

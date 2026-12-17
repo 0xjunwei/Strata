@@ -42,6 +42,7 @@ and verification steps. State the scope. A partial selection cannot prove absenc
 Keep event timestamps separate from previous and new clock values. A clock change alone
 cannot establish intent or justify shifting other timestamps.
 Distinguish operating system starts from event log service changes and shutdown requests.
+Check for PID reuse and verify source field roles. A WinRM event writer PID by itself cannot identify an operator.
 Distinguish the process creator from its target account and privilege assignment from use.
 A local logon ID may recur across boots or computers. A logoff request or disconnect alone cannot confirm an end.
 Do not equate event counts with reboots or treat a report time as the time of a prior shutdown.

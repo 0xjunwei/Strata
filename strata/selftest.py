@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, lead_report, leads, log_coverage,
-               observables, programs, relationship_report, relationships, sample, sessions, task_process, tasks, timeline)
+               observables, pids, programs, relationship_report, relationships, sample, sessions, task_process, tasks, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
 from .web import HOME, STATIC, VIEW
@@ -64,6 +64,12 @@ def run():
             check((change["previous"], change["current"], change["computer"]) == ("DEMO-OLD", "DEMO", "demo.invalid")
                   and timeline.page(db, {"computer": "DEMO.INVALID", "family": "Host"})["total"] == 1
                   and timeline.page(db, {"computer": "DEMO"})["total"] == 0, "literal computer and name change")
+            child, task = pids.page(db, {"computer": "demo.invalid", "pid": "0xcd0"})["records"]
+            audit = json.loads(b"".join(pids.export(db, {"anchor": task["id"]}, "json")))
+            check(child["field"] == "NewProcessId" and child["pid_raw"] == "0xcd0"
+                  and task["field"] == "ProcessID" and task["pid_raw"] == "3280"
+                  and audit["records"][0]["delta_seconds"] == "-0.0210000"
+                  and audit["records"][1]["selected"], "PID field roles and signed time difference")
             remote, = sessions.page(db, {"logon_type": "10"})["records"]
             check(remote["state"] == "no_end" and remote["reconnects"] == remote["disconnects"] == 1
                   and remote["end"] is None, "logoff request without end evidence")

@@ -1,0 +1,82 @@
+#pidView{container-type:inline-size;padding-bottom:32px;font-size:13px;line-height:1.6;color:#344f68;overflow-wrap:anywhere}
+#pidView h1,#pidView h2,#pidView strong{color:var(--ink)}
+#pidView strong{font-weight:590}
+#pidView .heading,.pidTitle,#pidAnchor,.pidSummary{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px}
+#pidBack,#pidExample,#pidSelected,.pidSource button{color:var(--green);font-weight:560;line-height:1.8;text-align:left;
+  white-space:normal;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px}
+#pidBack{padding-block:4px}
+.pidTitle h1{padding-left:18px;border-left:1px solid var(--line)}
+#pidForm{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(155px,1fr) auto auto;align-items:end;gap:12px;max-width:890px}
+#pidForm label{display:block;min-width:0;color:#405970;font-size:12px;font-weight:560}
+#pidForm input{display:block;min-width:0;width:100%;height:37px;border:1px solid #becbd8;border-radius:6px;color:var(--ink);
+  background:white;padding:7px 10px;font:inherit;font-size:13px;font-weight:430;margin-top:5px}
+#pidForm input:focus{outline:2px solid #286599;outline-offset:1px}
+#pidReset,#pidClearAnchor,#pidSearch{white-space:nowrap;min-height:37px;padding:6px;color:var(--green);font-size:13px;font-weight:570}
+#pidSearch{padding-inline:17px;background:#234e77;color:white}
+#pidSearch:hover{background:#163d62}
+#pidAnchor{border-bottom:1px solid var(--line);padding-bottom:8px}
+#pidClearAnchor{margin-left:auto}
+#pidGuide{max-width:74ch;margin:34px 0}
+#pidGuide h2{font-size:17px;letter-spacing:-.25px;text-wrap:balance}
+#pidGuide p{margin:10px 0;font-size:14px;line-height:1.65;color:#405970}
+#pidGuide code,.pidActivity code,.pidIdentity code,#pidStatus code{font:12.5px/1.7 var(--mono);color:#233d55}
+#pidError:empty,#pidLimit:empty,#pidGuids:empty,#pidGuide:not([hidden])~.pidSummary{display:none}
+#pidNotices,#pidError:not(:empty){margin:14px 0;padding:6px 14px;color:#774306;background:#fff7e8;border-left:3px solid #ad6d27}
+#pidNotices p{margin:4px 0;color:inherit}
+.pidSummary{justify-content:space-between;gap:4px 14px;color:#425d76;margin:20px 0 10px}
+#pidStatus{font-size:15px;scroll-margin-top:calc(var(--bar) + 22px)}
+#pidStatus code{font-weight:570;font-size:14px}
+#pidGuids,#pidLimit{color:#475f77;line-height:1.65;max-width:112ch;margin:10px 0 15px}
+#pidLimit{margin-top:17px;font-size:12.5px}
+.pidGrid{display:grid;grid-template-columns:minmax(143px,.88fr) minmax(0,1.35fr) minmax(0,1.7fr) minmax(0,1.1fr);
+  align-items:start;column-gap:18px;padding:15px 14px;line-height:1.75;border-bottom:1px solid var(--line);color:#36526d}
+.pidGrid>*{min-width:0}
+.pidHead{font-size:12px;font-weight:560;padding-block:9px;background:#f3f6fa;color:#405970}
+.pidRow:hover{background:#f8fafc}
+#pidView .pidChosen{background:#f1f6fb;box-shadow:inset 3px 0 var(--accent)}
+.pidRow strong{display:block;font-size:13.5px}
+.pidActivity>span,.pidIdentity>div>span,.pidMissing,.pidSource details,.pidRow small{color:#50677c;font-size:12.5px}
+.pidActivity>span{display:block;margin-bottom:4px;text-wrap:balance}
+.pidRow small{margin:0}
+.pidLogged>small{display:none}
+#pidView time{display:block;width:auto;min-width:0;font:12.5px/1.82 var(--mono);color:#233d55;text-align:left;direction:ltr}
+#pidView time span{display:inline-block}
+.pidLogged time span{display:block}
+.pidEventTime,.pidDifference{margin-top:8px}
+.pidDifference code{font:560 12.5px/1.7 var(--mono);color:#204b71}
+.pidRelation{margin-top:5px;color:#254c70;font-weight:560}
+.pidSource button{display:block}
+.pidSource details{margin-top:4px}
+.pidSource summary{display:block;padding:0;color:#405970;text-wrap:pretty}
+.pidSource summary:after{display:none}
+.pidSource summary:before{content:"▸  "}
+.pidSource details[open] summary:before{content:"▾  "}
+.pidSource details>strong{margin-top:5px;font-size:12px}
+.pidSource code{font:12px/1.6 var(--mono);white-space:normal;word-break:break-all}
+.pidEmpty{margin:0;padding:16px 0;color:#405970;border-top:1px solid var(--line)}
+@container (max-width:820px){
+  .pidHead{display:none}
+  .pidHead+.pidRow{border-top:1px solid var(--line)}
+  .pidRow{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:12px 20px;padding-inline:10px}
+  .pidLogged>small{display:block}
+  .pidLogged time span{display:inline-block}
+  .pidSource{grid-area:1/2}
+}
+@container (max-width:610px){
+  #pidForm{grid-template-columns:minmax(0,1fr) auto auto;gap:10px}
+  #pidForm label:first-child{grid-column:1/-1}
+}
+@container (max-width:500px){
+  .pidRow{grid-template-columns:minmax(0,1fr);gap:10px;padding:17px 8px}
+  .pidSource{grid-area:auto}
+  .pidLogged,.pidEventTime,.pidDifference{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 10px}
+  .pidEventTime,.pidDifference{width:100%;margin:0}
+  #pidClearAnchor{margin-left:0}
+}
+@container (max-width:345px){
+  #pidForm{grid-template-columns:auto 1fr}
+  #pidForm label{grid-column:1/-1}
+  #pidReset{justify-self:start}
+  .pidTitle{display:block}
+  .pidTitle h1{padding-left:0;border:none}
+}

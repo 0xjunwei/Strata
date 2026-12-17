@@ -264,6 +264,17 @@ SESSION_CHANNELS = {("microsoft-windows-security-auditing", code): "security"
                     for code in (4647, 4672, 4778, 4779)}
 SESSION_CONTEXT = {("microsoft-windows-security-auditing", 4624), ("microsoft-windows-security-auditing", 4634),
                    ("microsoft-windows-security-auditing", 4688), ("microsoft-windows-sysmon", 1)}
+# Keep the provider's field spelling and role. In Security 4688 the creator
+# is ProcessId, the child is NewProcessId and the event writer is separate.
+PID_ROLES = {
+    ("microsoft-windows-sysmon", 1): ("ProcessId", "ProcessGuid", "ParentProcessId", "ParentProcessGuid"),
+    ("microsoft-windows-sysmon", 3): ("ProcessId", "ProcessGuid"),
+    ("microsoft-windows-sysmon", 5): ("ProcessId", "ProcessGuid"),
+    ("microsoft-windows-security-auditing", 4688): ("ProcessId", "NewProcessId"),
+    ("microsoft-windows-security-auditing", 4689): ("ProcessId",),
+}
+_PID_FIELDS = frozenset(("ProcessId", "ProcessID", "NewProcessId", "ProcessGuid", "ParentProcessId",
+                         "ParentProcessID", "ParentProcessGuid", "ClientProcessId"))
 REQUIRED_CHANNELS = {**CLOCK_CHANNELS, **SESSION_CHANNELS, ("eventlog", 6011): "system",
                      **{key: spec[0] for key, spec in BOOT_EVENTS.items()}}
 CLOCK_CHANGE = ("Clock", "System time change recorded")
@@ -546,7 +557,7 @@ def privilege_list(value):
     return None
 
 
-def _session_names(data):
+def _field_names(data):
     """Identify ambiguous names before compacting can discard duplicate fields."""
     # Dissect adds a numeric suffix to duplicate fields. Never select a
     # preferred alias if two values could describe this observation.
@@ -559,9 +570,10 @@ def _session_names(data):
         duplicate = sep and number.isdigit()
         if duplicate:
             folded = base
-        # _selected also recognizes nested UserData SubjectLogonId fields.
-        if folded.endswith("_subjectlogonid"):
-            folded = "subjectlogonid"
+        # _selected also recognizes these roles in nested UserData fields.
+        tail = folded.rpartition("_")[2]
+        if tail in {"user", "subjectusername", "subjectusersid", "subjectdomainname", "subjectlogonid"}:
+            folded = tail
         names[folded] = None if duplicate or folded in names else key
     return names
 
@@ -570,7 +582,7 @@ def _session_fields(code, data):
     """Select Security logon fields by their role in the event template."""
     if not isinstance(data, dict):
         return {}
-    names = _session_names(data)
+    names = _field_names(data)
 
     def unique(key, *aliases):
         actual = names.get(key.lower())
@@ -698,10 +710,11 @@ def scheduler_pid(value):
 def _task_fields(code, data):
     """Keep only fields defined for this event. Execution_ProcessID identifies the writer."""
     out = {}
+    names = _field_names(data) if code == 129 else None
     context = ("TaskName", "Level", "Execution_ProcessID", "Execution_ThreadID", "Security_UserID",
                "Correlation_ActivityID")
     for key in context + SCHEDULER_EVENTS[code][1]:
-        if key not in data:
+        if key not in data or (names is not None and names.get(key.lower()) != key):
             continue
         value = _plain(data[key])
         if key == "TaskName":
@@ -753,6 +766,15 @@ def _activity_fields(provider, code, data):
         return _clock_fields(code, data)
     if (provider, code) in SESSION_CHANNELS:
         return _session_fields(code, data)
+    if (provider, code) == ("microsoft-windows-winrm", 91):
+        # The 91 payload contains a resource URI. Only retain the event
+        # writer from the System section and the existing record context.
+        names = _field_names(data)
+        fields = {key: _plain(value) for key, value in data.items()
+                  if (key in CLIENT_CONTEXT or key == "Security_UserID") and names.get(key.lower()) == key}
+        if not _uint32(fields.get("Execution_ProcessID")):
+            fields.pop("Execution_ProcessID", None)
+        return _selected(fields, "WinRM")
     out = {}
 
     def keep(key, pattern, *aliases):
@@ -818,6 +840,33 @@ def _selected(data, category):
     return meta
 
 
+def _process_fields(meta, names, identity):
+    """Reject ambiguous IDs before their duplicate suffixes are lost."""
+    roles = PID_ROLES[identity]
+    security = identity[0] == "microsoft-windows-security-auditing"
+    for key in _PID_FIELDS.intersection(meta):
+        value = meta[key]
+        if key not in roles or names.get(key.lower()) != key:
+            del meta[key]
+        elif key.endswith("Guid"):
+            if not isinstance(value, str) or not (GUID.fullmatch(value) or
+                                                  re.fullmatch(r"(\{)?[a-fA-F0-9]{32}(?(1)\})", value)):
+                del meta[key]
+        elif not _uint32(value):
+            # A Security PID can be zero-extended in a HexInt64 slot.
+            if not (isinstance(value, str) and value.lower().startswith("0x") and _unsigned_id(value, 32)
+                    and (security or len(value) <= 10)):
+                del meta[key]
+    for key in ("Execution_ProcessID", "UtcTime", "Image", "ParentImage", "NewProcessName",
+                "ParentProcessName", "ProcessName", "User", "LogonId", "SubjectUserName",
+                "SubjectUserSid", "SubjectDomainName", "SubjectLogonId", "TargetUserName",
+                "TargetUserSid", "TargetDomainName", "TargetLogonId"):
+        if key in meta and names.get(key.lower()) != key:
+            del meta[key]
+    if "Execution_ProcessID" in meta and not _uint32(meta["Execution_ProcessID"]):
+        del meta["Execution_ProcessID"]
+
+
 def _client_details(data, event_id):
     """RDP ClientActiveX uses a generic Value field with event-specific meaning."""
     details = _selected({k: v for k, v in data.items() if k in CLIENT_CONTEXT}, "RDP")
@@ -866,11 +915,15 @@ def compact(event):
         meta.update(_client_details(event["data"], event["event_id"]))
     else:
         meta.update(_selected(event["data"], category))
-        if (provider, event["event_id"]) in SESSION_CONTEXT:
-            names = _session_names(event["data"])
+        identity = provider, event["event_id"]
+        if identity in SESSION_CONTEXT or identity in PID_ROLES:
+            names = _field_names(event["data"])
+        if identity in SESSION_CONTEXT:
             for role in ("LogonId", "SubjectLogonId", "TargetLogonId", "TargetLinkedLogonId"):
                 if names.get(role.lower()) is None:
                     meta.pop(role, None)
+        if identity in PID_ROLES:
+            _process_fields(meta, names, identity)
         for key, pattern in TOKEN_FIELDS.get((provider, event["event_id"]), {}).items():
             value = event["data"].get(key)
             if isinstance(value, (int, str)) and re.fullmatch(pattern, str(value), re.I):

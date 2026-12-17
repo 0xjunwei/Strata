@@ -345,6 +345,20 @@ function show(e,fromTask=null){
   const provider=typeof details.Provider==="string" && details.Provider.toLowerCase();
   const channel=typeof details.Channel==="string" && details.Channel.toLowerCase();
   const eventID=details["Event ID"];
+  let pid;
+  if(provider==="microsoft-windows-security-auditing" && channel==="security"){
+    if(eventID===4688) pid=details.NewProcessId;
+    if(eventID===4689) pid=details.ProcessId;
+  }else if(channel===provider+"/operational"){
+    if(provider==="microsoft-windows-sysmon" && [1,3,5].includes(eventID)) pid=details.ProcessId;
+    if(provider==="microsoft-windows-taskscheduler" && eventID===129) pid=details.ProcessID;
+    if(provider==="microsoft-windows-winrm" && eventID===91) pid=details.Execution_ProcessID;
+  }
+  $("pidPivot").hidden=e.kind!=="Windows events" || !window.openPidHistory ||
+    typeof details.Computer!=="string" || !validComputer(details.Computer) ||
+    !(typeof pid==="string" || typeof pid==="number") ||
+    !/^(?:[0-9]{1,10}|0[xX][0-9a-fA-F]{1,16})$/.test(pid) || !(Number(pid)>0 && Number(pid)<=4294967295);
+  $("pidPivot").onclick=()=>{$("record").close();window.openPidHistory(e.id);};
   $("sessionPivot").hidden=e.kind!=="Windows events" || !window.focusSession ||
     !((provider==="microsoft-windows-security-auditing" && channel==="security" &&
        [4624,4634,4647,4672,4688,4778,4779].includes(eventID)) ||
@@ -476,13 +490,15 @@ function assess(){
     }).join("")+'</tbody></table></div>';
 }
 function page(name){
+  const currentTab=name==="pids"?"processes":name;
+  $("pidView").hidden=name!=="pids";
   for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["sessions","sessionView"],["boots","bootView"],["clock","clockView"],["hosts","hostView"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
-    $(tab).classList.toggle("active",name===tab);
-    if(name===tab) $(tab).setAttribute("aria-current","page");
+    $(tab).classList.toggle("active",currentTab===tab);
+    if(currentTab===tab) $(tab).setAttribute("aria-current","page");
     else $(tab).removeAttribute("aria-current");
     $(section).hidden=name!==tab;
   }
-  document.title="STRATA · "+$(name).textContent;
+  document.title="STRATA · "+(name==="pids"?"PID history":$(name).textContent);
   window.scrollTo(0,0);
 }
 $("history").onclick=()=>page("history");

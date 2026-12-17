@@ -92,3 +92,6 @@
   .branchNode{grid-template-columns:minmax(0,1fr) auto auto}
   .branchNode .treeTime{grid-row:2;grid-column:1/-1}
 }
+
+#ancestry .pidLink{color:var(--green);font-weight:560;text-decoration:underline;text-underline-offset:3px;
+  text-align:left;line-height:1.6;padding:8px 0;font-size:13px}

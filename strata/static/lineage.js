@@ -4,7 +4,7 @@ const openProcess = (() => {
   const root=$("ancestry");
   let request=0, state=null, query={};
   root.innerHTML=`
-    <div class="heading"><h1>Process tree</h1><span>Sysmon · UTC</span></div>
+    <div class="heading"><h1>Process tree</h1><button class="pidLink" id="comparePid">PID history ›</button></div>
     <form class="panel treeFilters" id="treeFilters" autocomplete="off">
       <label>Computer<select id="treeHost" aria-label="Computer"></select></label>
       <label>Process or linked endpoint<input type="search" id="treeQuery" maxlength="512"
@@ -15,6 +15,7 @@ const openProcess = (() => {
     <p role="status" id="treeStatus"></p><div id="treeContent"></div>
     <p class="note">Links use a unique process GUID on the same computer. Check the source records for clock differences, log gaps and PID reuse. A network record alone cannot establish a transfer.</p>`;
 
+  $("comparePid").onclick=()=>window.openPidHistory();
   const when=p=>esc(stamp(p.time));
   const title=p=>esc(p.name || "Image unavailable");
   const pid=p=>"PID "+esc(p.pid || "unknown");
@@ -68,6 +69,7 @@ const openProcess = (() => {
           <bdi class="event-path">${esc(p.image||"Image unavailable")}</bdi>
           <span class="event-path">GUID · ${esc(p.guid||"Unavailable")}</span>
         </div>
+        ${Number(p.pid)>0 && Number(p.pid)<=4294967295?'<button class="pidLink" id="treeComparePid">Compare PID '+esc(p.pid)+' across logs ›</button>':""}
         ${p.identity_warning?hint("Process identity · "+p.identity_warning):""}
         <h3>Ancestor chain · ${num(state.ancestors.length)}</h3>
         ${state.gap?hint(state.gap+(reported.length?" · Reported parent "+reported.join(" · "):"")):""}
@@ -144,6 +146,7 @@ const openProcess = (() => {
   $("treeContent").onclick=async e=>{
     const button=e.target.closest("button");
     if(!button || !state || root.hasAttribute("aria-busy")) return;
+    if(button.id==="treeComparePid") return window.openPidHistory(state.selected.id);
     const {focus,record,page:key,step}=button.dataset;
     if(record){
       const ticket=++request;

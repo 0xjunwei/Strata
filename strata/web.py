@@ -14,7 +14,9 @@ from . import programs, tasks
 from .manager import readonly
 
 STATIC = Path(__file__).with_name("static")
-STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json", "sessions", "sessions.csv", "sessions.json")
+STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json",
+                        "sessions", "sessions.csv", "sessions.json",
+                        "pids", "pids.csv", "pids.json")
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
@@ -40,6 +42,8 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "boots.css": ("boots.css", "text/css"),
         "sessions.js": ("sessions.js", "text/javascript"),
         "sessions.css": ("sessions.css", "text/css"),
+        "pids.js": ("pids.js", "text/javascript"),
+        "pids.css": ("pids.css", "text/css"),
         "lineage.css": ("lineage.css", "text/css"),
         "connections.js": ("connections.js", "text/javascript"),
         "connections.css": ("connections.css", "text/css"),
@@ -95,6 +99,9 @@ def query(db, route, args):
     if route == "sessions":
         from . import sessions
         return sessions.page(db, args)
+    if route == "pids":
+        from . import pids
+        return pids.page(db, args)
     if route == "lineage":
         return lineage.page(db, args)
     if route == "record":
@@ -306,7 +313,7 @@ def server(path=None, port=0, *, manager=None):
                                                *STRICT_REVIEW_ROUTES,
                                                "log-coverage", "log-coverage.csv", "log-coverage.json"):
                     raise KeyError(route)
-                # Dropping an explicit blank anchor, computer or group could
+                # Dropping an explicit blank anchor, PID, computer or group could
                 # silently expand the review or its export to the entire case.
                 strict = route in STRICT_REVIEW_ROUTES
                 values = parse_qs(urlsplit(self.path).query, max_num_fields=24, keep_blank_values=True,
@@ -317,6 +324,9 @@ def server(path=None, port=0, *, manager=None):
                     raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items() if v[0] or k in ("log_source", "provider", "computer")}
                 with closing(readonly(source)) as db:
+                    if route in ("pids.csv", "pids.json"):
+                        from . import pids
+                        return self.download(pids.export(db, args, route.split(".")[1]), route)
                     if route in ("sessions.csv", "sessions.json"):
                         from . import sessions
                         return self.download(sessions.export(db, args, route.split(".")[1]), route)
