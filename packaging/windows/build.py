@@ -163,7 +163,8 @@ def verify(archive):
                 site + "strata/selftest.py", site + "strata/dialogs.py",
                 "STRATA/packaging/windows/check_ui.py", site + "strata/static/sessions.js",
                 site + "strata/static/sessions.css", site + "strata/static/pids.js",
-                site + "strata/static/pids.css", site + "strata/static/manager.html", site + "strata/static/index.html"}
+                site + "strata/static/pids.css", site + "strata/static/navigation.js",
+                site + "strata/static/navigation.css", site + "strata/static/manager.html", site + "strata/static/index.html"}
     with ZipFile(archive) as z:
         names = z.namelist()
         if len(set(n.casefold() for n in names)) != len(names) or z.testzip():

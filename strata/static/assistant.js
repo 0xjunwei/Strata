@@ -47,7 +47,7 @@ const reviewSelection=(()=>{
         <div id="aiProjection">
           <label class="aiCheck"><input type="checkbox" id="aiPaths">Include full file paths</label>
           <label class="aiCheck"><input type="checkbox" id="aiDetails">Include sources and raw details</label>
-          <p id="aiDetailsRisk" hidden>Details may reveal usernames, paths and URLs with private access tokens. Inspect the exact JSON first.</p>
+          <p id="aiDetailsRisk" hidden>Details may reveal usernames, paths, browsing history, page titles and URLs with private access tokens. Inspect the exact JSON first.</p>
           <label class="aiCheck"><input type="checkbox" id="aiCoverage">Include case coverage totals</label>
         </div>
         <button id="aiPreview">Refresh preview</button>

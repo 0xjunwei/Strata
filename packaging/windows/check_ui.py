@@ -40,17 +40,30 @@ def check(exe, root, manager, url):
     with client.open(base + "pids?anchor=" + str(task["id"]), timeout=15) as response:
         if json.load(response)["records"][0]["delta_seconds"] != "-0.0210000":
             raise RuntimeError("Incorrect PID comparison interval.")
+    with client.open(base + "timeline?activity=download", timeout=15) as response:
+        download, = json.load(response)["records"]
+    with client.open(base + "navigation?record=" + str(download["id"]), timeout=15) as response:
+        match, = json.load(response)["records"]
+        if match["delta_seconds"] != "-18.0000000" or match["roles"] != ["Tab URL"]:
+            raise RuntimeError("Unexpected download comparison.")
+    with client.open(base + "navigation?record=" + str(match["id"]), timeout=15) as response:
+        trail = json.load(response)
+        if [r["visit_id"] for r in trail["records"]] != ["211", "205", "201"]:
+            raise RuntimeError("Unexpected visit trail.")
+    with client.open(base + "timeline.json?history_source=" + str(trail["source_id"]), timeout=15) as response:
+        if len(json.load(response)["records"]) != 4:
+            raise RuntimeError("Incorrect History export.")
     target = base + "#record=" + str(child["id"])
     process = subprocess.run([exe, "--headless", "--no-first-run", "--no-default-browser-check",
                               "--disable-background-networking", "--disable-extensions", "--disable-sync",
                               "--user-data-dir=" + str(root / "browser"), "--virtual-time-budget=10000",
                               "--dump-dom", target], capture_output=True, timeout=75)
     if process.returncode or not all(marker in process.stdout for marker in
-                                     (b'id="sessionQuery"', b'id="pidForm"', b"71 records",
+                                     (b'id="sessionQuery"', b'id="pidForm"', b"74 records",
                                       b"<strong>Northwind</strong>", b'<dialog id="record" open',
                                       b'<button id="pidPivot">', b'NewProcessId', b'0xcd0')):
         raise RuntimeError(f"{exe.name} did not render the bundled demo (exit {process.returncode}).")
-    print(f"{exe.name} rendered the 71-record demo. Inspector, sessions and PID checks passed.")
+    print(f"{exe.name} rendered the 74-record demo. Inspector, session, PID and browser history checks passed.")
 
 
 def main():

@@ -46,6 +46,8 @@
 <script src="sessions.js" defer></script>
 <link rel="stylesheet" href="pids.css">
 <script src="pids.js" defer></script>
+<link rel="stylesheet" href="navigation.css">
+<script src="navigation.js" defer></script>
 <script src="activity.js" defer></script>
 </head>
 <body data-look="bench" class="ftShell ftCase">
@@ -128,7 +130,7 @@
     <div id="sourceScope" hidden><div><strong id="sourceScopeName"></strong><span id="sourceScopeProvider"></span></div>
       <button id="backToCoverage">Back to coverage</button><button id="removeLogScope">All logs ×</button></div>
     <form id="filters" autocomplete="off">
-      <label>Filename or path<input type="search" id="match" name="q" spellcheck="false" placeholder="Search these records…"></label>
+      <label>File, site or page title<input type="search" id="match" name="q" spellcheck="false" placeholder="Search these records…"></label>
       <label>Artifact<select name="kind" id="kind"><option value="">All sources</option></select></label>
       <label>Activity<select name="activity">
         <option value="">All activity</option>
@@ -136,6 +138,7 @@
         <option value="rename">Renamed or moved</option><option value="bin">Sent to Recycle Bin</option>
         <option value="delete">Deleted</option><option value="references">References</option>
         <option value="download">Browser downloads</option>
+        <option value="visit">Browser visits</option>
         <option value="launch">Program activity</option>
         <option value="network">Network activity</option>
         <option value="snapshot">MFT snapshots</option>

@@ -4,9 +4,11 @@ Schema, URL chain ordering and legacy timestamp migration are documented in
 Chromium's components/history/core/browser/download_{database.cc,row.h,constants.h}.
 Paths and URLs in a download record are data. Never open them.
 """
+import hashlib
 import ntpath
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from itertools import groupby
 from operator import itemgetter
 from pathlib import Path
@@ -183,10 +185,11 @@ def _records(db, warn, check):
         urls = chain[1] if chain and chain[0] == download_id else {}
         record = _record(dict(zip(fields, row)), not modern, urls, warn)
         if record:
-            yield record
+            target, locator, metadata = record
+            yield target, "Browser download", locator, metadata, metadata.get("Start time (UTC)")
 
 
-def _history(path, warn, check):
+def _history(path, warn, check, reader=_records):
     interrupted = None
 
     def poll():
@@ -210,7 +213,7 @@ def _history(path, warn, check):
             db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 512)
             db.set_progress_handler(poll, 10000)
             db.text_factory = _text
-            yield from _records(db, warn, check)
+            yield from reader(db, warn, check)
     except sqlite3.Error as exc:
         if interrupted is not None:
             raise interrupted from None
@@ -218,20 +221,48 @@ def _history(path, warn, check):
         raise ValueError(f"Cannot read Chromium History main database: {exc}") from exc
 
 
-def read(stream, emit, warn, *, check=lambda: None):
-    """Parse the acquired main DB in bounded chunks without opening the original in SQLite."""
+@dataclass(frozen=True)
+class Snapshot:
+    """A private main-file copy shared by the two History readers."""
+    path: Path
+    size: int
+    sha256: str
+
+
+@contextmanager
+def snapshot(stream, check):
+    if isinstance(stream, Snapshot):
+        yield stream
+        return
     with TemporaryDirectory(prefix="strata-history-") as temp:
         path = Path(temp).resolve() / "History"
         check()
         stream.seek(0)
-        header = stream.read(16)
-        if header != b"SQLite format 3\x00":
-            raise ValueError("Expected a SQLite Chromium History file")
+        digest = hashlib.sha256()
         with path.open("xb") as copy:
-            copy.write(header)
             while block := stream.read(1024 * 1024):
                 check()
+                digest.update(block)
                 copy.write(block)
-        with closing(_history(path, warn, check)) as records:
-            for target, locator, metadata in records:
-                emit(target, "Browser download", locator, metadata, time=metadata.get("Start time (UTC)"))
+            size = copy.tell()
+        yield Snapshot(path, size, digest.hexdigest())
+
+
+def has_visits(copy, check):
+    def probe(db, warn, check):
+        yield bool(db.execute("""SELECT 1 FROM main.sqlite_master
+                                 WHERE name COLLATE NOCASE IN ('visits','urls') LIMIT 1""").fetchone())
+
+    with closing(_history(copy.path, None, check, probe)) as result:
+        return next(result)
+
+
+def read(stream, emit, warn, *, check=lambda: None, reader=_records):
+    """Parse only a private copy. Never expose the evidence directory to SQLite."""
+    with snapshot(stream, check) as copy:
+        with copy.path.open("rb") as f:
+            if f.read(16) != b"SQLite format 3\x00":
+                raise ValueError("Expected a SQLite Chromium History file")
+        with closing(_history(copy.path, warn, check, reader)) as records:
+            for target, action, locator, metadata, time in records:
+                emit(target, action, locator, metadata, time=time)

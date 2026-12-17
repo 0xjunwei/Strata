@@ -10,7 +10,7 @@ from . import __version__, case, evtx
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip"}
+SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip", "history_source"}
 
 PAGE_SIZE = 75
 ACTIONS = {
@@ -21,6 +21,7 @@ ACTIONS = {
     "delete": ("File deleted",),
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download",),
+    "visit": ("Browser visit",),
     "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
                "BAM activity", "DAM activity"),
     "network": ("Network usage interval", "Network connection recorded"),
@@ -169,6 +170,12 @@ def _filter(db, args, *, times_only=False):
         params.extend((case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML))
     if args.get("principal") or args.get("ip"):
         db.create_function("log_match", 3, _log_match, deterministic=True)
+    if "history_source" in args:
+        from .navigation import profile_sources
+        profile = profile_sources(db, args["history_source"])
+        conditions["history_source"] = int(args["history_source"])
+        clauses.append("s.id IN (" + ",".join("?" for _ in profile) + ")")
+        params.extend(profile)
     if "log_source" in args:
         # Paths and event record numbers can recur in multiple collected logs.
         conditions["log_source"] = _log_source(db, args["log_source"])

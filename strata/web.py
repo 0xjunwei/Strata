@@ -16,7 +16,7 @@ from .manager import readonly
 STATIC = Path(__file__).with_name("static")
 STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json",
                         "sessions", "sessions.csv", "sessions.json",
-                        "pids", "pids.csv", "pids.json")
+                        "pids", "pids.csv", "pids.json", "navigation")
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
@@ -42,6 +42,8 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "boots.css": ("boots.css", "text/css"),
         "sessions.js": ("sessions.js", "text/javascript"),
         "sessions.css": ("sessions.css", "text/css"),
+        "navigation.js": ("navigation.js", "text/javascript"),
+        "navigation.css": ("navigation.css", "text/css"),
         "pids.js": ("pids.js", "text/javascript"),
         "pids.css": ("pids.css", "text/css"),
         "lineage.css": ("lineage.css", "text/css"),
@@ -102,6 +104,9 @@ def query(db, route, args):
     if route == "pids":
         from . import pids
         return pids.page(db, args)
+    if route == "navigation":
+        from . import navigation
+        return navigation.page(db, args)
     if route == "lineage":
         return lineage.page(db, args)
     if route == "record":
@@ -322,7 +327,8 @@ def server(path=None, port=0, *, manager=None):
                     raise ValueError("Duplicate query parameters")
                 if strict and any(not v[0].strip() for v in values.values()):
                     raise ValueError("Empty review filter")
-                args = {k: v[0] for k, v in values.items() if v[0] or k in ("log_source", "provider", "computer")}
+                args = {k: v[0] for k, v in values.items()
+                        if v[0] or k in ("log_source", "history_source", "provider", "computer")}
                 with closing(readonly(source)) as db:
                     if route in ("pids.csv", "pids.json"):
                         from . import pids

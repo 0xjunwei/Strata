@@ -297,7 +297,7 @@ class ManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             self.gui.start(inspected["key"], "Test", str(folder))
         self.submit(inspected, "Case 42")
-        self.assertEqual(self.result()["records"], 71)
+        self.assertEqual(self.result()["records"], 74)
 
     def test_bad_input_and_source_changes(self):
         for invalid in ("", "..", "../Test", "A/B", "NUL", "One:Two", "A"*101):

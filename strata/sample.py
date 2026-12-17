@@ -161,6 +161,42 @@ def _system_and_security_logs(root, security):
         entries, provider="Microsoft-Windows-Kernel-General", channel="System"))
 
 
+def _browser(profile):
+    browser = profile / "AppData/Local/Microsoft/Edge/User Data/Default"
+    browser.mkdir(parents=True)
+    portal = "https://intranet.northwind.invalid/"
+    policy = portal + "policies/travel"
+    with closing(sqlite3.connect(browser / "History")) as db:
+        db.executescript("""
+            CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT);
+            CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER,
+                                from_visit INTEGER, transition INTEGER, visit_duration INTEGER);
+            CREATE TABLE visit_source(id INTEGER PRIMARY KEY, source INTEGER);
+            CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path TEXT, start_time INTEGER,
+                                   end_time INTEGER, state INTEGER, received_bytes INTEGER,
+                                   total_bytes INTEGER, tab_url TEXT);
+            CREATE TABLE downloads_url_chains(id INTEGER, chain_index INTEGER, url TEXT);
+            INSERT INTO downloads_url_chains VALUES(1, 0, 'https://example.org/docs/Travel.pdf');
+        """)
+        db.executemany("INSERT INTO urls VALUES (?,?,?)", (
+            (7, portal, "Northwind home"),
+            (19, portal + "policies", "Employee policies"),
+            (26, policy, "Travel policy"),
+        ))
+        # Only from_visit links these pages. Each visit starts and ends its
+        # own redirect chain. The first transition is typed, the rest links.
+        no_redirect = 0x10000000 | 0x20000000
+        address_bar = 0x02000000 | 1
+        db.executemany("INSERT INTO visits VALUES (?,?,?,?,?,?)", (
+            (201, 7, stamp("07:58:00") // 10, 0, no_redirect | address_bar, 45_000_000),
+            (205, 19, stamp("07:58:45") // 10, 201, no_redirect, 27_000_000),
+            (211, 26, stamp("07:59:12") // 10, 205, no_redirect, 60_000_000),
+        ))
+        db.execute("INSERT INTO downloads VALUES (1,?,?,?,1,8712,8712,?)",
+                   (r"C:\Documents\Travel.pdf", stamp("07:59:30") // 10, stamp("07:59:34") // 10, policy))
+        db.commit()
+
+
 def generate(root):
     root.mkdir()
     _tasks(root)
@@ -217,18 +253,7 @@ def generate(root):
               "2026-03-12T09:02:00.1040000Z")
     _system_and_security_logs(root, (report, created))
     (root / "demo-pslist.csv").write_bytes(memory.sample())
-    browser = profile / "AppData/Local/Microsoft/Edge/User Data/Default"
-    browser.mkdir(parents=True)
-    with closing(sqlite3.connect(browser / "History")) as db:
-        db.executescript("""
-            CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path TEXT, start_time INTEGER,
-                                   end_time INTEGER, state INTEGER, received_bytes INTEGER, total_bytes INTEGER);
-            CREATE TABLE downloads_url_chains(id INTEGER, chain_index INTEGER, url TEXT);
-            INSERT INTO downloads_url_chains VALUES(1, 0, 'https://example.org/docs/Travel.pdf');
-        """)
-        db.execute("INSERT INTO downloads VALUES (1,?,?,?,1,8712,8712)",
-                   (r"C:\Documents\Travel.pdf", stamp("07:59:30") // 10, stamp("07:59:34") // 10))
-        db.commit()
+    _browser(profile)
     folder = root / "$Recycle.Bin" / sample_registry.SID
     folder.mkdir(parents=True)
     (folder / "$IABC123.pdf").write_bytes(bin_item(r"C:\Documents\Travel.pdf", "09:01:32"))

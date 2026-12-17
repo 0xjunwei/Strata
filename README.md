@@ -2,9 +2,9 @@
 
 **Digital Forensics Workbench** · Windows, Linux and macOS
 
-STRATA brings filesystem history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
+STRATA brings filesystem and browser history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
 
-[Try the demo](#try-the-demo) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Logon sessions](#review-logon-sessions) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [PID history](#compare-pid-history) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
+[Try the demo](#try-the-demo) · [Browser history](#follow-a-download-through-browser-history) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Logon sessions](#review-logon-sessions) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [PID history](#compare-pid-history) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.17.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.18.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -68,13 +68,30 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. A fresh demo contains 71 synthetic timeline records, including 25 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 74 synthetic timeline records, including 25 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
 3. Open **Possible matches** to review three separate references from a shortcut, Jump List and RecentDocs.
 4. Under **Evidence coverage**, enter 12 March 2026 from 08:00 to 10:00 UTC. Both boundaries exceed the observed journal range. Expand a source to see hashes, warnings and counts. Click **View in timeline** to review dated records in that window.
 5. In **Case timeline**, choose **Renamed or moved** and apply the filter. The four records show both sides of two renames. Enter `8:3` in **NTFS reference** and apply again to isolate the two spreadsheet records.
+
+## Follow a download through browser history
+
+In a fresh demo, open **Case timeline** and choose **Activity → Browser downloads**. Apply the filter and select `Travel.pdf`.
+
+1. Under **Visits matching this download**, the tab URL matches visit 211. Its recorded time precedes the download start by 18 seconds. The result names the matching field. The same URL can appear repeatedly or even after a download.
+2. Select the visit. **Visit trail** starts at 211, follows the stored `from_visit` link to 205, then to 201. Inspect each row for its exact UTC time, source, transition, URL and original locator. Use **Back to download** to return. [Chromium can rewrite a link when a visit is deleted](https://github.com/chromium/chromium/blob/main/components/history/core/browser/visit_database.cc). The surviving links cannot establish every intervening page or click.
+3. **Profile timeline** limits results to downloads and visits from the same acquired History file. The demo contains four such records. Use **Export JSON** for full details. Like other timeline exports, JSON includes a case-wide source inventory. **Visits to this URL** groups identical URL strings from this source, including path case and query strings.
+4. To search across profiles, reset the filters and choose **Activity → Browser visits**. Search by hostname or the beginning of a page title. Use **Details contain** for a full URL, path segment or source field. **Indicators** and **Relationships** can also compare supported URL hostnames and IP addresses.
+
+![Synthetic browser visit trail for the travel policy download](docs/visits.png)
+
+**Interpretation.** URL comparisons use literal equality for the tab, referrers, download URL and recorded redirect chain within one acquisition. Results show up to 24 candidates nearest the start time, or the most recent dated visits first when the start is unknown. Visit trails stop at missing or ambiguous references, cycles or 24 records. A time difference and a shared URL support further investigation. Check file creation and process evidence before concluding that a download completed or a program ran.
+
+Distinguish [visit sources](https://github.com/chromium/chromium/blob/main/components/history/core/browser/history_types.h) such as sync and import from the recorded [navigation transition](https://github.com/chromium/chromium/blob/main/ui/base/page_transition_types.h). A typed transition alone cannot identify who supplied the address. A URL table title is a snapshot at acquisition. Duration may include inactive time. Visit and download readers share the same source hash and may each flag the same unreplayed sidecar. Cases indexed before 0.18 need a fresh import to add visits. Keep the old case and its notes.
+
+**Privacy.** URLs are displayed as text. History, timeline exports and reports can contain access tokens, search terms and private page titles. The default AI projection hides visit sites, titles and URLs even with file paths enabled. Including raw details discloses them. Inspect the exact selection before sharing.
 
 ## Compare program evidence
 
@@ -477,7 +494,8 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Recycle Bin `$I` v1/v2 | Original path, size and time sent to the bin | A paired $R name is checked in the same folder only. Its contents are neither hashed nor recovered. |
 | `*.lnk` | LinkInfo local or network paths, relative paths and target times | No IDList-only targets. ANSI fallback uses Windows-1252. Target times cannot establish when the shortcut was used. |
 | Automatic and Custom Jump Lists | Embedded links in OLE streams or by signature in custom files | No DestList ranking or interaction times. Signature matches require verification. |
-| Chromium History (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | Main database only. No WAL or journal replay. Verify completion separately. The browser hash can describe partial content. |
+| Chromium History, visits (Edge, Chrome) | Visit and URL IDs, URL, title, time, supported source, transition flags, duration and recorded referrer IDs | Main database only. No WAL or journal replay. Missing or ambiguous URL joins raise warnings. |
+| Chromium History, downloads (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | Main database only. No WAL or journal replay. Verify completion separately. The browser hash can describe partial content. |
 | Task definitions | Windows/System32/Tasks XML with recorded name, principal, action and trigger types, executable paths and COM class IDs | Current configuration only. Arguments and scripts are excluded. |
 | SOFTWARE, TaskCache | Separate Tree and Tasks records with original key locators, name, ID, available index and stored hash | A missing peer can reflect incomplete collection or Registry replay. |
 | EVTX | Selected Security and System events including startup, shutdown, computer name and clock changes, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. No slack carving. Validate in source XML. |
@@ -521,7 +539,7 @@ Coverage distinguishes missing inputs, parser issues, empty sources and observed
 .venv/bin/python -m strata selftest
 ```
 
-The offline self-test generates synthetic inputs for fifteen artifact families in temporary storage and checks import, historical paths, SQLite integrity and both exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
+The offline self-test generates eighteen synthetic input files in temporary storage and checks import, historical paths, SQLite integrity and both exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
 
 See the [Windows build](packaging/windows/README.md), [Linux build](packaging/linux/README.txt) and [Mac build](macos/README.md) instructions. The launcher at the root of a configured Mac checkout is for development and uses the adjacent virtual environment. Distribute the standalone archives from `dist/`. Run `python packaging/source.py` after building to generate a matching source ZIP, verify app sources inside available packages and refresh checksums. The [release checks](.github/workflows/release-checks.yml) run source tests on three operating systems and exercise the packaged Windows launcher.
 

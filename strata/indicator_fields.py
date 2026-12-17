@@ -28,7 +28,7 @@ _USERS = (("TargetUserName", "TargetDomainName"), ("SubjectUserName", "SubjectDo
           ("UserName", "DomainName"), ("User", "DomainName"), ("AccountName", "AccountDomain"),
           ("SourceUser", None), ("TargetUser", None), ("ParentUser", None),
           ("ServiceAccount", None), ("UserContext", None), ("Detection User", None))
-_URL = re.compile(r"URL(?: \[[0-9]+\])?|Referrer|Site URL|Tab URL|Tab referrer URL")
+_URL = re.compile(r"URL(?: \[[0-9]+\])?|Referrer|Site URL|Tab URL|Tab referrer URL|External referrer URL")
 _SID = re.compile(r"S-[0-9]+(?:-[0-9]+){2,18}", re.I)
 _PORT = re.compile(r"[0-9]{1,5}")
 _SHA = re.compile(r"SHA-?256\s*=\s*([0-9a-f]{64})", re.I)
@@ -311,6 +311,10 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
             for field in ("Owner", "Process"):
                 if _text(details, field):
                     yield "filename", details[field], field
+        return
+    if source_kind == case.VISITS:
+        if "ip" in kinds or "domain" in kinds:
+            yield from _urls(kinds, details)
         return
     if source_kind not in _FILES:
         return

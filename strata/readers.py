@@ -20,7 +20,7 @@ LIMIT = 32 * 1024 * 1024
 def utc(ticks):
     if ticks:
         moment = EPOCH + timedelta(microseconds=ticks // 10)
-        return moment.strftime("%Y-%m-%dT%H:%M:%S.%f") + str(ticks % 10) + "Z"
+        return moment.replace(tzinfo=None).isoformat(timespec="microseconds") + str(ticks % 10) + "Z"
 
 
 def ref(number):

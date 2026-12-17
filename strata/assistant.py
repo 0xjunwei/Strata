@@ -15,7 +15,7 @@ PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
                "event_id", "record_id", "family", "ip", "principal", "detail"}
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
-PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "provider", "computer"}
+PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "provider", "computer"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.
@@ -72,6 +72,10 @@ def _record(row, args):
     result = {key: row[key] for key in ("id", "time", "kind", "action", "path_status")}
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
+    if row["kind"] == case.VISITS:
+        # Even the shortened display path can contain an internal host or a sensitive title.
+        result["entity"] = "URL in one History database"
+        result["path"] = "[browser visit]"
     if args.get("details") is True:
         result.update({k: row[k] for k in ("source", "locator", "sha256")})
         result["details"] = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
@@ -89,7 +93,7 @@ def preview(path, book, args):
             if not isinstance(filters, dict) or set(filters) - PREVIEW_FIELDS:
                 raise ValueError("Invalid timeline filters.")
             for key, value in filters.items():
-                if key in ("log_source", "provider", "computer"):
+                if key in ("log_source", "history_source", "provider", "computer"):
                     # The same source and exact-name checks apply as in the
                     # timeline. In particular, an empty scope must be rejected.
                     continue

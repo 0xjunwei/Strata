@@ -1,0 +1,70 @@
+"use strict";
+
+// The case server receives local record IDs only. Never fetch a recorded URL.
+async function browserContext(anchor, origin){
+  const trail=anchor.kind==="Browser visits";
+  const panel=document.createElement("section");
+  panel.className="visitContext";
+  panel.innerHTML='<div class="visitHead"><h3>'+(trail?"Visit trail":"Visits matching this download")+'</h3></div>'+
+    '<p class="visitGuide">'+(trail?"Selected visit first. Each step follows the recorded from_visit ID within this History file.":
+      "Exact URL matches in this History file, nearest to download start first. A match alone cannot establish what triggered the download.")+'</p>'+
+    '<div class="visitOutput" role="status">Reading browser records…</div>';
+  $("content").querySelector(".notice").after(panel);
+  if(origin){
+    const back=document.createElement("button");
+    back.type="button";
+    back.textContent=origin.kind==="Browser downloads"?"← Back to download":"← Back to first visit";
+    back.onclick=()=>show(origin);
+    panel.firstElementChild.append(back);
+  }
+  const output=panel.querySelector(".visitOutput");
+  try{
+    const data=await api("navigation",{record:anchor.id});
+    if(!panel.isConnected) return;
+    if(data.mode!==(trail?"trail":"matches")) throw new Error();
+    const profile=document.createElement("button");
+    profile.type="button";
+    profile.textContent="Profile timeline";
+    profile.onclick=()=>focusHistory(data);
+    panel.firstElementChild.append(profile);
+    const rows=data.records.map((r,i)=>{
+      const current=r.id===anchor.id;
+      const role=trail?(current?"Selected":"Referrer for "+data.records[i-1].visit_id):r.roles.join(" · ");
+      const delta=r.delta_seconds;
+      const interval=delta==null?"":Number(delta)===0?"Same recorded time":
+        delta.slice(1).replace(/0+$/,"").replace(/\.$/,"")+" s "+(delta.startsWith("-")?"before":"after");
+      const meta=[r.transition,r.visit_source].filter(Boolean).join(" · ");
+      const url=String(r.url);
+      const shortened=url.length>180?url.slice(0,179)+"…":url;
+      const label=r.title || "Untitled page";
+      const time=r.time?r.time.slice(0,19).replace("T"," ")+" UTC":"Undated";
+      const tag=current?"div":"button";
+      const attr=current?' aria-current="true"':' type="button" data-visit="'+i+'"';
+      return '<li><'+tag+' class="visitStep"'+attr+'>'+
+        '<span class="visitWhen"><time>'+esc(time)+'</time><span>'+esc(role)+'</span>'+
+        (interval?'<strong>'+esc(interval)+'</strong>':'')+'</span>'+
+        '<span class="visitPage"><bdi>'+esc(label)+'</bdi><bdi class="visitURL">'+esc(shortened)+'</bdi>'+
+        '<span>Visit '+esc(r.visit_id)+(meta?' · '+esc(meta):'')+'</span></span>'+
+        (current?"":'<span class="visitArrow" aria-hidden="true">›</span>')+
+        '</'+tag+'></li>';
+    }).join("");
+    const warnings=data.warnings.map(w=>'<p class="visitWarning">'+esc(w)+'</p>').join("");
+    output.innerHTML=warnings+(rows?'<ol>'+rows+'</ol>':
+      '<p>'+(trail?"No verified visit trail.":data.warnings.length?"No verified matches to show.":"No exact URL matches among indexed visits.")+'</p>')+
+      '<p class="visitSource"><bdi>'+esc(data.source)+'</bdi></p>';
+    output.onclick=async event=>{
+      const target=event.target.closest("button[data-visit]");
+      if(!target || target.disabled) return;
+      target.disabled=true;
+      try{
+        const next=await api("record",{id:data.records[Number(target.dataset.visit)].id});
+        if(panel.isConnected && $("record").open) show(next,null,origin||anchor);
+      }catch{
+        target.disabled=false;
+        target.insertAdjacentHTML("afterend",'<p class="visitWarning">Could not open this record.</p>');
+      }
+    };
+  }catch{
+    output.textContent="The browser comparison is unavailable. Check the source and record details below.";
+  }
+}

@@ -8,7 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, lead_report, leads, log_coverage,
-               observables, pids, programs, relationship_report, relationships, sample, sessions, task_process, tasks, timeline)
+               navigation, observables, pids, programs, relationship_report, relationships, sample, sessions,
+               task_process, tasks, timeline)
 from .manager import readonly
 from .vmdk import open_vmdk  # ensure the optional-at-import-time reader was shipped
 from .web import HOME, STATIC, VIEW
@@ -113,6 +114,12 @@ def run():
                   "Registry startup and profile mappings")
             download, = timeline.page(db, {"activity": "download"})["records"]
             check(download["time"] == "2026-03-12T07:59:30.0000000Z", "browser download time")
+            match, = navigation.page(db, {"record": str(download["id"])})["records"]
+            check(match["roles"] == ["Tab URL"] and match["time"] == "2026-03-12T07:59:12.0000000Z",
+                  "browser download tab and visit comparison")
+            trail = navigation.page(db, {"record": str(match["id"])})
+            check([v["visit_id"] for v in trail["records"]] == ["211", "205", "201"]
+                  and trail["sha256"] == download["sha256"], "source-local browser visit trail")
             report = json.loads(b"".join(timeline.export(db, filters, "json")))
             check(len(report["records"]) == 4, "JSON export")
             exported = b"".join(timeline.export(db, filters, "csv")).decode("utf-8-sig")

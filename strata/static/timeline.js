@@ -86,7 +86,8 @@ async function timelinePage(offset=0){
     $("more").disabled=offset+size>=total;
     $("exports").hidden=!total;
     $("exportNote").textContent=(dated?"UTC filters exclude undated records. ":"")+
-      (total?"Exports include all matches across pages.":"");
+      (total?"Exports include all matches across pages.":"")+
+      (total && (filters.activity==="visit" || filters.kind==="Browser visits")?" Includes full URLs and titles.":"");
     const params=new URLSearchParams(filters);
     for(const fmt of ["csv","json"]) $(fmt).href="timeline."+fmt+"?"+params;
     if(offset) $("matches").scrollIntoView({block:"center"});
@@ -109,6 +110,21 @@ function clearLogScope(){
   logScope=null;
   $("kind").disabled=false;
   $("sourceScope").hidden=true;
+  $("backToCoverage").hidden=false;
+  $("removeLogScope").textContent="All logs ×";
+}
+function focusHistory(data){
+  $("record").close();
+  initTimeline();
+  clearFilters();
+  logScope={history_source:String(data.source_id)};
+  $("sourceScopeName").textContent=data.source;
+  $("sourceScopeProvider").textContent="Visits and downloads from this History file. Exports include sensitive URLs and titles.";
+  $("backToCoverage").hidden=true;
+  $("removeLogScope").textContent="All sources ×";
+  $("sourceScope").hidden=false;
+  timelinePage();
+  window.scrollTo(0,0);
 }
 function focusComputer(name){
   if(!validComputer(name)) return;

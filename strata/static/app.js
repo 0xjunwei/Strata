@@ -15,6 +15,7 @@ const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
 const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
   key.startsWith("observation:") ? "Matching name in one source" :
+  key.startsWith("visit:") ? "Same URL in one History file" :
   key.startsWith("task:") ? "Task definition" :
   key.startsWith("registry:") ? "Registry snapshot" :
   key.startsWith("memory:") ? "Memory observation" : "Path or name only";
@@ -44,6 +45,7 @@ const hints = {
   "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion.",
   "Shortcuts":"Target timestamps belong to the target. A shortcut alone cannot establish an open or edit.",
   "Jump Lists":"An embedded link records a destination. It cannot establish an open or edit on its own.",
+  "Browser visits":"History can include redirects, synced visits and imports. Check the visit source before attributing activity. The title comes from the URL table at acquisition. STRATA reads the main database only.",
   "Browser downloads":"Time is the browser's recorded download start. Check status, redirects and destination. Corroborate completion and execution separately. STRATA reads the main History database only.",
   "RecentDocs":"The Registry key timestamp is shared across values. It does not date this reference."
 };
@@ -146,7 +148,7 @@ window.addEventListener("unhandledrejection", () => {
 function renderList(){
   $("files").innerHTML=files.map(f =>
     '<button class="file '+(selected?.id===f.id?"chosen":"")+'" title="'+esc(f.name)+'" data-file="'+f.id+'">'+fileIcon(f.name)+
-    '<span><strong>'+esc(f.name)+'</strong><small>'+esc(ident(f.entity))+'</small></span><b>'+num(f.n)+'</b></button>'
+    '<span><strong>'+esc(f.name)+'</strong><small>'+esc(f.entity.startsWith("visit:")?f.path:ident(f.entity))+'</small></span><b>'+num(f.n)+'</b></button>'
   ).join("") + (more?'<button class="more" id="next">More files ↓</button>':"") +
     (!files.length?'<p class="empty">No matching names or paths</p>':"");
   $("count").textContent=num(files.length)+(more?"+":"");
@@ -180,14 +182,15 @@ async function loadEvents(append=false){
   events=append?events.concat(batch):batch;
   const ntfs=f.entity.startsWith("ntfs:"), memory=f.entity.startsWith("memory:");
   const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
-  const explanation=memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
+  const visit=f.entity.startsWith("visit:");
+  const explanation=visit?"Same exact URL in a single History file. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"Same filename as this record or a former name. Verify the path, volume and file reference before linking these observations.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("registry:")?(hints[batch[0]?.kind] || "Check the original Registry key and corroborate activity independently."):
     ntfs?"":"Grouped by matching path or name only. Different files may have used this location.";
   let html='<div class="subject">'+fileIcon(f.name)+'<div><h2>'+esc(f.name)+'</h2><p>'+subtitle+'</p></div></div>'+
     '<div class="tabs"><button data-mode="history" class="'+(!related?"active":"")+'">Timeline</button>'+
-    '<button data-mode="related" class="'+(related?"active":"")+'">Possible matches</button>'+
+    (visit?"":'<button data-mode="related" class="'+(related?"active":"")+'">Possible matches</button>')+
     (related?'':'<button class="toCase" id="scopeFile">Filter &amp; export</button>')+
     '<span class="utc">UTC</span></div>';
   if(explanation) html+='<p class="notice">'+explanation+'</p>';
@@ -250,6 +253,9 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Service name",data["Service name"]], ["Start mode",data["Start mode"]], ["Account",data.Account],
     ["Image path",data["Image path"]], ["Service DLL",data["Service DLL"]],
     ["Profile SID",data["Profile SID"]], ["Profile path",data["Profile path"]]
+  ] : row.kind==="Browser visits" ? [
+    ["Site",row.name], ["Visit ID",data["Visit ID"]], ["Visit source",data["Visit source"]],
+    ["Transition",data.Transition], ["Transition qualifiers",data["Transition qualifiers"]]
   ] : logon ? [
     ["Logon type",logon], ["Target account",data.TargetUserName],
     ["Target domain",data.TargetDomainName], ["Source address",data.IpAddress],
@@ -310,7 +316,7 @@ function evidenceDetails(container, row, data, caseLabel) {
   filter();
 }
 
-function show(e,fromTask=null){
+function show(e,fromTask=null,browserOrigin=null){
   findingTools(e);
   window.relationshipTools?.(e.id);
   const details=JSON.parse(e.details);
@@ -328,7 +334,7 @@ function show(e,fromTask=null){
     program=details.Path;
   else if(e.kind==="Task definitions")
     program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
-  else if(e.kind==="Registry TaskCache" || details.Category==="Task") program=null;
+  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || details.Category==="Task") program=null;
   else if(e.kind==="Registry services" || e.kind==="Registry startup")
     program=details["Image path"] || details["Service DLL"];
   else if(!["Prefetch","PCA launches","UserAssist","BAM/DAM","Amcache"].includes(e.kind) &&
@@ -371,10 +377,11 @@ function show(e,fromTask=null){
   $("context").onclick=()=>eventContext(e);
   $("pivot").hidden=!$("explorer").hidden && mode==="history";
   $("pivot").textContent=e.entity?.startsWith("registry:") ? "See possible matches" :
-    e.kind==="Windows events" ? "Open event group" : "Open file history";
+    e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";
   $("pivot").onclick=()=>pivotFile(e);
   evidenceDetails($("content"),e,details,info?.title);
   window.compareTaskProcess?.(e,details,fromTask);
+  if(["Browser visits","Browser downloads"].includes(e.kind)) browserContext(e,browserOrigin);
   $("record").showModal();
   $("record").scrollTop=0;
 }

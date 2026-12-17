@@ -12,14 +12,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import NamedTuple
+from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
 from . import registry_comparison, registry_recovery, registry_services, registry_startup
-from . import task_cache, task_xml
+from . import task_cache, task_xml, visits
 from .images import open_image
 from .paths import build_paths
 
 BROWSER = "Browser downloads"
+VISITS = "Browser visits"
 EVENTS = "Windows events"
 MEMORY = "Memory observations"
 SRUM = "SRUM network usage"
@@ -43,7 +45,7 @@ HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat"
 HISTORY_SIDECARS = ("history-wal", "history-journal")
 READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
            "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
-           BROWSER: downloads.read, EVENTS: evtx.read, MEMORY: memory.read,
+           BROWSER: downloads.read, VISITS: visits.read, EVENTS: evtx.read, MEMORY: memory.read,
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
            PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read,
@@ -54,6 +56,7 @@ CREATE TABLE provenance (image TEXT);
 CREATE TABLE info (title TEXT, demo INTEGER);
 CREATE TABLE sources (id INTEGER PRIMARY KEY, kind TEXT, path TEXT, bytes INTEGER, sha256 TEXT,
                       issues INTEGER DEFAULT 0, warnings TEXT DEFAULT '[]');
+CREATE TABLE browser_profiles (downloads INTEGER PRIMARY KEY, visits INTEGER UNIQUE);
 CREATE TABLE events (id INTEGER PRIMARY KEY, source_id INTEGER, entity TEXT, name TEXT,
                      folded TEXT, path TEXT, action TEXT, time TEXT, locator TEXT, details TEXT);
 """
@@ -73,6 +76,8 @@ CREATE INDEX boot_activity ON events(id) WHERE """ + BOOT_PREDICATE + """;
 CREATE INDEX by_entity ON events(entity,time);
 CREATE INDEX by_name ON events(folded);
 CREATE INDEX by_source ON events(source_id);
+CREATE INDEX visit_locator ON events(source_id,locator) WHERE action='Browser visit';
+CREATE INDEX visit_url ON events(source_id,entity,time,id) WHERE action='Browser visit';
 CREATE INDEX computer_changes ON events(id) WHERE action='Computer name change recorded';
 CREATE INDEX clock_changes ON events(id) WHERE action='System time change recorded';
 CREATE INDEX chronology ON events(time IS NULL, time, id);
@@ -369,10 +374,23 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
     def emit(path, action, locator, meta, identity=None, time=None):
         nonlocal count
         progress.check()
-        name = readers.target_name(path)
+        if kind == VISITS:
+            from .navigation import visit_entity
+            entity = visit_entity(sid, path)
+            # A URL may carry credentials, tokens or a large data: payload.
+            # Keep it in details. A title belongs to urls, not to the visit time.
+            try:
+                host = urlsplit(path).hostname
+            except ValueError:
+                host = None
+            name = (host or "Browser visit")[:255]
+            title = meta.get("Title", "")
+            path = name + (" · " + title[:300] if title else "")
+        else:
+            name = readers.target_name(path)
+            entity = "ntfs:" + identity if identity else "path:" + path.casefold()
         if not name or "\0" in path:
             raise ValueError("Missing or invalid target name")
-        entity = "ntfs:" + identity if identity else "path:" + path.casefold()
         if kind == EVENTS:
             entity = "event:" + meta["Category"] + ":" + path.casefold()
         elif kind == TASK_XML:
@@ -397,24 +415,41 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
         if count % 256 == 0:
             progress(f"Reading {kind} · {count:,} records", force=False)
 
-    if kind == BROWSER and partner:
+    if kind in (BROWSER, VISITS) and partner:
         warn(f"Found {', '.join(partner)} alongside History. These files were not replayed "
              "and may contain additional or pending changes.")
     try:
-        with opener() as f:
+        with opener() as f, ExitStack() as temporary:
             before = os.fstat(f.fileno()) if local else None
+            data = f
             if hive:
                 size, digest, report = hive.size, hive.digest, hive.report.copy()
                 db.execute("""CREATE TABLE IF NOT EXISTS registry_recovery
                            (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)""")
                 if report["state"] in ("skipped", "partial"):
                     warn(report["reason"])
+            elif kind in (BROWSER, VISITS):
+                # Hash while copying once. Both readers see identical immutable
+                # bytes, even when the acquisition contains duplicate path names.
+                data = temporary.enter_context(downloads.snapshot(f, progress.check))
+                size, digest = data.size, data.sha256
+                if not isinstance(f, downloads.Snapshot) and f.seek(0, os.SEEK_END) != size:
+                    raise ValueError("Incomplete Chromium History copy")
+                if local:
+                    after = os.fstat(f.fileno())
+                    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                        raise ValueError("Input changed while copying History. Records discarded")
             else:
                 size = f.seek(0, os.SEEK_END)
                 f.seek(0)
                 digest = progress.digest(f, size, label)
+                f.seek(0)
             db.execute("UPDATE sources SET bytes=?, sha256=? WHERE id=?", (size, digest, sid))
-            f.seek(0)
+            if hive:
+                f.seek(0)
+            if kind == BROWSER and downloads.has_visits(data, progress.check):
+                visit_sid = ingest(db, VISITS, label, lambda: nullcontext(data), partner, progress=progress)
+                db.execute("INSERT INTO browser_profiles VALUES (?,?)", (sid, visit_sid))
             options = {"partner": partner} if kind == "Recycle Bin" else {}
             if kind == EVENTS:
                 from .log_coverage import Tally
@@ -424,7 +459,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["filename"] = ntpath.basename(label)
             if kind == TASK_XML:
                 options["task_name"] = partner or _task_name(label.replace("/", "\\").split("\\"))
-            if kind in ("MFT", "USN Journal", BROWSER, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST,
+            if kind in ("MFT", "USN Journal", BROWSER, VISITS, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST,
                         TASK_XML, *REGISTRY_SOURCES):
                 options["check"] = progress.check
             progress(f"Reading {kind}", force=size >= 4 * 1024 * 1024)
@@ -443,8 +478,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                     comparison.stop(str(exc))
                 except Exception:
                     comparison.stop("The main hive reader could not complete the comparison.")
-            reader(f, emit, warn, **options)
-            if local:
+            reader(data, emit, warn, **options)
+            if local and kind not in (BROWSER, VISITS):
                 after = os.fstat(f.fileno())
                 if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                     db.execute("DELETE FROM events WHERE source_id=?", (sid,))
@@ -784,7 +819,9 @@ def history(db, file_id, related=False, offset=0):
     if not row:
         return []
     entity = row[0]
-    condition = ("e.entity<>? AND e.folded IN (SELECT folded FROM events WHERE entity=?)"
+    if related and entity.startswith("visit:"):
+        return []
+    condition = ("e.entity<>? AND e.action<>'Browser visit' AND e.folded IN (SELECT folded FROM events WHERE entity=?)"
                  if related else "e.entity=?")
     columns, join = "", ""
     if _has_paths(db):

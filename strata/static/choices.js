@@ -286,7 +286,7 @@
   document.addEventListener("reset", event => {
     close();
     // Let native reset finish, including resets initiated by browser UI.
-    requestAnimationFrame(() => event.target.querySelectorAll("select").forEach(sync));
+    setTimeout(() => event.target.querySelectorAll("select").forEach(sync), 0);
   }, true);
 
   document.querySelectorAll("select").forEach(enhance);

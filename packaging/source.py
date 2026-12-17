@@ -17,7 +17,7 @@ PACKAGES = {
 }
 # No recursive checkout copy. In particular, never walk a library or a build cache.
 PATTERNS = (
-    "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png", "docs/pids.png",
+    "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png", "docs/pids.png", "docs/visits.png",
     "LICENSE", "README.md", ".gitignore", "requirements.txt", ".github/workflows/release-checks.yml",
     "strata/*.py", "strata/static/*.svg", "strata/static/*.html", "strata/static/*.css", "strata/static/*.js",
     "tests/*.py", "tests/*.test.js", "macos/*.m", "macos/*.py", "macos/*.plist", "macos/*.sh", "macos/*.md",

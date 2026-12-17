@@ -22,6 +22,8 @@ _LIMITS = {
     "Shortcuts": "Target timestamps alone cannot establish when a person used the shortcut.",
     "Jump Lists": "A destination reference alone cannot establish whether a person opened the target.",
     "RecentDocs": "The Registry key shares its last-write time across entries. Individual references are undated.",
+    "Browser visits": "History can include redirects, imported or synced visits. A URL or page title alone "
+                      "cannot establish a local connection, user intent or download. Only the main database was read.",
     "Browser downloads": "The event time records the download start. Check the recorded state and corroborate "
                          "completion, file contents and later use separately.",
 }
