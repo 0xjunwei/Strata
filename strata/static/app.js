@@ -3,6 +3,15 @@ const $ = id => document.getElementById(id);
 const esc = value => String(value ?? "—").replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
 const num = n => typeof n==="number" && Number.isFinite(n)?n.toLocaleString("en-US"):"—";
+// Keep wide integers as decimal text in the viewer. JSON.parse rounds them
+// before an ordinary reviver can recover the digits. Match complete strings
+// first so embedded numbers, escaped quotes and paths are left untouched.
+function parseEvidenceJSON(raw){
+  if(!/\d{16}/.test(raw)) return JSON.parse(raw);
+  const tokens=/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  return JSON.parse(raw.replace(tokens, token=>
+    /^-?\d{16,}$/.test(token) && !Number.isSafeInteger(Number(token)) ? '"'+token+'"' : token));
+}
 // The locator retains all decimal digits even when a JSON integer exceeds
 // JavaScript's safe range. Never cite a rounded EVTX record number.
 function exactRecordId(details,locator){
@@ -224,7 +233,7 @@ let info, files=[], selected, mode="history", events=[], more=false, listRequest
 async function api(route, params={}) {
   const response = await fetch(route+"?"+new URLSearchParams(params));
   if (!response.ok) throw new Error("Failed to load "+route);
-  return response.json();
+  return route==="findings"?parseEvidenceJSON(await response.text()):response.json();
 }
 window.addEventListener("unhandledrejection", () => {
   $("error").hidden=false;
@@ -498,7 +507,7 @@ function evidenceDetails(container, row, data, caseLabel) {
 function show(e,fromTask=null,browserOrigin=null,originContext={}){
   findingTools(e);
   window.relationshipTools?.(e.id);
-  const details=JSON.parse(e.details);
+  const details=parseEvidenceJSON(e.details);
   if(e.kind==="Windows events" && "Record ID" in details) details["Record ID"]=exactRecordId(details,e.locator);
   const taskName=e.kind==="Windows events" && details.Category==="Task"?details.TaskName:
     (e.kind==="Task definitions" || e.kind==="Registry TaskCache")?details["Task name"]:null;

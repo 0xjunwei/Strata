@@ -8,7 +8,7 @@ import unittest
 
 from playwright.sync_api import sync_playwright
 
-from strata import case, manager, sample, web
+from strata import case, manager, notebook, sample, web
 
 
 class WorkbenchLayout(unittest.TestCase):
@@ -17,8 +17,16 @@ class WorkbenchLayout(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         sample.generate(root / "inputs")
+        self.usn = 2**53 + 1
+        with (root / "inputs" / "$J").open("ab") as journal:
+            journal.write(sample.usn("precision.txt", 42, 256, "08:01:30", self.usn))
         self.title = "資料 <synthetic> " + "LongCaseName" * 6 + " Ω"
         case.build(root / "inputs", root / "case.sqlite", title=self.title)
+        with closing(manager.readonly(root / "case.sqlite")) as db:
+            self.record = db.execute("SELECT id FROM events WHERE name='precision.txt'").fetchone()[0]
+        notebook.Notebook(root).save(root / "case.sqlite", self.record, "Check the locator")
+        self.other = root / "second.sqlite"
+        case.build(root / "inputs", self.other, title="Second case")
         app = manager.Manager(root, recent_limit=0)
         self.addCleanup(app.close)
         http, base = web.server(manager=app)
@@ -36,6 +44,40 @@ class WorkbenchLayout(unittest.TestCase):
         if not page.locator("#ftRail").is_visible():
             page.click("#ftToggle")
         page.click("#" + tab)
+
+    def test_journal_digits(self):
+        with closing(self.browser.new_page()) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url + "#record=" + str(self.record))
+            for view in ("record", "findings", "relationships"):
+                if view == "findings":
+                    self.navigate(page, "findings")
+                    page.click(".findingEvidence")
+                elif view == "relationships":
+                    self.navigate(page, "relationships")
+                    page.fill("#relID", str(self.record))
+                    page.click("#relForm button[type=submit]")
+                    page.click("#relFocus [data-focus]")
+                dialog = page.locator("dialog[open]")
+                field = dialog.locator("dt").get_by_text("USN", exact=True).locator("../..")
+                value = field.locator("dd").inner_text()
+                with self.subTest(view=view):
+                    self.assertEqual(value, str(self.usn))
+                    self.assertIn(f"USN {self.usn} · offset", dialog.inner_text())
+                page.keyboard.press("Escape")
+
+            self.navigate(page, "combined")
+            page.fill("#combinedPath", str(self.other))
+            page.click("#combinedAdd")
+            page.fill("#combinedForm input[name=q]", "precision.txt")
+            page.click("#combinedRun")
+            rows = page.locator("#combinedRows details")
+            rows.first.wait_for()
+            self.assertEqual(rows.count(), 2)
+            for row in rows.all():
+                row.locator("summary").click()
+                self.assertEqual(row.locator("dt").get_by_text("USN", exact=True)
+                                 .locator("xpath=following-sibling::dd[1]").inner_text(), str(self.usn))
 
     def test_workbench(self):
         for width in (320, 390, 1100, 1440):

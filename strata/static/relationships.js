@@ -39,7 +39,7 @@
   async function post(data,route="relationships"){
     const res=await fetch(route,{method:"POST",headers:{"Content-Type":"application/json","X-STRATA":"1"},
       body:JSON.stringify(data)});
-    const out=await res.json();
+    const out=parseEvidenceJSON(await res.text());
     if(!res.ok) throw Error(out.error || "Unable to read that case.");
     return out;
   }

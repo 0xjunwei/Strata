@@ -239,12 +239,8 @@
       ["Explanation",r.path_explanation],["Source",r.source],["Locator",r.locator],
       ["Source SHA-256",r.sha256],["Analyst note",r.note],["Saved UTC",r.saved_utc]
     ];
-    // Use the original details for numbers beyond JavaScript's exact integer range.
     try{
-      const details=JSON.parse(r.details,(_,v)=>{
-        if(typeof v==="number" && Math.abs(v)>Number.MAX_SAFE_INTEGER) throw new Error();
-        return v;
-      });
+      const details=parseEvidenceJSON(r.details);
       for(const [field,value] of Object.entries(details))
         fields.push([field,typeof value==="object"?JSON.stringify(value):value]);
     }catch{

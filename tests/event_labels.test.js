@@ -89,3 +89,16 @@ test("memory clocks distinguish an unresolved exit from the primary observation"
   assert.doesNotMatch(html, /Creation ·/);
   assert.equal(page.memoryClockContext({"Load time status":"<bad>"}).join(""), "Load · &lt;bad&gt;");
 });
+
+test("record details preserve wide integers without changing quoted text or safe numbers", () => {
+  const note = '資料 \\"USN\\": 9007199254740993 \\\\server\\12345678912345678';
+  const raw = '{"USN":9007199254740993,"size":18446744073709551615,"signed":-9223372036854775807,' +
+    '"other":[9007199254740991,0.12345678912345678,1.25e+17,null,true],"note":' + JSON.stringify(note) + '}';
+  const data = page.parseEvidenceJSON(raw);
+  assert.equal(data.USN, "9007199254740993");
+  assert.equal(data.size, "18446744073709551615");
+  assert.equal(data.signed, "-9223372036854775807");
+  assert.deepEqual([...data.other], [Number.MAX_SAFE_INTEGER, 0.12345678912345678, 1.25e17, null, true]);
+  assert.equal(data.note, note);
+  assert.equal(page.parseEvidenceJSON(JSON.stringify({details: raw})).details, raw);
+});

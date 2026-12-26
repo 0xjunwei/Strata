@@ -51,7 +51,7 @@ const findingTools = (() => {
       method:"POST",headers:{"Content-Type":"application/json","X-STRATA":"1"},
       body:JSON.stringify(change)
     });
-    const result=await response.json();
+    const result=parseEvidenceJSON(await response.text());
     if(!response.ok) throw new Error(result.error || "Could not update findings.");
     return result;
   }
