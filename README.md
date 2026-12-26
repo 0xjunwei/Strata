@@ -681,7 +681,10 @@ Coverage distinguishes missing inputs, parser issues, empty sources and observed
 ```sh
 .venv/bin/python -m unittest discover -v
 .venv/bin/python -m strata selftest
+node --test tests/*.test.js
 ```
+
+For optional browser checks, run `python -m tests.check_layout` in a development environment with the project dependencies, Playwright for Python and Chromium installed. These checks generate a temporary synthetic case, allow only local app requests and inspect the rendered workbench at 320, 390, 1100 and 1440 CSS pixels.
 
 The offline self-test generates 21 synthetic input files in temporary storage and checks import, historical paths, SQLite integrity and both exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
 
