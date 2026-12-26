@@ -592,6 +592,8 @@ STRATA checks selected CSV files against the inspected file metadata through imp
 
 ## Import an extracted collection
 
+A FILETIME outside the supported UTC range in an MFT snapshot, USN v2 record or Recycle Bin metadata is retained as raw decimal ticks with a warning. Check **Evidence coverage** and the record locator. STRATA keeps the remaining fields and continues with the next bounded observation. A damaged journal record length can still prevent safe reading until the next page.
+
 Use a directory of extracted files, preserving profile, volume and Recycle Bin folder context. Only supply artifacts from one volume and one acquisition. The importer rejects duplicate MFTs or journals but cannot independently verify that the remaining artifacts share a volume. It scans recursively by filename and skips symbolic links. Supply the journal's **named $J stream** as a separate file.
 
 ```text

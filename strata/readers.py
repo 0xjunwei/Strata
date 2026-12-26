@@ -24,6 +24,23 @@ def utc(ticks):
         return moment.replace(tzinfo=None).isoformat(timespec="microseconds") + str(ticks % 10) + "Z"
 
 
+def _filetime(ticks, details, warn, locator, field=None):
+    """Isolate an unrepresentable FILETIME from the enclosing NTFS record."""
+    # The MFT reader exposes signed LONGLONGs. Preserve all 64 bits and
+    # never turn a sentinel such as all ones into a date before 1601.
+    ticks &= (1 << 64) - 1
+    if field is None:
+        details["FILETIME"] = str(ticks)
+    try:
+        return utc(ticks)
+    except OverflowError:
+        label = f"{field} FILETIME" if field else "FILETIME"
+        details[label] = str(ticks)
+        details[label + " status"] = "Outside supported UTC range"
+        warn(f"{locator} · {label} outside supported UTC range. Raw value retained.")
+        return None
+
+
 def ref(number):
     return f"{number & ((1 << 48) - 1)}:{number >> 48}"
 
@@ -67,12 +84,13 @@ def mft(f, emit, warn, *, check=lambda: None, zone_sink=None, list_sink=None):
                 parent = fn.attr.ParentDirectory
                 meta = {"In use": bool(r.header.Flags & 1), "Directory": r.is_dir(),
                         "Parent reference": f"{segment_reference(parent)}:{parent.SequenceNumber}"}
+                locator = f"FILE {index} · offset {index * size}"
                 for prefix, attr in [("$FN", fn), ("$SI", info[0] if info else None)]:
                     if attr:
                         for key in ("CreationTime", "LastModificationTime", "LastChangeTime", "LastAccessTime"):
-                            meta[f"{prefix} {key}"] = utc(getattr(attr.attr, key))
-                emit(fn.file_name, "File record snapshot", f"FILE {index} · offset {index * size}",
-                     meta, identity=identity)
+                            field = f"{prefix} {key}"
+                            meta[field] = _filetime(getattr(attr.attr, key), meta, warn, locator, field)
+                emit(fn.file_name, "File record snapshot", locator, meta, identity=identity)
             if list_sink is not None:
                 related = bool(r.header.Flags & 1 and (base.SequenceNumber or r.attributes.ATTRIBUTE_LIST))
             if zone_sink is not None:
@@ -147,11 +165,12 @@ def usn(f, emit, warn, *, check=lambda: None):
                 actions = [label for bit, label in REASONS.items() if mask & bit]
                 if mask & ~sum(REASONS):
                     actions.append("Other change")
-                emit(name, " + ".join(actions) or "Journal record", f"USN {number} · offset {offset}",
-                     {"Parent reference": ref(parent), "Reason mask": hex(mask), "FILETIME": str(ticks),
-                      "Attributes": hex(attrs), "Source info": hex(source), "Security ID": sid,
-                      "Record length": length, "USN": number},
-                     identity=ref(file_id), time=utc(ticks))
+                locator = f"USN {number} · offset {offset}"
+                meta = {"Parent reference": ref(parent), "Reason mask": hex(mask),
+                        "Attributes": hex(attrs), "Source info": hex(source), "Security ID": sid,
+                        "Record length": length, "USN": number}
+                time = _filetime(ticks, meta, warn, locator)
+                emit(name, " + ".join(actions) or "Journal record", locator, meta, identity=ref(file_id), time=time)
                 pos += length
             except (ValueError, OverflowError, struct.error) as exc:
                 warn(f"Offset {offset}: {exc}. Skipped remainder of page")
@@ -178,9 +197,10 @@ def recycle(f, emit, warn, partner=None):
     if end > len(data):
         raise ValueError("Truncated $I path")
     path = data[start:end].decode("utf-16-le").split("\0")[0]
-    emit(path, "Sent to Recycle Bin", f"$I v{version} · offset 16",
-         {"Original size": size, "FILETIME": str(ticks),
-          "Paired $R in folder": partner or "Not collected"}, time=utc(ticks))
+    locator = f"$I v{version} · offset 16"
+    meta = {"Original size": size, "Paired $R in folder": partner or "Not collected"}
+    time = _filetime(ticks, meta, warn, locator)
+    emit(path, "Sent to Recycle Bin", locator, meta, time=time)
 
 
 def shortcut(data, emit, where, jump=False, *, warn=lambda message: None):
