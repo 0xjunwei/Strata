@@ -69,6 +69,40 @@ class CaseTests(unittest.TestCase):
         self.assertEqual(case.history(self.db, groups[1]["id"])[0]["action"], "File deleted")
         self.assertEqual(case.search(self.db, "%"), [])
 
+    def test_invalid_journal_names_do_not_hide_later_records(self):
+        first = sample.usn("first", 10, 256, "10:00", 0)
+        bad = bytearray(sample.usn("bad", 11, 256, "10:01", len(first)))
+        odd = bytearray(bad)
+        struct.pack_into("<H", odd, 58, 61)
+        bounds = bytearray(bad)
+        struct.pack_into("<H", bounds, 56, 65534)
+        bad[60:62] = b"\x00\xd8"  # Unpaired UTF-16 surrogate
+        prefix = first + bad + bounds + odd
+        data = prefix + sample.usn("資料.txt", 12, 256, "10:02", len(prefix))
+        (self.root / "$J").write_bytes(data)
+        self.build()
+        source, = self.info["sources"]
+        self.assertEqual((source["n"], source["issues"]), (2, 3))
+        self.assertEqual(source["sha256"], hashlib.sha256(data).hexdigest())
+        for i, warning in enumerate(json.loads(source["warnings"])):
+            self.assertIn(f"offset {len(first)+i*len(bad)}", warning)
+            self.assertIn("Skipped record", warning)
+        rows = self.db.execute("SELECT name, locator FROM events ORDER BY id").fetchall()
+        self.assertEqual(rows, [("first", "USN 0 · offset 0"),
+                                ("資料.txt", f"USN {len(prefix)} · offset {len(prefix)}")])
+
+    def test_invalid_journal_length_still_stops_the_page(self):
+        valid = sample.usn("next", 12, 256, "10:02", 4096)
+        for length in (0, 8, 57, 65, 4104):
+            with self.subTest(length=length):
+                page = struct.pack("<IHH", length, 2, 0) + sample.usn("ignore", 10, 256, "10:00", 8)
+                rows, warnings = [], []
+                readers.usn(io.BytesIO(page.ljust(4096, b"\0") + valid),
+                            lambda name, *args, **kwargs: rows.append(name), warnings.append)
+                self.assertEqual(rows, ["next"])
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("Skipped remainder of page", warnings[0])
+
     def test_recovery_at_next_page(self):
         data = sample.usn("doc", 1, 256, "10:30", 0)
         (self.root / "$UsnJrnl_$J").write_bytes(

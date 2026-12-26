@@ -117,7 +117,7 @@ REASONS = {
 
 
 def usn(f, emit, warn, *, check=lambda: None):
-    """Only USN v2. Read bounded pages and recover at page boundaries after corrupt data."""
+    """Read USN v2. Stop at the page boundary if a record length cannot be trusted."""
     last_usn = None
     gap_start = None
     # NTFS retains logical offsets when old journal pages roll off.
@@ -156,16 +156,24 @@ def usn(f, emit, warn, *, check=lambda: None):
                     continue
                 file_id, parent, number, ticks, mask, source, sid, attrs, n, start = struct.unpack_from(
                     "<QQqQIIIIHH", data, 8)
-                if start < 60 or not n or n % 2 or start + n > length:
-                    raise ValueError("Invalid filename bounds")
-                name = data[start:start+n].decode("utf-16-le")
+                locator = f"USN {number} · offset {offset}"
+                # The complete v2 header and aligned length fit this page. A bad
+                # filename cannot justify scanning inside the record for a new one.
+                try:
+                    if start < 60 or start % 2 or not n or n % 2 or start + n > length:
+                        raise ValueError("Invalid filename bounds")
+                    name = data[start:start+n].decode("utf-16-le")
+                except ValueError as exc:
+                    reason = "Invalid UTF-16 filename" if isinstance(exc, UnicodeDecodeError) else str(exc)
+                    warn(f"{locator} · {reason}. Skipped record of {length} bytes")
+                    pos += length
+                    continue
                 if last_usn is not None and number <= last_usn:
                     warn(f"Non-increasing USN at offset {offset}. Verify journal order")
                 last_usn = number
                 actions = [label for bit, label in REASONS.items() if mask & bit]
                 if mask & ~sum(REASONS):
                     actions.append("Other change")
-                locator = f"USN {number} · offset {offset}"
                 meta = {"Parent reference": ref(parent), "Reason mask": hex(mask),
                         "Attributes": hex(attrs), "Source info": hex(source), "Security ID": sid,
                         "Record length": length, "USN": number}

@@ -630,7 +630,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Input | What is extracted | Limits |
 | --- | --- | --- |
 | `$MFT`, `$MFT.bin`, `mft.bin` | Non-DOS file names, parent references, allocation state, $SI and $FN timestamps | Starts at record zero. Supports common 1, 2 and 4 KiB records with 512-byte fixups. Metadata appears under undated snapshots. |
-| `$J`, `$J.bin`, `$UsnJrnl:$J`, `$UsnJrnl_$J`, `$UsnJrnl.$J` | USN v2 names, file and parent IDs, times, change flags and offsets | Expects 4 KiB journal pages. Unsupported versions and damaged pages generate warnings. One record may combine multiple reasons. |
+| `$J`, `$J.bin`, `$UsnJrnl:$J`, `$UsnJrnl_$J`, `$UsnJrnl.$J` | USN v2 names, file and parent IDs, times, change flags and offsets | Expects 4 KiB journal pages. Invalid filename bounds or encoding skip that record with a warning. An invalid record length stops parsing until the next page. Unsupported versions generate warnings. One record may combine multiple reasons. |
 | [Zone.Identifier](#check-the-origin-of-a-downloaded-file) | Zone, recorded URLs, local references and browser download comparisons | The stream hash refers only to the metadata. No independent timestamp. |
 | Recycle Bin `$I` v1/v2 | Original path, size and time sent to the bin | A paired $R name is checked in the same folder only. Its contents are neither hashed nor recovered. |
 | `*.lnk` | Local, UNC, relative and literal environment paths, tracker and target metadata | Limited IDList support for This PC, drive and file entries. ANSI fallback uses Windows-1252. Target times cannot establish when the shortcut was used. |
