@@ -46,6 +46,18 @@ jobs:
         run: node --test tests/event_labels.test.js
       - name: Exercise the application with synthetic evidence
         run: python -m strata selftest
+      - name: Build and test the relocated macOS engine
+        if: runner.os == 'macOS'
+        run: |
+          python -m pip install -r macos/requirements-build.txt
+          python macos/package.py
+      - name: Build Linux archives and test the bundled x64 runtime
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install ziglang==0.14.1
+          python packaging/linux/build.py
+          tar -xzf dist/STRATA-Linux-x86_64.tar.gz
+          STRATA/runtime/bin/python3.13 -I -B -m strata selftest
       - name: Build the Windows portable ZIP
         if: runner.os == 'Windows'
         shell: pwsh

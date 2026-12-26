@@ -69,7 +69,7 @@ CREATE TABLE events (id INTEGER PRIMARY KEY, source_id INTEGER, entity TEXT, nam
 # to open without scanning a multi-gigabyte timeline on every request.
 SOURCE_TOTALS = """
 CREATE TABLE source_totals AS
-    SELECT source_id, count(*) AS n, min(time) AS first, max(time) AS last
+    SELECT source_id, count(*) AS n, min(time) AS first, max(time) AS last, count(*) - count(time) AS undated
     FROM events GROUP BY source_id;
 """
 # The boot review and same-host correlation guards share this partial index.
@@ -512,7 +512,8 @@ class _Hive(NamedTuple):
 
 
 def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None,
-           history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None, transcript_offset=None):
+           history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None,
+           transcript_offset=None, transcript_zone=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -658,7 +659,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["zone_sink"] = zones.add
                 options["list_sink"] = zones.related
             if kind == TRANSCRIPTS:
-                options.update(utc_offset=transcript_offset, check=progress.check)
+                options.update(utc_offset=transcript_offset, zone=transcript_zone, check=progress.check)
             if kind == firewall.KIND:
                 options.update(utc_offset=firewall_offset, check=progress.check)
             if kind == EVENTS:
@@ -779,7 +780,7 @@ def _ingest_hive(db, kind, label, opener, logs, *, progress=None, registry_repla
 
 
 def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mode="wal", command_lines=False,
-                          transcript_offset=None):
+                          transcript_offset=None, transcript_zone=None):
     """Discover secondary artifacts from live MFT names. Never mount or follow reparse targets."""
     def stream(entity):
         segment, sequence = map(int, entity.removeprefix("ntfs:").split(":"))
@@ -868,11 +869,11 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
                      and not label.startswith("[ntfs:"))
             partner = history_recovery.Inputs(history_logs.get(parent, []), valid)
         ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode,
-               command_lines=command_lines, transcript_offset=transcript_offset)
+               command_lines=command_lines, transcript_offset=transcript_offset, transcript_zone=transcript_zone)
 
 
 def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=True, history_mode="wal",
-                  command_lines=False, transcript_offset=None):
+                  command_lines=False, transcript_offset=None, transcript_zone=None):
     progress("Opening disk image")
     with open_image(path, fmt, progress=progress) as image:
         volume = image.select(number)
@@ -892,7 +893,8 @@ def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=Tru
         metadata["file_hashes"] = filehash.collect(db, fs, progress)
         progress("Locating additional artifacts")
         _additional_artifacts(db, fs, progress, registry_replay=registry_replay, history_mode=history_mode,
-                              command_lines=command_lines, transcript_offset=transcript_offset)
+                              command_lines=command_lines, transcript_offset=transcript_offset,
+                              transcript_zone=transcript_zone)
         db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(metadata),))
 
 
@@ -926,7 +928,7 @@ def _publish(staging, output, progress):
 
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
           title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True,
-          history_mode="wal", command_lines=False, firewall_offset=None, transcript_offset=None):
+          history_mode="wal", command_lines=False, firewall_offset=None, transcript_offset=None, transcript_zone=None):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
@@ -943,12 +945,12 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
     if fmt == "memory":
         if not root.is_file() or volume is not None:
             raise ValueError("Select one flat memory capture or firewall log without a disk volume.")
-        if transcript_offset is not None:
-            raise ValueError("A transcript offset only applies to disk images or artifact folders.")
+        if transcript_offset is not None or transcript_zone is not None:
+            raise ValueError("A transcript offset or zone only applies to disk images or artifact folders.")
         firewall.validate_offset(firewall_offset)
     elif firewall_offset is not None:
         raise ValueError("A firewall offset only applies to a memory capture or firewall log.")
-    firewall.validate_offset(transcript_offset)
+    transcripts.validate_clock(transcript_offset, transcript_zone)
     inputs = None
     if (memory_files is not None or expected_memory is not None) and memory_dir is None:
         raise ValueError("--memory-file requires --memory-dir.")
@@ -997,7 +999,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                 else:
                     _ingest_image(db, root, fmt, volume, progress, zones=zones, registry_replay=registry_replay,
                                   history_mode=history_mode, command_lines=command_lines,
-                                  transcript_offset=transcript_offset)
+                                  transcript_offset=transcript_offset, transcript_zone=transcript_zone)
                 if memory_dir is not None:
                     _ingest_memory(db, memory_dir, memory_inputs, progress)
             else:
@@ -1011,7 +1013,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                     ingest(db, kind, p.relative_to(root).as_posix(),
                            lambda: _open_regular(p) if kind in (BROWSER, ZONE, TRANSCRIPTS, "MFT") else p.open("rb"),
                            partner, True, progress=progress, history_mode=history_mode, command_lines=command_lines,
-                           transcript_offset=transcript_offset, zones=zones if kind == "MFT" else None)
+                           transcript_offset=transcript_offset, transcript_zone=transcript_zone,
+                           zones=zones if kind == "MFT" else None)
                 _reconstruct(db, progress)
                 zones.ingest(progress)
             progress("Indexing the case")
@@ -1048,8 +1051,11 @@ def summary(db):
     result = rows(db, "SELECT * FROM info")[0]
     result["files"] = db.execute("SELECT COUNT(*) FROM files").fetchone()[0]
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_totals'").fetchone():
-        result["sources"] = rows(db, """
-            SELECT s.*, COALESCE(t.n, 0) AS n, t.first, t.last FROM sources s
+        # Older cases have only the range and total. Never rescan their event tables for this count.
+        columns = {row[1] for row in db.execute("PRAGMA table_info(source_totals)")}
+        extra = ", t.undated" if "undated" in columns else ""
+        result["sources"] = rows(db, f"""
+            SELECT s.*, COALESCE(t.n, 0) AS n, t.first, t.last{extra} FROM sources s
             LEFT JOIN source_totals t ON t.source_id=s.id ORDER BY s.kind,s.path""")
     else:
         result["sources"] = rows(db, """

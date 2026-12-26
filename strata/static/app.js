@@ -103,7 +103,12 @@ function transcriptContext(data){
   if(data.User) items.push(esc(data.User));
   const wall=String(data["Recorded time"] || "");
   if(/^[0-9]{14}$/.test(wall)) items.push("Local "+wall.replace(/^(....)(..)(..)(..)(..)(..)$/, "$1-$2-$3 $4:$5:$6"));
-  items.push(data["UTC offset"]?"Offset "+esc(data["UTC offset"]):"Offset unknown");
+  if(data["IANA zone"]) items.push(esc(data["IANA zone"]));
+  if(data["Local time status"]==="Outside UTC range") items.push("Outside UTC range");
+  else if(data["UTC offset"]) items.push("Offset "+esc(data["UTC offset"]));
+  else if(data["Local time status"]==="Ambiguous") items.push("Ambiguous · two possible instants");
+  else if(data["Local time status"]==="Skipped") items.push("Skipped local time");
+  else items.push("Offset unknown");
   return items;
 }
 function eventLabel(e, related) {
@@ -199,7 +204,7 @@ function eventLabel(e, related) {
     const parent = JSON.parse(e.details)["Parent reference"];
     if (parent) context.push("Parent "+esc(parent));
   }
-  if (related && !logon && e.kind!=="Memory observations" && e.kind!=="Browser visits" && !shortcutKind(e.kind))
+  if (related && !logon && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -308,7 +313,8 @@ function evidenceDetails(container, row, data, caseLabel) {
   const special=[];
   if(transcript){
     special.push(["Transcript header",["Machine","User","RunAs user","Host executable","PID","PSVersion","PSEdition"]],
-                 ["Local clock and frame",["Recorded time","Time basis","UTC offset","Session offset","Byte offset","Line","Encoding","Transcript header","Interpretation"]]);
+                 ["Local clock and frame",["Recorded time","Recorded precision","Time basis","IANA zone","Timezone database",
+                   "Local time status","UTC offset","UTC candidates","Session offset","Byte offset","Line","Encoding","Transcript header","Interpretation"]]);
   }
   if(defender && [5007,5013].includes(data["Event ID"])){
     const blocked=data["Event ID"]===5013;
@@ -446,6 +452,9 @@ function evidenceDetails(container, row, data, caseLabel) {
     '<span role="status"></span></div>'+
     groups.map(([title,pairs])=>{
       const entries=pairs.filter(([,value])=>value!=null).map(([k,v])=>{
+        if(transcript && k==="UTC candidates" && Array.isArray(v)){
+          v=v.map(item=>String(item?.UTC)+"  (offset "+String(item?.["UTC offset"])+")").join("\n");
+        }
         const digest=(browser || zone || shortcut) && k.endsWith("SHA-256") && /^[0-9a-f]{64}$/i.test(v);
         return '<div><dt><bdi>'+esc(k)+'</bdi></dt><dd><bdi'+(digest?' class="historyDigest"':"")+'>'+
           esc(typeof v==="object"?JSON.stringify(v):v)+'</bdi></dd></div>';
@@ -640,6 +649,16 @@ function browserInventory(s,issues){
     (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
 }
 function coverageSource(s){
+  if(s.kind==="PowerShell transcripts"){
+    const warnings=s.issues?JSON.parse(s.warnings):[];
+    const counts=Number.isInteger(s.undated)?
+      num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
+    return '<div class="transcriptSource"><strong>'+esc(s.path)+'</strong> · '+counts+' · '+num(s.bytes||0)+
+      ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+
+      (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
+        (s.issues>warnings.length?' · first '+num(warnings.length)+' shown':'')+'</p>'+
+        '<ul class="warning">'+warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>':"")+'</div>';
+  }
   const issues=s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue · ':' issues · ')+
     JSON.parse(s.warnings).map(esc).join(" · ")+'</p>':"";
   if(browserKind(s.kind)) return browserInventory(s,issues);

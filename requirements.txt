@@ -9,3 +9,4 @@ dissect.regf==3.14
 dissect.util==3.24
 dissect.volume==3.18
 olefile==0.47
+tzdata==2026.6

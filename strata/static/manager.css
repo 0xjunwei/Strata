@@ -57,6 +57,10 @@ input:focus{outline:2px solid #b4d8c8;outline-offset:0;border-color:#508978}
 #newCase .offsetPanel label span{font-weight:400;color:var(--muted);margin-inline-start:4px}
 #newCase .offsetPanel .offsetRow{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
 #newCase .offsetPanel input{font:14px var(--mono);width:112px;flex:none}
+#transcriptMode{max-width:100%;font:inherit;font-size:14px;color:var(--ink);background:white;border:1px solid #d2ddd7;border-radius:8px;height:42px;padding:0 10px}
+#transcriptMode:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#newCase #transcriptZone{flex:1 1 220px;max-width:100%}
+#newCase #transcriptHelp{margin-top:8px}
 #newCase .offsetPanel p{font-size:13px;line-height:1.55;color:var(--muted);margin:0}
 .offsetRow p{flex:1 1 255px}
 #newCase .offsetPanel [role=status]{margin-top:7px;color:var(--ink)}

@@ -222,10 +222,25 @@ Expand **Windows events, PID, account, IP address and record details** in **Case
 
 - The filter checks specific fields including the child in Security 4688, the process in supported Sysmon events, the event writer in PowerShell 4103/4104, a recorded Defender resource PID and the transcript host. It also checks supported memory observations and firewall lines. It does not search arbitrary numbers in text. Windows-only filters can hide the other sources.
 - Choose **PowerShell transcript markers** to inspect framed session headers and recorded command and end times. The transcript reader omits arguments, command text and output even when process command lines are enabled for event logs. Printed output could imitate a marker. Confirm details in the original file and compare the log records.
-- For a folder or disk, leave **PowerShell transcript UTC offset** blank to preserve local times as undated. Specify an offset only if it applies to the entire selection, for example `--transcript-offset=-03:00`. Separate collections that cross a clock change. Clear UTC bounds to see undated evidence.
 - For Defender, compare the detection and action with the resource, threat ID, user and result. Event 1009 records a successful restore and 1010 a failed restore. Inspect both sides of 5007 for a change to an exclusion or setting. Check for removal later. A nearby setting change alone cannot establish who made it. See the [Defender event reference](https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus).
 
 Import the original evidence into a fresh case for the new fields. Reopening an older case preserves its original records. Selecting both imports in a combined timeline can count the same evidence twice.
+
+### Interpret PowerShell transcript times
+
+In **New case**, inspect an artifact folder or choose an NTFS volume from a disk image. Under **PowerShell transcript times**, choose one interpretation for that source. Changing the source or volume clears the choice.
+
+- **Keep undated** is the default. STRATA preserves wall times without placing them in UTC order.
+- **Fixed UTC offset** applies one signed offset to every marker, for example `--transcript-offset=-03:00`. Use this only when it applies throughout the collection.
+- **IANA time zone** uses the source zone you specify, for example `America/New_York`. Supply an exact, case-sensitive name. STRATA applies the historical rules independently to each start, command marker and end, even within one session. Separate sources with different zones into different cases.
+
+```sh
+python -m strata ingest ./collection ./seasonal.sqlite --transcript-zone America/New_York
+```
+
+Each row keeps the recorded second, session and frame offsets, line, source SHA-256 and time basis. Zeros after the second in UTC timestamps are storage padding. Open **Local clock and frame** for the selected zone, rule version and applied offset. A repeated local time has two possible UTC instants, each with its offset. A skipped time has none. Both stay as single undated observations with warnings in **Evidence coverage**. Clear UTC bounds to include them in timelines and exports. Check linked records independently before drawing conclusions about a host or process.
+
+New builds read the pinned [tzdata](https://pypi.org/project/tzdata/) package offline on Windows, Linux and macOS. They never use the examiner’s timezone or system zone database. An unknown name or missing rule data stops a named-zone import before case creation. Correct the name, restore the complete package or import undated. Fixed offsets and undated imports work without the rule data. Installing updated rules does not reinterpret an existing case.
 
 ## Compare scheduled tasks
 

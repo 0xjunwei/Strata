@@ -266,7 +266,8 @@ class Manager:
             return self.register(output, remember=False)
 
     def start(self, key, title, directory, volume=None, memory_key=None, memory_files=None, *,
-              registry_replay=True, history_mode="wal", command_lines=False, firewall_offset=None, transcript_offset=None):
+              registry_replay=True, history_mode="wal", command_lines=False, firewall_offset=None,
+              transcript_offset=None, transcript_zone=None):
         if type(command_lines) is not bool:
             raise ValueError("command_lines must be true or false.")
         if type(registry_replay) is not bool:
@@ -282,10 +283,10 @@ class Manager:
                 raise ValueError("Inspect the source again before importing.")
             path, data, parts, stamp, hives, logs, history_files = self.selections[key]
             capture = data["format"] == "Memory capture"
-            case.firewall.validate_offset(transcript_offset)
+            case.transcripts.validate_clock(transcript_offset, transcript_zone)
             if capture:
-                if transcript_offset is not None:
-                    raise ValueError("A transcript offset only applies to disk images or artifact folders.")
+                if transcript_offset is not None or transcript_zone is not None:
+                    raise ValueError("A transcript offset or zone only applies to disk images or artifact folders.")
                 case.firewall.validate_offset(firewall_offset)
             elif firewall_offset is not None:
                 raise ValueError("Only memory captures and firewall logs take a firewall offset.")
@@ -319,6 +320,7 @@ class Manager:
             self.worker = threading.Thread(target=self._run, args=(path, output, parts, stamp, volume, title, memory_input),
                                            kwargs={"capture": capture, "firewall_offset": firewall_offset,
                                                    "transcript_offset": transcript_offset,
+                                                   "transcript_zone": transcript_zone,
                                                    "command_lines": command_lines, "registry_replay": registry_replay, "hives": hives, "logs": logs,
                                                    "history_mode": history_mode, "history_files": history_files},
                                            name="strata-import", daemon=False)
@@ -327,7 +329,7 @@ class Manager:
 
     def _run(self, path, output, parts, stamp, volume, title, memory_input, *,
              registry_replay, hives, logs, history_mode, history_files, command_lines=False,
-             capture=False, firewall_offset=None, transcript_offset=None):
+             capture=False, firewall_offset=None, transcript_offset=None, transcript_zone=None):
         def progress(message):
             with self.lock:
                 self.job["message"] = message
@@ -344,6 +346,8 @@ class Manager:
                 options.update(fmt="memory", firewall_offset=firewall_offset)
             if transcript_offset is not None:
                 options["transcript_offset"] = transcript_offset
+            if transcript_zone is not None:
+                options["transcript_zone"] = transcript_zone
             if command_lines:
                 options["command_lines"] = True
             if memory_input:
@@ -375,6 +379,7 @@ class Manager:
                               data.get("memory_key"), data.get("memory_files"),
                               firewall_offset=data.get("firewall_offset"),
                               transcript_offset=data.get("transcript_offset"),
+                              transcript_zone=data.get("transcript_zone"),
                               command_lines=data.get("command_lines", False),
                               registry_replay=data.get("registry_replay", True),
                               history_mode=data.get("history_mode", "wal"))

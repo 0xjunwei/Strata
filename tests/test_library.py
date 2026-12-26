@@ -21,7 +21,7 @@ class LibraryTest(unittest.TestCase):
             db.executescript(case.SCHEMA + case.SOURCE_TOTALS + """
                 INSERT INTO info VALUES ('Local', 0);
                 INSERT INTO sources (kind,issues) VALUES ('USN Journal',1),('MFT',0),('USN Journal',2),('MFT',5);
-                INSERT INTO source_totals VALUES (1,3,'2024-03','2024-05'),(2,2,NULL,NULL),(3,5,'2024-02','2024-04');
+                INSERT INTO source_totals(source_id,n,first,last) VALUES (1,3,'2024-03','2024-05'),(2,2,NULL,NULL),(3,5,'2024-02','2024-04');
             """)
 
     def query(self):
@@ -66,7 +66,7 @@ class LibraryTest(unittest.TestCase):
         self.change("""WITH RECURSIVE seq(i) AS (
                        VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<20000)
                        INSERT INTO sources(kind) SELECT 'Zone.Identifier' FROM seq;
-                       INSERT INTO source_totals SELECT id,1,NULL,NULL FROM sources WHERE id>4;""")
+                       INSERT INTO source_totals(source_id,n,first,last) SELECT id,1,NULL,NULL FROM sources WHERE id>4;""")
         card = self.query()
         self.assertEqual(card["status"], "ready")
         self.assertEqual(card["records"], 20010)

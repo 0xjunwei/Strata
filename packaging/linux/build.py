@@ -137,6 +137,7 @@ def verify(archive, arch):
                 "licenses/runtime/LICENSE.cpython.txt", "licenses/runtime/LICENSE.tcl.txt",
                 f"{SITE}/dissect/esedb/tools/sru.py", f"{SITE}/dissect/eventlog/evtx.py",
                 f"{SITE}/strata/__main__.py", f"{SITE}/strata/dialogs.py",
+                f"{SITE}/tzdata/zones", f"{SITE}/tzdata/zoneinfo/America/New_York",
                 f"{SITE}/strata/selftest.py", f"{SITE}/strata/static/manager.html",
                 f"{SITE}/strata/static/timeline.js", f"{SITE}/strata/static/timeline.css"}
     native, tkinter = False, False

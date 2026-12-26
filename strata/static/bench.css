@@ -293,6 +293,9 @@
 .fieldFilter [role=status]{flex:none;font-size:12px;color:var(--muted)}
 .ftShell .fieldFilter input{background:#f3f6f9;padding:10px 13px;font-size:14px;border:1px solid transparent}
 .recordGroup{margin:23px 24px 10px;scroll-margin-top:68px}
+.transcriptSource .warning{margin:10px 0 0}
+.transcriptSource ul.warning{padding-inline-start:20px;line-height:1.55}
+.transcriptSource li+li{margin-top:6px}
 .recordGroup:last-child{margin-bottom:24px}
 .recordGroup h3{color:#203c58;font-size:15px;letter-spacing:-.2px;margin:0 0 7px}
 .ftShell #relInspect .recordGroup dl,.ftShell #record .recordGroup dl{display:block;margin:0}

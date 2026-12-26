@@ -70,3 +70,14 @@ test("zone inventory paginates streams and isolates issues outside the first pag
   assert.match(review, /&lt;unavailable&gt;.*&lt;missing&gt;/);
   assert.doesNotMatch(review, /<missing>|file-0|data-zone-review/);
 });
+
+test("transcript labels separate unknown, skipped, ambiguous and dated local times", () => {
+  const context = fields => page.transcriptContext({"Recorded time":"20251102013000", ...fields}).join(" ");
+  const zone = {"IANA zone":"America/New_York"};
+  assert.match(context({}), /Local 2025-11-02 01:30:00 Offset unknown/);
+  assert.match(context({"UTC offset":"+05:45"}), /Offset \+05:45/);
+  assert.match(context({...zone, "UTC offset":"-04:00"}), /America\/New_York Offset -04:00/);
+  assert.match(context({...zone, "Local time status":"Ambiguous"}), /Ambiguous · two possible instants/);
+  assert.match(context({...zone, "Local time status":"Skipped"}), /Skipped local time/);
+  assert.doesNotMatch(context({"IANA zone":"<test>"}), /<test>/);
+});

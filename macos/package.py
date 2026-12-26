@@ -121,6 +121,7 @@ def build(stage):
         "--name", "strata-engine", "--target-arch", "arm64", "--paths", ROOT,
         "--distpath", stage / "bundle", "--workpath", stage / "pyi", "--specpath", stage,
         "--exclude-module", "tkinter", "--exclude-module", "test", "--exclude-module", "unittest",
+        "--collect-data", "tzdata",
         "--add-data", str(resources / "Source/strata/static") + ":strata/static",
         ROOT / "macos/engine.py", env=env)
     (stage / "bundle/strata-engine").rename(resources / "engine")

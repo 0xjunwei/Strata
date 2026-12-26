@@ -10,3 +10,4 @@ dissect.regf==3.14 --hash=sha256:e9d9c0cd53a780ded1507bfe2e80c86820b6f12d6f8d4f3
 dissect.util==3.24 --hash=sha256:5bc368d495afeb867b8bf5711f752bd023ae22334b474b375f5ac9a326fea89c
 dissect.volume==3.18 --hash=sha256:f8f321adccacbd948c503cf14a14d4a6626d1b86ddcbe55c532b59caad833d79
 olefile==0.47 --hash=sha256:543c7da2a7adadf21214938bb79c83ea12b473a4b6ee4ad4bf854e7715e13d1f
+tzdata==2026.6 --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec

@@ -182,6 +182,7 @@ def verify(archive):
                 site + "dissect/util/_native.pyd", site + "dissect/eventlog/evtx.py",
                 site + "dissect/esedb/tools/sru.py",
                 site + "strata/__main__.py",
+                site + "tzdata/zones", site + "tzdata/zoneinfo/America/New_York",
                 site + "strata/selftest.py", site + "strata/dialogs.py",
                 "STRATA/packaging/windows/check_ui.py", site + "strata/static/sessions.js",
                 site + "strata/static/sessions.css", site + "strata/static/pids.js",

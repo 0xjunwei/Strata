@@ -117,12 +117,13 @@ function offsetControl(source,status){
   const value=()=>field.disabled?"":field.value.trim().replace(/^−/,"-");
   function validate(){
     const offset=value();
-    const invalid=offset && !/^[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/.test(offset);
-    const error=invalid?"Use a signed offset from −14:00 to +14:00, or leave it blank.":"";
+    const invalid=(!offset && field.required && field.value) || offset && !/^[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/.test(offset);
+    const error=invalid?"Use a signed offset from −14:00 to +14:00.":"";
     field.setCustomValidity(error);
     field.setAttribute("aria-invalid",String(!!error));
     $(status).textContent=error || (offset?
       "Convert "+source+" times from UTC"+offset+" to UTC. The original times are retained.":
+      field.required?"Enter one signed offset for all markers. Check for clock changes.":
       "Leave blank to keep "+source+" records undated in the timeline.");
   }
   function reset(visible){
@@ -135,7 +136,36 @@ function offsetControl(source,status){
   return {reset,value,valid:()=>field.disabled || field.validity.valid};
 }
 const firewall=offsetControl("firewall","offsetStatus");
-const transcript=offsetControl("transcript","transcriptStatus");
+function transcriptControl(){
+  const mode=$("transcriptMode"), zone=$("transcriptZone"), offset=$("transcriptOffset");
+  const fixed=offsetControl("transcript","transcriptStatus");
+  function checkZone(){
+    const blank=!zone.disabled && !zone.value.trim();
+    zone.setCustomValidity(blank?"Enter the source time zone.":"");
+    buttons();
+    message("createError");
+  }
+  function select(){
+    fixed.reset(!mode.disabled);
+    offset.disabled=offset.hidden=mode.value!=="offset";
+    zone.disabled=zone.hidden=mode.value!=="zone";
+    zone.value="";
+    $("transcriptStatus").textContent=mode.value==="zone"?
+      "Use the source’s IANA name. Rules apply to each marker. Repeated and skipped times stay undated.":
+      mode.value==="offset"?"Use one signed offset for all markers. Check for clock changes.":
+      "Keep the original local times without assigning UTC.";
+    checkZone();
+  }
+  mode.onchange=select;
+  zone.oninput=checkZone;
+  return {
+    reset(visible){mode.disabled=!visible;mode.value="";select();},
+    valid:()=>fixed.valid() && (zone.disabled || zone.validity.valid),
+    options:()=>!zone.disabled?{transcript_zone:zone.value.trim()}:
+      fixed.value()?{transcript_offset:fixed.value()}:{}
+  };
+}
+const transcript=transcriptControl();
 function clearSelection(){
   inspected=null;
   firewall.reset(false);
@@ -385,7 +415,7 @@ $("newCase").onsubmit=async e=>{
       registry_replay:$("registryReplay").checked,
       history_mode:historyMode()
     };
-    if(kind!=="memory" && transcript.value()) options.transcript_offset=transcript.value();
+    if(kind!=="memory") Object.assign(options,transcript.options());
     const result=await api("create",{key:inspected.key,volume,title:$("name").value.trim(),
                                     directory:$("destination").value.trim(),...options,...memory});
     $("cancel").disabled=false;

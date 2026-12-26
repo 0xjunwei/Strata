@@ -6,7 +6,10 @@ of a given command. Never evaluate any input or resolve artifact paths.
 """
 import ntpath
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from importlib import resources
+from struct import error as StructError
 
 from .firewall import validate_offset
 
@@ -158,17 +161,89 @@ def _lines(stream, check):
         offset += keep
 
 
-def _clock(raw, minutes):
+@lru_cache(maxsize=16)
+def _rules(name):
+    # Only open keys listed in the pinned wheel. In particular, never accept a
+    # path or use a machine-specific TZPATH, localtime file or system fallback.
+    try:
+        from zoneinfo import ZoneInfo
+        import tzdata
+        root = resources.files(tzdata)
+        keys = root.joinpath("zones").read_text(encoding="ascii").splitlines()
+        if name in keys:
+            with root.joinpath("zoneinfo", *name.split("/")).open("rb") as stream:
+                return ZoneInfo.from_file(stream, key=name), tzdata.IANA_VERSION
+    except (ImportError, OSError, ValueError, EOFError, AttributeError, StructError) as error:
+        raise ValueError("Transcript timezone data unavailable. Restore the packaged tzdata or "
+                         "leave the clock unset to import undated markers.") from error
+    raise ValueError("Unknown transcript zone. Use an exact IANA name such as America/New_York.")
+
+
+def validate_clock(utc_offset, zone):
+    if zone is None:
+        return validate_offset(utc_offset), None
+    if utc_offset is not None:
+        raise ValueError("Choose either a transcript offset or an IANA zone.")
+    if not isinstance(zone, str) or not 0 < len(zone) <= 128:
+        raise ValueError("Use an IANA transcript zone such as America/New_York.")
+    return None, _rules(zone)
+
+
+def _offset(delta):
+    # Some historical zone offsets have second precision.
+    seconds = int(delta.total_seconds())
+    hours, rest = divmod(abs(seconds), 3600)
+    minutes, seconds_part = divmod(rest, 60)
+    sign = "-" if seconds < 0 else "+"
+    return f"{sign}{hours:02}:{minutes:02}" + (f":{seconds_part:02}" if seconds_part else "")
+
+
+def _clock(raw, minutes, utc_offset, rules):
     if not _CLOCK.fullmatch(raw):
         raise ValueError
     local = datetime.strptime(raw, "%Y%m%d%H%M%S")
-    if minutes is not None:
-        return (local - timedelta(minutes=minutes)).isoformat() + ".0000000Z"
+    if rules is None and minutes is None:
+        return None, {"Local time status": "Undated", "Time basis": "Transcript wall time, UTC offset unknown"}
+    if rules:
+        zone, version = rules
+        fields = {"IANA zone": zone.key, "Timezone database": "IANA " + version + " (tzdata)",
+                  "Time basis": "Transcript wall time with analyst-supplied IANA zone"}
+    else:
+        fields = {"UTC offset": utc_offset, "Time basis": "Transcript wall time with analyst-supplied fixed offset"}
+    try:
+        if minutes is not None:
+            fields["Local time status"] = "Fixed offset"
+            return (local - timedelta(minutes=minutes)).isoformat() + ".0000000Z", fields
+        candidates = _candidates(local, zone)
+    except OverflowError:
+        # A valid marker near the limits of datetime can fall outside the UTC range.
+        fields["Local time status"] = "Outside UTC range"
+        return None, fields
+    if len(candidates) == 1:
+        instant, fields["UTC offset"] = candidates.popitem()
+        fields["Local time status"] = "Unique"
+        return instant, fields
+    fields["Local time status"] = "Ambiguous" if candidates else "Skipped"
+    if candidates:
+        fields["UTC candidates"] = [{"UTC": key, "UTC offset": candidates[key]} for key in sorted(candidates)]
+    return None, fields
 
 
-def read(stream, emit, warn, *, check=lambda: None, utc_offset=None):
+def _candidates(local, zone):
+    candidates = {}
+    # Both folds map to the same instant for an ordinary time. Neither
+    # round-trips through UTC for a skipped time, even for non-hour shifts.
+    for fold in (0, 1):
+        aware = local.replace(tzinfo=zone, fold=fold)
+        utc = aware.astimezone(timezone.utc)
+        if utc.astimezone(zone).replace(tzinfo=None) == local:
+            candidates[utc.replace(tzinfo=None).isoformat() + ".0000000Z"] = _offset(aware.utcoffset())
+    return candidates
+
+
+def read(stream, emit, warn, *, check=lambda: None, utc_offset=None, zone=None):
     """Scan for bounded, delimited metadata blocks. Body text stays opaque."""
-    minutes = validate_offset(utc_offset)
+    minutes, rules = validate_clock(utc_offset, zone)
     session = frame = None
     emitted = 0
     for line, offset, raw, encoding, bom in _lines(stream, check):
@@ -199,7 +274,7 @@ def read(stream, emit, warn, *, check=lambda: None, utc_offset=None):
                     if len(fields) != 1:
                         raise ValueError
                     stamp = title[len(_COMMAND):].strip()
-                time = _clock(stamp, minutes)
+                time, clock = _clock(stamp, minutes, utc_offset, rules)
             except (ValueError, OverflowError):
                 warn(f"{locator}: invalid transcript time or frame")
                 if is_end:
@@ -240,11 +315,14 @@ def read(stream, emit, warn, *, check=lambda: None, utc_offset=None):
             else:
                 action = "Command time recorded"
             details = {**session, "Line": first, "Byte offset": start, "Encoding": encoding,
-                       "Recorded time": stamp, "Time basis": "Transcript wall time, UTC offset unknown",
+                       "Recorded time": stamp, "Recorded precision": "second",
+                       **clock,
                        "Interpretation": "Text marker only. Corroborate session identity and activity independently."}
-            if minutes is not None:
-                details.update({"UTC offset": utc_offset,
-                                "Time basis": "Transcript wall time with analyst-supplied fixed offset"})
+            status = clock["Local time status"]
+            if status == "Outside UTC range":
+                warn(f"{locator}: time outside the supported UTC range. Marker kept undated.")
+            elif rules and time is None:
+                warn(f"{locator}: {status} local time in {zone}. Marker kept undated.")
             emit(session.get("Host executable", "PowerShell transcript"), action, locator, details, time=time)
             if is_end:
                 session = None
