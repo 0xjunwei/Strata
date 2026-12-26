@@ -32,7 +32,7 @@
 #ancestry .treePick small{font-size:12px;margin:0;line-height:1.45}
 .treePick{
   display:grid;width:100%;text-align:left;align-items:center;
-  border-left:3px solid transparent;grid-template-columns:minmax(0,1fr) auto
+  border-left:3px solid transparent;grid-template-columns:minmax(0,1fr)
 }
 .treePick[aria-pressed=true]{background:var(--selection);color:#143a62;border-left-color:var(--accent)}
 .treePick span,.treePick small,.treeHead span,.treeTime,.branchNode span,.treeFocus span{color:var(--muted);font-size:12px}

@@ -55,7 +55,7 @@
 #leadReview .leadEvidence:only-of-type{border-radius:7px}
 .leadEvidence+.leadEvidence{border-top:1px solid var(--line)}
 .leadEvidence strong{color:#154f81}
-.leadEvidence small{font-size:12px;line-height:1.45;margin-top:4px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.leadEvidence small{font-size:12px;line-height:1.45;margin-top:4px;color:var(--muted)}
 .leadEvidence>span{min-width:0}
 .leadEvidence>span:last-child{color:var(--green);font-size:17px;line-height:1;align-self:center}
 .leadEvidence[aria-busy=true]{cursor:progress}

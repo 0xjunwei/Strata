@@ -85,6 +85,7 @@
   #combinedControls summary {gap:5px}
 }
 @media (max-width:520px){
+  #combinedRows .mergeCase {grid-area:2/1/3/-1}
   #combinedForm>.mergeFields {grid-template-columns:1fr 1fr;gap:10px}
   #combinedForm>.mergeFields label:nth-child(n+5),.mergePick label,#combinedView #combinedPath {grid-column:1/-1;flex-basis:100%}
   #combinedView .mergeRun p {flex-basis:100%}

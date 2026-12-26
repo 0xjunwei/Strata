@@ -821,7 +821,11 @@ async function init(){
     $("cases").onclick=()=>location.assign("../../");
   }
   info=await api("summary");
-  $("case").innerHTML=(info.demo?'<span class="demo">Demo case</span>':"")+'<strong>'+esc(info.title)+'</strong>';
+  $("caseDemo").hidden=!info.demo;
+  $("caseTitle").querySelector("strong").textContent=info.title;
+  $("caseTitle").hidden=false;
+  $("fullCaseName").textContent=info.title;
+  $("caseTitle").onclick=()=>$("caseName").showModal();
   $("stats").textContent=num(info.files)+" groups · "+num(info.sources.reduce((a,s)=>a+s.n,0))+" records";
   coverage();
   await loadFiles();

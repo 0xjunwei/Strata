@@ -66,7 +66,6 @@
 .ftCase #results{overflow:visible}
 .ftCase .resultBar{padding:0}
 .ftCase .file>span:nth-child(2){min-width:0}
-.ftCase .file strong,.ftCase .file small,.treePick strong{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
 .ftCase .treeResults{top:calc(var(--bar) + 12px);max-height:calc(100vh - var(--bar) - 28px)}
 .ftCase .treeResults h2{font-size:14px}
 .ftCase .treeFilters input[type=search],.ftCase .treeCheck,.ftCase #ancestry .treeFilters button{height:35px;min-height:35px}
@@ -102,7 +101,7 @@
 .chartPlot button:disabled{cursor:default}
 #chartNote{font-variant-numeric:tabular-nums}
 @media(min-width:1070px){
-  .ftCase #filters{grid-template-columns:minmax(206px,1.2fr) minmax(206px,1.12fr) minmax(112px,1fr) minmax(168px,1fr)}
+  .ftCase #filters{grid-template-columns:minmax(206px,1.2fr) minmax(206px,1.12fr) minmax(112px,1fr) minmax(max-content,1fr)}
   .ftCase #pairForm{grid-template-columns:minmax(105px,.8fr) 18px minmax(220px,1.6fr) 95px auto;gap:13px}
   .ftCase .pairArrow{display:block}
   .ftCase .pairTarget,.ftCase .pairClient{grid-column:auto}

@@ -254,7 +254,7 @@
     const body=document.createElement("div");
     body.className="mergeEvidence";
     body.innerHTML='<button type="button" data-open="'+element.dataset.result+'">Open record in case '+
-      String.fromCharCode(65+r.case_index)+' ↗</button>'+(context?'<p>'+esc(context)+'</p>':'')+
+      String.fromCharCode(65+r.case_index)+'</button>'+(context?'<p>'+esc(context)+'</p>':'')+
       '<dl>'+fields.filter(([,v])=>v!=null && v!=="").map(([k,v])=>
         '<dt>'+esc(k)+'</dt><dd><bdi>'+esc(v)+'</bdi></dd>').join("")+'</dl>';
     element.append(body);

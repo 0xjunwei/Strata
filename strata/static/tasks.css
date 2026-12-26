@@ -130,3 +130,6 @@
   #taskRows .taskTrigger dl{display:block}
   #taskRows .taskTrigger dt{margin-top:8px}
 }
+@container (max-width:340px){
+  #taskView #taskFilters{grid-template-columns:minmax(0,1fr)}
+}

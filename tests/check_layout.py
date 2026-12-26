@@ -32,6 +32,11 @@ class WorkbenchLayout(unittest.TestCase):
         self.browser = driver.chromium.launch(executable_path=which("chromium"))
         self.addCleanup(self.browser.close)
 
+    def navigate(self, page, tab):
+        if not page.locator("#ftRail").is_visible():
+            page.click("#ftToggle")
+        page.click("#" + tab)
+
     def test_workbench(self):
         for width in (320, 390, 1100, 1440):
             with self.subTest(width=width), closing(self.browser.new_page(
@@ -39,9 +44,33 @@ class WorkbenchLayout(unittest.TestCase):
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.goto(self.url)
                 page.locator("#case strong").wait_for()
-                if not page.locator("#ftRail").is_visible():
-                    page.click("#ftToggle")
-                page.click("#combined")
+                page.focus("#caseTitle")
+                page.keyboard.press("Enter")
+                name = page.locator("#fullCaseName")
+                name.wait_for()
+                self.assertEqual(name.text_content(), self.title)
+                self.assertTrue(name.evaluate("e => e.scrollWidth <= e.clientWidth"))
+                page.keyboard.press("Escape")
+                self.assertTrue(page.locator("#caseTitle").evaluate("e => document.activeElement === e"))
+
+                self.navigate(page, "timeline")
+                row = page.locator("#results .event").first
+                row.wait_for()
+                row.locator(".event-path").evaluate("e => e.textContent = '資料' + 'x'.repeat(200)")
+                self.assertTrue(page.locator("#filters .apply").evaluate("e => e.scrollWidth <= e.clientWidth"))
+                self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                if width <= 390:
+                    time = row.locator("time").bounding_box()
+                    action = row.locator(".action").bounding_box()
+                    self.assertLessEqual(time["y"] + time["height"], action["y"] + 1)
+                    self.assertGreater(action["width"], width * .7)
+
+                self.navigate(page, "leads")
+                citation = page.locator(".leadEvidence small").first
+                citation.wait_for()
+                self.assertTrue(citation.evaluate("e => e.scrollWidth <= e.clientWidth"))
+
+                self.navigate(page, "combined")
                 page.locator("#combinedControls").wait_for()
                 states = page.evaluate("""() => {
                     const outer = document.querySelector('#combinedControls');
