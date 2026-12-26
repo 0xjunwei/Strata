@@ -52,15 +52,21 @@ def main():
                         help=f"Show and remember up to N recent cases (0–{MAX_RECENT_LIMIT}, default "
                              "%(default)s). Use 0 to leave history unread and unchanged for this launch.")
     inspect = commands.add_parser("inspect", help="List NTFS volumes in an image without importing it")
-    ingest = commands.add_parser("ingest", help="Index an artifact directory or a raw, E01, VMDK or ZIP disk")
+    ingest = commands.add_parser("ingest", help="Index an artifact directory or a raw, E01, VMDK or ZIP disk, or a flat memory capture")
     for cmd in (inspect, ingest):
         cmd.add_argument("source", type=Path)
-        cmd.add_argument("--format", choices=("auto", "raw", "e01", "vmdk", "zip"), default="auto",
+        formats = ("auto", "raw", "e01", "vmdk", "zip")
+        cmd.add_argument("--format", choices=formats + (("memory",) if cmd is ingest else ()), default="auto",
                          help="ZIP supports one stored or deflated raw image or *-flat.vmdk")
     ingest.add_argument("case", type=Path)
     ingest.add_argument("--volume", type=int, help="NTFS volume number shown by inspect")
     ingest.add_argument("--no-registry-replay", dest="registry_replay", action="store_false",
                         help="Read only the main Registry hives and skip adjacent .LOG1 and .LOG2 files")
+    ingest.add_argument("--firewall-offset", metavar="±HH:MM",
+                        help="Fixed offset for firewall records only, e.g. --firewall-offset=-03:00. "
+                             "Use with --format memory. Leave unset for undated records.")
+    ingest.add_argument("--command-lines", action="store_true",
+                        help="retain sensitive process command lines from supported EVTX events")
     ingest.add_argument("--history-mode", choices=("wal", "both", "main"), default="wal",
                         help="Chromium History view. Use validated WAL commits by default (wal), "
                              "also consider a pre-transaction rollback journal view (both), or "
@@ -138,12 +144,15 @@ def main():
             args.source, args.case = Path(temp) / "demo", Path(temp) / "demo.sqlite"
             args.format, args.volume = "auto", None
             args.memory_dir, args.memory_file = None, None
+            args.firewall_offset = None
+            args.command_lines = False
             args.registry_replay = True
             args.history_mode = "wal"
             sample.generate(args.source)
         if args.command != "view":
             summary = case.build(args.source, args.case, args.command == "demo", fmt=args.format,
                                  volume=args.volume, memory_dir=args.memory_dir, memory_files=args.memory_file,
+                                 firewall_offset=args.firewall_offset, command_lines=args.command_lines,
                                  registry_replay=args.registry_replay, history_mode=args.history_mode,
                                  progress=lambda msg: print(msg, flush=True))
             if summary["path_counts"]:

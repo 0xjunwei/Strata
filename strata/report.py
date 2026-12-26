@@ -19,8 +19,10 @@ _LIMITS = {
     "USN Journal": "A record can combine several reasons. A close flag alone cannot establish user activity.",
     "MFT": "A file record is a snapshot. Its timestamps cannot establish when a deletion occurred.",
     "Recycle Bin": "The recorded time refers to movement into the bin. Permanent deletion may occur later.",
-    "Shortcuts": "Target timestamps alone cannot establish when a person used the shortcut.",
-    "Jump Lists": "A destination reference alone cannot establish whether a person opened the target.",
+    "Firewall records": "Confirm wall time and the recorded offset. Multiple copies of a row may survive in memory. Corroborate endpoints and PID independently.",
+    "Cloud transfers": "A client completion entry describes the recorded transfer. Confirm the date basis, file contents and recipient independently.",
+    "Shortcuts": "Times belong to the recorded target. A tracker match alone cannot prove movement or execution.",
+    "Jump Lists": "A DestList time dates an entry modification. Confirm any use of the target with independent evidence.",
     "RecentDocs": "The Registry key shares its last-write time across entries. Individual references are undated.",
     "Browser visits": "History can include redirects, imported or synced visits. A URL or page title alone "
                       "cannot establish a local connection, user intent or download.",

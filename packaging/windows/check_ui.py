@@ -22,6 +22,37 @@ def browser():
     raise RuntimeError("Install Microsoft Edge or Google Chrome to run the browser check.")
 
 
+def render(exe, profile, target, markers):
+    process = subprocess.run([exe, "--headless", "--no-first-run", "--no-default-browser-check",
+                              "--disable-background-networking", "--disable-extensions", "--disable-sync",
+                              "--user-data-dir=" + str(profile), "--virtual-time-budget=10000",
+                              "--dump-dom", target], capture_output=True, timeout=75)
+    if process.returncode or not all(marker in process.stdout for marker in markers):
+        raise RuntimeError(f"{exe.name} did not render {profile.name} (exit {process.returncode}).")
+
+
+def check_links(client, base):
+    with client.open(base + "timeline.json?activity=shortcut&kind=Shortcuts", timeout=15) as response:
+        link, = json.load(response)["records"]
+    anchor = link["id"]
+    if (link["name"] != "Budget Q1.xlsx" or link["time"] is not None
+            or link["details"].get("Tracker machine") != "LAB-DESK"):
+        raise RuntimeError("Incorrect shortcut target, timestamp or tracker metadata.")
+    with client.open(base + f"link-groups?record={anchor}", timeout=15) as response:
+        groups = json.load(response)
+    if groups["record"] != anchor or {g["key"]: g["count"] for g in groups["groups"]} != {
+            "tracker": 2, "birth": 2, "machine": 3, "serial": 3}:
+        raise RuntimeError("Incorrect Shell Link comparison counts.")
+    expected = [("Jump Lists", "Budget Q1.xlsx"), ("Shortcuts", "Budget Q1.xlsx")]
+    for role, rows in (("tracker", expected), ("machine", expected + [("Jump Lists", "Minutes.docx")])):
+        with client.open(base + f"timeline.json?link_anchor={anchor}&link_key={role}", timeout=15) as response:
+            selection = json.load(response)
+        if (selection["filters"] != {"link_anchor": anchor, "link_key": role}
+                or sorted((r["kind"], r["name"]) for r in selection["records"]) != sorted(rows)):
+            raise RuntimeError(f"Incorrect {role} comparison export.")
+    return anchor
+
+
 def check(exe, root, manager, url):
     # No existing browser profile, recent cases or remote test service.
     base = url + manager.demo()
@@ -79,17 +110,15 @@ def check(exe, root, manager, url):
         listed, = (r for r in rows if r["name"] == "Receipts.zip")
         if len(rows) != 2 or listed["details"]["Attribute list FILEs"] != ["6:3", "10:2"]:
             raise RuntimeError("Incorrect extension FILE provenance or scoped export.")
-    target = base + "#record=" + str(child["id"])
-    process = subprocess.run([exe, "--headless", "--no-first-run", "--no-default-browser-check",
-                              "--disable-background-networking", "--disable-extensions", "--disable-sync",
-                              "--user-data-dir=" + str(root / "browser"), "--virtual-time-budget=10000",
-                              "--dump-dom", target], capture_output=True, timeout=75)
-    if process.returncode or not all(marker in process.stdout for marker in
-                                     (b'id="sessionQuery"', b'id="pidForm"', b"76 records",
-                                      b"<strong>Northwind</strong>", b'<dialog id="record" open',
-                                      b'<button id="pidPivot">', b'NewProcessId', b'0xcd0')):
-        raise RuntimeError(f"{exe.name} did not render the bundled demo (exit {process.returncode}).")
-    print(f"{exe.name} rendered the 76-record demo. Inspector, session, PID, browser history and related stream checks passed.")
+    anchor = check_links(client, base)
+    target = base + "#record="
+    render(exe, root / "process-inspector", target + str(child["id"]),
+           (b'id="sessionQuery"', b'id="pidForm"', b"78 records", b"<strong>Northwind</strong>",
+            b'<dialog id="record" open', b'<button id="pidPivot">', b'NewProcessId', b'0xcd0'))
+    render(exe, root / "shortcut-inspector", target + str(anchor),
+           (b'<dialog id="record" open', b'Budget Q1.xlsx', b'data-link-compare',
+            b'Find related links', b'Shell Link tracker', b'LAB-DESK', b'Tracker file ID'))
+    print(f"{exe.name} rendered the 78-record demo. Session, PID, browser history, stream and shortcut checks passed.")
 
 
 def main():

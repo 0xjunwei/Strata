@@ -35,7 +35,7 @@ def default_library():
 
 def picker(mode):
     """Run the native dialog in its own main thread, outside the HTTP worker."""
-    if mode not in ("case", "image", "folder", "directory"):
+    if mode not in ("case", "image", "folder", "directory", "memory"):
         raise ValueError("Unknown picker mode")
     app = PROJECT / "STRATA.app/Contents/MacOS/STRATA"
     if sys.platform == "darwin" and app.is_file():
@@ -196,6 +196,11 @@ class Manager:
             data = {"format": "Folder", "count": len(parts), "registry_logs": len(logs), "volumes": [],
                     "history_mains": len(histories), "history_sidecars": len(sidecars),
                     "history_journals": sidecars.count("history-journal")}
+        elif kind == "memory":
+            if not path.is_file() or not path.stat().st_size:
+                raise ValueError("Choose one nonempty flat memory capture or firewall log.")
+            parts = [path]
+            data = {"format": "Memory capture", "size": path.stat().st_size, "count": 1, "volumes": []}
         elif kind == "image":
             with open_image(path) as image:
                 parts = image.parts
@@ -217,7 +222,7 @@ class Manager:
         folder = path_from(directory)
         with self.lock:
             if key not in self.selections or not self.selections[key][0].is_file():
-                raise ValueError("Inspect a disk image before adding memory exports.")
+                raise ValueError("Inspect a disk image or memory capture before adding memory exports.")
         files = case.inspect_memory(folder)
         token = secrets.token_urlsafe(18)
         with self.lock:
@@ -261,7 +266,9 @@ class Manager:
             return self.register(output, remember=False)
 
     def start(self, key, title, directory, volume=None, memory_key=None, memory_files=None, *,
-              registry_replay=True, history_mode="wal"):
+              registry_replay=True, history_mode="wal", command_lines=False, firewall_offset=None):
+        if type(command_lines) is not bool:
+            raise ValueError("command_lines must be true or false.")
         if type(registry_replay) is not bool:
             raise ValueError("registry_replay must be true or false.")
         if history_mode not in ("wal", "both", "main"):
@@ -274,6 +281,11 @@ class Manager:
             if key not in self.selections:
                 raise ValueError("Inspect the source again before importing.")
             path, data, parts, stamp, hives, logs, history_files = self.selections[key]
+            capture = data["format"] == "Memory capture"
+            if capture:
+                case.firewall.validate_offset(firewall_offset)
+            elif firewall_offset is not None:
+                raise ValueError("Only memory captures and firewall logs take a firewall offset.")
             allowed = [v["number"] for v in data["volumes"]]
             if (allowed and (type(volume) is not int or volume not in allowed)) or (not allowed and volume is not None):
                 raise ValueError("Select one of the inspected NTFS volumes.")
@@ -283,7 +295,7 @@ class Manager:
             if memory_key is not None or memory_files is not None:
                 candidate = self.memory_choices.get(memory_key)
                 if not candidate or candidate[0] != key or not memory_files:
-                    raise ValueError("Inspect and select memory exports for this disk image.")
+                    raise ValueError("Inspect and select memory exports for this evidence source.")
                 _, folder, inspected = candidate
                 if any(p.resolve().is_relative_to(folder.resolve()) for p in (directory, self.library)):
                     raise ValueError("Keep the case and its library outside the memory evidence folder.")
@@ -302,14 +314,16 @@ class Manager:
             self.job = {"id": secrets.token_urlsafe(12), "title": title, "path": str(output),
                         "state": "running", "message": "Checking source files"}
             self.worker = threading.Thread(target=self._run, args=(path, output, parts, stamp, volume, title, memory_input),
-                                           kwargs={"registry_replay": registry_replay, "hives": hives, "logs": logs,
+                                           kwargs={"capture": capture, "firewall_offset": firewall_offset,
+                                                   "command_lines": command_lines, "registry_replay": registry_replay, "hives": hives, "logs": logs,
                                                    "history_mode": history_mode, "history_files": history_files},
                                            name="strata-import", daemon=False)
             self.worker.start()
             return dict(self.job)
 
     def _run(self, path, output, parts, stamp, volume, title, memory_input, *,
-             registry_replay, hives, logs, history_mode, history_files):
+             registry_replay, hives, logs, history_mode, history_files, command_lines=False,
+             capture=False, firewall_offset=None):
         def progress(message):
             with self.lock:
                 self.job["message"] = message
@@ -322,6 +336,10 @@ class Manager:
             if history_mode != "main" and history_files and _history_stamp(history_files.keys()) != history_files:
                 raise ValueError("Browser History files changed after inspection. Inspect the evidence again.")
             options = {"registry_replay": registry_replay, "history_mode": history_mode}
+            if capture:
+                options.update(fmt="memory", firewall_offset=firewall_offset)
+            if command_lines:
+                options["command_lines"] = True
             if memory_input:
                 folder, files = memory_input
                 options.update(memory_dir=folder, memory_files=list(files), expected_memory=files)
@@ -349,6 +367,8 @@ class Manager:
                 raise ValueError("Inspect and select the memory folder before creating this case.")
             return self.start(data["key"], data["title"], data["directory"], data.get("volume"),
                               data.get("memory_key"), data.get("memory_files"),
+                              firewall_offset=data.get("firewall_offset"),
+                              command_lines=data.get("command_lines", False),
                               registry_replay=data.get("registry_replay", True),
                               history_mode=data.get("history_mode", "wal"))
         if name in ("open", "peer"):

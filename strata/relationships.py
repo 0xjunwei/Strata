@@ -142,6 +142,8 @@ def _candidates(db, key):
             kinds = [case.EVENTS]
         if key.kind in ("sid", "account", "tcp"):
             kinds.append(case.MEMORY)
+        if key.kind == "tcp":
+            kinds.append(case.firewall.KIND)
         if key.kind in ("service", "account", "sid"):
             kinds.append(case.SERVICES)
         if key.kind == "sid":
@@ -180,14 +182,14 @@ def _scan(review, key, target, *, progress, stopped):
             starts = boots.boundaries(db, check)
         for phase, sql, args in _candidates(db, key):
             progress(1, phase, seen)
-            for eid, kind, name, path, _, time, _, raw, history, status, _, _, entity in db.execute(sql, args):
+            for eid, kind, name, path, action, time, _, raw, history, status, _, _, entity in db.execute(sql, args):
                 if seen % 1024 == 0:
                     check()
                     progress(1, phase, seen)
                 seen += 1
                 if (target, eid) == focus:
                     continue
-                row = dict(kind=kind, name=name, path=path, historical_path=history,
+                row = dict(kind=kind, action=action, name=name, path=path, historical_path=history,
                            path_status=status, entity=entity, details=json.loads(raw))
                 if not isinstance(row["details"], dict):
                     raise ValueError("Invalid case metadata. Search stopped.")

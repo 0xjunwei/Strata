@@ -16,7 +16,7 @@ PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
 PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer",
-                                "zone_key", "zone_anchor"}
+                                "zone_key", "zone_anchor", "link_key", "link_anchor"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.
@@ -49,6 +49,8 @@ Check for PID reuse and verify source field roles. A WinRM event writer PID by i
 Distinguish the process creator from its target account and privilege assignment from use.
 A local logon ID may recur across boots or computers. A logoff request or disconnect alone cannot confirm an end.
 Do not equate event counts with reboots or treat a report time as the time of a prior shutdown.
+A Shell Link records target metadata, not a launch. A DestList timestamp marks an entry update.
+Tracker IDs, machine names and drive serials alone do not establish identity or movement.
 Zone.Identifier is undated, mutable stream metadata. Its source hash identifies the stream alone.
 A shared referrer or stream digest does not establish that two target files share contents or origin.
 A record snapshot is undated. Identical names are not proof of identity. No tools are available."""
@@ -84,6 +86,11 @@ def _record(row, args):
     if args.get("details") is True:
         result.update({k: row[k] for k in ("source", "locator", "sha256")})
         result["details"] = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
+        # Command arguments may include secrets even in a local investigation.
+        # Keep them out of external previews, including attached CLI agents.
+        if isinstance(result["details"], dict):
+            result["details"] = {k: v for k, v in result["details"].items()
+                                 if k not in ("CommandLine", "ParentCommandLine", "Link arguments")}
     return result
 
 
@@ -98,7 +105,7 @@ def preview(path, book, args):
             if not isinstance(filters, dict) or set(filters) - PREVIEW_FIELDS:
                 raise ValueError("Invalid timeline filters.")
             for key, value in filters.items():
-                if key in ("log_source", "history_source", "provider", "computer", "zone_key", "zone_anchor"):
+                if key in ("log_source", "history_source", "provider", "computer", "zone_key", "zone_anchor", "link_key", "link_anchor"):
                     # The same source and exact-name checks apply as in the
                     # timeline. In particular, an empty scope must be rejected.
                     continue

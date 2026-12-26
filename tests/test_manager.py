@@ -53,6 +53,25 @@ class ManagerTests(unittest.TestCase):
         self.assertFalse(self.gui.worker.is_alive())
         return self.gui.state()["job"]
 
+    def test_memory_fragment_date_is_opt_in(self):
+        raw = (b'\0\r\n2026-06-19 23:40:13 ALLOW TCP 192.0.2.17 198.51.100.2 50320 443 '
+               b'0 - 0 0 0 - - - SEND 4900\r\n')
+        capture = self.source("capture.vmem", raw)
+        inspected = self.gui.inspect(str(capture), "memory")
+        with self.assertRaises(ValueError):
+            self.gui.start(inspected["key"], "Invalid", str(self.library), firewall_offset="+14:10")
+        for n, offset in enumerate((None, "-02:30")):
+            capture_info = self.gui.inspect(str(capture), "memory")
+            job = self.gui.action("create", {"key": capture_info["key"], "directory": str(self.library),
+                                             "title": f"Capture {n}", "firewall_offset": offset})
+            self.assertEqual(self.result()["state"], "done")
+            with closing(readonly(Path(job["path"]))) as db:
+                row, = query(db, "timeline", {"activity": "firewall", "ip": "198.51.100.2"})["records"]
+                self.assertEqual(row["sha256"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(row["time"], "2026-06-20T02:10:13.0000000Z" if offset else None)
+                self.assertIn("offset 3", row["locator"])
+        self.assertEqual(capture.read_bytes(), raw)
+
     def memory_case(self):
         image = self.source("workstation.raw", ntfs())
         folder = self.base / "Volatility exports"
@@ -293,11 +312,11 @@ class ManagerTests(unittest.TestCase):
         folder = self.base/"Evidence"
         sample.generate(folder)
         inspected = self.gui.inspect(str(folder), "folder")
-        self.assertEqual(inspected["count"], 18)
+        self.assertEqual(inspected["count"], 19)
         with self.assertRaisesRegex(ValueError, "outside"):
             self.gui.start(inspected["key"], "Test", str(folder))
         self.submit(inspected, "Case 42")
-        self.assertEqual(self.result()["records"], 76)
+        self.assertEqual(self.result()["records"], 78)
 
     def test_bad_input_and_source_changes(self):
         for invalid in ("", "..", "../Test", "A/B", "NUL", "One:Two", "A"*101):

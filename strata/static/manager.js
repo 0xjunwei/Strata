@@ -55,6 +55,7 @@ function historyHelp(){
 $("historyPanel").onchange=historyHelp;
 function resetRecovery(){
   $("registryReplay").checked=true;
+  $("commandLines").checked=false;
   $("historyWal").checked=true;
   historyHelp();
 }
@@ -109,9 +110,30 @@ $("memoryBrowse").onclick=async()=>{
     if(path && current===memoryRevision){$("memoryPath").value=path;await inspectMemory();}
   } catch(error){message("memoryError",error.message);}
 };
+function firewallOffset(){
+  return $("firewallOffset").value.trim().replace(/^−/,"-");
+}
+function validateOffset(){
+  const field=$("firewallOffset");
+  const value=field.disabled?"":firewallOffset();
+  const invalid=value && !/^[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/.test(value);
+  const error=invalid?"Use a signed offset from −14:00 to +14:00, or leave it blank.":"";
+  field.setCustomValidity(error);
+  field.setAttribute("aria-invalid",String(!!error));
+  $("offsetStatus").textContent=error || (value?
+    "Convert firewall times from UTC"+value+" to UTC. The original times are retained.":
+    "Leave blank to keep firewall records undated in the timeline.");
+}
+$("firewallOffset").oninput=()=>{validateOffset();buttons();message("createError");};
 function clearSelection(){
   inspected=null;
+  hidden("firewallPanel");
+  $("firewallOffset").disabled=true;
+  $("firewallOffset").value="";
+  validateOffset();
+  $("volumes").replaceChildren();
   hidden("registryPanel");
+  hidden("commandPanel");
   hidden("historyPanel");
   resetRecovery();
   hidden("memoryPanel");hidden("memoryOptions");
@@ -120,31 +142,35 @@ function clearSelection(){
   clearMemory();
   ++revision;
   ["checking","volumes","sourceError","createError"].forEach(id=>hidden(id));
-  $("sourceName").textContent=kind==="image"?"Choose a disk image":"Choose a folder";
-  $("sourceHint").textContent=kind==="image"?"E01, raw (.dd, .img, .raw), VMDK or ZIP":"Extracted evidence from one NTFS volume";
+  $("sourceName").textContent=kind==="image"?"Choose a disk image":
+    kind==="memory"?"Choose a memory capture or firewall log":"Choose a folder";
+  $("sourceHint").textContent=kind==="image"?"E01, raw (.dd, .img, .raw), VMDK or ZIP":
+    kind==="memory"?".vmem, .mem, .raw, .bin, .dmp or pfirewall.log":"Extracted evidence from one NTFS volume";
   $("chooseText").textContent="Browse…";
   $("choose").removeAttribute("title");
   buttons();
 }
-function evidenceType(value){
-  const folder=value==="folder";
+function evidenceType(value,reset=false){
+  if(!reset && value===kind) return;
   kind=value;
-  $("disk").setAttribute("aria-pressed",String(!folder));
-  $("folder").setAttribute("aria-pressed",String(folder));
-  $("driveGlyph").setAttribute("href",folder?"#folderIcon":"#diskIcon");
-  $("hint").textContent=folder?"Choose artifacts from a single volume.":"For split images, choose the first E01 or the VMDK descriptor.";
+  for(const id of ["disk","folder","memory"]) $(id).setAttribute("aria-pressed",String((id==="disk"?"image":id)===kind));
+  $("driveGlyph").setAttribute("href",kind==="folder"?"#folderIcon":kind==="memory"?"#memoryIcon":"#diskIcon");
+  $("hint").textContent=kind==="folder"?"Choose artifacts from a single volume.":
+    kind==="memory"?"STRATA scans only for Windows Firewall text records in the file. Add Volatility CSVs for process and socket details.":
+    "For split images, choose the first E01 or the VMDK descriptor.";
   $("sourcePath").value="";
   clearSelection();
 }
 function buttons(){
   const title=$("name").value.trim();
-  const selected=inspected && (kind==="folder" || document.querySelector("input[name=volume]:checked"));
+  const selected=inspected && (kind!=="image" || document.querySelector("input[name=volume]:checked"));
   const count=memoryFiles().length;
   if(memorySelection) $("memorySummary").textContent=count?
     count+" of "+memorySelection.files.length+" selected. Check that all selected exports belong to this host.":
     "Choose at least one same-host export.";
   $("memoryInspect").disabled=!$("memoryPath").value.trim();
   $("create").disabled=!!(busy || !selected || !title || !$("destination").value.trim() ||
+    (kind==="memory" && !$("firewallOffset").validity.valid) ||
     ($("attachMemory").checked && (!memorySelection || !count)));
   $("inspect").disabled=!$("sourcePath").value.trim();
   $("filename").textContent=title?"Creates "+title+".sqlite":"Evidence is opened read-only.";
@@ -155,7 +181,7 @@ function showVolumes(data) {
   status.className="selectedInfo";
   const heading=document.createElement("strong");
   heading.textContent=data.format;
-  status.append(heading,kind==="image"?
+  status.append(heading,kind!=="folder"?
     bytes(data.size)+" · "+data.count+" input file"+(data.count===1?"":"s")+
     (data.volumes.length>1?" · Select one volume":""):
     data.count+" artifact file"+(data.count===1?"":"s")+
@@ -205,14 +231,18 @@ async function inspectSource(path) {
     if(current!==revision) return;
     inspected=result;
     if(!$("name").value.trim() || $("name").value===autoName) {
-      autoName=(kind==="image"?filename.replace(/\.[^.]+$/,""):filename).slice(0,100);
+      autoName=(kind!=="folder"?filename.replace(/\.[^.]+$/,""):filename).slice(0,100);
       $("name").value=autoName;
     }
     showVolumes(result);
     $("historyCount").textContent=historyCount(result);
-    hidden("historyPanel",kind==="folder" && !result.history_mains);
-    hidden("registryPanel",false);
-    hidden("memoryPanel",kind!=="image");
+    const capture=kind==="memory";
+    hidden("firewallPanel",!capture);
+    $("firewallOffset").disabled=!capture;
+    hidden("historyPanel",capture || kind==="folder" && !result.history_mains);
+    hidden("registryPanel",capture);
+    hidden("commandPanel",capture);
+    hidden("memoryPanel",kind==="folder");
     hidden("manual");
   } catch(error) {
     if(current===revision) message("sourceError",error.message);
@@ -226,6 +256,7 @@ function manual(show) {
 }
 $("disk").onclick=()=>evidenceType("image");
 $("folder").onclick=()=>evidenceType("folder");
+$("memory").onclick=()=>evidenceType("memory");
 $("typePath").onclick=()=>manual($("manual").hidden);
 $("sourcePath").oninput=clearSelection;
 $("sourcePath").onkeydown=e=>{
@@ -233,12 +264,14 @@ $("sourcePath").onkeydown=e=>{
 };
 $("inspect").onclick=()=>inspectSource($("sourcePath").value.trim());
 $("choose").onclick=async()=>{
+  const current=revision;
   $("choose").disabled=true;
   try {
-    const chosenKind=kind;
     const path=await pick(kind);
-    if(path && chosenKind===kind) await inspectSource(path);
-  } catch(error) { message("sourceError",error.message); manual(true); }
+    if(path && current===revision) await inspectSource(path);
+  } catch(error) {
+    if(current===revision){message("sourceError",error.message);manual(true);}
+  }
   finally { $("choose").disabled=false; }
 };
 $("saveBrowse").onclick=async()=>{
@@ -333,12 +366,15 @@ $("newCase").onsubmit=async e=>{
   if(!inspected || busy || $("create").disabled) return;
   busy=true;buttons();message("createError");
   try {
-    const volume=kind==="folder"?null:Number(document.querySelector("input[name=volume]:checked")?.value);
+    const volume=kind!=="image"?null:Number(document.querySelector("input[name=volume]:checked")?.value);
     const memory=$("attachMemory").checked?{memory_key:memorySelection.memory_key,memory_files:memoryFiles()}:{};
+    const options=kind==="memory"?{firewall_offset:firewallOffset() || null}:{
+      command_lines:$("commandLines").checked,
+      registry_replay:$("registryReplay").checked,
+      history_mode:historyMode()
+    };
     const result=await api("create",{key:inspected.key,volume,title:$("name").value.trim(),
-                                    registry_replay:$("registryReplay").checked,
-                                    history_mode:historyMode(),
-                                    directory:$("destination").value.trim(),...memory});
+                                    directory:$("destination").value.trim(),...options,...memory});
     $("cancel").disabled=false;
     renderJob(result);
   } catch(error){message("createError",error.message);}
@@ -353,7 +389,7 @@ async function dismiss(){
   resetRecovery();
   if(job.state==="done"){
     $("name").value="";
-    evidenceType("image");
+    evidenceType("image",true);
   }
   renderJob(null);
 }

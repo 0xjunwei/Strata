@@ -47,7 +47,7 @@ const reviewSelection=(()=>{
         <div id="aiProjection">
           <label class="aiCheck"><input type="checkbox" id="aiPaths">Include full file paths</label>
           <label class="aiCheck"><input type="checkbox" id="aiDetails">Include sources and raw details</label>
-          <p id="aiDetailsRisk" hidden>Details may reveal usernames, paths, browsing history, page titles and URLs with private access tokens, including those in zone streams. Inspect the exact JSON first.</p>
+          <p id="aiDetailsRisk" hidden>Details may reveal usernames, paths, shortcut arguments, device IDs, browsing history, page titles and URLs with private access tokens, including those in zone streams. Inspect the exact JSON first.</p>
           <label class="aiCheck"><input type="checkbox" id="aiCoverage">Include case coverage totals</label>
         </div>
         <button id="aiPreview">Refresh preview</button>
@@ -200,9 +200,9 @@ const reviewSelection=(()=>{
         throw new Error("Open Case timeline and apply your filters before previewing a page.");
       const data={...projection(),scope:$("aiScope").value,id:selectedId,filters:isScope("timeline")?timelineResult.filters:{}};
       render(await post("preview",data));
-      if(data.filters.zone_anchor){
+      if(data.filters.zone_anchor || data.filters.link_anchor){
         // Display the reviewed scope locally without changing the JSON projection.
-        $("aiSummary").textContent=zoneScopeTitle(data.filters)+". "+$("aiSummary").textContent;
+        $("aiSummary").textContent=groupScopeTitle(data.filters)+". "+$("aiSummary").textContent;
       }
     },"Preparing an offline preview…");
   }

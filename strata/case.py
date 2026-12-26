@@ -14,7 +14,7 @@ from time import monotonic
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from . import __version__, amcache, bam, downloads, evtx, filehash, memory, pca, prefetch, readers, srum, userassist
+from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, memory, pca, prefetch, readers, srum, transfers, userassist
 from . import registry_comparison, registry_recovery, registry_services, registry_startup
 from . import history_recovery, task_cache, task_xml, visits, zone, zone_ntfs
 from .images import open_image
@@ -47,6 +47,7 @@ HISTORY_SIDECARS = history_recovery.NAMES
 READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
            "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
            ZONE: zone.read, BROWSER: downloads.read, VISITS: visits.read, EVENTS: evtx.read, MEMORY: memory.read,
+           transfers.KIND: transfers.read, firewall.KIND: firewall.read,
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
            PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read,
@@ -177,6 +178,8 @@ def identify(p):
     if _task_name(p.parts):
         return TASK_XML
     name = p.name.casefold()
+    if name == "megasync.log":
+        return transfers.KIND
     if name == "srudb.dat":
         return SRUM
     if name == "pcaapplaunchdic.txt":
@@ -329,7 +332,7 @@ def inspect_memory(folder, names=None):
         if _regular(st):
             found[path.name] = _memory_stamp(st)
     if not found:
-        raise ValueError("No pslist, sessions, netscan or netstat CSV exports found directly in this folder.")
+        raise ValueError("No pslist, dlllist, sessions, netscan or netstat CSV exports found directly in this folder.")
     if names is None:
         return found
     if (not isinstance(names, (list, tuple)) or not names or
@@ -505,7 +508,7 @@ class _Hive(NamedTuple):
 
 
 def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None,
-           history_mode="wal", browser=None, zones=None):
+           history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -547,6 +550,12 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             raise ValueError("Missing or invalid target name")
         if kind == EVENTS:
             entity = "event:" + meta["Category"] + ":" + path.casefold()
+        elif kind == firewall.KIND:
+            entity = f"firewall:{sid}:{count}"
+        elif kind == transfers.KIND:
+            entity = f"transfer:{sid}:{count}"
+        elif action == "Shortcut icon reference":
+            entity = f"icon:{sid}:{count}"
         elif kind == ZONE and not identity:
             # An exported stream can share a filename with an unrelated target.
             entity = f"zone:{sid}:{count}"
@@ -641,15 +650,19 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if kind == "MFT" and zones is not None:
                 options["zone_sink"] = zones.add
                 options["list_sink"] = zones.related
+            if kind == firewall.KIND:
+                options.update(utc_offset=firewall_offset, check=progress.check)
             if kind == EVENTS:
                 from .log_coverage import Tally
+                if command_lines:
+                    options["command_lines"] = True
                 options["coverage"] = {}
                 options["tally"] = Tally()
-            if kind == PREFETCH:
+            if kind in (PREFETCH, "Jump Lists"):
                 options["filename"] = ntpath.basename(label)
             if kind == TASK_XML:
                 options["task_name"] = partner or _task_name(label.replace("/", "\\").split("\\"))
-            if kind in ("MFT", "USN Journal", BROWSER, VISITS, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST,
+            if kind in ("MFT", "USN Journal", BROWSER, VISITS, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST, transfers.KIND,
                         TASK_XML, *REGISTRY_SOURCES):
                 options["check"] = progress.check
             progress(f"Reading {kind}", force=size >= 4 * 1024 * 1024)
@@ -756,7 +769,7 @@ def _ingest_hive(db, kind, label, opener, logs, *, progress=None, registry_repla
                                (json.dumps(["Hive changed while reading. Records discarded."]), sid))
 
 
-def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mode="wal"):
+def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mode="wal", command_lines=False):
     """Discover secondary artifacts from live MFT names. Never mount or follow reparse targets."""
     def stream(entity):
         segment, sequence = map(int, entity.removeprefix("ntfs:").split(":"))
@@ -775,7 +788,7 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
          OR e.folded LIKE '$i%' OR e.folded LIKE '$r%' OR e.folded LIKE '%.evtx'
          OR (h.status='snapshot' AND h.path LIKE '%\\Windows\\System32\\Tasks\\%')
          OR e.folded LIKE '%.pf' OR e.folded IN ({','.join('?' for _ in HIVE_LOGS)})
-         OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt'))
+         OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt', 'megasync.log'))
     """, tuple(HIVE_LOGS))
     items, siblings, hive_logs = [], {}, {}
     history_logs, history_mains = {}, {}
@@ -843,10 +856,10 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
             valid = (valid_reference(parent) and history_mains.get(parent) == 1
                      and not label.startswith("[ntfs:"))
             partner = history_recovery.Inputs(history_logs.get(parent, []), valid)
-        ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode)
+        ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode, command_lines=command_lines)
 
 
-def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=True, history_mode="wal"):
+def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=True, history_mode="wal", command_lines=False):
     progress("Opening disk image")
     with open_image(path, fmt, progress=progress) as image:
         volume = image.select(number)
@@ -865,7 +878,7 @@ def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=Tru
         zones.ingest(progress, fs)
         metadata["file_hashes"] = filehash.collect(db, fs, progress)
         progress("Locating additional artifacts")
-        _additional_artifacts(db, fs, progress, registry_replay=registry_replay, history_mode=history_mode)
+        _additional_artifacts(db, fs, progress, registry_replay=registry_replay, history_mode=history_mode, command_lines=command_lines)
         db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(metadata),))
 
 
@@ -899,24 +912,32 @@ def _publish(staging, output, progress):
 
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
           title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True,
-          history_mode="wal"):
+          history_mode="wal", command_lines=False, firewall_offset=None):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
     if history_mode not in ("wal", "main", "both"):
         raise ValueError("Choose a valid History mode.")
+    if type(command_lines) is not bool:
+        raise ValueError("Choose whether to preserve event command lines.")
     if not isinstance(registry_replay, bool):
         raise ValueError("Registry replay must be a boolean.")
     root = Path(root).absolute()
     output = Path(output).absolute()
     if root.is_symlink() or not (root.is_file() or root.is_dir()):
         raise ValueError("Supply a regular image file or an extracted evidence directory")
+    if fmt == "memory":
+        if not root.is_file() or volume is not None:
+            raise ValueError("Select one flat memory capture or firewall log without a disk volume.")
+        firewall.validate_offset(firewall_offset)
+    elif firewall_offset is not None:
+        raise ValueError("A firewall offset only applies to a memory capture or firewall log.")
     inputs = None
     if (memory_files is not None or expected_memory is not None) and memory_dir is None:
         raise ValueError("--memory-file requires --memory-dir.")
     if memory_dir is not None:
         if root.is_dir():
-            raise ValueError("--memory-dir applies only to disk images.")
+            raise ValueError("--memory-dir applies only to disk images and memory captures.")
         memory_dir = Path(memory_dir).absolute()
         if output.resolve().is_relative_to(memory_dir.resolve()):
             raise ValueError("Save the case outside the memory evidence directory.")
@@ -947,8 +968,18 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
             db.execute("INSERT INTO info VALUES (?, ?)", (title, demo))
             zones = _ZoneStreams(db, folder)
             if inputs is None:
-                _ingest_image(db, root, fmt, volume, progress, zones=zones, registry_replay=registry_replay,
-                              history_mode=history_mode)
+                if fmt == "memory":
+                    before = _memory_stamp(root.lstat())
+                    ingest(db, firewall.KIND, root.name, lambda: _open_regular(root), local=True,
+                           progress=progress, firewall_offset=firewall_offset)
+                    if before != _memory_stamp(root.lstat()):
+                        raise ValueError("Capture changed during analysis. Results discarded.")
+                    if not db.execute("SELECT sha256 FROM sources WHERE sha256 IS NOT NULL").fetchone():
+                        raise ValueError("Cannot verify the selected memory capture.")
+                    _reconstruct(db, progress)
+                else:
+                    _ingest_image(db, root, fmt, volume, progress, zones=zones, registry_replay=registry_replay,
+                                  history_mode=history_mode, command_lines=command_lines)
                 if memory_dir is not None:
                     _ingest_memory(db, memory_dir, memory_inputs, progress)
             else:
@@ -961,7 +992,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         continue
                     ingest(db, kind, p.relative_to(root).as_posix(),
                            lambda: _open_regular(p) if kind in (BROWSER, ZONE, "MFT") else p.open("rb"),
-                           partner, True, progress=progress, history_mode=history_mode,
+                           partner, True, progress=progress, history_mode=history_mode, command_lines=command_lines,
                            zones=zones if kind == "MFT" else None)
                 _reconstruct(db, progress)
                 zones.ingest(progress)

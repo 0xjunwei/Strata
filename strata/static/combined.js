@@ -1,0 +1,338 @@
+"use strict";
+(() => {
+  if(!/\/view\/[\w-]+\/$/.test(location.pathname)) return;
+  const tab=$("combined"), panel=$("combinedView");
+  tab.hidden=false;
+  panel.innerHTML=`
+    <div class="heading">
+      <h1>Combined timeline</h1>
+      <div class="exports" id="combinedExports" hidden>
+        <a download="STRATA-combined.csv" id="combinedCsv">Export CSV</a>
+        <a download="STRATA-combined.json" id="combinedJson">Export JSON</a>
+      </div>
+    </div>
+    <div id="combinedCases" role="list" aria-label="Included cases"></div>
+    <details id="combinedControls" open>
+      <summary>Cases and filters<span id="combinedSummary"></span></summary>
+      <div class="mergePick">
+        <label>Case to add<select id="combinedRecent"></select></label>
+        <input id="combinedPath" hidden type="text" aria-label="Case path" placeholder="Path to a STRATA .sqlite case" spellcheck="false" autocomplete="off">
+        <button id="combinedBrowse" type="button">Browse…</button>
+        <button id="combinedAdd" type="button">Add case</button>
+      </div>
+      <p id="combinedPickMessage" role="status"></p>
+      <form id="combinedForm" autocomplete="off">
+        <div class="mergeFields">
+          <label>Scope<select name="scope"><option value="events">All records</option><option value="findings">Saved findings</option></select></label>
+          <label>File, site or title<input type="search" name="q" spellcheck="false" placeholder="Search paths and names"></label>
+          <label>Artifact<select name="kind"><option value="">All sources</option></select></label>
+          <label>Activity<select name="activity"></select></label>
+          <label>From (UTC)<input name="start" type="datetime-local" step="1"></label>
+          <label>To (UTC)<input name="end" type="datetime-local" step="1"></label>
+        </div>
+        <details id="combinedMore">
+          <summary>More filters<span id="combinedExtra"></span></summary>
+          <div class="mergeFields">
+            <label>Event family<select name="family"></select></label>
+            <label>Event IDs<input name="event_id" placeholder="4624, 4648, 1149" maxlength="110"></label>
+            <label>EVTX record ID<input name="record_id" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
+            <label>Computer<input name="computer" spellcheck="false" placeholder="Exact recorded name"></label>
+            <label>Provider<input name="provider" spellcheck="false" placeholder="Exact provider"></label>
+            <label>Account or SID<input name="principal" spellcheck="false" placeholder="Exact name or SID"></label>
+            <label>IP address<input name="ip" spellcheck="false" placeholder="IPv4 or IPv6"></label>
+            <label>Details contain<input name="detail" spellcheck="false" placeholder="Hash, URL or logon ID"></label>
+          </div>
+          <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. Search details to compare a value across sources.</p>
+        </details>
+        <div class="mergeRun">
+          <button id="combinedRun" type="submit">Build timeline</button>
+          <button id="combinedClear" type="button">Reset filters</button>
+          <p id="combinedScopeNote"></p>
+        </div>
+      </form>
+    </details>
+    <div class="mergeBar">
+      <span id="combinedStatus" tabindex="-1" role="status"></span>
+      <div id="combinedPager" hidden>
+        <button id="combinedPrev" type="button">← Previous</button>
+        <button id="combinedNext" type="button">Next →</button>
+      </div>
+    </div>
+    <p id="combinedNotice" hidden></p>
+    <div id="combinedRows"></div>`;
+  const form=$("combinedForm"), recent=$("combinedRecent"), path=$("combinedPath");
+  const status=$("combinedStatus"), controls=$("combinedControls"), pick=$("combinedPickMessage");
+  const cases=[], titles=new Map(), limit=8;
+  let reviewed=null, revision=0, picking=false, loaded=false;
+  for(const key of ["activity","family"]){
+    const options=$("filters").elements[key].options;
+    form.elements[key].replaceChildren(...Array.from(options,o=>new Option(o.text,o.value)));
+  }
+
+  async function manager(action,args){
+    const response=await fetch("../../api/"+action,{method:"POST",
+      headers:{"Content-Type":"application/json","X-STRATA":"1"},body:JSON.stringify(args)});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.error || "Case unavailable.");
+    return data;
+  }
+  function key(i){
+    return '<span class="mergeKey">'+String.fromCharCode(65+i)+'</span>';
+  }
+  function selection(){
+    $("combinedCases").innerHTML=cases.map((item,i)=>
+      '<div role="listitem">'+key(i)+'<bdi title="'+esc(item.path || item.title)+'">'+esc(item.title)+'</bdi>'+
+      (item.demo?'<span class="mergeDemo">Demo</span>':'')+
+      (i?'<button type="button" data-remove="'+i+'" aria-label="Remove '+esc(item.title)+'">×</button>':'<span>Current</span>')+
+      '</div>').join("");
+    for(const o of recent.options) o.disabled=!!o.value && cases.some(c=>c.path===o.value);
+    if(recent.selectedOptions[0]?.disabled) recent.selectedIndex=Array.from(recent.options).findIndex(o=>!o.disabled);
+    path.hidden=!!recent.value;
+    const full=cases.length>=limit;
+    for(const el of [recent,path,$("combinedAdd"),$("combinedBrowse")]) el.disabled=full || picking;
+    $("combinedRun").disabled=cases.length<2 || picking;
+    pick.textContent=full?"Eight cases selected. Remove a case to choose another.":
+      cases.length<2?"Add one to seven cases. No records are copied or changed.":"";
+  }
+  function clear(message=""){
+    ++revision;
+    reviewed=null;
+    $("combinedRun").disabled=cases.length<2 || picking;
+    $("combinedExports").hidden=$("combinedPager").hidden=$("combinedNotice").hidden=true;
+    $("combinedCsv").removeAttribute("href");
+    $("combinedJson").removeAttribute("href");
+    $("combinedRows").replaceChildren();
+    $("combinedSummary").textContent="";
+    status.textContent=message;
+    const n=Array.from($("combinedMore").querySelectorAll("input,select")).filter(c=>c.value).length;
+    $("combinedExtra").textContent=n?" · "+n+" applied":"";
+    $("combinedScopeNote").textContent=form.elements.scope.value==="findings"?
+      "Includes local analyst notes in results and exports. Sort uses evidence times.":"Time bounds exclude undated records. Leave both blank to include them.";
+  }
+  tab.onclick=async()=>{
+    page("combined");
+    if(loaded) return;
+    loaded=true;
+    try{
+      if(!info) info=await api("summary");
+      cases.push({title:info.title,demo:info.demo});
+      for(const kind of info.kinds) form.elements.kind.add(new Option(kind,kind));
+      const items=await api("partners").catch(()=>[]);
+      for(const item of items) titles.set(item.path,item.title);
+      recent.replaceChildren(...items.map(item=>new Option(item.title+" · "+item.path,item.path)),
+        new Option("Enter a case path…",""));
+      selection();
+      clear();
+    }catch(error){
+      loaded=false;
+      cases.length=0;
+      status.textContent=error.message;
+    }
+  };
+  $("combinedCases").onclick=event=>{
+    const item=event.target.closest("[data-remove]");
+    if(!item || picking) return;
+    cases.splice(Number(item.dataset.remove),1);
+    controls.open=true;
+    selection();
+    clear();
+    $("combinedAdd").focus();
+  };
+  recent.onchange=()=>{path.hidden=!!recent.value;pick.textContent="";};
+  $("combinedBrowse").onclick=async()=>{
+    try{
+      const native=window.webkit?.messageHandlers?.pick;
+      const value=native?await native.postMessage("case"):(await manager("pick",{mode:"case"})).path;
+      if(value && !picking){
+        recent.value="";
+        path.hidden=false;
+        path.value=value;
+        path.focus();
+        pick.textContent="";
+      }
+    }catch(error){
+      recent.value="";
+      path.hidden=false;
+      pick.textContent=error.message;
+    }
+  };
+  $("combinedAdd").onclick=async()=>{
+    const value=recent.value || path.value.trim();
+    if(!value){pick.textContent="Choose a case or enter its full path.";return;}
+    if(picking || cases.length>=limit) return;
+    if(cases.some(c=>c.path===value)){pick.textContent="Already included.";return;}
+    picking=true;
+    selection();
+    clear();
+    pick.textContent="Checking case…";
+    let failure="";
+    try{
+      const {url}=await manager("peer",{path:value});
+      const token=/^view\/([\w-]+)\/$/.exec(url)?.[1];
+      if(!token) throw new Error("Could not register this case.");
+      const title=titles.get(value) || value.split(/[\\/]/).pop();
+      cases.push({token,title,path:value});
+      path.value="";
+    }catch(error){
+      failure=error.message;
+    }finally{
+      picking=false;
+      selection();
+      if(failure) pick.textContent=failure;
+      else $("combinedRun").focus();
+    }
+  };
+  path.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("combinedAdd").click();}};
+  form.oninput=form.onchange=()=>clear("Apply the current filters to review the timeline.");
+  $("combinedClear").onclick=()=>{
+    form.reset();
+    $("combinedMore").open=false;
+    clear();
+  };
+  form.addEventListener("invalid",e=>{
+    if($("combinedMore").contains(e.target)) $("combinedMore").open=true;
+  },true);
+
+  function brief(value){
+    return esc(value && value.length>350?value.slice(0,350)+"…":value);
+  }
+  function eventLabel(r){
+    if(r.kind!=="Windows events") return "";
+    try{
+      const fields=JSON.parse(r.details);
+      return '<span class="mergeContext">'+[fields.Computer,"Event "+fields["Event ID"],
+        "Record "+exactRecordId(fields,r.locator)].filter(Boolean).map(brief).join(" · ")+'</span>';
+    }catch{return "";}
+  }
+  function rows(data){
+    let day="", html="";
+    data.records.forEach((r,i)=>{
+      const date=r.time?r.time.slice(0,10):"Undated";
+      if(day!==date){
+        day=date;
+        html+='<h2>'+esc(day)+(r.time?" · UTC":" observations")+'</h2>';
+      }
+      const time=r.time?esc(r.time.slice(11,19))+'<small>'+esc(r.time.slice(19).replace(/Z$/,""))+'</small>':"—";
+      html+='<details data-result="'+i+'"><summary><time>'+time+'</time>'+
+        '<span class="mergeCase">'+key(r.case_index)+'<bdi>'+brief(r.case_title)+'</bdi></span>'+
+        '<span class="mergeAction"><strong>'+esc(r.action)+'</strong><bdi>'+brief(r.historical_path || r.path)+'</bdi>'+
+        eventLabel(r)+(r.note?'<span class="mergeComment">Note · '+brief(r.note)+'</span>':'')+'</span>'+
+        '<span class="mergeCitation">'+esc(r.kind)+'<small>R'+esc(r.id)+'</small></span></summary></details>';
+    });
+    $("combinedRows").innerHTML=html;
+  }
+  function expand(element,r){
+    const fields=[
+      ["Case",r.case_title],["Recorded time",r.time || "Undated"],["Record","R"+r.id],
+      ["Observed path",r.path],["Historical path",r.historical_path],["Path status",r.path_status],
+      ["Explanation",r.path_explanation],["Source",r.source],["Locator",r.locator],
+      ["Source SHA-256",r.sha256],["Analyst note",r.note],["Saved UTC",r.saved_utc]
+    ];
+    // Use the original details for numbers beyond JavaScript's exact integer range.
+    try{
+      const details=JSON.parse(r.details,(_,v)=>{
+        if(typeof v==="number" && Math.abs(v)>Number.MAX_SAFE_INTEGER) throw new Error();
+        return v;
+      });
+      for(const [field,value] of Object.entries(details))
+        fields.push([field,typeof value==="object"?JSON.stringify(value):value]);
+    }catch{
+      fields.push(["Parser details",r.details]);
+    }
+    const context=hints[r.kind];
+    const body=document.createElement("div");
+    body.className="mergeEvidence";
+    body.innerHTML='<button type="button" data-open="'+element.dataset.result+'">Open record in case '+
+      String.fromCharCode(65+r.case_index)+' ↗</button>'+(context?'<p>'+esc(context)+'</p>':'')+
+      '<dl>'+fields.filter(([,v])=>v!=null && v!=="").map(([k,v])=>
+        '<dt>'+esc(k)+'</dt><dd><bdi>'+esc(v)+'</bdi></dd>').join("")+'</dl>';
+    element.append(body);
+  }
+  $("combinedRows").addEventListener("toggle",event=>{
+    const item=event.target;
+    if(!reviewed || !item.open || !item.matches("details[data-result]") || item.children.length>1) return;
+    expand(item,reviewed.records[Number(item.dataset.result)]);
+  },true);
+  $("combinedRows").onclick=async e=>{
+    const button=e.target.closest("[data-open]");
+    if(!button || !reviewed) return;
+    const r=reviewed.records[Number(button.dataset.open)];
+    if(!Number.isSafeInteger(r.id) || r.id<1) return;
+    if(r.case_index){
+      location.assign("../../view/"+cases[r.case_index].token+"/#record="+r.id);
+      return;
+    }
+    try{
+      const row=await api("record",{id:r.id});
+      if(button.isConnected && !panel.hidden) show(row);
+    }catch(error){status.textContent=error.message;}
+  };
+
+  function describe(){
+    const labels=[];
+    for(const el of form.elements){
+      if(!el.name || !el.value) continue;
+      const name=el.labels[0].firstChild.textContent;
+      const value=el.options?el.selectedOptions[0].text:el.value;
+      labels.push(el.name==="scope"?value:name+" · "+value);
+    }
+    return labels.join("   /   ");
+  }
+  async function build(offset=0){
+    if(cases.length<2 || picking) return;
+    const prior=reviewed;
+    clear("Reading selected cases…");
+    const request=revision;
+    $("combinedRun").disabled=true;
+    const params=new URLSearchParams();
+    for(const c of cases.slice(1)) params.append("peer",c.token);
+    for(const [name,value] of new FormData(form)) if(value) params.set(name,value);
+    const query=new URLSearchParams(params);
+    query.set("offset",offset);
+    if(prior) query.set("reviewed",prior.fingerprint);
+    try{
+      const response=await fetch("combined?"+query);
+      const data=await response.json();
+      if(request!==revision) return;
+      if(!response.ok) throw new Error(data.error || "Check the selected cases and filters.");
+      if(prior && prior.fingerprint!==data.fingerprint) throw new Error("Selection changed. Build the timeline again.");
+      data.cases.forEach((entry,i)=>Object.assign(cases[i],entry));
+      selection();
+      reviewed=data;
+      const count=data.records.length;
+      if(!count){
+        status.textContent=data.scope==="findings"?
+          "No findings match. Save records in each case or broaden the filters.":"No records match. Try a wider period or fewer filters.";
+        controls.open=true;
+        return;
+      }
+      rows(data);
+      $("combinedSummary").textContent=describe();
+      controls.open=false;
+      status.textContent="Records "+num(offset+1)+"–"+num(offset+count)+" · "+cases.length+" cases";
+      $("combinedNotice").textContent="UTC as recorded. Check clock differences. Ties follow case order. "+
+        "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.");
+      $("combinedNotice").hidden=false;
+      $("combinedPager").hidden=!offset && !data.more;
+      $("combinedPrev").disabled=!offset;
+      $("combinedNext").disabled=!data.more;
+      params.set("reviewed",data.fingerprint);
+      $("combinedCsv").href="combined.csv?"+params;
+      $("combinedJson").href="combined.json?"+params;
+      $("combinedExports").hidden=false;
+      if(!panel.hidden){
+        status.focus({preventScroll:true});
+        window.scrollTo(0,0);
+      }
+    }catch(error){
+      if(request!==revision) return;
+      clear(error.message);
+      controls.open=true;
+    }finally{
+      if(request===revision) $("combinedRun").disabled=false;
+    }
+  }
+  form.onsubmit=e=>{e.preventDefault();build();};
+  $("combinedPrev").onclick=()=>{if(reviewed) build(Math.max(0,reviewed.offset-reviewed.page_size));};
+  $("combinedNext").onclick=()=>{if(reviewed?.more) build(reviewed.offset+reviewed.page_size);};
+})();

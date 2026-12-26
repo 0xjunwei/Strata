@@ -12,7 +12,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 ## Run the standalone app
 
-STRATA 0.21.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.22.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 
@@ -68,13 +68,60 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. A fresh demo contains 76 synthetic timeline records, including 25 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 78 synthetic timeline records, including 25 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
 3. Open **Possible matches** to review three separate references from a shortcut, Jump List and RecentDocs.
 4. Under **Evidence coverage**, enter 12 March 2026 from 08:00 to 10:00 UTC. Both boundaries exceed the observed journal range. Expand a source to see hashes, warnings and counts. Click **View in timeline** to review dated records in that window.
 5. In **Case timeline**, choose **Renamed or moved** and apply the filter. The four records show both sides of two renames. Enter `8:3` in **NTFS reference** and apply again to isolate the two spreadsheet records.
+
+## Build a timeline across cases
+
+In the case manager, open the first case. Choose **Combined timeline → Case to add → Add case**. Select two to eight cases in total, including the open one. Review each title and case letter. Open a row to see its source, locator, SHA-256 and details. **Open record in case** returns you to the original case for a bookmark or note.
+
+![Two synthetic cases showing client upload completion records with independent source citations](docs/combined.png)
+
+1. Choose **All records** to look for a common time window or indicator. Try a narrow UTC range, then add an IP address or a literal field fragment. All selected filters must match. Use **Cases and filters** to change the selection.
+2. Choose **Saved findings** to assemble reviewed observations across hosts, including your notes. Save individual findings from the original case first. Keep observed facts and hypotheses separate in your notes.
+3. **Build timeline** orders timestamps at their stored precision. Ties follow the case selection order and then each local record ID. Undated records appear last and are excluded by either date bound. No time correction or deduplication is applied. Overlapping inputs can repeat the same event.
+4. Export CSV or JSON for all matching rows. Preserve the case labels with local record IDs. Review sensitive fields and notes before sharing. Changes to the case or selected notes require a fresh review. Full-case searches and reading case hashes from large external disks can take time.
+
+When investigating remote access, start with a process and its network record on the client. Compare the destination address with server-side authentication, reconnect and disconnect events. A process start on its own cannot prove a successful logon. Keep identifiers scoped to their host, source and boot interval.
+
+## Check shortcuts and Jump Lists
+
+Open **Case timeline → Shortcuts & Jump Lists**. In the demo choose the shortcut to `Budget Q1.xlsx`, then **Find related links**. Two rows share the tracker pair. Three name the same machine. Compare the volume and file IDs together. Machine names, drive serials and share names alone cannot establish file identity, movement or a responsible person.
+
+![Synthetic shortcut with tracker pair, machine and volume comparisons](docs/links.png)
+
+- Review recorded paths, target timestamps, volume information, arguments and icon location. Inspect the UNC host even if the main target is local. A remote icon reference alone cannot establish network access. Paths are inert and environment variables remain literal.
+- The [Shell Link header](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/c3376b21-0931-45e4-b2fc-a48ac0e60d15) describes the target. Compare the low 32 bits of size carefully. The [tracker block](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/df8e3748-fba5-4524-968a-f72be06d71fc) stores machine and object references. A file-table reference in a shell item requires independent volume validation.
+- For automatic Jump Lists, compare the hexadecimal OLE stream name and the decimal DestList entry number. The parser accepts versions 1, 3, 4 and 6. See [entry framing](https://github.com/EricZimmerman/JumpList/blob/master/JumpList/Automatic/DestList.cs) and [entry fields](https://github.com/EricZimmerman/JumpList/blob/master/JumpList/Automatic/DestListEntry.cs). An entry modification dates the list update. It cannot prove a user opened the file. Conflicting paths stay separate, and the timestamp stays with the index path. Inspect missing links, duplicates and warnings in **Evidence coverage**.
+- Validate independently with LECmd and JLECmd on working copies. Compare exact source hashes, stream names, entry numbers, times, path fields and the reported interaction count. Tool versions can differ in how they interpret incomplete entries.
+
+## Check client transfer logs
+
+Supply a `MEGAsync.log` file in an evidence folder or select an NTFS image. Choose **Cloud transfers** to compare starts, finishes and explicit file completions. **Completed uploads** selects explicit file completion messages only. In the demo, open the completion for `Minutes.docx`. Its details retain the later client callback without counting a second upload.
+
+The supported log format records a partial clock. STRATA assigns a UTC year only when two distinct SDK node timestamps corroborate a single year for the same date in that log segment, within 120 seconds of their respective response clocks. Inspect **Recorded time**, **Time basis** and **Year evidence**. An inferred time can still be wrong. Unresolved clocks stay undated. A client completion does not establish the destination account, remote retention or exact file contents. Compare local staging, hashes and independent server records.
+
+## Check firewall fragments in memory
+
+Choose **New case → Memory capture** for a flat capture or a Windows firewall log. The direct reader scans for complete, delimited ASCII TCP and UDP allow/drop records in the supported 17- and 18-field layouts. It preserves raw offsets, record hashes and duplicate occurrences. Other protocols, compressed regions, partial records and arbitrary memory structures are outside its scope. A recovered line alone cannot identify the originating file. Review [Windows firewall logging settings](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/configure-logging) and the source computer's clock.
+
+![Creating a memory case with an optional UTC offset and same-host Volatility exports](docs/firewall.png)
+
+Leave **Firewall log UTC offset** empty to preserve wall times as undated. Set one fixed offset only after establishing it applies to the interval. Compare both addresses, both ports and the protocol with an independent socket observation. Then check the PID, process lifetime and load time from the same capture. Use **Combined timeline** to compare these records to the disk case. Avoid importing the same memory exports twice.
+
+```sh
+python -m strata ingest ./capture.vmem ./fragments.sqlite --format memory
+python -m strata ingest ./pfirewall.log ./utc-case.sqlite --format memory --firewall-offset=+02:00
+```
+
+## Preserve process commands when needed
+
+**Include process command lines from event logs** or `--command-lines` is opt-in. STRATA retains the child and parent commands for supported Sysmon 1 records and the child command for Security 4688. Fields over 8,192 characters are marked as truncated. Reimport originals into a separate case to add these fields. Avoid entering sensitive text in a query string. The database and detailed exports can contain secrets. AI previews omit the new command fields and shortcut arguments. Other paths, URLs and field values may still be sensitive.
 
 ## Follow a download through browser history
 
@@ -318,7 +365,7 @@ CSV and JSON exports cover the filtered rows across pages. JSON retains full dec
 
 1. Check **Evidence coverage** before searching. Decoded includes all readable Windows log records. Indexed means STRATA recognized the provider and event ID. Warnings and gaps can restrict conclusions even within a log’s observed dates.
 2. In **Case timeline**, expand **Windows events, account, IP address and record details**. Try event ID 4624, account Casey and address 192.0.2.18 in the demo. Read the outcome and the [Windows logon type](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4624) together. The demo shows a successful network logon (type 3). That alone cannot establish a remote desktop session. Open the record and search for `LogonType` to see the original code. Verify the host, provider and channel as record IDs are specific to a log.
-3. Reset and search for example.exe. Compare the Prefetch, UserAssist, PCA and memory records. On a real case, search **Details contain** for a process GUID across process creation and network events or a SHA-256 across Sysmon and MFT snapshots. Clear restrictive filters between searches. Raw command lines and scripts are deliberately omitted.
+3. Reset and search for example.exe. Compare the Prefetch, UserAssist, PCA and memory records. On a real case, search **Details contain** for a process GUID across process creation and network events or a SHA-256 across Sysmon and MFT snapshots. Clear restrictive filters between searches. Process commands require opt-in during import. Scripts are omitted.
 4. Open **Processes** to check the process ancestry and network activity on this host. If you also have evidence from the other endpoint, index it in a separate case and use **Connections** to test the proposed direction of remote access.
 5. Save supporting records in **Findings**. Explain what each one establishes and where you need independent verification.
 
@@ -505,7 +552,7 @@ STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the select
 
 Disk imports also hash selected allocated executables, libraries, drivers, installers, scripts and archives under Users, Tools, Shares, ProgramData and Windows/Temp. See [the scope and byte limits](strata/filehash.py). The maximum is 64 MiB per file and 2 GiB or 10,000 files per case. **File SHA-256** covers the unnamed data stream of a file at acquisition. **SHA-256 of source** on a snapshot covers the MFT. Earlier file versions can have different contents.
 
-For a disk plus memory exports, use the optional GUI selection or the CLI. Supply a dedicated folder or select files explicitly. A raw memory capture needs prior processing with [Volatility 3](https://volatility3.readthedocs.io/en/latest/getting-started-windows-tutorial.html).
+For a disk plus memory exports, use the optional GUI selection or the CLI. Supply a dedicated folder or select files explicitly. For process, module and socket observations, first process the capture with [Volatility 3](https://volatility3.readthedocs.io/en/latest/getting-started-windows-tutorial.html).
 
 STRATA checks selected CSV files against the inspected file metadata through import and again before saving. If a file cannot be opened or its identity changes, the import stops without creating a case. Keep the exports read-only and verify their SHA-256 values in **Evidence coverage**. A malformed CSV can still produce warnings or zero records. Check coverage before drawing conclusions from missing events.
 
@@ -554,8 +601,8 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | `$J`, `$J.bin`, `$UsnJrnl:$J`, `$UsnJrnl_$J`, `$UsnJrnl.$J` | USN v2 names, file and parent IDs, times, change flags and offsets | Expects 4 KiB journal pages. Unsupported versions and damaged pages generate warnings. One record may combine multiple reasons. |
 | [Zone.Identifier](#check-the-origin-of-a-downloaded-file) | Zone, recorded URLs, local references and browser download comparisons | The stream hash refers only to the metadata. No independent timestamp. |
 | Recycle Bin `$I` v1/v2 | Original path, size and time sent to the bin | A paired $R name is checked in the same folder only. Its contents are neither hashed nor recovered. |
-| `*.lnk` | LinkInfo local or network paths, relative paths and target times | No IDList-only targets. ANSI fallback uses Windows-1252. Target times cannot establish when the shortcut was used. |
-| Automatic and Custom Jump Lists | Embedded links in OLE streams or by signature in custom files | No DestList ranking or interaction times. Signature matches require verification. |
+| `*.lnk` | Local, UNC, relative and literal environment paths, tracker and target metadata | Limited IDList support for This PC, drive and file entries. ANSI fallback uses Windows-1252. Target times cannot establish when the shortcut was used. |
+| Automatic and Custom Jump Lists | Embedded links in OLE streams or by signature in custom files | DestList versions 1, 3, 4 and 6. Entry times describe list modifications. Signature matches require verification. |
 | Chromium History, visits (Edge, Chrome) | Visit and URL IDs, URL, title, time, supported source, transition flags, duration and recorded referrer IDs | One selected History view. Check the recovery status and input hashes. Missing or ambiguous URL joins raise warnings. |
 | Chromium History, downloads (Edge, Chrome) | Download destination, browser start time and available state, end time, URL chain, referrer, byte counts and browser hash | One selected History view. Check the recovery status and input hashes. Verify completion separately. The browser hash can describe partial content. |
 | Task definitions | Windows/System32/Tasks XML with recorded name, principal, action and trigger types, executable paths and COM class IDs | Current configuration only. Arguments and scripts are excluded. |
@@ -564,7 +611,9 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Prefetch | SCCA and MAM files up to 16 MiB. Run slots, count and candidate path | No reliable user attribution. Limited slots. An accessed path alone cannot establish execution. |
 | PcaAppLaunchDic.txt | Windows 11 application compatibility paths and last recorded times | No complete launch history or user identity. |
 | SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |
-| Volatility 3 CSV | pslist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
+| MEGAsync.log | File transfer events and supporting dates | Selected plaintext formats only. Verify inferred time and file identity. |
+| Memory capture or firewall log | Complete Windows Firewall TCP and UDP text rows | Explicit memory mode. Fixed offset optional. No process reconstruction from fragments. |
+| Volatility 3 CSV | pslist, dlllist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
 | `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. |
 | SYSTEM | Services and drivers in the selected control set, start mode, service type, account and supported image or DLL paths | No guessing when Select\\Current is missing or ambiguous. |
 | SOFTWARE | Machine Run and RunOnce entries and ProfileList SID mappings | Includes supported 32-bit startup keys and optional transaction replay. |

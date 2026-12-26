@@ -1,6 +1,8 @@
 "use strict";
 let timelineResult=null, scopeId=null, logScope=null, timelineRequest=0;
 const zoneGroupFields=new Map([["host","HostUrl"],["referrer","ReferrerUrl"],["digest","Stream SHA-256"]]);
+const linkGroupFields=new Map([["tracker","Tracker IDs"],["birth","Birth IDs"],["machine","Tracker machine"],
+  ["serial","Volume serial"],["share","Network share"]]);
 for(const [status,label] of pathLabels) $("status").add(new Option(label,status));
 
 function initTimeline(){
@@ -10,7 +12,8 @@ function initTimeline(){
   page("timeline");
 }
 
-function syncZoneFilter(){
+function syncArtifactHints(){
+  $("linkHint").hidden=!(shortcutKind($("kind").value) || $("filters").elements.activity.value==="shortcut");
   const zone=$("kind").value==="Zone.Identifier" || $("filters").elements.activity.value==="zone";
   $("zoneFilter").hidden=!zone;
   $("zoneId").disabled=!zone;
@@ -22,16 +25,18 @@ function syncZoneFilter(){
 }
 
 $("families").addEventListener("click",event=>{
-  if(!event.target.closest("button[data-zone-review]")) return;
+  const link=event.target.closest("button[data-link-review]")?.dataset.linkReview;
+  if(!shortcutKind(link) && !event.target.closest("button[data-zone-review]")) return;
   initTimeline();
   clearFilters();
-  $("kind").value="Zone.Identifier";
+  $("kind").value=link || "Zone.Identifier";
   timelinePage();
+  $("match").focus({preventScroll:true});
   window.scrollTo(0,0);
 });
 
 function filterChanged(){
-  syncZoneFilter();
+  syncArtifactHints();
   activity.clear();
   ++timelineRequest;
   $("exports").hidden=true;
@@ -53,7 +58,7 @@ function validComputer(name){
 }
 
 async function timelinePage(offset=0){
-  syncZoneFilter();
+  syncArtifactHints();
   const request=++timelineRequest;
   $("activityScale").hidden=true;
   timelineResult=null;
@@ -120,6 +125,7 @@ async function timelinePage(offset=0){
     $("exportNote").textContent=(dated?"UTC filters exclude undated records. ":"")+
       (total?"Exports include all matches across pages.":"")+
       (total && !$("zoneFilter").hidden?" Exports may include sensitive URLs.":"")+
+      (total && !$("linkHint").hidden?" Link details may include private paths and arguments.":"")+
       (total && (filters.activity==="visit" || filters.kind==="Browser visits")?" Includes full URLs and titles.":"");
     const params=new URLSearchParams(filters);
     for(const fmt of ["csv","json"]) $(fmt).href="timeline."+fmt+"?"+params;
@@ -128,13 +134,14 @@ async function timelinePage(offset=0){
     if(request!==timelineRequest) return;
     $("matches").textContent="";
     warnTimeline(filters.zone_anchor?"Check the source record and filters, or clear the stream match.":
+      filters.link_anchor?"Check the source record and filters, or clear the link match.":
       "Check the UTC range, event IDs, IP address and local case connection.");
   }
 }
 function clearFilters(){
   activity.clear();
   $("filters").reset();
-  syncZoneFilter();
+  syncArtifactHints();
   familyHint();
   $("reference").disabled=false;
   scopeId=null;
@@ -142,6 +149,10 @@ function clearFilters(){
   $("scope").hidden=true;
 }
 function clearLogScope(){
+  if(logScope?.link_anchor){
+    $("filters").elements.activity.disabled=false;
+    for(const option of $("kind").options) option.disabled=false;
+  }
   logScope=null;
   $("zoneSource").hidden=true;
   $("zoneSource").onclick=null;
@@ -151,26 +162,44 @@ function clearLogScope(){
   $("backToCoverage").hidden=false;
   $("removeLogScope").textContent="All logs ×";
 }
-function zoneScopeTitle(filters){
+function groupScopeTitle(filters){
+  if(filters.link_anchor) return "Same "+linkGroupFields.get(filters.link_key)+" as case row "+filters.link_anchor;
   return "Same "+zoneGroupFields.get(filters.zone_key)+" as case row "+filters.zone_anchor;
 }
-function focusZoneGroup(anchor,key,context){
-  if(!zoneGroupFields.has(key)) return;
+function focusRecordGroup(anchor,key,context){
+  const link=shortcutKind(anchor.kind);
+  if(!(link?linkGroupFields:zoneGroupFields).has(key)) return;
   $("record").close();
   initTimeline();
   clearFilters();
-  logScope={zone_anchor:String(anchor.id),zone_key:key,kind:"Zone.Identifier"};
-  $("kind").value=logScope.kind;
-  $("kind").disabled=true;
-  $("sourceScopeName").textContent=zoneScopeTitle(logScope);
-  $("sourceScopeProvider").textContent=key==="digest"?
-    "Same stream metadata hash. Check file contents separately.":
-    "Exact, case-sensitive match on this field only. Additional filters may exclude the source record.";
+  if(link){
+    logScope={link_anchor:String(anchor.id),link_key:key,activity:"shortcut"};
+    $("filters").elements.activity.value=logScope.activity;
+    $("filters").elements.activity.disabled=true;
+    for(const option of $("kind").options) option.disabled=!!option.value && !shortcutKind(option.value);
+    $("sourceScopeProvider").textContent=({
+      tracker:"Both tracker volume and file IDs match.",
+      birth:"Both birth volume and file IDs match.",
+      machine:"Tracker machine names match without regard to case. Names can recur.",
+      serial:"Volume serials can repeat across devices.",
+      share:"Server and share names match without regard to case. Paths on the share may differ."
+    })[key]+" A match cannot identify the user.";
+  }else{
+    logScope={zone_anchor:String(anchor.id),zone_key:key,kind:"Zone.Identifier"};
+    $("kind").value=logScope.kind;
+    $("kind").disabled=true;
+    $("sourceScopeProvider").textContent=key==="digest"?
+      "Same stream metadata hash. Check file contents separately.":
+      "Exact, case-sensitive match on this field only. Additional filters may exclude the source record.";
+  }
+  $("sourceScopeName").textContent=groupScopeTitle(logScope);
   $("zoneSource").hidden=false;
   $("zoneSource").onclick=()=>show(anchor,null,null,context);
   $("backToCoverage").hidden=true;
   $("removeLogScope").textContent="Clear match ×";
   $("sourceScope").hidden=false;
+  $("zoneSource").setAttribute("aria-describedby","sourceScopeName");
+  $("zoneSource").focus({preventScroll:true});
   timelinePage();
   window.scrollTo(0,0);
 }
@@ -227,7 +256,11 @@ function focusLog(source,record){
   timelinePage();
   window.scrollTo(0,0);
 }
-$("removeLogScope").onclick=()=>{clearLogScope();timelinePage();};
+$("removeLogScope").onclick=()=>{
+  clearLogScope();
+  timelinePage();
+  $("match").focus({preventScroll:true});
+};
 const generalHint=$("familyHint").textContent;
 function familyHint(){
   $("familyHint").textContent=({

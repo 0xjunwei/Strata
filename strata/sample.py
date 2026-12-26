@@ -84,6 +84,21 @@ def link(target):
             + wide(target) + bytes(4))
 
 
+def tracked_link(target, number):
+    """Two links may record a common target on a volume with many objects."""
+    from uuid import UUID
+
+    volume = pack("<4I", 21, 3, 0x71DE083A, 16) + b"DATA\0"
+    path = target.encode("ascii") + b"\0"
+    start = 28 + len(volume)
+    info = pack("<7I", start+len(path)+1, 28, 1, 28, start, 0, start+len(path)) + volume + path + b"\0"
+    tracker = pack("<4I16s", 96, 0xA0000003, 88, 0, b"LAB-DESK")
+    pair = (UUID("10000000-4aca-4b38-ad68-340000000015").bytes_le
+            + UUID(f"20000000-40a1-4cb6-bc19-{number:012d}").bytes_le)
+    header = LINK + pack("<IIQQQII", 0x82, 32, stamp("08:04:15"), 0, stamp("09:38:20"), 8712, 0)
+    return header + pack("<I", 1) + bytes(12) + info + tracker + pair * 2 + bytes(4)
+
+
 def bin_item(path, clock):
     value = wide(path + "\0")
     return pack("<QQQI", 2, 8712, stamp(clock), len(value)//2) + value
@@ -241,6 +256,19 @@ def _browser(profile):
     working.unlink()
 
 
+def transfer_log():
+    """Client clock with two separate SDK node timestamps and a callback."""
+    def received(second):
+        when = 11644473600
+        epoch = stamp(f"10:20:{second}") // 10_000_000 - when
+        return (f'03/12-10:20:{second}.000 4 DBG  cs Received 9: [{{"f": [{{"ts": {epoch}}}]}}]'
+                ' (at ds: 7) [io.cpp:87]\n')
+    return (received(10) + received(11)
+            + "03/12-10:20:12.003 5 INFO Transfer (UPLOAD) starting. File: Minutes.docx [megaapi_impl.cpp:77]\n"
+            + "03/12-10:20:16.409 5 DBG  Upload complete: Minutes.docx 7 [transfer.cpp:63]\n"
+            + "03/12-10:20:16.555 5 INFO Transfer (UPLOAD) finished. File: Minutes.docx [megaapi_impl.cpp:77]\n").encode()
+
+
 def generate(root):
     root.mkdir()
     _tasks(root)
@@ -283,8 +311,9 @@ def generate(root):
     recent = profile / "Recent"
     recent.mkdir(parents=True)
     target = "C:\\Finance\\" + new
-    (recent / "Budget Q1.lnk").write_bytes(link(target))
-    (recent / "demo.customDestinations-ms").write_bytes(b"DEMO" + link(target) + link(r"C:\Documents\Minutes.docx"))
+    (recent / "Budget Q1.lnk").write_bytes(tracked_link(target, 1))
+    (recent / "demo.customDestinations-ms").write_bytes(b"DEMO" + tracked_link(target, 1)
+                                                       + tracked_link(r"C:\Documents\Minutes.docx", 2))
     (profile / "NTUSER.DAT").write_bytes(hive(new))
     config = root / "Windows" / "System32" / "config"
     config.mkdir(parents=True)
@@ -303,6 +332,7 @@ def generate(root):
               "2026-03-12T09:02:00.1040000Z")
     _system_and_security_logs(root, (report, created))
     (root / "demo-pslist.csv").write_bytes(memory.sample())
+    (profile / "MEGAsync.log").write_bytes(transfer_log())
     _browser(profile)
     folder = root / "$Recycle.Bin" / sample_registry.SID
     folder.mkdir(parents=True)

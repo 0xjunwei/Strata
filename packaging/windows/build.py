@@ -112,7 +112,7 @@ def pack(temp, python, notices, wheels):
         for name in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png",
                      "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png",
                      "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png", "docs/pids.png",
-                     "docs/visits.png", "docs/history-recovery.png", "docs/origins.png", "docs/related-streams.png"):
+                     "docs/visits.png", "docs/history-recovery.png", "docs/origins.png", "docs/related-streams.png", "docs/combined.png", "docs/links.png", "docs/firewall.png"):
             project(name, ROOT / name)
         project("Start here.txt", HERE / "Start here.txt")
         for name in ("launcher.c", "STRATA.rc", "STRATA.ico", "build.py", "check_ui.py", "Start here.txt",

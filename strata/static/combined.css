@@ -1,0 +1,96 @@
+/* Cross-case chronology. Prefix every control to keep case filters independent. */
+#combinedView {font-size:13px;line-height:1.5}
+#combinedView .heading {flex-wrap:wrap}
+#combinedView p {font-size:12.5px;color:var(--muted)}
+#combinedView button {padding:7px 12px;min-height:36px;font-size:13px;font-weight:540;color:var(--accent)}
+#combinedView button:disabled {opacity:.52;cursor:default}
+#combinedView button:is(#combinedAdd,#combinedPrev,#combinedNext) {border:1px solid var(--field)}
+#combinedView button#combinedRun {background:var(--green);color:white}
+#combinedView button#combinedRun:hover:enabled {background:#183d60}
+#combinedCases,#combinedCases>div,.mergePick,.mergeRun,.mergeBar,#combinedPager,.mergeCase {display:flex;align-items:center;gap:8px}
+#combinedCases,.mergePick,.mergeRun,.mergeBar {flex-wrap:wrap}
+#combinedCases {gap:9px 20px;margin:0 0 14px}
+#combinedCases>div {max-width:100%;color:var(--muted);font-size:12px}
+#combinedCases bdi {font-size:14px;font-weight:570;color:var(--ink);overflow-wrap:anywhere}
+#combinedView .mergeKey {display:inline-grid;place-items:center;flex:none;font:600 12px var(--mono);width:22px;height:22px;border-radius:4px;background:#e3ecf6;color:#214c75}
+#combinedView .mergeDemo {color:#845011}
+#combinedCases button {padding:0;min-height:26px;width:26px;flex:none;font-size:18px}
+#combinedControls {border-block:1px solid var(--line)}
+#combinedControls summary {grid-template-columns:auto 1fr 16px;font-size:13px;font-weight:580;color:var(--accent);padding:12px 2px;overflow-wrap:anywhere}
+#combinedControls summary::after {grid-column:3;text-align:right}
+#combinedControls summary span {min-width:0;font-weight:420;color:var(--muted)}
+#combinedControls[open] #combinedSummary {display:none}
+#combinedSummary {margin-left:15px;white-space:pre-wrap}
+#combinedView label {display:block;min-width:0;color:#3e5267;font-size:12.5px;font-weight:530}
+#combinedView :is(input,select,.ftChoice) {width:100%;min-width:0;min-height:36px;margin:5px 0 0;padding:6px 10px;border:1px solid var(--field);background:white;color:var(--ink);font-size:13px;font-weight:410;line-height:1.4;box-shadow:none}
+#combinedView input:focus {border-color:var(--accent)}
+#combinedView .ftChoice {padding-right:12px}
+.mergePick {align-items:flex-end;margin-top:2px;gap:9px}
+.mergePick label {flex:1 1 255px;max-width:600px}
+#combinedView #combinedPath {flex:1 1 225px}
+#combinedPickMessage:not(:empty) {margin-top:7px}
+#combinedForm {margin-top:14px}
+.mergeFields {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px 16px}
+#combinedForm>.mergeFields {grid-template-columns:1fr 1.3fr 1.2fr 1fr 1.45fr 1.45fr}
+#combinedMore {margin-top:3px}
+#combinedMore p {margin:8px 0 18px}
+.mergeRun {margin:2px 0 18px}
+.mergeRun p {flex:1 1 300px}
+.mergeBar {justify-content:space-between}
+.mergeBar:not(:has(#combinedStatus:empty)) {margin:16px 0 4px}
+#combinedStatus {font-size:14px;font-weight:560;overflow-wrap:anywhere}
+#combinedStatus:focus {outline:0}
+#combinedNotice {margin-bottom:17px}
+#combinedRows h2 {margin:12px 0 0;padding:8px 13px;background:var(--soft);font-weight:590;letter-spacing:normal;font-size:13px;color:#364e64;border-radius:6px}
+#combinedRows details {border-bottom:1px solid var(--line);scroll-margin-top:calc(var(--bar) + 12px)}
+#combinedRows summary {padding:13px;list-style:none;display:grid;grid-template-columns:137px minmax(115px,.7fr) minmax(0,2fr) minmax(108px,.56fr) 12px;gap:15px;align-items:baseline;overflow-wrap:anywhere}
+#combinedRows summary::-webkit-details-marker {display:none}
+#combinedRows summary::after {content:"";width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-3px) rotate(45deg)}
+#combinedRows details[open] summary::after {transform:rotate(225deg)}
+#combinedRows details[open] {background:#f7f9fc}
+#combinedRows details+details {border-top:none}
+#combinedRows time {width:auto;white-space:nowrap;font:13px/1.6 var(--mono);color:#263e5b}
+#combinedRows time small {display:inline;font-size:12px;color:var(--muted)}
+.mergeCase {align-items:baseline;font-size:12.5px;color:#435a70}
+.mergeAction strong,.mergeAction bdi,.mergeComment,.mergeCitation small {display:block}
+.mergeAction strong {font-weight:580;font-size:14px}
+.mergeAction bdi,.mergeEvidence dd {font:12.75px/1.55 var(--mono);font-variant-ligatures:none;white-space:pre-wrap;color:#314e68}
+.mergeAction bdi {margin-top:3px}
+.mergeComment {margin-top:6px}
+.mergeContext {display:block;margin-top:4px;font-size:12px;color:#455f7c}
+.mergeCitation,.mergeCitation small {font-size:12px;color:var(--muted)}
+.mergeCitation small {margin-top:4px;font-family:var(--mono)}
+.mergeEvidence {padding:4px 16px 18px;overflow-wrap:anywhere}
+.mergeEvidence button {margin-left:-10px}
+.mergeEvidence dl {margin:10px 0 0;display:grid;grid-template-columns:165px 1fr;gap:6px 14px}
+.mergeEvidence dt {color:#44576a}
+.mergeEvidence dd {margin:0;min-width:0}
+@media (max-width:1460px){
+  #combinedForm>.mergeFields {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:1100px){
+  .mergeFields {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #combinedRows summary {gap:10px;padding-inline:13px;grid-template-columns:132px minmax(95px,.8fr) minmax(0,2fr) 95px 10px}
+}
+@media (max-width:760px){
+  #combinedForm .mergeFields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #combinedRows summary {grid-template-columns:132px minmax(0,1fr) 12px;gap:7px 9px}
+  #combinedRows summary::after {grid-area:1/3}
+  #combinedRows .mergeCase {grid-area:1/2}
+  .mergeAction,.mergeCitation {grid-column:1/-1}
+  .mergeCitation small {display:inline;margin-left:8px}
+  .mergeEvidence dl {grid-template-columns:110px 1fr}
+  #combinedSummary {display:block;margin:0;grid-area:2/1/3/-1}
+  #combinedControls summary::after {grid-row:1}
+  #combinedControls summary {gap:5px}
+}
+@media (max-width:520px){
+  #combinedForm>.mergeFields {grid-template-columns:1fr 1fr;gap:10px}
+  #combinedForm>.mergeFields label:nth-child(n+5),.mergePick label,#combinedView #combinedPath {grid-column:1/-1;flex-basis:100%}
+  #combinedView .mergeRun p {flex-basis:100%}
+  .mergeEvidence dl {display:block}
+  .mergeEvidence dt {margin-top:14px;margin-bottom:4px}
+  #combinedView :is(input,select,.ftChoice) {padding-inline:7px}
+  #combinedView .mergeRun {margin-bottom:10px}
+  #combinedView .mergePick button {padding-block:4px}
+}

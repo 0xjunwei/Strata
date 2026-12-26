@@ -49,6 +49,8 @@
 <link rel="stylesheet" href="navigation.css">
 <script src="navigation.js" defer></script>
 <script src="activity.js" defer></script>
+<link rel="stylesheet" href="combined.css">
+<script src="combined.js" defer></script>
 </head>
 <body data-look="bench" class="ftShell ftCase">
 <aside class="ftRail" id="ftRail" aria-label="Workspace">
@@ -65,6 +67,7 @@
     <span class="ftGroup">Investigation</span>
     <button id="history" class="active" aria-current="page"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h10l5 5v4M4 3v18h7M14 3v6h5M8 12h3m10 5.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0ZM16.5 15.5v2.3l1.5 1"/></svg><span>File history</span></button>
     <button id="timeline"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v2m0 4v6m0 4v2M4 5h4v4H4zM4 15h4v4H4zM12 6h9m-9 3h5m-5 7h9m-9 3h5"/></svg><span>Case timeline</span></button>
+    <button id="combined" hidden><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v3m0 4v9M2 7h4v4H2zM20 4v9m0 4v3m-2-7h4v4h-4zM9 9h6m-6 6h6"/></svg><span>Combined timeline</span></button>
     <button id="sessions"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 7 0 0 1 11-5.7M14 18h8m-3-3 3 3-3 3"/></svg><span>Logon sessions</span></button>
     <button id="boots"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.5 5.8a9 9 0 1 0 11 0"/></svg><span>Boot activity</span></button>
     <button id="clock"><svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5M3.7 8.6a9 9 0 1 1-.5 5.4M12 7v5l3.5 2"/></svg><span>Clock changes</span></button>
@@ -150,6 +153,9 @@
         <option value="download">Browser downloads</option>
         <option value="visit">Browser visits</option>
         <option value="zone">Zone identifiers</option>
+        <option value="firewall">Firewall records</option>
+        <option value="transfer">Cloud transfers</option><option value="uploaded">Completed uploads</option>
+        <option value="shortcut">Shortcuts &amp; Jump Lists</option>
         <option value="launch">Program activity</option>
         <option value="network">Network activity</option>
         <option value="snapshot">MFT snapshots</option>
@@ -174,6 +180,7 @@
         <label id="zoneExact" hidden>Exact ID (optional)<input id="zoneNumber" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10" placeholder="All IDs above 4" disabled></label>
         <p>Zone streams are undated. Leave the UTC range empty to include them. Open a record to find related streams or compare browser downloads.</p>
       </div>
+      <p id="linkHint" hidden>Keep the UTC range empty to include undated links. Dated entries use the DestList modification time. Open a Shell Link to compare tracker IDs, machines, volumes or shares.</p>
       <details id="eventFilters">
         <summary>Windows events, account, IP address and record details</summary>
         <div>
@@ -206,6 +213,7 @@
   <div class="panel" id="results"></div>
   <div class="pager" id="pager" hidden><button id="prev">← Previous</button><span id="pageCount"></span><button id="more">Next →</button></div>
 </section>
+<section id="combinedView" hidden></section>
 <section id="inventory" hidden>
   <div class="heading"><h1>Evidence coverage</h1><span id="source-stats"></span></div>
   <div class="panel provenance" id="provenance" hidden></div>

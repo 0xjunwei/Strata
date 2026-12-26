@@ -82,6 +82,39 @@ def _name(value):
     return value.casefold()
 
 
+def link_component(value, limit):
+    """A complete Windows name revalidated for comparisons of Shell Link fields."""
+    return (isinstance(value, str) and 0 < len(value) <= limit and value.isprintable()
+            and value.strip() == value and not value.endswith(".") and "\ufffd" not in value
+            and not INVALID_NAME.intersection(value))
+
+
+def link_machine(value, limit):
+    """Reject ambiguous machine labels, including UNC syntax and email addresses."""
+    if not link_component(value, limit):
+        return False
+    if value.replace(".", "").isdigit():
+        try:
+            ipaddress.IPv4Address(value)
+        except ValueError:
+            return False
+    return all(c.isalnum() or c in "-_." for c in value) and all(
+        part and not part.startswith("-") and not part.endswith("-") for part in value.split("."))
+
+
+def link_share(value):
+    """Compare only a recorded UNC share, without a child path or a mapped drive."""
+    if not isinstance(value, str) or not value.startswith("\\\\") or len(value) > 512:
+        return None
+    parts = value[2:].removesuffix("\\").split("\\")
+    if len(parts) != 2:
+        return None
+    server, share = parts
+    if link_machine(server, 253) and link_component(share, 255):
+        # Compare labels without casefold expansions such as ß -> ss.
+        return server.lower(), share.lower()
+
+
 def sid(value):
     """Return a canonical principal SID, excluding the null SID and invalid widths."""
     match = _SID.fullmatch(value) if isinstance(value, str) else None

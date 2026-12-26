@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import __version__, case, observables
-from .indicator_fields import fields
+from .indicator_fields import LINK_CAUTION, LINK_SOURCES, fields
 from .manager import readonly
 from .jobs import Cancelled, identity
 from .report import history_citation, zone_citation
@@ -120,7 +120,7 @@ def _search(db, wanted, progress, stopped):
         warnings.append("Paths are exact. Drive letters are not inferred for volume-relative NTFS paths.")
     if not case._has_paths(db) and "path" in kinds:
         warnings.append("This case has no historical path index.")
-    if ("tcp" in kinds or "ip" in kinds) and not any(sources.get(key) for key in (case.EVENTS, case.MEMORY)):
+    if ("tcp" in kinds or "ip" in kinds) and not any(sources.get(key) for key in (case.EVENTS, case.MEMORY, case.firewall.KIND)):
         warnings.append("No Windows events or memory observations are present.")
     if not sources.get(case.EVENTS) and kinds.intersection(("service", "task", "account", "domain")):
         warnings.append("No Windows events are present.")
@@ -142,6 +142,8 @@ def _search(db, wanted, progress, stopped):
     if sources.get(case.ZONE) and kinds.intersection(("ip", "domain", "filename", "path", "sha256")):
         warnings.append("Zone.Identifier is editable, undated metadata. An exported filename may differ from the "
                         "original. Verify transfers and connections independently. Stream hashes identify metadata only.")
+    if any(sources.get(kind) for kind in LINK_SOURCES) and kinds.intersection(("ip", "domain", "filename", "path")):
+        warnings.append(LINK_CAUTION)
     if sources.get(case.AMCACHE) and kinds.intersection(("registry", "path", "filename", "sha256")):
         warnings.append("Amcache file inventory does not establish execution or identify a user. "
                         "Amcache SHA-1 values are excluded from SHA-256 matching.")
@@ -164,12 +166,13 @@ def _search(db, wanted, progress, stopped):
                     raise Cancelled
                 progress(phase, seen)
             seen += 1
-            _, kind, name, path, _, _, _, raw, historical_path, status, _, _, entity = row
+            _, kind, name, path, action, _, _, raw, historical_path, status, _, _, entity = row
             info = json.loads(raw) if raw else {}
             if not isinstance(info, dict):
                 raise ValueError("Invalid record metadata.")
             matched = set()
-            for k, value, field in fields(kinds, kind, name, path, historical_path, status, info, entity=entity):
+            for k, value, field in fields(kinds, kind, name, path, historical_path, status, info,
+                                          entity=entity, action=action):
                 index = identify(k, value)
                 if index is not None and index not in matched:
                     _record(result[index], kind, row, value, field, info)

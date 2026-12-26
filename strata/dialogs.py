@@ -12,6 +12,8 @@ def choose(mode):
         if mode in ("directory", "folder"):
             title = "Save cases in" if mode == "directory" else "Choose an extracted evidence directory"
             return filedialog.askdirectory(parent=root, title=title, mustexist=True)
+        if mode == "memory":
+            return filedialog.askopenfilename(parent=root, title="Choose a flat memory capture or firewall log")
         if mode == "case":
             return filedialog.askopenfilename(parent=root, title="Open STRATA case",
                     filetypes=[("Case database", "*.sqlite *.sqlite3 *.db"), ("All files", "*")])

@@ -5,7 +5,6 @@ import struct
 from datetime import datetime, timedelta, timezone
 from itertools import chain
 
-import olefile
 from dissect.ntfs.exceptions import Error as NtfsError
 from dissect.ntfs.mft import MftRecord
 from dissect.ntfs.util import segment_reference
@@ -184,92 +183,18 @@ def recycle(f, emit, warn, partner=None):
           "Paired $R in folder": partner or "Not collected"}, time=utc(ticks))
 
 
-def string_at(data, offset, wide):
-    if not 0 < offset < len(data):
-        raise ValueError("Invalid LinkInfo offset")
-    if wide:
-        return data[offset:offset + (len(data) - offset) // 2 * 2].decode(
-            "utf-16-le", "replace").split("\0")[0]
-    return data[offset:].split(b"\0")[0].decode("cp1252", "replace")
-
-
-def shortcut(data, emit, where, jump=False):
-    if not data.startswith(LINK) or len(data) < 76:
-        raise ValueError("Invalid Shell Link header")
-    flags = struct.unpack_from("<I", data, 20)[0]
-    created, accessed, written = struct.unpack_from("<QQQ", data, 28)
-    meta = {"Target creation": utc(created), "Target access": utc(accessed),
-            "Target modification": utc(written), "Link flags": hex(flags)}
-    pos = 76
-    if flags & 1:
-        pos += 2 + struct.unpack_from("<H", data, pos)[0]
-    path = ""
-    if flags & 2:
-        size, header, kind, volume, base, network, suffix = struct.unpack_from("<7I", data, pos)
-        if not 28 <= header <= size <= len(data) - pos:
-            raise ValueError("Invalid LinkInfo size")
-        info = data[pos:pos+size]
-        ub, us = struct.unpack_from("<II", info, 28) if header >= 36 else (0, 0)
-        tail = string_at(info, us or suffix, bool(us)) if us or suffix else ""
-        if kind & 1:
-            path = string_at(info, ub or base, bool(ub))
-            if volume:
-                meta["Volume serial"] = f"{struct.unpack_from('<I', info, volume+8)[0]:08X}"
-        elif kind & 2:
-            net = info[network:]
-            name = struct.unpack_from("<I", net, 8)[0]
-            uname = struct.unpack_from("<I", net, 20)[0] if name > 20 else 0
-            path = string_at(net, uname or name, bool(uname))
-        if path and tail:
-            path = ntpath.join(path, tail.lstrip("\\"))
-        pos += size
-    if not path and flags & 8:
-        wide = bool(flags & 128)
-        for bit in (4, 8):
-            if flags & bit:
-                length = struct.unpack_from("<H", data, pos)[0] * (1 + int(wide))
-                pos += 2
-                if pos + length > len(data):
-                    raise ValueError("Truncated StringData")
-                path = data[pos:pos+length].decode("utf-16-le" if wide else "cp1252")
-                pos += length
-        meta["Path type"] = "Relative"
-    if not path:
-        raise ValueError("No supported shortcut target (LinkInfo or RelativePath required)")
-    emit(path, "Jump List reference" if jump else "Shortcut reference", where, meta)
+def shortcut(data, emit, where, jump=False, *, warn=lambda message: None):
+    from .shell_links import shortcut as parse
+    parse(data, emit, where, jump, warn=warn)
 
 
 def lnk(f, emit, warn):
-    shortcut(bounded(f), emit, "Shell Link · offset 0")
+    shortcut(bounded(f), emit, "Shell Link · offset 0", warn=warn)
 
 
-def jumps(f, emit, warn):
-    def parse(data, where):
-        try:
-            shortcut(data, emit, where, True)
-        except (ValueError, OverflowError, struct.error) as exc:
-            warn(f"{where}: {exc}")
-
-    if f.read(8) == olefile.MAGIC:
-        f.seek(0)
-        with olefile.OleFileIO(f) as compound:
-            for stream in compound.listdir():
-                if stream[-1].lower() == "destlist":
-                    continue
-                if compound.get_size(stream) > LIMIT:
-                    warn("Oversized embedded link")
-                    continue
-                parse(compound.openstream(stream).read(), "OLE stream " + "/".join(stream))
-    else:
-        f.seek(0)
-        data = bounded(f)
-        pos = data.find(LINK)
-        if pos < 0:
-            raise ValueError("No embedded Shell Links found")
-        while pos >= 0:
-            end = data.find(LINK, pos+len(LINK))
-            parse(data[pos:end if end >= 0 else None], f"Embedded signature · offset {pos}")
-            pos = end
+def jumps(f, emit, warn, *, filename=""):
+    from .shell_links import jumps as parse
+    parse(f, emit, warn, filename=filename)
 
 
 def target_name(path):

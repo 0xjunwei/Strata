@@ -145,7 +145,8 @@ def _observations(row, source, details, kinds):
         return
     path = row.get("path") if isinstance(row.get("path"), str) else ""
     for kind, value, field in indicator_fields.fields(
-            requested, source, name, path, history, row.get("path_status"), details, entity=row.get("entity")):
+            requested, source, name, path, history, row.get("path_status"), details,
+            entity=row.get("entity"), action=row.get("action")):
         if kind == "account" and re.fullmatch(r"[Ss]-[0-9]+(?:-[0-9]+){2,18}", value):
             # The IOC reader includes named SIDs under account. Keep them
             # distinct here even during a filtered search for names alone.
@@ -177,6 +178,8 @@ def caution(kind, *sources):
         note += " Amcache file inventory does not establish execution or identify a user."
     if case.ZONE in sources:
         note += " Zone.Identifier is editable, undated metadata. Verify the transfer and any network activity separately."
+    if any(source in indicator_fields.LINK_SOURCES for source in sources):
+        note += " " + indicator_fields.LINK_CAUTION
     return note
 
 

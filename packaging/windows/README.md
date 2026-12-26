@@ -60,7 +60,7 @@ if ($process.ExitCode -ne 0) { throw "Native launcher check failed" }
 ```
 
 To render the packaged demo in a temporary headless Edge or Chrome profile
-and verify the record inspector, session export, PID comparison, visit trail, filtered WAL exports and the Zone.Identifier comparison including a shared referrer and an extension record, use the same extracted folder.
+and verify both record inspectors, session export, PID comparison, visit trail, filtered WAL exports, Zone.Identifier comparisons and shortcut tracker groups, use the same extracted folder.
 The release workflow runs this check on Windows x64.
 
 ```powershell

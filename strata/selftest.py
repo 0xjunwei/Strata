@@ -32,12 +32,25 @@ def run():
         recovery = next(s["registry"] for s in info["sources"] if s["kind"] == case.SERVICES)
         check(recovery["state"] == "replayed" and recovery["applied"] == 1
               and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")
-        check({s["kind"] for s in info["sources"]} == set(case.READERS) - {case.SRUM} and all(s["n"] and not s["issues"] for s in info["sources"]),
+        check({s["kind"] for s in info["sources"]} == set(case.READERS) - {case.SRUM, case.firewall.KIND} and all(s["n"] and not s["issues"] for s in info["sources"]),
               "artifact parser coverage")
         history = {s["kind"]: s["history"] for s in info["sources"] if s["kind"] in (case.BROWSER, case.VISITS)}
         check(history[case.BROWSER]["state"] == "wal" and history[case.BROWSER]["comparison"]["changed"] == 1
               and history[case.VISITS]["comparison"]["added"] == 1
               and history[case.VISITS]["comparison"]["unchanged"] == 2, "committed History WAL comparison")
+        capture = root / "fixture.vmem"
+        capture.write_bytes(b"\x00\n2026-03-12 15:27:04 ALLOW TCP 192.0.2.7 198.51.100.5 52134 443 "
+                            b"0 - 0 0 0 - - - SEND 614\r\n")
+        fragment = root / "fragment.sqlite"
+        case.build(capture, fragment, fmt="memory", firewall_offset="+02:00")
+        with closing(readonly(fragment)) as db:
+            row, = timeline.page(db, {"activity": "firewall", "ip": "198.51.100.5"})["records"]
+            check(row["time"] == "2026-03-12T13:27:04.0000000Z"
+                  and json.loads(row["details"])["PID"] == 614, "memory firewall evidence")
+        from . import combined
+        merged = combined.page([out, fragment], {"activity": "uploaded"}, None)
+        check(len(merged["records"]) == 1 and merged["records"][0]["case_index"] == 0,
+              "combined timeline transfer filter")
         with closing(readonly(out)) as db:
             check(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "database integrity")
             item, = case.search(db, r"Planning\Budget")

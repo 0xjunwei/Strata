@@ -122,7 +122,7 @@
 .ftShell #record .recordTools{padding:0 24px 18px;gap:9px}
 .ftShell #record dl{margin:16px 24px 22px}
 .ftShell #record dt,.ftShell #record dd{padding-block:10px}
-.ftShell #record .notice{padding:15px 24px}
+.ftShell #record .notice{padding:15px 18px}
 .ftShell .exports a,.ftShell #reviewPage{border:none;background:#f0f4f8;padding:8px 14px;color:#284f75}
 .ftShell .exports a:hover{background:#e2eaf2}
 .ftLibrary #choose{border:none;border-radius:10px;background:#f2f5f9;padding:22px}
@@ -281,17 +281,22 @@
 
 
 /* Keep evidence and its attribution readable at the same scale. */
-.ftShell #relInspect,.ftShell #record{width:min(790px,94%);border-radius:13px;border:0}
+.ftShell #relInspect,.ftShell #record{--inset:24px;scroll-padding-block:74px 24px;padding-bottom:0;width:min(790px,94%);border-radius:13px;border:0;border-bottom:16px solid white}
 .ftShell :is(#relInspect,#record) .modalhead{padding:21px 24px 15px}
-.ftShell :is(#relInspect,#record) .notice{padding:14px 24px;font-size:13px;line-height:1.55}
+.ftShell :is(#relInspect,#record) .notice{margin:4px var(--inset) 22px;padding:14px 18px;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.ftShell :is(#relInspect,#record) :is(.visitContext,.originContext){margin-inline:var(--inset)}
+.ftShell #record #noteTools{padding-inline:var(--inset)}
+.ftShell :is(#relInspect,#record) .modalhead{padding-inline:var(--inset);z-index:3}
+.ftShell #record .recordTools{padding-inline:var(--inset)}
+.ftShell #record .zoneMatches li{padding:6px 12px}
 .ftShell :is(#relDetail,#content) .fieldFilter{margin:19px 24px 4px;display:flex;gap:15px;align-items:center}
 .fieldFilter [role=status]{flex:none;font-size:12px;color:var(--muted)}
 .ftShell .fieldFilter input{background:#f3f6f9;padding:10px 13px;font-size:14px;border:1px solid transparent}
-.recordGroup{margin:23px 24px 10px}
+.recordGroup{margin:23px 24px 10px;scroll-margin-top:68px}
 .recordGroup:last-child{margin-bottom:24px}
 .recordGroup h3{color:#203c58;font-size:15px;letter-spacing:-.2px;margin:0 0 7px}
 .ftShell #relInspect .recordGroup dl,.ftShell #record .recordGroup dl{display:block;margin:0}
-.recordGroup dl>div{display:grid;grid-template-columns:minmax(120px,28%) minmax(0,1fr);gap:16px;border-top:1px solid #e7edf2}
+.recordGroup dl>div{padding-inline:12px;display:grid;grid-template-columns:minmax(120px,28%) minmax(0,1fr);gap:16px;border-top:1px solid #e7edf2}
 .recordGroup [hidden],.recordGroup[hidden]{display:none!important}
 .ftShell :is(#relInspect,#record) .recordGroup :is(dt,dd){padding:9px 0;margin:0;border:0;font-size:13px;line-height:1.6}
 .recordGroup dt{color:#465e76;font-weight:540}
@@ -314,8 +319,11 @@
 @media(max-width:760px){
  [data-look=bench] .event time{font-size:12px;width:auto}
  [data-look=bench] .event .tag{font-size:12px}
- .ftShell :is(#relInspect,#record) .recordGroup{margin:18px}
- .ftShell :is(#relInspect,#record) .recordGroup dl>div{display:block;padding-block:8px}
+ .ftShell :is(#relInspect,#record){--inset:18px}
+ .ftShell :is(#relInspect,#record) .recordGroup{margin:22px var(--inset)}
+ .ftShell :is(#relInspect,#record) .notice{padding:13px 15px}
+ .ftShell :is(#relInspect,#record) .recordGroup dd{overflow-wrap:anywhere}
+ .ftShell :is(#relInspect,#record) .recordGroup dl>div{display:block;padding:10px 10px 12px}
  .ftShell :is(#relInspect,#record) .recordGroup :is(dt,dd){padding-block:2px}
  .ftShell .fieldFilter input{font-size:13px}
  .ftShell :is(#relDetail,#content) .fieldFilter{margin-inline:18px}

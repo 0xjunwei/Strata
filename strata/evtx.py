@@ -153,6 +153,11 @@ def _normalize(row):
     if fields is None:
         fields = {str(key): _plain(value) for key, value in row.items()
                   if key not in SYSTEM and (not private or key in CLIENT_CONTEXT)}
+    if (key, event_id) in COMMAND_ROLES and not _uint32(raw_id):
+        # int() above can coerce malformed IDs. Such a value must not authorize
+        # recording private text even during an opted-in import.
+        for role in COMMAND_ROLES[key, event_id][1]:
+            fields.pop(role, None)
     return {
         "time": _time(row["TimeCreated_SystemTime"]),
         "provider": provider,
@@ -264,12 +269,20 @@ SESSION_CHANNELS = {("microsoft-windows-security-auditing", code): "security"
                     for code in (4647, 4672, 4778, 4779)}
 SESSION_CONTEXT = {("microsoft-windows-security-auditing", 4624), ("microsoft-windows-security-auditing", 4634),
                    ("microsoft-windows-security-auditing", 4688), ("microsoft-windows-sysmon", 1)}
+COMMAND_LIMIT = 8192
+COMMAND_ROLES = {
+    ("microsoft-windows-sysmon", 1): ("microsoft-windows-sysmon/operational", ("CommandLine", "ParentCommandLine")),
+    ("microsoft-windows-security-auditing", 4688): ("security", ("CommandLine",)),
+}
 # Keep the provider's field spelling and role. In Security 4688 the creator
 # is ProcessId, the child is NewProcessId and the event writer is separate.
 PID_ROLES = {
     ("microsoft-windows-sysmon", 1): ("ProcessId", "ProcessGuid", "ParentProcessId", "ParentProcessGuid"),
     ("microsoft-windows-sysmon", 3): ("ProcessId", "ProcessGuid"),
     ("microsoft-windows-sysmon", 5): ("ProcessId", "ProcessGuid"),
+    # File creation and Registry changes identify the acting process. These
+    # observations cannot establish another process start or end.
+    **{("microsoft-windows-sysmon", code): ("ProcessId", "ProcessGuid") for code in (11, 12, 13, 14)},
     ("microsoft-windows-security-auditing", 4688): ("ProcessId", "NewProcessId"),
     ("microsoft-windows-security-auditing", 4689): ("ProcessId",),
 }
@@ -410,8 +423,8 @@ def supported_log(name):
         stem.startswith("archive-" + log + "-") for log in LOGS))
 
 
-# Only include selected forensic identifiers. In particular, scripts, command
-# lines, TaskContent XML, WMI queries and arbitrary event messages stay in the log.
+# Scripts, TaskContent XML, WMI queries and arbitrary messages stay in the log.
+# Command lines require a separate explicit opt-in and verified event schema.
 FIELDS = frozenset("""
     Level Execution_ProcessID Execution_ThreadID Security_UserID Correlation_ActivityID
     SubjectUserSid SubjectUserName SubjectDomainName SubjectLogonId SubjectLogonGuid
@@ -858,6 +871,7 @@ def _process_fields(meta, names, identity):
                     and (security or len(value) <= 10)):
                 del meta[key]
     for key in ("Execution_ProcessID", "UtcTime", "Image", "ParentImage", "NewProcessName",
+                "ParentUser", "Hashes", "TargetFilename", "TargetObject",
                 "ParentProcessName", "ProcessName", "User", "LogonId", "SubjectUserName",
                 "SubjectUserSid", "SubjectDomainName", "SubjectLogonId", "TargetUserName",
                 "TargetUserSid", "TargetDomainName", "TargetLogonId"):
@@ -865,6 +879,36 @@ def _process_fields(meta, names, identity):
             del meta[key]
     if "Execution_ProcessID" in meta and not _uint32(meta["Execution_ProcessID"]):
         del meta["Execution_ProcessID"]
+
+
+def _command_fields(event, identity, names, meta, warn):
+    """Preserve literal, bounded process arguments independently of the path."""
+    channel, roles = COMMAND_ROLES[identity]
+    if (not event["provider"].isascii() or not isinstance(event["channel"], str)
+            or not event["channel"].isascii() or event["channel"].lower() != channel
+            or any(key in names for key in ("provider_name", "eventid", "channel"))):
+        return
+    number = event["record_id"]
+    where = f"EVTX record {number}" if type(number) is int else "Process creation"
+    for role in roles:
+        key = role.lower()
+        if key not in names:
+            continue
+        if names[key] != role:
+            warn(f"{where}: ambiguous {role} omitted")
+            continue
+        value = event["data"][role]
+        if value in (None, "", "-"):
+            continue
+        if (not isinstance(value, str) or not value.strip()
+                or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffd]", value)):
+            warn(f"{where}: invalid {role} omitted")
+            continue
+        if len(value) > COMMAND_LIMIT:
+            meta[f"{role} truncated"] = True
+            meta[f"{role} original characters"] = len(value)
+            warn(f"{where}: {role} truncated to {COMMAND_LIMIT} characters. Review the original process creation.")
+        meta[role] = value[:COMMAND_LIMIT]
 
 
 def _client_details(data, event_id):
@@ -886,7 +930,7 @@ def _client_details(data, event_id):
     return details
 
 
-def compact(event):
+def compact(event, *, command_lines=False, warn=lambda message: None):
     """Return a targeted STRATA observation with an allowlisted metadata subset."""
     if not isinstance(event.get("provider"), str) or type(event.get("event_id")) is not int:
         return None
@@ -924,8 +968,12 @@ def compact(event):
                     meta.pop(role, None)
         if identity in PID_ROLES:
             _process_fields(meta, names, identity)
+        if command_lines is True and identity in COMMAND_ROLES:
+            _command_fields(event, identity, names, meta, warn)
         for key, pattern in TOKEN_FIELDS.get((provider, event["event_id"]), {}).items():
             value = event["data"].get(key)
+            if identity in PID_ROLES and names.get(key.lower()) != key:
+                continue
             if isinstance(value, (int, str)) and re.fullmatch(pattern, str(value), re.I):
                 meta[key] = value
     preferred = {
@@ -943,7 +991,7 @@ def compact(event):
             "meta": meta, "time": event["time"]}
 
 
-def read(stream, emit, warn, *, check=lambda: None, coverage=None, tally=None):
+def read(stream, emit, warn, *, check=lambda: None, coverage=None, tally=None, command_lines=False):
     for event in events(stream, warn, check):
         # Count decoded records before selecting providers and IDs. A quiet
         # timeline can still have a log spanning the investigation window.
@@ -953,7 +1001,7 @@ def read(stream, emit, warn, *, check=lambda: None, coverage=None, tally=None):
             if when:
                 coverage["first"] = min(coverage.get("first", when), when)
                 coverage["last"] = max(coverage.get("last", when), when)
-        observation = compact(event)
+        observation = compact(event, command_lines=command_lines, warn=warn)
         if observation:
             emit(**observation)
         if tally is not None:

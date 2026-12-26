@@ -13,7 +13,11 @@ from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
 
-_FILES = {"MFT", "USN Journal", "Recycle Bin", "Shortcuts", "Jump Lists", "RecentDocs",
+LINK_SOURCES = ("Shortcuts", "Jump Lists")
+LINK_CAUTION = ("Shortcuts and Jump Lists can retain older names or move between hosts. "
+                "An icon location identifies a display resource. "
+                "Check host identity, network access and execution independently.")
+_FILES = {"MFT", "USN Journal", "Recycle Bin", *LINK_SOURCES, "RecentDocs",
           case.BROWSER, case.PREFETCH, case.PCA, case.SRUM, case.USERASSIST}
 _EVENT_FILES = ("TargetFilename", "Image", "ParentImage", "ImageLoaded", "OriginalFileName",
                 "SourceImage", "TargetImage",
@@ -191,6 +195,74 @@ def _file(kinds, value, field):
     yield from _path(kinds, value, field)
 
 
+def _link_path(value):
+    """Check literal drive/UNC components before exposing a host or filename."""
+    unc = value.startswith("\\\\")
+    if not unc and not DRIVE.match(value):
+        return False
+    if len(value) > 32767 or "/" in value:
+        return False
+    parts = value[2 if unc else 3:].removesuffix("\\").split("\\")
+    if unc and not observables.link_share("\\\\" + "\\".join(parts[:2])):
+        return False
+    return all(observables.link_component(part, 255) for part in parts)
+
+
+def _link_target(kinds, name, path):
+    # A path obtained from Shell Link StringData can also be a URL, a
+    # namespace object or a relative target. Don't interpret these as UNC.
+    if not isinstance(path, str) or not path or len(path) > 32767 or not path.isprintable():
+        return
+    literal = path.replace("/", "\\")
+    if DRIVE.match(literal) or literal.startswith("\\\\"):
+        if not _link_path(literal):
+            return
+    elif ":" in literal or literal.startswith("::{"):
+        return
+    if ("filename" in kinds and observables.link_component(name, 255)
+            and ntpath.basename(literal.rstrip("\\")) == name):
+        yield "filename", name, "Name"
+    yield from _path(kinds, path, "Path")
+
+
+def _link_fields(kinds, source, details, orphan, icon_only):
+    # IconLocation is independent of the link target. Read the recorded UNC
+    # literally, with no resolution, expansion or use of the shortcut arguments.
+    icon = _text(details, "Icon location")
+    if not orphan and icon.startswith("\\\\") and _link_path(icon):
+        yield from _file(kinds, icon, "Icon location")
+    if icon_only:
+        return
+    # Only compare the recorded share. Do not append a suffix or substitute a
+    # mapped drive. A share identifies a location, never a target basename.
+    share = details.get("Network share")
+    if not orphan and observables.link_share(share):
+        yield from _path(kinds, share, "Network share")
+    # When the paths differ, the reader emits a separate DestList reference.
+    # Do not count its path and host again on the embedded Shell Link.
+    indexed = source == "Jump Lists" and (orphan or details.get("DestList path match") != "Different")
+    if indexed:
+        dest = _text(details, "DestList path")
+        if _link_path(dest):
+            yield from _file(kinds, dest, "DestList path")
+    if "ip" not in kinds and "domain" not in kinds:
+        return
+    # These are machine-name mentions only. Never inspect arguments, descriptions,
+    # working directories or tracker GUIDs for hosts or implicit endpoints.
+    for field, limit in (("Tracker machine", 15), ("DestList host", 16)):
+        if (field == "Tracker machine" and orphan) or (field == "DestList host" and not indexed):
+            continue
+        value = _text(details, field)
+        if not observables.link_machine(value, limit) or not value.isascii():
+            continue
+        for kind, host, role in _host(kinds, value, field):
+            try:
+                observables.key(kind, host)
+            except ValueError:
+                continue
+            yield kind, host, role
+
+
 def _registry(kinds, source, path, d):
     # Registry keys are stored relative to the hive actually parsed. Keep
     # numbered control sets and per-user roots distinct.
@@ -317,7 +389,7 @@ def _event(kinds, d):
             yield from _path(kinds, d["ShareLocalPath"], "ShareLocalPath")
 
 
-def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None):
+def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None):
     """Read only fields with known semantics in each source's parser."""
     if source_kind in (case.TASK_XML, case.TASK_CACHE):
         # Use the recorded task name. An XML registration URI can differ.
@@ -339,6 +411,9 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
     if source_kind == case.EVENTS:
         # The event display name may be a user, task, share or generated label.
         yield from _event(kinds, details)
+        return
+    if source_kind == case.firewall.KIND:
+        yield from _addresses(kinds, details, _ADDRESSES)
         return
     if source_kind == case.MEMORY:
         yield from _addresses(kinds, details, _MEMORY_ADDRESSES)
@@ -367,6 +442,16 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
             yield from url_hosts(kinds, details, zone=True)
         return
     if source_kind not in _FILES:
+        return
+    if source_kind in LINK_SOURCES:
+        orphan = source_kind == "Jump Lists" and action == "DestList reference"
+        icon_only = action == "Shortcut icon reference" or details.get("Target source") == "Icon reference only"
+        expected = "Jump List reference" if source_kind == "Jump Lists" else "Shortcut reference"
+        if orphan or icon_only or action in (None, expected):
+            yield from _link_fields(kinds, source_kind, details, orphan, icon_only)
+        # Neither a separate index entry nor an icon-only row has a target.
+        if not orphan and not icon_only:
+            yield from _link_target(kinds, name, path)
         return
     # A URL used as a display target isn't a file path. Its separate browser
     # hash and URL fields remain independently searchable.

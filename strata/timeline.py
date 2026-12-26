@@ -10,7 +10,8 @@ from . import __version__, case, evtx, indicator_fields, zone
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key"}
+SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+                                 "link_anchor", "link_key"}
 
 PAGE_SIZE = 75
 ACTIONS = {
@@ -26,7 +27,13 @@ ACTIONS = {
     "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
                "BAM activity", "DAM activity"),
     "network": ("Network usage interval", "Network connection recorded"),
-    "references": ("Shortcut reference", "Jump List reference", "RecentDocs reference"),
+    "firewall": ("Firewall allow", "Firewall drop"),
+    "transfer": ("Upload started", "Upload completed", "Upload finished", "Upload failed", "Upload cancelled",
+                 "Download started", "Download completed", "Download failed", "Download cancelled"),
+    "uploaded": ("Upload completed",),
+    "shortcut": ("Shortcut reference", "Jump List reference", "DestList reference", "Shortcut icon reference"),
+    "references": ("Shortcut reference", "Jump List reference", "DestList reference",
+                   "Shortcut icon reference", "RecentDocs reference"),
     "snapshot": ("File record snapshot",),
     "registry": ("Run entry", "RunOnce entry", "Profile mapping", "Service configuration snapshot"),
     "tasks": ("Scheduled task definition", "TaskCache tree entry", "TaskCache task entry",
@@ -80,13 +87,20 @@ def _fold_provider(raw):
     return value.casefold() if value.isprintable() and len(value) <= 256 else None
 
 
-def _log_match(raw, source, key, needle):
+def _log_match(raw, source, key, needle, path, action):
     try:
         fields = json.loads(raw)
     except (TypeError, ValueError, RecursionError):
         return 0
     if not isinstance(fields, dict):
         return 0
+    if source in indicator_fields.LINK_SOURCES:
+        # Keep literal IP mentions consistent with the indicator sweep.
+        # Arguments, working directories and display text aren't endpoints.
+        if key != "ip":
+            return 0
+        hosts = indicator_fields.fields({"ip"}, source, "", path, None, None, fields, action=action)
+        return int(any(_address(value) == needle for _, value, _ in hosts))
     if source in (case.ZONE, case.VISITS, case.BROWSER):
         # A URL host is a mention. Do not treat its query string, userinfo,
         # redirect text or port as an address, a principal or a connection.
@@ -176,11 +190,19 @@ def _filter(db, args, *, times_only=False):
     elif args.get("principal") or args.get("ip"):
         kinds = [case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML]
         if args.get("ip") and not args.get("principal"):
-            kinds.extend((case.ZONE, case.VISITS, case.BROWSER))
+            kinds.extend((case.firewall.KIND, case.ZONE, case.VISITS, case.BROWSER, *indicator_fields.LINK_SOURCES))
         clauses.append("s.kind IN (" + ",".join("?" for _ in kinds) + ")")
         params.extend(kinds)
     if args.get("principal") or args.get("ip"):
-        db.create_function("log_match", 4, _log_match, deterministic=True)
+        db.create_function("log_match", 6, _log_match, deterministic=True)
+    links_only = "link_anchor" in args or "link_key" in args or args.get("activity") == "shortcut"
+    if "link_anchor" in args or "link_key" in args:
+        from . import link_groups
+        link_groups.select(db, args, clauses, conditions)
+    if args.get("activity") == "shortcut":
+        clauses.append("""((s.kind='Shortcuts' AND e.action IN ('Shortcut reference','Shortcut icon reference')) OR
+                          (s.kind='Jump Lists' AND e.action IN ('Jump List reference','DestList reference',
+                                                               'Shortcut icon reference')))""")
     grouped = "zone_anchor" in args or "zone_key" in args
     zone_only = grouped or "zone_id" in args or args.get("activity") == "zone"
     if zone_only:
@@ -274,7 +296,7 @@ def _filter(db, args, *, times_only=False):
             params.extend(int(code) for code in codes)
         elif key in ("principal", "ip"):
             value = _address(value.strip()) if key == "ip" else value.strip().casefold().replace("/", "\\")
-            clauses.append(_event_test("log_match(e.details,s.kind,?,?)=1"))
+            clauses.append(_event_test("log_match(e.details,s.kind,?,?,e.path,e.action)=1"))
             params.extend([key, value])
         elif key == "detail":
             # Details are stored as json.dumps output. Match an escaped fragment
@@ -292,7 +314,7 @@ def _filter(db, args, *, times_only=False):
             clauses.append("h.status=?" if has_paths else "0")
             if has_paths:
                 params.append(value)
-        elif key == "activity" and value != "zone":
+        elif key == "activity" and value not in ("zone", "shortcut"):
             if value not in ACTIONS:
                 raise ValueError("Unknown activity")
             reasons = ACTIONS[value]
@@ -340,9 +362,9 @@ def _filter(db, args, *, times_only=False):
         raise ValueError("End precedes start.")
     # Keep restricted event searches on by_source. A chronological scan here
     # can otherwise deserialize millions of unrelated MFT and USN rows.
-    narrow = (zone_only or conditions.get("kind") not in (None, "MFT", "USN Journal")
+    narrow = (zone_only or links_only or conditions.get("kind") not in (None, "MFT", "USN Journal")
               or SOURCE_FILTERS.intersection(conditions))
-    if times_only and not zone_only and not (SOURCE_FILTERS | {"kind"}).intersection(conditions):
+    if times_only and not zone_only and not links_only and not (SOURCE_FILTERS | {"kind"}).intersection(conditions):
         # Timestamp-only queries don't need per-row lookups in the source table.
         sql = " FROM events e" + join
     elif narrow and not {"file", "reference", "start", "end"}.intersection(conditions):

@@ -39,13 +39,15 @@ const hints = {
   "Prefetch":"Each dated slot supports a run. The run count can exceed the retained timestamps. Check the candidate executable path against process records. The Prefetch hash is not a content hash.",
   "PCA launches":"Windows 11 compatibility activity for a path. Check the last recorded launch against Prefetch and process creation events. The path alone does not identify the user.",
   "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
-  "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Source commands and scripts are omitted.",
+  "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
+  "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
+  "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
   "Memory observations":"Volatility CSVs from an artifact folder. Times describe process or endpoint creation. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
   "USN Journal":"One change record can accumulate several reasons. Close alone does not establish a person opened the file.",
   "MFT":"Metadata reflects the record at acquisition. Its timestamps do not date a deletion.",
   "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion.",
-  "Shortcuts":"Target timestamps belong to the target. A shortcut alone cannot establish an open or edit.",
-  "Jump Lists":"An embedded link records a destination. It cannot establish an open or edit on its own.",
+  "Shortcuts":"A shortcut records a reference. Its timestamps describe the target. Check independent evidence for an open, edit or execution.",
+  "Jump Lists":"The timeline dates changes to DestList entries. Shell Link timestamps describe the target. Check independent evidence for an open, edit or execution.",
   "Browser visits":"History can include redirects, synced visits and imports. Check the visit source before attributing activity. Titles reflect the URL table in the indexed view.",
   "Browser downloads":"Time is the browser's recorded download start. Check status, redirects and destination. Corroborate completion and execution separately.",
   "Zone.Identifier":"This stream records an assigned security zone and may include URLs. Its contents can change. It cannot date a download or prove file origin or execution. The stream hash identifies only this metadata.",
@@ -82,11 +84,29 @@ function logonGuidance(data) {
   if (String(data.LogonType) === "8") return "Cleartext describes how the authentication package received credentials. This event alone cannot establish how they crossed the network.";
   return hints["Windows events"];
 }
+const shortcutKind=kind=>kind==="Shortcuts" || kind==="Jump Lists";
+// Display only. Never give the browser a URL or load an artifact's icon.
+function networkIcon(data){
+  const value=data["Icon location"];
+  if(typeof value!=="string") return false;
+  const path=value.trim().replace(/^["']|["']$/g,"").replace(/\\/g,"/");
+  return /^(?:\/\/\?\/UNC\/|\/\/(?![?.]\/)|(?:https?|smb):\/\/|file:\/\/[^/])/i.test(path);
+}
 function eventLabel(e, related) {
   const status = pathLabels.get(e.path_status);
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "";
+  if(shortcutKind(e.kind)){
+    const data=JSON.parse(e.details);
+    if(e.time && data["DestList last modified"]) context.push("DestList modified");
+    if(e.action==="DestList reference") context.push(data["DestList pairing"]==="Different paths"?"Separate entry · paths differ":"Separate entry");
+    if(e.action!=="DestList reference" && data["DestList path match"]==="Different") context.push("Paths differ");
+    if(data["Tracker machine"]) context.push("Tracker <bdi>"+esc(data["Tracker machine"])+"</bdi>");
+    if(data["Volume serial"]) context.push("Volume <bdi>"+esc(data["Volume serial"])+"</bdi>");
+    if(networkIcon(data)) context.push("Network icon path");
+    if(data["Link arguments"]) context.push("Arguments recorded");
+  }
   if(e.kind==="Zone.Identifier"){
     const data=JSON.parse(e.details);
     context.push("Zone "+esc(data.ZoneId)+" · "+esc(data.Zone));
@@ -148,7 +168,8 @@ function eventLabel(e, related) {
     const parent = JSON.parse(e.details)["Parent reference"];
     if (parent) context.push("Parent "+esc(parent));
   }
-  if (related && !logon && e.kind!=="Memory observations" && e.kind!=="Browser visits") context.push(esc(ident(e.entity)));
+  if (related && !logon && e.kind!=="Memory observations" && e.kind!=="Browser visits" && !shortcutKind(e.kind))
+    context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
     '<small><bdi class="event-path">'+esc(e.historical_path || e.path)+'</bdi>'+
@@ -242,10 +263,36 @@ function eventHTML(records,related){
 // Keep both values even when an event also contains a field named "Source".
 function evidenceDetails(container, row, data, caseLabel) {
   const logon = row.kind === "Windows events" && logonLabel(data);
-  const hint = logon ? logonGuidance(data) : hints[row.kind];
+  const iconOnly = row.action==="Shortcut icon reference";
+  let hint = iconOnly ?
+    "Only the icon reference is available. The link target remains unresolved." :
+    row.action==="DestList reference" ?
+    "Review this DestList entry independently from any Shell Link. Its modification time describes the entry and cannot establish an open or execution." :
+    row.kind==="Jump Lists" && data["DestList path match"]==="Different" ?
+    "The Shell Link and DestList paths differ. Check the separate DestList entry for its modification time. Target timestamps cannot establish execution." :
+    logon ? logonGuidance(data) : hints[row.kind];
   const registry = row.entity?.startsWith("registry:");
   const browser = browserKind(row.kind);
   const zone = row.kind==="Zone.Identifier";
+  const shortcut=shortcutKind(row.kind);
+  if(shortcut && networkIcon(data))
+    hint+=" STRATA displays the network icon path as text. Check network evidence before inferring contact.";
+  const linkSections=shortcut?[
+    ["Icon resource",["Icon location","Icon index","Icon location offset"]],
+    [data["DestList path match"]==="Different"?"DestList entry · different destination":"DestList entry",[
+      "DestList pairing","DestList path match","DestList path","DestList last modified","DestList host","DestList interaction count",
+      "DestList pin status","DestList pin index","DestList score (raw float)","DestList entry","DestList version",
+      "DestList offset","DestList volume droid","DestList file droid","DestList birth volume droid","DestList birth file droid"]],
+    ["Shell Link tracker",["Tracker machine","Tracker volume ID","Tracker file ID","Birth volume ID","Birth file ID","Tracker offset"]],
+    ["Volume and network",["Drive type","Drive type code","Volume label","Volume serial","Network share","Mapped drive","Network path","Network provider type"]],
+    ["Shell Link fields",["Link description","Link arguments","Working directory","Relative path","Environment target",
+      "Local base path","Common suffix","Link flags","LinkInfo flags","StringData encoding"]],
+    ["Shell items",["IDList path","IDList NTFS reference","IDList reference note","IDList reference offset","IDList items",
+      "IDList offset","IDList target offset","IDList target type","IDList primary name","IDList extension version"]],
+    ["Target metadata · UTC",["Target creation","Target modification","Target access","Target size (low 32 bits)","Target attributes"]]
+  ]:[];
+  const linkFields=new Set(linkSections.flatMap(([,keys])=>keys));
+  if(shortcut) for(const key of ["Path type","Target source","Time source","AppID (filename)"]) linkFields.add(key);
   const zoneFields=["ZoneId","Zone","HostUrl","ReferrerUrl","Target path","Stream storage","NTFS reference"];
   const ntfsListFields=["Attribute list base","Stream FILE reference","Stream attribute instance",
     "Attribute list FILEs","Attribute list names","Attribute list entries","Attribute list entry offset",
@@ -295,6 +342,10 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["HostUrl",data.HostUrl], ["ReferrerUrl",data.ReferrerUrl],
     ["Target path",data["Target path"]], ["NTFS reference",data["NTFS reference"]],
     ["Stream storage",data["Stream storage"]]
+  ] : shortcut ? [
+    [iconOnly?"Recorded icon":row.action==="DestList reference"?"Recorded destination":"Recorded target",row.path],
+    [iconOnly?"Reference type":"Target source",data["Target source"]],["Path type",data["Path type"]],
+    ["Time source",data["Time source"]],["AppID (filename)",data["AppID (filename)"]]
   ] : row.kind==="Browser visits" ? [
     ["Site",row.name], ["Visit ID",data["Visit ID"]], ["Visit source",data["Visit source"]],
     ["Transition",data.Transition], ["Transition qualifiers",data["Transition qualifiers"]]
@@ -309,7 +360,8 @@ function evidenceDetails(container, row, data, caseLabel) {
   const groups=[
     ["Main hive and replay",differences],
     ["Observation",[
-      ["Activity",row.action], ["Time (UTC)",row.time || (registry?"Undated snapshot":"Undated")],
+      ["Activity",row.action], [shortcut && row.time && data["DestList last modified"]?"Entry modified (UTC)":"Time (UTC)",
+        row.time || (registry?"Undated snapshot":"Undated")],
       ...(recovered?[["Registry view",data["Registry view"]],["Caution",data["Registry recovery note"]]]:[]),
       ...subject,
       ["Artifact",row.kind], ["Case",caseLabel], ["Case row ID",row.id]
@@ -320,8 +372,9 @@ function evidenceDetails(container, row, data, caseLabel) {
     ]],
     ["Browser database",history],
     ["NTFS attribute list",listEvidence],
+    ...linkSections.map(([title,keys])=>[title,keys.map(key=>[key,data[key]])]),
     ["Recorded fields",Object.entries(data).filter(([key])=>
-      (!recovered || !provenance.has(key)) && (!browser || !historyFields.includes(key)) &&
+      !linkFields.has(key) && (!recovered || !provenance.has(key)) && (!browser || !historyFields.includes(key)) &&
       (!zone || !zoneFields.includes(key) && !ntfsListFields.includes(key)))],
     ["Registry reconstruction",recovered?[
       ["Recovered hive SHA-256",data["Recovered hive SHA-256"]],
@@ -340,7 +393,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     '<span role="status"></span></div>'+
     groups.map(([title,pairs])=>{
       const entries=pairs.filter(([,value])=>value!=null).map(([k,v])=>{
-        const digest=(browser || zone) && k.endsWith("SHA-256") && /^[0-9a-f]{64}$/i.test(v);
+        const digest=(browser || zone || shortcut) && k.endsWith("SHA-256") && /^[0-9a-f]{64}$/i.test(v);
         return '<div><dt><bdi>'+esc(k)+'</bdi></dt><dd><bdi'+(digest?' class="historyDigest"':"")+'>'+
           esc(typeof v==="object"?JSON.stringify(v):v)+'</bdi></dd></div>';
       });
@@ -376,7 +429,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  let program=e.path;
+  let program=e.action==="Shortcut icon reference"?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
     program=details.NewProcessName || details.Image;
   else if(e.kind==="Windows events" && e.action==="Task process created" && details["Event ID"]===129 &&
@@ -427,12 +480,14 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   $("context").onclick=()=>eventContext(e);
   $("pivot").hidden=!$("explorer").hidden && mode==="history";
   $("pivot").textContent=e.entity?.startsWith("registry:") ? "See possible matches" :
+    e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";
   $("pivot").onclick=()=>pivotFile(e);
   evidenceDetails($("content"),e,details,info?.title);
   window.compareTaskProcess?.(e,details,fromTask);
   if(browserKind(e.kind)) browserContext(e,browserOrigin,details,originContext);
   if(e.kind==="Zone.Identifier" || e.kind==="Browser downloads") downloadOrigin(e,details,originContext);
+  if(shortcutKind(e.kind) && ["Shortcut reference","Jump List reference"].includes(e.action)) shortcutContext(e,originContext);
   $("record").showModal();
   $("record").scrollTop=0;
 }
@@ -582,6 +637,7 @@ function coverage(){
     return '<details><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
       '<span class="total">'+num(n)+(n===1?' record':' records')+'</span><span class="badge '+(label==="Parsed"?"ok":"")+'">'+label+
       '</span></summary><div class="sources'+(browserKind(k)?' historySources':'')+'"><p>'+esc(hints[k])+'</p>'+
+      (n && shortcutKind(k)?'<div class="originTop"><button type="button" data-link-review="'+esc(k)+'" aria-label="Review in timeline · '+esc(k)+'">Review in timeline ›</button></div>':"")+
       (sources.length?(k==="Zone.Identifier"?zoneInventory(sources,n):sources.map(coverageSource).join("")):
         '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
   }).join("");
@@ -631,7 +687,7 @@ function assess(){
 function page(name){
   const currentTab=name==="pids"?"processes":name;
   $("pidView").hidden=name!=="pids";
-  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["sessions","sessionView"],["boots","bootView"],["clock","clockView"],["hosts","hostView"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
+  for(const [tab,section] of [["history","explorer"],["coverage","inventory"],["timeline","chronology"],["combined","combinedView"],["sessions","sessionView"],["boots","bootView"],["clock","clockView"],["hosts","hostView"],["relationships","relationshipReview"],["programs","programView"],["processes","ancestry"],["tasks","taskView"],["registry","registryView"],["connections","comparison"],["indicators","indicatorReview"],["leads","leadReview"],["findings","notebook"],["assistant","review"]]){
     $(tab).classList.toggle("active",currentTab===tab);
     if(currentTab===tab) $(tab).setAttribute("aria-current","page");
     else $(tab).removeAttribute("aria-current");
@@ -676,4 +732,6 @@ async function init(){
     if(!$("record").open) show(row);
   }
 }
-init();
+// A direct record link can open before later deferred scripts have registered
+// their timeline controls. Start only once all of them are ready.
+window.addEventListener("DOMContentLoaded",init,{once:true});

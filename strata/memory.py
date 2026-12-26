@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 _HEADERS = {
     "pslist": {"pid", "ppid", "imagefilename"},
     "sessions": {"sessionid", "sessiontype", "processid", "process", "username"},
+    "dlllist": {"pid", "process", "base", "size", "name", "path"},
     # Both Volatility network plugins emit this schema. Retain the source
     # filename as provenance instead of inferring which plugin produced it.
     "network": {"proto", "localaddr", "localport", "foreignaddr", "foreignport",
@@ -20,7 +21,7 @@ _ROW_LIMIT = 64 * 1024
 
 def supported(name):
     """Match e.g. ws-pslist.csv and windows.pslist.PsList.csv."""
-    return bool(re.search(r"(?:^|[._ -])(?:pslist|sessions|netscan|netstat)\.csv\Z",
+    return bool(re.search(r"(?:^|[._ -])(?:pslist|sessions|netscan|netstat|dlllist)\.csv\Z",
                           ntpath.basename(name).casefold()))
 
 
@@ -124,7 +125,51 @@ def _network(row):
     return f"{proto} {endpoints[0]} → {endpoints[1]}", "Memory network endpoint", meta
 
 
+def _module_hex(value, digits):
+    """Keep renderer hex text, including 64-bit addresses beyond JS integer precision."""
+    if value is not None and not re.fullmatch(rf"0x[0-9a-f]{{1,{digits}}}", value, re.I):
+        raise ValueError
+    return value
+
+
+def _module_path(value):
+    """Keep recorded loader paths literal. Never resolve remote or device paths."""
+    if not value:
+        return None
+    # The Volatility CSV renderer doubles every backslash. A plain UNC export
+    # also starts with two, but has single separators elsewhere in the path.
+    runs = re.findall(r"\\+", value)
+    if runs and all(len(run) % 2 == 0 for run in runs):
+        value = value.replace("\\\\", "\\")
+    if (not value.isprintable() or len(value.encode("utf-16-le")) > 65534
+            or re.search(r'["<>|*]', value)):
+        raise ValueError
+    _process(ntpath.basename(value))
+    return value
+
+
+def _module(row):
+    pid = _number(row["pid"])
+    path = _module_path(row["path"])
+    name = row["name"]
+    if pid is None or not (path or name) or (name and _process(name) != name):
+        raise ValueError
+    # The process column may be a shortened kernel name. A module's full
+    # path is independent of the process image, even when it ends in .exe.
+    details = {"PID": pid, "Process": _process(row["process"]) if row["process"] else None,
+               "Module name": name, "Module path": path,
+               "Module base": _module_hex(row["base"], 16),
+               "Module size": _module_hex(row["size"], 8),
+               "Context": "Loader entry only. Verify execution and process identity separately."}
+    loaded = _utc(row.get("loadtime"))
+    if loaded:
+        details.update({"Time basis": "Module load", "Loaded (UTC)": loaded})
+    return path or name, "Memory module observed", {k: v for k, v in details.items() if v is not None}, loaded
+
+
 def _observation(kind, row):
+    if kind == "dlllist":
+        return _module(row)
     if kind == "network":
         path, action, meta = _network(row)
         created = _utc(row.get("created"))

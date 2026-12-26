@@ -16,7 +16,7 @@ from .manager import readonly
 STATIC = Path(__file__).with_name("static")
 STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json",
                         "sessions", "sessions.csv", "sessions.json",
-                        "pids", "pids.csv", "pids.json", "navigation", "origins", "zone-groups")
+                        "pids", "pids.csv", "pids.json", "navigation", "origins", "zone-groups", "link-groups")
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
@@ -55,6 +55,8 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "indicators.css": ("indicators.css", "text/css"),
         "relationships.js": ("relationships.js", "text/javascript"),
         "relationships.css": ("relationships.css", "text/css"),
+        "combined.js": ("combined.js", "text/javascript"),
+        "combined.css": ("combined.css", "text/css"),
         "timeline.js": ("timeline.js", "text/javascript"),
         "timeline.css": ("timeline.css", "text/css"),
         "findings.js": ("findings.js", "text/javascript"),
@@ -104,6 +106,9 @@ def query(db, route, args):
     if route == "pids":
         from . import pids
         return pids.page(db, args)
+    if route == "link-groups":
+        from . import link_groups
+        return link_groups.page(db, args)
     if route == "zone-groups":
         from . import zone_groups
         return zone_groups.page(db, args)
@@ -290,6 +295,25 @@ def server(path=None, port=0, *, manager=None):
                     else:
                         body = json.dumps(data, indent=2).encode("utf-8")
                     return self.download((body,), route)
+                if manager and source and route in ("combined", "combined.csv", "combined.json"):
+                    from . import combined
+                    try:
+                        params = parse_qs(urlsplit(self.path).query, max_num_fields=28,
+                                          keep_blank_values=True, strict_parsing=True, errors="strict")
+                        tokens = params.pop("peer", [])
+                        if (not 1 <= len(tokens) <= 7 or any(not t.strip() for t in tokens)
+                                or any(len(v) != 1 or not v[0].strip() for v in params.values())):
+                            raise ValueError("Choose additional cases and supply each filter once.")
+                        with manager.lock:
+                            paths = [source] + [manager.views[token] for token in tokens]
+                        args = {k: v[0] for k, v in params.items()}
+                        if route == "combined":
+                            return self.respond(combined.page(paths, args, book))
+                        fingerprint = args.pop("reviewed", None)
+                        data = combined.export(paths, args, book, route.split(".")[1], fingerprint)
+                        return self.download(data, route)
+                    except ValueError as error:
+                        return self.respond({"error": str(error)[:300]}, status=400)
                 if manager and source and route in ("connections", "connections.json", "connections.html"):
                     # Accept a previously registered local view only. Never interpret
                     # an arbitrary filename or SQL fragment from a query string.
@@ -335,7 +359,7 @@ def server(path=None, port=0, *, manager=None):
                     raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items()
                         if v[0] or k in ("log_source", "history_source", "history_change", "zone_id",
-                                        "zone_key", "zone_anchor", "provider", "computer")}
+                                        "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer")}
                 with closing(readonly(source)) as db:
                     if route in ("pids.csv", "pids.json"):
                         from . import pids

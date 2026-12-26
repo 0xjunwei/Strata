@@ -30,7 +30,7 @@ class CaseTests(unittest.TestCase):
         before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.root.rglob("*") if p.is_file()}
         self.build()
         self.assertEqual({s["kind"] for s in self.info["sources"] if s["n"] and not s["issues"]},
-                         set(case.READERS) - {case.SRUM})
+                         set(case.READERS) - {case.SRUM, case.firewall.KIND})
         for s in self.info["sources"]:
             if s["kind"] == case.ZONE:
                 # A resident stream is a logical source inside the $MFT.
