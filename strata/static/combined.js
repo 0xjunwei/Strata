@@ -198,6 +198,12 @@
     return esc(value && value.length>350?value.slice(0,350)+"…":value);
   }
   function eventLabel(r){
+    if(r.kind==="Memory observations"){
+      try{
+        const clock=memoryClockContext(JSON.parse(r.details));
+        return clock.length?'<span class="mergeContext">'+clock.join(" · ")+'</span>':"";
+      }catch{return "";}
+    }
     if(r.kind==="PowerShell transcripts"){
       try{return '<span class="mergeContext">'+transcriptContext(JSON.parse(r.details)).join(" · ")+'</span>';}
       catch{return "";}

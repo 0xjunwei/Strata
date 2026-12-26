@@ -81,3 +81,11 @@ test("transcript labels separate unknown, skipped, ambiguous and dated local tim
   assert.match(context({...zone, "Local time status":"Skipped"}), /Skipped local time/);
   assert.doesNotMatch(context({"IANA zone":"<test>"}), /<test>/);
 });
+
+test("memory clocks distinguish an unresolved exit from the primary observation", () => {
+  const html = page.eventLabel({kind:"Memory observations", path:"tool.exe", source:"pslist.csv",
+    action:"Memory process observed", details:JSON.stringify({"Exit time status":"Zone unspecified"})});
+  assert.match(html, /Exit · Zone unspecified/);
+  assert.doesNotMatch(html, /Creation ·/);
+  assert.equal(page.memoryClockContext({"Load time status":"<bad>"}).join(""), "Load · &lt;bad&gt;");
+});

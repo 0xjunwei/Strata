@@ -102,6 +102,9 @@ def _record(row, args):
         # Command arguments may include secrets even in a local investigation.
         # Keep them out of external previews, including attached CLI agents.
         if isinstance(result["details"], dict):
+            if row["kind"] == case.MEMORY:
+                result["details"] = {k: v for k, v in result["details"].items()
+                                     if k not in ("Recorded creation", "Recorded exit", "Recorded load")}
             result["details"] = {k: v for k, v in result["details"].items()
                                  if k not in ("CommandLine", "ParentCommandLine", "Link arguments",
                                               "Old exclusion", "New exclusion", "Blocked exclusion")}

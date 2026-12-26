@@ -46,7 +46,7 @@ const hints = {
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
-  "Memory observations":"Volatility CSVs from an artifact folder. Times describe process or endpoint creation. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
+  "Memory observations":"Volatility CSVs from an artifact folder. Times describe process creation, module load or endpoint creation. Check the recorded CSV clock and UTC conversion. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
   "USN Journal":"One change record can accumulate several reasons. Close alone does not establish a person opened the file.",
   "MFT":"Metadata reflects the record at acquisition. Its timestamps do not date a deletion.",
   "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion.",
@@ -109,6 +109,14 @@ function transcriptContext(data){
   else if(data["Local time status"]==="Ambiguous") items.push("Ambiguous · two possible instants");
   else if(data["Local time status"]==="Skipped") items.push("Skipped local time");
   else items.push("Offset unknown");
+  return items;
+}
+function memoryClockContext(data){
+  const items=[];
+  for(const role of ["Creation","Load","Exit"]){
+    const status=data[role+" time status"];
+    if(status) items.push(role+" · "+esc(status));
+  }
   return items;
 }
 function eventLabel(e, related) {
@@ -196,6 +204,7 @@ function eventLabel(e, related) {
     if(a["User name"]) context.push("Account context "+esc(a["User name"]));
     if(a.Owner) context.push(esc(a.Owner));
     if(a.State) context.push(esc(a.State));
+    context.push(...memoryClockContext(a));
     context.push(esc(e.source));
   }
   // A rename pair can also record a move. Keep the observed parent IDs visible
@@ -311,6 +320,11 @@ function evidenceDetails(container, row, data, caseLabel) {
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
   const special=[];
+  if(row.kind==="Memory observations"){
+    special.push(["CSV timestamps",["Time basis","Recorded creation","Created (UTC)","Creation time status",
+                                   "Recorded load","Loaded (UTC)","Load time status",
+                                   "Recorded exit","Exited (UTC)","Exit time status"]]);
+  }
   if(transcript){
     special.push(["Transcript header",["Machine","User","RunAs user","Host executable","PID","PSVersion","PSEdition"]],
                  ["Local clock and frame",["Recorded time","Recorded precision","Time basis","IANA zone","Timezone database",

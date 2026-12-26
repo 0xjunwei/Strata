@@ -582,6 +582,8 @@ Disk imports also hash selected allocated executables, libraries, drivers, insta
 
 For a disk plus memory exports, use the optional GUI selection or the CLI. Supply a dedicated folder or select files explicitly. For process, module and socket observations, first process the capture with [Volatility 3](https://volatility3.readthedocs.io/en/latest/getting-started-windows-tutorial.html).
 
+Open **CSV timestamps** in a memory record to compare recorded creation, module load and exit values with UTC. A timestamp without a zone, outside the supported Windows UTC range or finer than 100 ns stays unresolved. STRATA retains the observation and flags the field in coverage. An exit time never dates a process observation. Clear UTC bounds to see undated rows. The transcript and firewall clock settings do not apply to these CSVs.
+
 STRATA checks selected CSV files against the inspected file metadata through import and again before saving. If a file cannot be opened or its identity changes, the import stops without creating a case. Keep the exports read-only and verify their SHA-256 values in **Evidence coverage**. A malformed CSV can still produce warnings or zero records. Check coverage before drawing conclusions from missing events.
 
 ```sh

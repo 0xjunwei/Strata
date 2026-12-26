@@ -52,18 +52,34 @@ def _rows(stream, check):
         remaining = _ROW_LIMIT
 
 
-def _utc(value):
-    """Accept the renderer's '%Y-%m-%d %H:%M:%S.%f %Z' or zoned ISO time."""
+def _clock(value, role, meta):
+    """Keep valid CSV clocks even when the UTC sequence cannot represent them."""
     if value is None:
         return None
     match = re.fullmatch(
-        r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)(?:\.(\d{1,7}))? *(?:UTC|Z|([+-]\d\d:?[0-5]\d))",
-        value, re.I)
+        r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(?: *(UTC|Z|[+-]\d\d:?[0-5]\d))?",
+        value, re.I | re.ASCII)
     if not match:
         raise ValueError
-    seconds, fraction, offset = match.groups()
-    dt = datetime.fromisoformat(seconds + (offset or "+00:00")).astimezone(timezone.utc)
-    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + (fraction or "").ljust(7, "0") + "Z"
+    seconds, fraction, zone = match.groups()
+    offset = "+00:00" if zone and zone.upper() in ("UTC", "Z") else zone or ""
+    local = datetime.fromisoformat(seconds + offset)
+    meta["Recorded " + role] = value
+    digits = (fraction or "").ljust(7, "0")
+    if not zone:
+        reason = "Zone unspecified"
+    elif digits[7:].strip("0"):
+        reason = "Finer than 100 ns"
+    else:
+        try:
+            utc = local.astimezone(timezone.utc)
+        except OverflowError:
+            utc = None
+        if utc is not None and utc.year >= 1601:
+            return utc.replace(tzinfo=None).isoformat() + "." + digits[:7] + "Z"
+        reason = "Outside Windows UTC range"
+    meta[role.capitalize() + " time status"] = reason
+    return None
 
 
 def _number(value, maximum=0xFFFFFFFF):
@@ -161,8 +177,8 @@ def _module(row):
                "Module base": _module_hex(row["base"], 16),
                "Module size": _module_hex(row["size"], 8),
                "Context": "Loader entry only. Verify execution and process identity separately."}
-    loaded = _utc(row.get("loadtime"))
-    if loaded:
+    loaded = _clock(row.get("loadtime"), "load", details)
+    if row.get("loadtime"):
         details.update({"Time basis": "Module load", "Loaded (UTC)": loaded})
     return path or name, "Memory module observed", {k: v for k, v in details.items() if v is not None}, loaded
 
@@ -172,7 +188,7 @@ def _observation(kind, row):
         return _module(row)
     if kind == "network":
         path, action, meta = _network(row)
-        created = _utc(row.get("created"))
+        created = _clock(row.get("created"), "creation", meta)
         basis = "Endpoint creation"
     else:
         session = kind == "sessions"
@@ -191,10 +207,10 @@ def _observation(kind, row):
             meta["PPID"] = _number(row["ppid"])
             meta["Threads"] = _number(row.get("threads"))
             meta["Handles"] = _number(row.get("handles"))
-            meta["Exited (UTC)"] = _utc(row.get("exittime"))
-        created = _utc(row.get("createtime"))
+            meta["Exited (UTC)"] = _clock(row.get("exittime"), "exit", meta)
+        created = _clock(row.get("createtime"), "creation", meta)
         basis = "Process creation"
-    if created:
+    if "Recorded creation" in meta:
         meta["Time basis"] = basis
         meta["Created (UTC)"] = created
     for key, label in (("offset(v)", "Offset (V)"), ("offset(p)", "Offset (P)"), ("offset", "Offset")):
@@ -226,6 +242,10 @@ def read(stream, emit, warn, *, check=lambda: None):
             except (ValueError, OverflowError):
                 warn(f"{locator} · skipped invalid memory observation")
                 continue
+            for role in ("Creation", "Load", "Exit"):
+                reason = meta.get(role + " time status")
+                if reason:
+                    warn(f"{locator} · {role} time has no UTC conversion ({reason})")
             emit(path, action, locator, meta, time=created)
     except (csv.Error, UnicodeDecodeError):
         warn("Stopped at malformed, oversized or non-UTF-8 Volatility CSV data")
