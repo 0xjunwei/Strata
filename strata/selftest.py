@@ -76,12 +76,18 @@ def run():
             check(len(cited) == 9 and all(r["artifact_path"] and r["locator"] and r["sha256"] for r in cited),
                   "program export citations")
             computers = hosts.page(db, {})
-            check(computers["name_count"] == 1 and computers["names_total"] == 3
+            check(computers["name_count"] == 1 and computers["names_total"] == 4
                   and computers["changes_total"] == 1, "recorded computer coverage")
             change, = json.loads(b"".join(hosts.export(db, {"scope": "changes"}, "json")))["records"]
             check((change["previous"], change["current"], change["computer"]) == ("DEMO-OLD", "DEMO", "demo.invalid")
                   and timeline.page(db, {"computer": "DEMO.INVALID", "family": "Host"})["total"] == 1
                   and timeline.page(db, {"computer": "DEMO"})["total"] == 0, "literal computer and name change")
+            markers = timeline.page(db, {"pid": "0xcd0", "activity": "transcript"})["records"]
+            check(len(markers) == 3 and all(not m["time"] for m in markers)
+                  and timeline.page(db, {"pid": "3280"})["total"] == 5, "transcript wall clocks and typed PIDs")
+            setting, = timeline.page(db, {"event_id": "5007"})["records"]
+            check(json.loads(setting["details"])["New exclusion"] == r"C:\Northwind\Archive",
+                  "recorded Defender exclusion")
             child, task = pids.page(db, {"computer": "demo.invalid", "pid": "0xcd0"})["records"]
             audit = json.loads(b"".join(pids.export(db, {"anchor": task["id"]}, "json")))
             check(child["field"] == "NewProcessId" and child["pid_raw"] == "0xcd0"

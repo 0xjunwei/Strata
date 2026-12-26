@@ -65,6 +65,9 @@ def main():
     ingest.add_argument("--firewall-offset", metavar="±HH:MM",
                         help="Fixed offset for firewall records only, e.g. --firewall-offset=-03:00. "
                              "Use with --format memory. Leave unset for undated records.")
+    ingest.add_argument("--transcript-offset", metavar="±HH:MM",
+                        help="Fixed UTC offset for PowerShell transcript wall times in folders or images. "
+                             "Example --transcript-offset=-03:00. Omit to keep the records undated.")
     ingest.add_argument("--command-lines", action="store_true",
                         help="retain sensitive process command lines from supported EVTX events")
     ingest.add_argument("--history-mode", choices=("wal", "both", "main"), default="wal",
@@ -144,7 +147,7 @@ def main():
             args.source, args.case = Path(temp) / "demo", Path(temp) / "demo.sqlite"
             args.format, args.volume = "auto", None
             args.memory_dir, args.memory_file = None, None
-            args.firewall_offset = None
+            args.firewall_offset = args.transcript_offset = None
             args.command_lines = False
             args.registry_replay = True
             args.history_mode = "wal"
@@ -153,6 +156,7 @@ def main():
             summary = case.build(args.source, args.case, args.command == "demo", fmt=args.format,
                                  volume=args.volume, memory_dir=args.memory_dir, memory_files=args.memory_file,
                                  firewall_offset=args.firewall_offset, command_lines=args.command_lines,
+                                 transcript_offset=args.transcript_offset,
                                  registry_replay=args.registry_replay, history_mode=args.history_mode,
                                  progress=lambda msg: print(msg, flush=True))
             if summary["path_counts"]:

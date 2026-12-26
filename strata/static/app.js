@@ -19,6 +19,9 @@ const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   key.startsWith("zone:") ? "Exported zone stream" :
   key.startsWith("task:") ? "Task definition" :
   key.startsWith("registry:") ? "Registry snapshot" :
+  key.startsWith("transcript:") ? "Transcript session" :
+  key.startsWith("firewall:") ? "Firewall observation" :
+  key.startsWith("transfer:") ? "Client transfer record" :
   key.startsWith("memory:") ? "Memory observation" : "Path or name only";
 const fileIcon = name => {
   const ext = name.split(".").pop().toLowerCase();
@@ -40,6 +43,7 @@ const hints = {
   "PCA launches":"Windows 11 compatibility activity for a path. Check the last recorded launch against Prefetch and process creation events. The path alone does not identify the user.",
   "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
   "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
+  "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
   "Memory observations":"Volatility CSVs from an artifact folder. Times describe process or endpoint creation. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
@@ -92,11 +96,22 @@ function networkIcon(data){
   const path=value.trim().replace(/^["']|["']$/g,"").replace(/\\/g,"/");
   return /^(?:\/\/\?\/UNC\/|\/\/(?![?.]\/)|(?:https?|smb):\/\/|file:\/\/[^/])/i.test(path);
 }
+function transcriptContext(data){
+  const items=[];
+  if(data.Machine) items.push(esc(data.Machine));
+  if(data.PID) items.push("Host PID "+esc(data.PID));
+  if(data.User) items.push(esc(data.User));
+  const wall=String(data["Recorded time"] || "");
+  if(/^[0-9]{14}$/.test(wall)) items.push("Local "+wall.replace(/^(....)(..)(..)(..)(..)(..)$/, "$1-$2-$3 $4:$5:$6"));
+  items.push(data["UTC offset"]?"Offset "+esc(data["UTC offset"]):"Offset unknown");
+  return items;
+}
 function eventLabel(e, related) {
   const status = pathLabels.get(e.path_status);
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "";
+  if(e.kind==="PowerShell transcripts") context.push(...transcriptContext(JSON.parse(e.details)));
   if(shortcutKind(e.kind)){
     const data=JSON.parse(e.details);
     if(e.time && data["DestList last modified"]) context.push("DestList modified");
@@ -133,8 +148,24 @@ function eventLabel(e, related) {
     if(ip && !logon) context.push(esc(ip));
     if(!logon && a.LogonType!=null) context.push("Logon type "+esc(a.LogonType));
     if(a.DestinationIp) context.push("→ "+esc(a.DestinationIp)+(a.DestinationPort?":"+esc(a.DestinationPort):""));
+    if(a.Category==="Task" && a["Event ID"]===129 && a.ProcessID) context.push("Task PID "+esc(a.ProcessID));
+    if(a.Category==="Process" && a["Event ID"]===4688 && a.NewProcessId) context.push("New PID "+esc(a.NewProcessId));
+    if(a.Category==="PowerShell" && a.Execution_ProcessID) context.push("Writer PID "+esc(a.Execution_ProcessID));
+    if(a.Category==="Defender"){
+      for(const side of ["Old","New","Blocked"]){
+        const target=a[side+" exclusion"];
+        if(target) context.push(side+" exclusion · "+esc(target));
+      }
+      if(a["Resource process ID"]) context.push("Resource PID "+esc(a["Resource process ID"]));
+    }
     if(a["Threat Name"]) context.push(esc(a["Threat Name"]));
     if(a["Action Name"] && a["Action Name"]!=="Not Applicable") context.push(esc(a["Action Name"]));
+  }
+  if(e.kind==="Firewall records"){
+    const a=JSON.parse(e.details);
+    if(a.PID) context.push("PID "+esc(a.PID));
+    if(a["Recorded time"]) context.push("Local "+esc(a["Recorded time"]));
+    context.push(a["UTC offset"]?"Offset "+esc(a["UTC offset"]):"Offset unknown");
   }
   if(e.kind==="SRUM network usage"){
     const a=JSON.parse(e.details);
@@ -223,7 +254,7 @@ async function loadEvents(append=false){
   const ntfs=f.entity.startsWith("ntfs:"), memory=f.entity.startsWith("memory:");
   const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const visit=f.entity.startsWith("visit:");
-  const explanation=visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
+  const explanation=f.entity.startsWith("transcript:") && !related?hints["PowerShell transcripts"]:visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"Same filename as this record or a former name. Verify the path, volume and file reference before linking these observations.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("zone:")?hints["Zone.Identifier"]:
@@ -262,6 +293,7 @@ function eventHTML(records,related){
 // Render trusted case metadata separately from fields named by an artifact.
 // Keep both values even when an event also contains a field named "Source".
 function evidenceDetails(container, row, data, caseLabel) {
+  const taskTriggers=row.kind==="Task definitions" ? window.taskTriggerGroups?.(data) || [] : [];
   const logon = row.kind === "Windows events" && logonLabel(data);
   const iconOnly = row.action==="Shortcut icon reference";
   let hint = iconOnly ?
@@ -271,6 +303,24 @@ function evidenceDetails(container, row, data, caseLabel) {
     row.kind==="Jump Lists" && data["DestList path match"]==="Different" ?
     "The Shell Link and DestList paths differ. Check the separate DestList entry for its modification time. Target timestamps cannot establish execution." :
     logon ? logonGuidance(data) : hints[row.kind];
+  const transcript=row.kind==="PowerShell transcripts";
+  const defender=row.kind==="Windows events" && data.Category==="Defender";
+  const special=[];
+  if(transcript){
+    special.push(["Transcript header",["Machine","User","RunAs user","Host executable","PID","PSVersion","PSEdition"]],
+                 ["Local clock and frame",["Recorded time","Time basis","UTC offset","Session offset","Byte offset","Line","Encoding","Transcript header","Interpretation"]]);
+  }
+  if(defender && [5007,5013].includes(data["Event ID"])){
+    const blocked=data["Event ID"]===5013;
+    hint=blocked?"Defender reports a blocked attempt. Check later records for the actual setting.":
+      "These are the sides of a recorded configuration change. An empty or unavailable side cannot establish who made the change, how long it lasted or whether an item ran.";
+    for(const side of blocked?["Blocked"]:["Old","New"]){
+      special.push([side+" setting",["field","setting","value","exclusion type","exclusion"].map(s=>side+" "+s)]);
+    }
+  }else if(defender && data["Event ID"]===1009){
+    hint="Defender recorded a restore. Verify the resource path against its quarantine record and look for separate process evidence of any later execution.";
+  }
+  const shown=new Set(special.flatMap(([,keys])=>keys));
   const registry = row.entity?.startsWith("registry:");
   const browser = browserKind(row.kind);
   const zone = row.kind==="Zone.Identifier";
@@ -328,7 +378,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       }
     }
   }
-  const subject = registry ? [
+  const subject = transcript ? [] : registry ? [
     ["Recorded target",["BAM/DAM","Amcache"].includes(row.kind)?row.path:null],
     ["Manager",data.Manager],["User SID",data["User SID"]],["Target type",data["Target type"]],
     ["Amcache SHA-1",data["Amcache SHA-1"]],["Hash scope",data["Hash scope"]],
@@ -373,8 +423,11 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Browser database",history],
     ["NTFS attribute list",listEvidence],
     ...linkSections.map(([title,keys])=>[title,keys.map(key=>[key,data[key]])]),
+    ...special.map(([title,keys])=>[title,keys.map(key=>[key,data[key]])]),
+    ...taskTriggers,
     ["Recorded fields",Object.entries(data).filter(([key])=>
-      !linkFields.has(key) && (!recovered || !provenance.has(key)) && (!browser || !historyFields.includes(key)) &&
+      (key!=="Trigger schedules" || !taskTriggers.length) &&
+      !shown.has(key) && !linkFields.has(key) && (!recovered || !provenance.has(key)) && (!browser || !historyFields.includes(key)) &&
       (!zone || !zoneFields.includes(key) && !ntfsListFields.includes(key)))],
     ["Registry reconstruction",recovered?[
       ["Recovered hive SHA-256",data["Recovered hive SHA-256"]],
@@ -467,6 +520,19 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     typeof details.Computer!=="string" || !validComputer(details.Computer) ||
     !(typeof pid==="string" || typeof pid==="number") ||
     !/^(?:[0-9]{1,10}|0[xX][0-9a-fA-F]{1,16})$/.test(pid) || !(Number(pid)>0 && Number(pid)<=4294967295);
+  let number;
+  if(["PowerShell transcripts","Memory observations","Firewall records"].includes(e.kind)) number=details.PID;
+  if(e.kind==="Windows events" && channel===provider+"/operational"){
+    if(["powershellcore","microsoft-windows-powershell"].includes(provider) && [4103,4104].includes(eventID))
+      number=details.Execution_ProcessID;
+    if(provider==="microsoft-windows-windows defender") number=details["Resource process ID"];
+    if(provider==="microsoft-windows-sysmon" && [2,7,11,12,13,14,15,17,18,22,23,25,26].includes(eventID))
+      number=details.ProcessId;
+  }
+  const positive=["string","number"].includes(typeof number) && /^[0-9]{1,10}$/.test(number) && Number(number)>0 && Number(number)<=4294967295;
+  $("timelinePid").hidden=!positive;
+  if(positive) $("timelinePid").textContent="Find PID "+Number(number)+" in case";
+  $("timelinePid").onclick=()=>{$("record").close();focusTimelinePid(Number(number));};
   $("pidPivot").onclick=()=>{$("record").close();window.openPidHistory(e.id);};
   $("sessionPivot").hidden=e.kind!=="Windows events" || !window.focusSession ||
     !((provider==="microsoft-windows-security-auditing" && channel==="security" &&
@@ -479,7 +545,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   $("context").hidden=!e.time;
   $("context").onclick=()=>eventContext(e);
   $("pivot").hidden=!$("explorer").hidden && mode==="history";
-  $("pivot").textContent=e.entity?.startsWith("registry:") ? "See possible matches" :
+  $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";
   $("pivot").onclick=()=>pivotFile(e);

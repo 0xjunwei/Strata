@@ -153,6 +153,7 @@
         <option value="download">Browser downloads</option>
         <option value="visit">Browser visits</option>
         <option value="zone">Zone identifiers</option>
+        <option value="transcript">PowerShell transcript markers</option>
         <option value="firewall">Firewall records</option>
         <option value="transfer">Cloud transfers</option><option value="uploaded">Completed uploads</option>
         <option value="shortcut">Shortcuts &amp; Jump Lists</option>
@@ -182,7 +183,7 @@
       </div>
       <p id="linkHint" hidden>Keep the UTC range empty to include undated links. Dated entries use the DestList modification time. Open a Shell Link to compare tracker IDs, machines, volumes or shares.</p>
       <details id="eventFilters">
-        <summary>Windows events, account, IP address and record details</summary>
+        <summary>Windows events, PID, account, IP address and record details</summary>
         <div>
           <label>Event family<select name="family" id="family">
             <option value="">Any family</option>
@@ -199,11 +200,12 @@
           <label>Event IDs<input name="event_id" placeholder="4624, 4648, 1149" maxlength="110"></label>
           <label>EVTX record ID<input name="record_id" placeholder="Number within a log" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
           <label>Computer<input type="text" name="computer" id="computer" placeholder="Exact recorded name" spellcheck="false" autocapitalize="none" autocomplete="off"></label>
+          <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
           <label>Account or SID<input name="principal" placeholder="Exact name or SID" spellcheck="false"></label>
           <label>IP address<input name="ip" placeholder="IPv4 or IPv6" spellcheck="false"></label>
           <label>Details contain<input name="detail" placeholder="Hash, URL or logon ID" spellcheck="false"></label>
         </div>
-        <p id="familyHint">Families, event IDs and Computer filter Windows logs. Include the domain if recorded. Account and IP searches include memory exports. A SID also matches SRUM. IP addresses in URLs alone cannot establish a connection. Details searches all sources.</p>
+        <p id="familyHint">Family, event IDs and Computer apply to Windows logs. PID also checks memory, firewall lines and transcript headers. Compare the host, time and field role before linking matches.</p>
       </details>
     </form>
     <p class="notice" id="filterWarning" role="status" hidden></p>
@@ -229,6 +231,6 @@
   <p class="note">Collection, retention and parser limits can leave gaps. A matching time range cannot establish continuous coverage. Snapshot and reference metadata do not date user actions.</p>
 </section>
 </main>
-<dialog id="record"><div class="modalhead"><h2>Record details</h2><button id="close" aria-label="Close">✕</button></div><div class="recordTools"><button id="context">View ±5 minutes</button><button id="pivot">Open file history</button><button id="sessionPivot" hidden>Check logon sessions</button><button id="bootPivot" hidden>Check boot activity</button><button id="taskPivot" hidden>Compare task evidence</button><button id="programPivot" hidden>Compare program evidence</button><button id="pidPivot" hidden>Compare PID history</button><button id="processPivot" hidden>Show process tree</button><button id="relationshipPivot" hidden>Explore links</button><button id="reviewRecord" hidden>Review with AI</button></div><div id="noteTools" hidden></div><div id="content"></div></dialog>
+<dialog id="record"><div class="modalhead"><h2>Record details</h2><button id="close" aria-label="Close">✕</button></div><div class="recordTools"><button id="context">View ±5 minutes</button><button id="pivot">Open file history</button><button id="sessionPivot" hidden>Check logon sessions</button><button id="bootPivot" hidden>Check boot activity</button><button id="taskPivot" hidden>Compare task evidence</button><button id="programPivot" hidden>Compare program evidence</button><button id="timelinePid" hidden>Find PID in case</button><button id="pidPivot" hidden>Compare PID history</button><button id="processPivot" hidden>Show process tree</button><button id="relationshipPivot" hidden>Explore links</button><button id="reviewRecord" hidden>Review with AI</button></div><div id="noteTools" hidden></div><div id="content"></div></dialog>
 </body>
 </html>

@@ -95,3 +95,38 @@
 #processComparison button bdi{font-size:13px;color:var(--ink)}
 #processComparison small,#processComparison .comparisonNote{font-size:12px;color:#465e76}
 @media(max-width:550px){#processComparison{margin:10px 15px;padding:12px}}
+/* The indented trigger inventory belongs only to the task file above it. */
+#taskRows .taskPlan,#taskRows .taskOlder{
+  margin:0 38px 18px 14px;padding-left:17px;border-left:2px solid #a5bdd5;
+  overflow-wrap:anywhere;color:#415970;font-size:12.5px;line-height:1.55
+}
+#taskRows .taskPlan h3{font-size:13px;font-weight:590;color:#324f6d;margin:0 0 4px}
+#taskRows .taskTrigger{
+  display:grid;grid-template-columns:minmax(152px,.8fr) minmax(0,2fr);gap:10px 22px;
+  align-items:baseline;padding:6px 0;font-variant-numeric:tabular-nums
+}
+#taskRows .taskTrigger+.taskTrigger{border-top:1px solid var(--line);margin-top:5px;padding-top:12px}
+#taskRows .taskTrigger strong{display:block;font-size:13px;font-weight:570;color:var(--ink)}
+#taskRows .taskTrigger div>span{display:block;margin-top:3px;color:#50667c}
+#taskRows .taskTrigger dl{
+  display:grid;grid-template-columns:minmax(135px,auto) minmax(0,1fr);gap:4px 18px;margin:0
+}
+#taskRows .taskTrigger :is(dt,dd){margin:0;text-align:left;padding:0;font-size:12.5px;line-height:1.6}
+#taskRows .taskTrigger dt{color:#50667c}
+#taskRows .taskTrigger dd{font-family:var(--mono);font-size:12.25px;color:#223d58}
+#taskRows .taskPlan summary{display:flex;align-items:center;justify-content:space-between;color:var(--green);padding:7px 0}
+#taskRows small.taskReason{display:block;margin:6px 0 0;color:#335d83}
+@container (max-width:680px){
+  #taskRows .taskPlan,#taskRows .taskOlder{margin:0 3px 17px;padding-left:12px}
+  #taskRows .taskTrigger{display:block}
+  #taskRows .taskTrigger dl{margin-top:8px;grid-template-columns:minmax(126px,35%) minmax(0,1fr);gap:5px 12px}
+}
+@container (max-width:420px){
+  #taskContext,#taskIntro,#taskRows .taskTrigger dd{text-wrap:balance}
+  #taskRows .taskTrigger :is(.taskWide,.taskWide+dd){grid-column:1/-1}
+  #taskRows .taskTrigger .taskWide+dd{margin-top:-4px}
+}
+@container (max-width:310px){
+  #taskRows .taskTrigger dl{display:block}
+  #taskRows .taskTrigger dt{margin-top:8px}
+}

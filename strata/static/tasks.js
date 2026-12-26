@@ -7,7 +7,7 @@
     '<a id="taskCSV" download="task-evidence.csv">Export CSV</a><a id="taskJSON" download="task-evidence.json">Export JSON</a></div></div>'+
     '<p id="taskIntro">Compare task files, Registry keys and Windows events by name. Check the computer and task instance before linking activity.</p>'+
     '<form id="taskFilters">'+
-    '<label>Search task evidence<input type="search" id="taskSearch" maxlength="512" placeholder="Task, program, account, host, PID or ID" spellcheck="false"></label>'+
+    '<label>Search task evidence<input type="search" id="taskSearch" maxlength="512" placeholder="Task, program, trigger, host or PID" spellcheck="false"></label>'+
     '<label>Evidence to review<select id="taskScope">'+
     '<option value="">All task names</option><option value="started">Recorded task start</option>'+
     '<option value="processes">Process creation recorded</option><option value="failures">Start or action failure</option>'+
@@ -41,6 +41,95 @@
   const head=names=>'<div class="taskRow taskHead">'+names.map(x=>'<span>'+x+'</span>').join("")+'<span></span></div>';
   const arrow='<span aria-hidden="true" class="taskArrow">›</span>';
 
+  // Keep each trigger intact. A task's Enabled setting and the individual
+  // trigger state refer to different parts of the definition.
+  const triggerNames=new Map([
+    ["BootTrigger","At startup"],["RegistrationTrigger","On registration"],
+    ["IdleTrigger","On idle"],["TimeTrigger","Time"],["EventTrigger","On event"],
+    ["LogonTrigger","At logon"],["SessionStateChangeTrigger","Session change"],
+    ["CalendarTrigger","Calendar"],["WnfStateChangeTrigger","WNF state change"]
+  ]);
+  function elapsed(raw,seconds){
+    if(!Number.isSafeInteger(seconds) || seconds<1) return raw;
+    const parts=[];
+    for(const [size,unit] of [[86400,"day"],[3600,"hour"],[60,"minute"],[1,"second"]]){
+      if(seconds>=size) parts.push(count(Math.floor(seconds/size),unit));
+      seconds%=size;
+    }
+    return parts.join(" ")+" · "+raw;
+  }
+  function scheduleFields(s){
+    const fields=[];
+    function add(label,value){
+      if(value!=null && value!=="") fields.push([label,value]);
+    }
+    if(s.pattern){
+      const scale=s.pattern==="Weekly"?"week":s.pattern==="Daily"?"day":null;
+      add("Calendar",scale && Number.isSafeInteger(s.every) && s.every>1?
+        "Every "+count(s.every,scale):s.pattern);
+    }
+    if(Array.isArray(s.weekdays)) add("Weekdays",s.weekdays.join(", "));
+    for(const key of ["start","end"]){
+      if(!s[key]) continue;
+      const label=key==="start"?"Start boundary":"End boundary";
+      const basis=s[key+"_basis"];
+      add(label,s[key]+(basis==="Local"?" · Local time, offset unknown":""));
+      if(basis==="Offset") add(label+" (UTC)",s[key+"_utc"]);
+    }
+    add("Repeat every",elapsed(s.interval,s.interval_seconds));
+    if(s.duration_omitted) add("Repeat duration","Not specified");
+    else add("Repeat duration",elapsed(s.duration,s.duration_seconds));
+    if(typeof s.stop_at_end==="boolean") add("Stop at duration end",s.stop_at_end?"Yes":"No");
+    add("Delay",elapsed(s.delay,s.delay_seconds));
+    add("Random delay",elapsed(s.random_delay,s.random_delay_seconds));
+    if(Array.isArray(s.notes)) add("Parser notes",s.notes.join(" "));
+    return fields;
+  }
+  function triggers(data){
+    const entries=data["Trigger schedules"];
+    return Array.isArray(entries) && entries.length<=64 && entries.every(s=>
+      s && typeof s==="object" && typeof s.type==="string" && Number.isSafeInteger(s.number))?entries:[];
+  }
+  window.taskTriggerGroups=data=>triggers(data).map(s=>[
+    "Configured trigger "+s.number,[["Trigger type",s.type],["Trigger enabled",s.enabled??"Not specified"],...scheduleFields(s)]
+  ]);
+  function configuration(data){
+    const entries=triggers(data);
+    if(!entries.length){
+      return data.Triggers?.length && !("Trigger schedules" in data)?
+        '<p class="taskOlder">Only trigger types are available. Reimport the task file to inspect its schedule.</p>':"";
+    }
+    function item(s){
+      const name=triggerNames.get(s.type) || s.type;
+      const fields=scheduleFields(s);
+      const detail=([k,v])=>{
+        const wide=k.includes("boundary") || k==="Parser notes";
+        return '<dt'+(wide?' class="taskWide"':'')+'>'+esc(k)+'</dt><dd>'+field(v)+'</dd>';
+      };
+      return '<div class="taskTrigger"><div><strong>Trigger '+esc(s.number)+' · '+field(name)+'</strong>'+
+        '<span>Trigger enabled · '+(s.enabled===true?"Yes":s.enabled===false?"No":"Not specified")+'</span></div>'+
+        (fields.length?'<dl>'+fields.map(detail).join("")+'</dl>':"")+'</div>';
+    }
+    const more=entries.length-3;
+    return '<section class="taskPlan" aria-label="Configured triggers">'+
+      '<h3>Configured triggers</h3>'+entries.slice(0,3).map(item).join("")+
+      (more>0?'<details><summary>'+count(more,"additional trigger")+'</summary>'+
+        entries.slice(3).map(item).join("")+'</details>':"")+'</section>';
+  }
+
+  // Trigger events describe the request. Never derive a launch reason from
+  // task XML, a neighboring event or the account attached to a process.
+  function requestNote(r){
+    if(r.origin!=="Scheduler") return "";
+    const code=String(r.details["Event ID"]);
+    if(code==="110" && r.action==="Task triggered by user")
+      return "User request. The account alone cannot distinguish manual activity from automation.";
+    if(code==="107" && r.action==="Task triggered by schedule")
+      return "Schedule request. Check the same instance for a start and action result.";
+    return "";
+  }
+
+
   function cautions(g){
     return [g.unnamed?"Missing task path":"",g.uri_mismatch?"File path and URI differ":"",
       g.shared_guid?"One Registry ID has multiple names":"",g.guid_mismatch?"Registry IDs differ":"",
@@ -61,11 +150,11 @@
   function content(r){
     const d=r.details;
     if(r.origin==="XML"){
-      const enabled=d.Enabled===false?"Disabled":d.Enabled===true?"Enabled":"";
+      const enabled=d.Enabled===false?"Task disabled":d.Enabled===true?"Task enabled":"";
       const actions=Array.isArray(d.Actions)?d.Actions.join(", "):"";
-      const triggers=Array.isArray(d.Triggers)?d.Triggers.join(", "):"";
+      const types=!triggers(d).length && Array.isArray(d.Triggers)?d.Triggers.join(", "):"";
       return [actions==="Exec"?"Configured program":actions||"Task definition",r.executable || (Array.isArray(d["COM class IDs"])?d["COM class IDs"].join(", "):""),
-        r.identity || "Principal unavailable",[enabled,d.Hidden===true?"Hidden":"",triggers.replace(/([a-z])([A-Z])/g,"$1 $2")].filter(Boolean).join(" · ")];
+        r.identity || "Principal unavailable",[enabled,d.Hidden===true?"Hidden":"",types.replace(/([a-z])([A-Z])/g,"$1 $2")].filter(Boolean).join(" · ")];
     }
     if(r.origin==="Tree" || r.origin==="Tasks"){
       return [r.origin==="Tree"?"Name to ID":"ID to path",r.guid || "ID unavailable",r.view || "Registry snapshot",
@@ -83,6 +172,7 @@
       '<button class="taskFollow" data-follow="'+i+'" title="'+esc(r.instance)+'">Follow '+(r.instance_role==="Queued"?"queued ":"")+'instance</button>':"";
     if(canFollow && r.running_instance) button+='<button class="taskFollow" data-running="'+i+'" title="'+esc(r.running_instance)+'">Follow running instance</button>';
     if(r.pid) button+='<button class="taskFollow" data-check="'+i+'">Compare process records</button>';
+    const reason=requestNote(r);
     const hasTime=r.origin==="Scheduler" || r.origin==="Security";
     const path=String(r.artifact_path||"").replace(/\//g,"\\").replace(/^\\/,"");
     const expected=r.origin==="XML"?"Windows\\System32\\Tasks"+r.name:"Windows\\System32\\config\\SOFTWARE";
@@ -90,8 +180,10 @@
     return '<div class="taskEntry"><button type="button" data-record="'+i+'" class="taskRow">'+
       '<span><strong>'+esc(label[r.origin])+'</strong>'+(hasTime?time(r.time):'<small>Configuration</small>')+
         (alternate?'<small>Check source · '+field(r.artifact_path)+'</small>':'')+'</span>'+
-      '<span><strong>'+field(title)+'</strong>'+(description?'<small>'+field(description)+'</small>':'')+'</span>'+
-      '<span>'+field(primary)+(secondary?'<small>'+field(secondary)+'</small>':'')+'</span>'+arrow+'</button>'+button+'</div>';
+      '<span><strong>'+field(title)+'</strong>'+(description?'<small>'+field(description)+'</small>':'')+
+        (reason?'<small class="taskReason">'+esc(reason)+'</small>':'')+'</span>'+
+      '<span>'+field(primary)+(secondary?'<small>'+field(secondary)+'</small>':'')+'</span>'+arrow+'</button>'+
+      (r.origin==="XML"?configuration(r.details):"")+button+'</div>';
   }
   function drawCoverage(c){
     const inputs=c.inputs, n=c.sources;
@@ -117,8 +209,9 @@
     rows.classList.toggle("taskRecords",!!current);
     if(current){
       const g=data.group;
+      const totals=instance || origin.value?"Whole task group · ":"";
       $("taskName").textContent=g?.name || current;
-      $("taskContext").textContent=g?[count(g.xml,"task file"),count(g.tree+g.cache,"Registry key"),
+      $("taskContext").textContent=g?totals+[count(g.xml,"task file"),count(g.tree+g.cache,"Registry key"),
         count(g.events,"event"),count(g.starts,"task start")].join("   ·   "):"No task group in this case.";
       const problems=g?cautions(g):[];
       $("taskCaution").hidden=!problems.length;
@@ -179,7 +272,7 @@
     current=key;
     detail.hidden=!key;
     $("taskFilters").hidden=!!key;
-    $("taskIntro").textContent=key?"Task settings can change over time. Check the event instance and action result before drawing conclusions.":
+    $("taskIntro").textContent=key?"Task files show configuration at collection. Follow a logged instance to compare its trigger, start and action result.":
       "Compare task files, Registry keys and Windows events by name. Check the computer and task instance before linking activity.";
     follow(null);
     if(key){

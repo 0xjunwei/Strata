@@ -8,7 +8,7 @@ import re
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from . import case, evtx, observables, paths, task_xml
+from . import case, defender, evtx, observables, paths, task_xml, transcripts
 from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
@@ -17,6 +17,11 @@ LINK_SOURCES = ("Shortcuts", "Jump Lists")
 LINK_CAUTION = ("Shortcuts and Jump Lists can retain older names or move between hosts. "
                 "An icon location identifies a display resource. "
                 "Check host identity, network access and execution independently.")
+TRANSCRIPT_HOST = "Host executable (transcript header)"
+TRANSCRIPT_CAUTION = ("The transcript header records session metadata. Confirm the host, account and "
+                      "execution independently. A header alone cannot establish which commands ran.")
+EXCLUSION_CAUTION = ("A recorded Defender exclusion describes configuration. Verify whether it took effect. "
+                     "The setting alone cannot establish file presence, execution or a detection.")
 _FILES = {"MFT", "USN Journal", "Recycle Bin", *LINK_SOURCES, "RecentDocs",
           case.BROWSER, case.PREFETCH, case.PCA, case.SRUM, case.USERASSIST}
 _EVENT_FILES = ("TargetFilename", "Image", "ParentImage", "ImageLoaded", "OriginalFileName",
@@ -322,7 +327,45 @@ def _registry(kinds, source, path, d):
             yield from _file(kinds, value, field)
 
 
-def _event(kinds, d):
+def _transcript(kinds, details):
+    """Only the start marker contributes header fields, once per session."""
+    if "account" in kinds:
+        for field in ("User", "RunAs user"):
+            account = _text(details, field)
+            if (account and transcripts._account(account) and not _SID.fullmatch(account)
+                    and account.casefold() != "unknown"):
+                yield "account", account, field
+    if "domain" in kinds or "ip" in kinds:
+        machine = _text(details, "Machine")
+        if machine.casefold() != "unknown" and transcripts._machine(machine):
+            yield from _host(kinds, machine, "Machine")
+    if any(k in kinds for k in ("filename", "path", "ip", "domain")):
+        # Never extract from Host Application, command text or the display path.
+        path = _text(details, "Host executable")
+        if path and transcripts._executable(path) == path and program(f'"{path}"') == path:
+            yield from _file(kinds, path, TRANSCRIPT_HOST)
+
+
+def _exclusions(kinds, d, action):
+    """Do not turn a configuration value into a detected resource or program."""
+    code = d.get("Event ID")
+    if (type(code) is not int or code != 5007 or action not in (None, defender.ACTIONS[5007])
+            or _text(d, "Provider").lower() != defender.PROVIDER
+            or _text(d, "Channel").lower() != defender.CHANNEL):
+        return
+    for side in ("Old", "New"):
+        if path := defender.exclusion_path(d, side):
+            kind = d[side + " exclusion type"]
+            role = f"{side} exclusion ({kind})"
+            # Paths and TemporaryPaths can identify a folder. Only a process
+            # path with an explicit executable suffix also supplies a filename.
+            if kind == "Processes" and path.lower().endswith(".exe"):
+                yield from _file(kinds, path, role)
+            else:
+                yield from _path(kinds, path, role)
+
+
+def _event(kinds, d, action):
     category = d.get("Category")
     if "account" in kinds:
         yield from _accounts(d)
@@ -351,6 +394,9 @@ def _event(kinds, d):
         if share.startswith("\\\\"):
             yield from _host(kinds, share[2:].partition("\\")[0], "ShareName")
     if "filename" in kinds or "path" in kinds or "domain" in kinds or "ip" in kinds:
+        if category == "Defender" and str(d.get("Event ID")) == "5007":
+            yield from _exclusions(kinds, d, action)
+            return
         if category == "Clock":
             # The clock writer may be the System process. Only an actual
             # program name can supply a filename or path for this event.
@@ -391,6 +437,10 @@ def _event(kinds, d):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None):
     """Read only fields with known semantics in each source's parser."""
+    if source_kind == case.TRANSCRIPTS:
+        if action == "Transcript started":
+            yield from _transcript(kinds, details)
+        return
     if source_kind in (case.TASK_XML, case.TASK_CACHE):
         # Use the recorded task name. An XML registration URI can differ.
         task = _text(details, "Task name")
@@ -410,7 +460,7 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
         return
     if source_kind == case.EVENTS:
         # The event display name may be a user, task, share or generated label.
-        yield from _event(kinds, details)
+        yield from _event(kinds, details, action)
         return
     if source_kind == case.firewall.KIND:
         yield from _addresses(kinds, details, _ADDRESSES)

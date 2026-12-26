@@ -108,10 +108,12 @@ def _tasks(root):
     folder = root / "Windows" / "System32" / "Tasks" / "Northwind"
     folder.mkdir(parents=True)
     for title, enabled, image in (("Daily report", "true", "report.exe"), ("Old cleanup", "false", "tidy.exe")):
+        repeat = ("<Repetition><Interval>PT1H</Interval><Duration>PT8H</Duration>"
+                  "<StopAtDurationEnd>false</StopAtDurationEnd></Repetition>" if enabled == "true" else "")
         xml = rf"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><URI>\Northwind\{title}</URI></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Triggers><LogonTrigger>{repeat}<Enabled>true</Enabled></LogonTrigger></Triggers>
   <Principals><Principal id="User"><UserId>NORTHWIND\Robin</UserId></Principal></Principals>
   <Settings><Enabled>{enabled}</Enabled><Hidden>false</Hidden></Settings>
   <Actions Context="User"><Exec><Command>C:\Northwind\{image}</Command></Exec></Actions>
@@ -269,6 +271,22 @@ def transfer_log():
             + "03/12-10:20:16.555 5 INFO Transfer (UPLOAD) finished. File: Minutes.docx [megaapi_impl.cpp:77]\n").encode()
 
 
+def _transcription(profile):
+    lines = ("**********************", "Windows PowerShell transcript start", "Start time: 20260312090200",
+             r"Username: NORTHWIND\Robin", r"RunAs User: NORTHWIND\Robin", "Machine: demo.invalid",
+             r"Host Application: C:\Northwind\report.exe", "Process ID: 3280", "PSVersion: 5.1.0",
+             "PSEdition: Desktop", "**********************", "**********************",
+             "Command start time: 20260312090201", "**********************", "Synthetic report text",
+             "**********************", "Windows PowerShell transcript end", "End time: 20260312090202",
+             "**********************")
+    (profile / "PowerShell_transcript.demo.invalid.sample01.20260312090200.txt").write_bytes(
+        ("\r\n".join(lines) + "\r\n").encode("utf-8-sig"))
+    provider = "Microsoft-Windows-Windows Defender"
+    values = (("Old Value", ""), ("New Value", r"HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths\C:\Northwind\Archive = 0x0"))
+    (profile / (provider + "%4Operational.evtx")).write_bytes(sample_evtx.generate(
+        ((301, 5007, values, "2026-03-12T09:33:25.0000000Z"),), provider=provider, channel=provider+"/Operational"))
+
+
 def generate(root):
     root.mkdir()
     _tasks(root)
@@ -334,6 +352,7 @@ def generate(root):
     (root / "demo-pslist.csv").write_bytes(memory.sample())
     (profile / "MEGAsync.log").write_bytes(transfer_log())
     _browser(profile)
+    _transcription(profile)
     folder = root / "$Recycle.Bin" / sample_registry.SID
     folder.mkdir(parents=True)
     (folder / "$IABC123.pdf").write_bytes(bin_item(r"C:\Documents\Travel.pdf", "09:01:32"))

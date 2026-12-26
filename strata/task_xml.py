@@ -6,6 +6,7 @@ import re
 from xml.etree.ElementTree import TreeBuilder
 from xml.parsers import expat
 
+from . import task_schedule
 from .registry_services import ACCOUNT
 
 
@@ -208,6 +209,9 @@ def read(stream, emit, warn, *, task_name, check=lambda: None):
         for position, node in enumerate(nodes, 1):
             check()
             details[tag].append(node.tag if node.tag in allowed else "Unknown")
+            if tag == "Triggers":
+                schedule = task_schedule.parse(node, position, details[tag][-1], warn)
+                details.setdefault("Trigger schedules", []).append(schedule)
             if node.tag not in allowed:
                 warn(f"Unsupported task element in {tag}")
             elif node.tag == "Exec":

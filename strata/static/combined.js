@@ -38,6 +38,7 @@
             <label>EVTX record ID<input name="record_id" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
             <label>Computer<input name="computer" spellcheck="false" placeholder="Exact recorded name"></label>
             <label>Provider<input name="provider" spellcheck="false" placeholder="Exact provider"></label>
+            <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
             <label>Account or SID<input name="principal" spellcheck="false" placeholder="Exact name or SID"></label>
             <label>IP address<input name="ip" spellcheck="false" placeholder="IPv4 or IPv6"></label>
             <label>Details contain<input name="detail" spellcheck="false" placeholder="Hash, URL or logon ID"></label>
@@ -197,6 +198,10 @@
     return esc(value && value.length>350?value.slice(0,350)+"…":value);
   }
   function eventLabel(r){
+    if(r.kind==="PowerShell transcripts"){
+      try{return '<span class="mergeContext">'+transcriptContext(JSON.parse(r.details)).join(" · ")+'</span>';}
+      catch{return "";}
+    }
     if(r.kind!=="Windows events") return "";
     try{
       const fields=JSON.parse(r.details);
@@ -310,7 +315,7 @@
       $("combinedSummary").textContent=describe();
       controls.open=false;
       status.textContent="Records "+num(offset+1)+"–"+num(offset+count)+" · "+cases.length+" cases";
-      $("combinedNotice").textContent="UTC as recorded. Check clock differences. Ties follow case order. "+
+      $("combinedNotice").textContent=(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"UTC as recorded. Check clock differences. Ties follow case order. "+
         "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.");
       $("combinedNotice").hidden=false;
       $("combinedPager").hidden=!offset && !data.more;

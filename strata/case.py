@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, memory, pca, prefetch, readers, srum, transfers, userassist
 from . import registry_comparison, registry_recovery, registry_services, registry_startup
-from . import history_recovery, task_cache, task_xml, visits, zone, zone_ntfs
+from . import history_recovery, task_cache, task_xml, transcripts, visits, zone, zone_ntfs
 from .images import open_image
 from .paths import build_paths, _valid as valid_reference
 
@@ -31,6 +31,7 @@ PREFETCH = "Prefetch"
 USERASSIST = "UserAssist"
 BAM = "BAM/DAM"
 AMCACHE = "Amcache"
+TRANSCRIPTS = transcripts.KIND
 TASK_XML = "Task definitions"
 TASK_CACHE = "Registry TaskCache"
 SERVICES = "Registry services"
@@ -48,6 +49,7 @@ READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": reader
            "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
            ZONE: zone.read, BROWSER: downloads.read, VISITS: visits.read, EVENTS: evtx.read, MEMORY: memory.read,
            transfers.KIND: transfers.read, firewall.KIND: firewall.read,
+           TRANSCRIPTS: transcripts.read,
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
            PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read,
@@ -178,6 +180,8 @@ def identify(p):
     if _task_name(p.parts):
         return TASK_XML
     name = p.name.casefold()
+    if transcripts.supported(name):
+        return TRANSCRIPTS
     if name == "megasync.log":
         return transfers.KIND
     if name == "srudb.dat":
@@ -508,7 +512,7 @@ class _Hive(NamedTuple):
 
 
 def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None,
-           history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None):
+           history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None, transcript_offset=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -550,6 +554,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             raise ValueError("Missing or invalid target name")
         if kind == EVENTS:
             entity = "event:" + meta["Category"] + ":" + path.casefold()
+        elif kind == TRANSCRIPTS:
+            # The header identifies a transcript session, not a process lifetime or a file.
+            entity = f"transcript:{sid}:{meta['Session offset']}"
         elif kind == firewall.KIND:
             entity = f"firewall:{sid}:{count}"
         elif kind == transfers.KIND:
@@ -650,6 +657,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if kind == "MFT" and zones is not None:
                 options["zone_sink"] = zones.add
                 options["list_sink"] = zones.related
+            if kind == TRANSCRIPTS:
+                options.update(utc_offset=transcript_offset, check=progress.check)
             if kind == firewall.KIND:
                 options.update(utc_offset=firewall_offset, check=progress.check)
             if kind == EVENTS:
@@ -769,7 +778,8 @@ def _ingest_hive(db, kind, label, opener, logs, *, progress=None, registry_repla
                                (json.dumps(["Hive changed while reading. Records discarded."]), sid))
 
 
-def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mode="wal", command_lines=False):
+def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mode="wal", command_lines=False,
+                          transcript_offset=None):
     """Discover secondary artifacts from live MFT names. Never mount or follow reparse targets."""
     def stream(entity):
         segment, sequence = map(int, entity.removeprefix("ntfs:").split(":"))
@@ -788,6 +798,7 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
          OR e.folded LIKE '$i%' OR e.folded LIKE '$r%' OR e.folded LIKE '%.evtx'
          OR (h.status='snapshot' AND h.path LIKE '%\\Windows\\System32\\Tasks\\%')
          OR e.folded LIKE '%.pf' OR e.folded IN ({','.join('?' for _ in HIVE_LOGS)})
+         OR e.folded GLOB 'powershell_transcript.*.txt'
          OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt', 'megasync.log'))
     """, tuple(HIVE_LOGS))
     items, siblings, hive_logs = [], {}, {}
@@ -856,10 +867,12 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
             valid = (valid_reference(parent) and history_mains.get(parent) == 1
                      and not label.startswith("[ntfs:"))
             partner = history_recovery.Inputs(history_logs.get(parent, []), valid)
-        ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode, command_lines=command_lines)
+        ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode,
+               command_lines=command_lines, transcript_offset=transcript_offset)
 
 
-def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=True, history_mode="wal", command_lines=False):
+def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=True, history_mode="wal",
+                  command_lines=False, transcript_offset=None):
     progress("Opening disk image")
     with open_image(path, fmt, progress=progress) as image:
         volume = image.select(number)
@@ -878,7 +891,8 @@ def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=Tru
         zones.ingest(progress, fs)
         metadata["file_hashes"] = filehash.collect(db, fs, progress)
         progress("Locating additional artifacts")
-        _additional_artifacts(db, fs, progress, registry_replay=registry_replay, history_mode=history_mode, command_lines=command_lines)
+        _additional_artifacts(db, fs, progress, registry_replay=registry_replay, history_mode=history_mode,
+                              command_lines=command_lines, transcript_offset=transcript_offset)
         db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(metadata),))
 
 
@@ -912,7 +926,7 @@ def _publish(staging, output, progress):
 
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
           title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True,
-          history_mode="wal", command_lines=False, firewall_offset=None):
+          history_mode="wal", command_lines=False, firewall_offset=None, transcript_offset=None):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
@@ -929,9 +943,12 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
     if fmt == "memory":
         if not root.is_file() or volume is not None:
             raise ValueError("Select one flat memory capture or firewall log without a disk volume.")
+        if transcript_offset is not None:
+            raise ValueError("A transcript offset only applies to disk images or artifact folders.")
         firewall.validate_offset(firewall_offset)
     elif firewall_offset is not None:
         raise ValueError("A firewall offset only applies to a memory capture or firewall log.")
+    firewall.validate_offset(transcript_offset)
     inputs = None
     if (memory_files is not None or expected_memory is not None) and memory_dir is None:
         raise ValueError("--memory-file requires --memory-dir.")
@@ -979,7 +996,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                     _reconstruct(db, progress)
                 else:
                     _ingest_image(db, root, fmt, volume, progress, zones=zones, registry_replay=registry_replay,
-                                  history_mode=history_mode, command_lines=command_lines)
+                                  history_mode=history_mode, command_lines=command_lines,
+                                  transcript_offset=transcript_offset)
                 if memory_dir is not None:
                     _ingest_memory(db, memory_dir, memory_inputs, progress)
             else:
@@ -991,9 +1009,9 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                                      progress=progress, registry_replay=registry_replay, local=True)
                         continue
                     ingest(db, kind, p.relative_to(root).as_posix(),
-                           lambda: _open_regular(p) if kind in (BROWSER, ZONE, "MFT") else p.open("rb"),
+                           lambda: _open_regular(p) if kind in (BROWSER, ZONE, TRANSCRIPTS, "MFT") else p.open("rb"),
                            partner, True, progress=progress, history_mode=history_mode, command_lines=command_lines,
-                           zones=zones if kind == "MFT" else None)
+                           transcript_offset=transcript_offset, zones=zones if kind == "MFT" else None)
                 _reconstruct(db, progress)
                 zones.ingest(progress)
             progress("Indexing the case")

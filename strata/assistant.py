@@ -12,7 +12,7 @@ from .manager import readonly
 TTL = 900
 MAX_BYTES = 96 * 1024
 PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
-               "event_id", "record_id", "family", "ip", "principal", "detail", "zone_id"}
+               "event_id", "record_id", "family", "pid", "ip", "principal", "detail", "zone_id"}
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
 PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer",
@@ -29,6 +29,7 @@ or Sysmon process creation. Use family Process with event_id "1" for the latter.
 Use family Host only for computer name changes (EventLog 6011). The investigator
 selects a specific computer locally in the timeline.
 record_id is one Windows EventRecordID as a decimal string. It is local to a single log.
+pid is one positive decimal or 0x process ID as a string. Transcript timestamps may be local or undated.
 ip is one exact IP address. A literal IP in a URL does not establish network activity.
 principal is an exact account name or SID. zone_id is a decimal string for Zone.Identifier
 (e.g. "3" for Internet), or "other" for IDs outside 0 to 4.
@@ -45,6 +46,8 @@ and verification steps. State the scope. A partial selection cannot prove absenc
 Keep event timestamps separate from previous and new clock values. A clock change alone
 cannot establish intent or justify shifting other timestamps.
 Distinguish operating system starts from event log service changes and shutdown requests.
+Transcript rows record a header or a marker. They cannot prove command execution or identify an operator.
+A Defender setting is configuration. A restore alone cannot establish later execution.
 Check for PID reuse and verify source field roles. A WinRM event writer PID by itself cannot identify an operator.
 Distinguish the process creator from its target account and privilege assignment from use.
 A local logon ID may recur across boots or computers. A logoff request or disconnect alone cannot confirm an end.
@@ -79,6 +82,16 @@ def _record(row, args):
     result = {key: row[key] for key in ("id", "time", "kind", "action", "path_status")}
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
+    if row["kind"] == case.TRANSCRIPTS:
+        # Usernames can appear in both source paths and the transcript header.
+        result.update(path="[PowerShell transcript]", entity="transcript marker")
+        if args.get("details") is True:
+            data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                result["details"] = {key: val for key, val in data.items()
+                                     if key in ("PID", "Line", "Byte offset", "Session offset")
+                                     and type(val) is int and 0 <= val < 2**63}
+        return result
     if row["kind"] == case.VISITS:
         # Even the shortened display path can contain an internal host or a sensitive title.
         result["entity"] = "URL in one History database"
@@ -90,7 +103,8 @@ def _record(row, args):
         # Keep them out of external previews, including attached CLI agents.
         if isinstance(result["details"], dict):
             result["details"] = {k: v for k, v in result["details"].items()
-                                 if k not in ("CommandLine", "ParentCommandLine", "Link arguments")}
+                                 if k not in ("CommandLine", "ParentCommandLine", "Link arguments",
+                                              "Old exclusion", "New exclusion", "Blocked exclusion")}
     return result
 
 

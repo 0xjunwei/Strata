@@ -167,7 +167,7 @@ def _observations(row, source, details, kinds):
             yield kind, canonical, scope if kind in _SCOPED else "", value, field
 
 
-def caution(kind, *sources):
+def caution(kind, *sources, fields=()):
     """Explain the field and each relevant source once, in either pivot direction."""
     note = _TYPES[kind][1]
     if not _CONFIG_SOURCES.isdisjoint(sources):
@@ -180,6 +180,10 @@ def caution(kind, *sources):
         note += " Zone.Identifier is editable, undated metadata. Verify the transfer and any network activity separately."
     if any(source in indicator_fields.LINK_SOURCES for source in sources):
         note += " " + indicator_fields.LINK_CAUTION
+    if case.TRANSCRIPTS in sources:
+        note += " " + indicator_fields.TRANSCRIPT_CAUTION
+    if any(field.startswith(("Old exclusion (", "New exclusion (")) for field in fields):
+        note += " " + indicator_fields.EXCLUSION_CAUTION
     return note
 
 
@@ -206,5 +210,6 @@ def extract(row, kinds=None) -> list[Key]:
         roles = groups[kind, canonical, scope]
         fields = tuple(sorted(roles))
         portable = kind in _PORTABLE and not (kind == "account" and canonical.startswith(".\\"))
-        result.append(Key(kind, canonical, scope, label, roles[fields[0]], fields, caution(kind, source), portable))
+        note = caution(kind, source, fields=fields)
+        result.append(Key(kind, canonical, scope, label, roles[fields[0]], fields, note, portable))
     return result

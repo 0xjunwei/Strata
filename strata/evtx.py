@@ -13,7 +13,7 @@ from dissect.eventlog.bxml import (
 )
 from dissect.eventlog.exceptions import BxmlException
 
-from . import task_xml
+from . import defender, task_xml
 
 
 HEADER = 4096
@@ -289,6 +289,7 @@ PID_ROLES = {
 _PID_FIELDS = frozenset(("ProcessId", "ProcessID", "NewProcessId", "ProcessGuid", "ParentProcessId",
                          "ParentProcessID", "ParentProcessGuid", "ClientProcessId"))
 REQUIRED_CHANNELS = {**CLOCK_CHANNELS, **SESSION_CHANNELS, ("eventlog", 6011): "system",
+                     **{(defender.PROVIDER, code): defender.CHANNEL for code in defender.STRICT},
                      **{key: spec[0] for key, spec in BOOT_EVENTS.items()}}
 CLOCK_CHANGE = ("Clock", "System time change recorded")
 SECURITY = {
@@ -387,11 +388,7 @@ PROVIDERS = {
     "powershell": {400: ("PowerShell", "PowerShell engine state recorded"),
                    403: ("PowerShell", "PowerShell engine state recorded"),
                    800: ("PowerShell", "PowerShell pipeline event")},
-    "microsoft-windows-windows defender": {
-        1006: ("Defender", "Threat detected"), 1007: ("Defender", "Threat action recorded"),
-        1116: ("Defender", "Threat detected"), 1117: ("Defender", "Threat action recorded"),
-        1118: ("Defender", "Threat action error"), 1119: ("Defender", "Critical threat action error"),
-        5007: ("Defender", "Defender configuration changed")},
+    defender.PROVIDER: {code: ("Defender", label) for code, label in defender.ACTIONS.items()},
     "microsoft-windows-terminalservices-remoteconnectionmanager": {
         1149: ("RDP", "Remote Desktop authentication recorded")},
     "microsoft-windows-terminalservices-localsessionmanager": {
@@ -845,10 +842,6 @@ def _selected(data, category):
         if isinstance(value, str):
             if "\0" in value or "\n" in value or "\r" in value or "://" in value or len(value) > 4096:
                 continue
-            if category == "Defender" and key == "Path":
-                value = value.split(";", 1)[0].removeprefix("file:_").removeprefix("containerfile:_")
-                if not re.match(r"^[A-Za-z]:\\", value):
-                    continue
         meta.setdefault(key, value)
     return meta
 
@@ -953,6 +946,15 @@ def compact(event, *, command_lines=False, warn=lambda message: None):
     if category == "Host":
         if focused:
             meta["PreviousName"], meta["NewName"] = focused["Data"]
+    elif category == "Defender":
+        data = event.get("data", {})
+        if not isinstance(data, dict):
+            return None
+        names = _field_names(data)
+        if (not event["provider"].isascii() or any(name in names for name in
+                ("provider_name", "channel", "eventid", "eventrecordid", "computer", "timecreated_systemtime"))):
+            return None
+        meta.update(defender.project(event["event_id"], data, names))
     elif focused is not None:
         meta.update(focused)
     elif provider in RDP_CLIENT_PROVIDERS:

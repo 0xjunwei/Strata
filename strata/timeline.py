@@ -10,7 +10,7 @@ from . import __version__, case, evtx, indicator_fields, zone
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+SOURCE_FILTERS = EVENT_FILTERS | {"pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
                                  "link_anchor", "link_key"}
 
 PAGE_SIZE = 75
@@ -31,6 +31,7 @@ ACTIONS = {
     "transfer": ("Upload started", "Upload completed", "Upload finished", "Upload failed", "Upload cancelled",
                  "Download started", "Download completed", "Download failed", "Download cancelled"),
     "uploaded": ("Upload completed",),
+    "transcript": ("Transcript started", "Command time recorded", "Transcript ended"),
     "shortcut": ("Shortcut reference", "Jump List reference", "DestList reference", "Shortcut icon reference"),
     "references": ("Shortcut reference", "Jump List reference", "DestList reference",
                    "Shortcut icon reference", "RecentDocs reference"),
@@ -39,6 +40,8 @@ ACTIONS = {
     "tasks": ("Scheduled task definition", "TaskCache tree entry", "TaskCache task entry",
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
+_ACTIVITY_SOURCES = {"firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
+                     "uploaded": case.transfers.KIND, "transcript": case.TRANSCRIPTS}
 STATUSES = ("snapshot", "reconstructed", "partial", "unresolved")
 USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "UserName", "ParentUser",
                "MemberName", "ServiceAccount", "TargetAccount", "SubjectUserSid", "TargetUserSid",
@@ -109,7 +112,7 @@ def _log_match(raw, source, key, needle, path, action):
         hosts = indicator_fields.url_hosts({"ip"}, fields, zone=source == case.ZONE)
         return int(any(_address(value) == needle for _, value, _ in hosts))
     if key == "principal":
-        for field in USER_FIELDS:
+        for field in (("User", "RunAs user") if source == case.TRANSCRIPTS else USER_FIELDS):
             name = fields.get(field)
             if not isinstance(name, str) or not name:
                 continue
@@ -184,11 +187,24 @@ def _filter(db, args, *, times_only=False):
     columns = ("h.path AS historical_path, h.status AS path_status, h.explanation AS path_explanation"
                if has_paths else "NULL AS historical_path, NULL AS path_status, NULL AS path_explanation")
     reg_order = _registry(db, args, clauses, params, conditions)
+    activity_source = _ACTIVITY_SOURCES.get(args.get("activity"))
+    if activity_source:
+        clauses.append("s.kind=?")
+        params.append(activity_source)
+    if "pid" in args:
+        from . import timeline_pid
+        pid = timeline_pid.number(args["pid"])
+        db.create_function("recorded_pid", 3, timeline_pid.recorded, deterministic=True)
+        clauses.append("s.kind IN (" + ",".join("?" for _ in timeline_pid.KINDS) + ")")
+        params.extend(timeline_pid.KINDS)
+        clauses.append("recorded_pid(s.kind,e.action,e.details)=?")
+        params.append(pid)
+        conditions["pid"] = str(pid)
     if any(args.get(key) for key in EVENT_FILTERS):
         clauses.append("s.kind=?")
         params.append(case.EVENTS)
     elif args.get("principal") or args.get("ip"):
-        kinds = [case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML]
+        kinds = [case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML, case.TRANSCRIPTS]
         if args.get("ip") and not args.get("principal"):
             kinds.extend((case.firewall.KIND, case.ZONE, case.VISITS, case.BROWSER, *indicator_fields.LINK_SOURCES))
         clauses.append("s.kind IN (" + ",".join("?" for _ in kinds) + ")")
@@ -362,9 +378,9 @@ def _filter(db, args, *, times_only=False):
         raise ValueError("End precedes start.")
     # Keep restricted event searches on by_source. A chronological scan here
     # can otherwise deserialize millions of unrelated MFT and USN rows.
-    narrow = (zone_only or links_only or conditions.get("kind") not in (None, "MFT", "USN Journal")
+    narrow = (activity_source or zone_only or links_only or conditions.get("kind") not in (None, "MFT", "USN Journal")
               or SOURCE_FILTERS.intersection(conditions))
-    if times_only and not zone_only and not links_only and not (SOURCE_FILTERS | {"kind"}).intersection(conditions):
+    if times_only and not activity_source and not zone_only and not links_only and not (SOURCE_FILTERS | {"kind"}).intersection(conditions):
         # Timestamp-only queries don't need per-row lookups in the source table.
         sql = " FROM events e" + join
     elif narrow and not {"file", "reference", "start", "end"}.intersection(conditions):

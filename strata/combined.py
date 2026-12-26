@@ -20,9 +20,10 @@ from .manager import readonly
 
 MAX_CASES = 8
 FILTERS = frozenset(("q", "detail", "kind", "activity", "start", "end", "event_id",
-                     "record_id", "family", "principal", "ip", "computer", "provider"))
+                     "record_id", "family", "pid", "principal", "ip", "computer", "provider"))
 _LIMITS = ("Times are recorded UTC. Ties follow the selected case order and each case's record ID. "
            "Undated observations follow dated rows. Review clock differences and source coverage. "
+           "The same PID may refer to unrelated processes or different hosts. Verify the recorded field role. "
            "The same evidence can appear in more than one case. No duplicates are removed.")
 _CHANGED = "The selection changed. Run the combined timeline again before continuing."
 

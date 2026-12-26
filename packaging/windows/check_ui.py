@@ -53,6 +53,49 @@ def check_links(client, base):
     return anchor
 
 
+def check_transcripts(client, base, child, task):
+    def read(route):
+        with client.open(base + route, timeout=15) as response:
+            data = response.read()
+        if b"Synthetic report text" in data:
+            raise RuntimeError("Transcript body appeared in the demo response.")
+        return json.loads(data)
+
+    page = read("timeline?activity=transcript")
+    rows = page["records"]
+    markers = {"Transcript started": "20260312090200", "Command time recorded": "20260312090201",
+               "Transcript ended": "20260312090202"}
+    if page["total"] != 3 or len(rows) != 3 or {r["action"] for r in rows} != set(markers):
+        raise RuntimeError("Incorrect transcript marker selection.")
+    for row in rows:
+        fields = json.loads(row["details"])
+        if (row["kind"] != "PowerShell transcripts" or row["time"] is not None
+                or fields["Recorded time"] != markers[row["action"]] or fields["PID"] != 3280
+                or fields["Machine"] != "demo.invalid"):
+            raise RuntimeError("Incorrect transcript wall time, machine or PID.")
+    chart = read("histogram?activity=transcript")
+    if chart["dated"] != 0 or chart["undated"] != 3:
+        raise RuntimeError("Transcript markers require a UTC offset before dating.")
+
+    expected = {child["id"], task["id"], *(r["id"] for r in rows)}
+    hits = read("timeline?pid=3280")
+    export = read("timeline.json?pid=3280")
+    if (len(expected) != 5 or child["event_id"] != 4688 or task["event_id"] != 129
+            or hits["total"] != 5 or {r["id"] for r in hits["records"]} != expected
+            or export["filters"] != {"pid": "3280"} or len(export["records"]) != 5
+            or {r["id"] for r in export["records"]} != expected
+            or read("timeline?activity=transcript&pid=3281")["total"] != 0):
+        raise RuntimeError("PID scope differs across the timeline, transcript filter or export.")
+
+    change, = read("timeline?event_id=5007")["records"]
+    fields = json.loads(change["details"])
+    if (change["action"] != "Defender configuration changed" or fields["Category"] != "Defender"
+            or fields["Event ID"] != 5007 or fields["Record ID"] != 301
+            or fields["Old field"] != "Empty" or fields["New exclusion type"] != "Paths"
+            or fields["New exclusion"] != r"C:\Northwind\Archive" or fields["New value"] != "0x0"):
+        raise RuntimeError("Incorrect Defender configuration change projection.")
+
+
 def check(exe, root, manager, url):
     # No existing browser profile, recent cases or remote test service.
     base = url + manager.demo()
@@ -71,6 +114,7 @@ def check(exe, root, manager, url):
     with client.open(base + "pids?anchor=" + str(task["id"]), timeout=15) as response:
         if json.load(response)["records"][0]["delta_seconds"] != "-0.0210000":
             raise RuntimeError("Incorrect PID comparison interval.")
+    check_transcripts(client, base, child, task)
     with client.open(base + "timeline?activity=download", timeout=15) as response:
         download, = json.load(response)["records"]
     with client.open(base + "navigation?record=" + str(download["id"]), timeout=15) as response:
@@ -113,12 +157,14 @@ def check(exe, root, manager, url):
     anchor = check_links(client, base)
     target = base + "#record="
     render(exe, root / "process-inspector", target + str(child["id"]),
-           (b'id="sessionQuery"', b'id="pidForm"', b"78 records", b"<strong>Northwind</strong>",
+           (b'id="sessionQuery"', b'id="pidForm"', b"82 records", b"<strong>Northwind</strong>",
+            b'<input name="pid"', b'<option value="transcript">',
             b'<dialog id="record" open', b'<button id="pidPivot">', b'NewProcessId', b'0xcd0'))
     render(exe, root / "shortcut-inspector", target + str(anchor),
            (b'<dialog id="record" open', b'Budget Q1.xlsx', b'data-link-compare',
             b'Find related links', b'Shell Link tracker', b'LAB-DESK', b'Tracker file ID'))
-    print(f"{exe.name} rendered the 78-record demo. Session, PID, browser history, stream and shortcut checks passed.")
+    print(f"{exe.name} rendered the 82-record demo. Session, PID, transcript, Defender, browser history, "
+          "stream and shortcut checks passed.")
 
 
 def main():

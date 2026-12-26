@@ -147,6 +147,17 @@ def _observation(row):
             mismatch = data.get("URI mismatch") is True
             identity = _text(data.get("Principal"))
             search.append(_text(data.get("Declared URI")))
+            schedules = data.get("Trigger schedules")
+            if isinstance(schedules, list):
+                for schedule in schedules[:64]:
+                    if not isinstance(schedule, dict):
+                        continue
+                    for field in ("pattern", "interval", "duration", "start", "end", "start_utc",
+                                  "end_utc", "delay", "random_delay"):
+                        search.append(_text(schedule.get(field)))
+                    days = schedule.get("weekdays")
+                    if isinstance(days, list):
+                        search.extend(_text(day) for day in days[:7])
             for field in ("Executables", "Triggers", "Actions"):
                 values = data.get(field)
                 if isinstance(values, list):
@@ -289,7 +300,7 @@ def _where(filters):
 
 
 WHY = {
-    "XML": "On-disk definition. Its settings may have changed since the logged activity.",
+    "XML": "On-disk configuration. Trigger times do not prove execution. Settings can change.",
     "Tree": "Registry name-to-ID mapping. The key time is shared metadata.",
     "Tasks": "Registry ID-to-path mapping. A missing path cannot identify a task by name.",
     "Scheduler": "Task Scheduler event. Verify the instance, computer and action result separately.",

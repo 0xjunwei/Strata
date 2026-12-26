@@ -103,7 +103,7 @@ class PathReview:
                 if not match:
                     raise ValueError("The records do not share this field value and scope.")
                 scope = key.scope if key.scope == match.scope else ""
-                note = caution(key.kind, prior["kind"], row["kind"])
+                note = caution(key.kind, prior["kind"], row["kind"], fields=key.fields + match.fields)
                 if key.kind == "session":
                     # Follow and export must enforce the same rule as candidate
                     # search, even when a caller supplies a row ID directly.
@@ -142,6 +142,8 @@ def _candidates(db, key):
             kinds = [case.EVENTS]
         if key.kind in ("sid", "account", "tcp"):
             kinds.append(case.MEMORY)
+        if key.kind == "account":
+            kinds.append(case.TRANSCRIPTS)
         if key.kind == "tcp":
             kinds.append(case.firewall.KIND)
         if key.kind in ("service", "account", "sid"):

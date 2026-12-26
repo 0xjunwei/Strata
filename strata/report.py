@@ -20,6 +20,7 @@ _LIMITS = {
     "MFT": "A file record is a snapshot. Its timestamps cannot establish when a deletion occurred.",
     "Recycle Bin": "The recorded time refers to movement into the bin. Permanent deletion may occur later.",
     "Firewall records": "Confirm wall time and the recorded offset. Multiple copies of a row may survive in memory. Corroborate endpoints and PID independently.",
+    "PowerShell transcripts": "A recorded header or time marker cannot prove who ran a command. Check the original wall time and any supplied offset. Command bodies and output are omitted.",
     "Cloud transfers": "A client completion entry describes the recorded transfer. Confirm the date basis, file contents and recipient independently.",
     "Shortcuts": "Times belong to the recorded target. A tracker match alone cannot prove movement or execution.",
     "Jump Lists": "A DestList time dates an entry modification. Confirm any use of the target with independent evidence.",

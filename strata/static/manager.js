@@ -110,27 +110,36 @@ $("memoryBrowse").onclick=async()=>{
     if(path && current===memoryRevision){$("memoryPath").value=path;await inspectMemory();}
   } catch(error){message("memoryError",error.message);}
 };
-function firewallOffset(){
-  return $("firewallOffset").value.trim().replace(/^−/,"-");
+// The analyst supplies a source-specific wall clock offset. Never infer
+// one from the viewer's timezone or carry a selection to another input.
+function offsetControl(source,status){
+  const field=$(source+"Offset");
+  const value=()=>field.disabled?"":field.value.trim().replace(/^−/,"-");
+  function validate(){
+    const offset=value();
+    const invalid=offset && !/^[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/.test(offset);
+    const error=invalid?"Use a signed offset from −14:00 to +14:00, or leave it blank.":"";
+    field.setCustomValidity(error);
+    field.setAttribute("aria-invalid",String(!!error));
+    $(status).textContent=error || (offset?
+      "Convert "+source+" times from UTC"+offset+" to UTC. The original times are retained.":
+      "Leave blank to keep "+source+" records undated in the timeline.");
+  }
+  function reset(visible){
+    hidden(source+"Panel",!visible);
+    field.disabled=!visible;
+    field.value="";
+    validate();
+  }
+  field.oninput=()=>{validate();buttons();message("createError");};
+  return {reset,value,valid:()=>field.disabled || field.validity.valid};
 }
-function validateOffset(){
-  const field=$("firewallOffset");
-  const value=field.disabled?"":firewallOffset();
-  const invalid=value && !/^[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/.test(value);
-  const error=invalid?"Use a signed offset from −14:00 to +14:00, or leave it blank.":"";
-  field.setCustomValidity(error);
-  field.setAttribute("aria-invalid",String(!!error));
-  $("offsetStatus").textContent=error || (value?
-    "Convert firewall times from UTC"+value+" to UTC. The original times are retained.":
-    "Leave blank to keep firewall records undated in the timeline.");
-}
-$("firewallOffset").oninput=()=>{validateOffset();buttons();message("createError");};
+const firewall=offsetControl("firewall","offsetStatus");
+const transcript=offsetControl("transcript","transcriptStatus");
 function clearSelection(){
   inspected=null;
-  hidden("firewallPanel");
-  $("firewallOffset").disabled=true;
-  $("firewallOffset").value="";
-  validateOffset();
+  firewall.reset(false);
+  transcript.reset(false);
   $("volumes").replaceChildren();
   hidden("registryPanel");
   hidden("commandPanel");
@@ -170,7 +179,7 @@ function buttons(){
     "Choose at least one same-host export.";
   $("memoryInspect").disabled=!$("memoryPath").value.trim();
   $("create").disabled=!!(busy || !selected || !title || !$("destination").value.trim() ||
-    (kind==="memory" && !$("firewallOffset").validity.valid) ||
+    !firewall.valid() || !transcript.valid() ||
     ($("attachMemory").checked && (!memorySelection || !count)));
   $("inspect").disabled=!$("sourcePath").value.trim();
   $("filename").textContent=title?"Creates "+title+".sqlite":"Evidence is opened read-only.";
@@ -201,7 +210,10 @@ function showVolumes(data) {
     const radio=document.createElement("input");
     radio.type="radio"; radio.name="volume"; radio.value=v.number;
     radio.checked=data.volumes.length===1;
-    radio.onchange=buttons;
+    radio.onchange=()=>{
+      transcript.reset(true);
+      buttons();
+    };
     const copy=document.createElement("span");
     const caption=document.createElement("small");
     caption.textContent="Offset "+v.offset.toLocaleString("en-US")+" bytes · Serial "+v.serial;
@@ -237,8 +249,8 @@ async function inspectSource(path) {
     showVolumes(result);
     $("historyCount").textContent=historyCount(result);
     const capture=kind==="memory";
-    hidden("firewallPanel",!capture);
-    $("firewallOffset").disabled=!capture;
+    firewall.reset(capture);
+    transcript.reset(kind==="folder" || kind==="image" && result.volumes.length===1);
     hidden("historyPanel",capture || kind==="folder" && !result.history_mains);
     hidden("registryPanel",capture);
     hidden("commandPanel",capture);
@@ -368,11 +380,12 @@ $("newCase").onsubmit=async e=>{
   try {
     const volume=kind!=="image"?null:Number(document.querySelector("input[name=volume]:checked")?.value);
     const memory=$("attachMemory").checked?{memory_key:memorySelection.memory_key,memory_files:memoryFiles()}:{};
-    const options=kind==="memory"?{firewall_offset:firewallOffset() || null}:{
+    const options=kind==="memory"?{firewall_offset:firewall.value() || null}:{
       command_lines:$("commandLines").checked,
       registry_replay:$("registryReplay").checked,
       history_mode:historyMode()
     };
+    if(kind!=="memory" && transcript.value()) options.transcript_offset=transcript.value();
     const result=await api("create",{key:inspected.key,volume,title:$("name").value.trim(),
                                     directory:$("destination").value.trim(),...options,...memory});
     $("cancel").disabled=false;

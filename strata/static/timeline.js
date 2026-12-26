@@ -76,6 +76,13 @@ async function timelinePage(offset=0){
     }
     filters.zone_id=String(Number(id));
   }
+  if(filters.pid && (!/^(?:[0-9]{1,10}|0x[0-9a-f]{1,8})$/i.test(filters.pid) ||
+      Number(filters.pid)<1 || Number(filters.pid)>4294967295)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline("Enter a positive process ID such as 3280 or 0xcd0.");
+    return;
+  }
   if(filters.computer && !validComputer(filters.computer)){
     filterChanged();
     $("eventFilters").open=true;
@@ -114,6 +121,7 @@ async function timelinePage(offset=0){
     timelineResult={...result,filters:{...filters,offset}};
     const {records,total,page_size:size}=result;
     activity.draw(filters,total,request);
+    if(filters.pid) warnTimeline("PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.");
     $("matches").textContent=num(total)+" matching record"+(total===1?"":"s");
     $("results").innerHTML=records.length?eventHTML(records,true):
       '<p class="empty">No matching records. Try a different window or remove a filter.</p>';
@@ -232,6 +240,14 @@ function focusHistory(data){
   timelinePage();
   window.scrollTo(0,0);
 }
+function focusTimelinePid(pid){
+  initTimeline();
+  clearFilters();
+  $("filters").elements.pid.value=String(pid);
+  $("eventFilters").open=true;
+  timelinePage();
+  $("filters").elements.pid.scrollIntoView({block:"center"});
+}
 function focusComputer(name){
   if(!validComputer(name)) return;
   initTimeline();
@@ -271,7 +287,8 @@ function familyHint(){
     Clock:"Compare the previous and new UTC values in Security 4616 and Kernel-General 1. The timeline keeps the recorded event time. Routine synchronization can also change the clock.",
     Boot:"Check the provider and channel. Service restarts, shutdown requests and reports of an earlier interruption are distinct from operating system starts.",
     Host:"EventLog 6011 records a computer name change. The Computer filter matches the event header. Open the record to check the previous and new names.",
-    Defender:"Compare the detected path and detection ID in 1116 with an action in 1117. Check process records independently for later execution.",
+    Defender:"Compare detection 1116 with action 1117. Check restore 1009 and configuration 5007 separately. Verify any later execution with a process record.",
+    PowerShell:"Events 4103 and 4104 identify a writer PID. Clear this family before comparing that number with transcript headers, memory and process creation.",
     Task:"Compare registration with task starts, action results and process creation. Event 129 records a process ID without an instance GUID.",
     Share:"A 5145 access check alone cannot establish a completed copy. Check the destination journal and compare file hashes."
   })[$("family").value]||generalHint;
