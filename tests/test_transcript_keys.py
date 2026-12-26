@@ -90,7 +90,8 @@ class TranscriptKeys(unittest.TestCase):
                             frame, frame, "Command start time: 20260312030406", frame,
                             "private-token ignore.invalid", frame, "PowerShell transcript end",
                             "End time: 20260312030407", frame])
-        (folder / "PowerShell_transcript.example.txt").write_text(text)
+        # Preserve the existing CRLF delimiters even on Windows.
+        (folder / "PowerShell_transcript.example.txt").write_bytes(text.encode("utf-8"))
         (folder / "defender.evtx").write_bytes(sample_evtx.generate(
             [(2, 5007, [("Old Value", OLD), ("New Value", NEW)], STAMP)],
             provider=defender.PROVIDER, channel=defender.CHANNEL))
