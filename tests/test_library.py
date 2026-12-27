@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from strata import case
-from strata.library import inventory
+from strata.library import browser_inventory, inventory
 
 
 class LibraryTest(unittest.TestCase):
@@ -21,7 +21,7 @@ class LibraryTest(unittest.TestCase):
             db.executescript(case.SCHEMA + case.SOURCE_TOTALS + """
                 INSERT INTO info VALUES ('Local', 0);
                 INSERT INTO sources (kind,issues) VALUES ('USN Journal',1),('MFT',0),('USN Journal',2),('MFT',5);
-                INSERT INTO source_totals VALUES (1,3,'2024-03','2024-05'),(2,2,NULL,NULL),(3,5,'2024-02','2024-04');
+                INSERT INTO source_totals(source_id,n,first,last) VALUES (1,3,'2024-03','2024-05'),(2,2,NULL,NULL),(3,5,'2024-02','2024-04');
             """)
 
     def query(self):
@@ -62,11 +62,41 @@ class LibraryTest(unittest.TestCase):
         self.assertNotIn("events", reads)
         self.assertEqual(self.path.stat().st_mtime_ns, before.st_mtime_ns)
 
+    def test_browser_spans_keep_ticks_and_exclude_unverified_ranges(self):
+        def stamp(tick, suffix="Z"):
+            return f"2024-01-01T00:00:00.{tick:07}{suffix}"
+
+        big = 2**53 + 1
+        self.change("CREATE TABLE inventory_totals(kind,inputs,n,issues,first,last)")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executemany("INSERT INTO inventory_totals VALUES (?,1,?,?,?,?)", [
+                ("MFT", big, big, stamp(1), stamp(2)),
+                ("USN Journal", 2, 0, stamp(2, "+00:00"), stamp(5, "+00:00")),
+                ("Local", 1, 0, stamp(6, ""), stamp(7, "")),
+                ("Invalid", 1, 0, stamp(6), stamp(7, "1Z")),
+                ("Missing", 1, 0, None, None),
+            ])
+            db.commit()
+        before = self.path.read_bytes()
+        card, = browser_inventory(self.root, self.recent)
+        rows = {row["kind"]: row for row in card["kinds"]}
+        self.assertEqual(rows["MFT"]["span"], [0, 25])
+        self.assertEqual(rows["USN Journal"]["span"], [25, 100])
+        for kind in ("Local", "Invalid", "Missing"):
+            self.assertNotIn("span", rows[kind])
+        self.assertEqual(rows["Local"]["first"], stamp(6, ""))
+        self.assertEqual(rows["USN Journal"]["last"], stamp(5, "+00:00"))
+        self.assertEqual(card["records"], str(big + 5))
+        self.assertEqual(rows["MFT"]["n"], str(big))
+        self.assertEqual(rows["MFT"]["issues"], str(big))
+        self.assertEqual(self.query()["records"], big + 5)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_large_legacy_inventory_preserves_totals(self):
         self.change("""WITH RECURSIVE seq(i) AS (
                        VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<20000)
                        INSERT INTO sources(kind) SELECT 'Zone.Identifier' FROM seq;
-                       INSERT INTO source_totals SELECT id,1,NULL,NULL FROM sources WHERE id>4;""")
+                       INSERT INTO source_totals(source_id,n,first,last) SELECT id,1,NULL,NULL FROM sources WHERE id>4;""")
         card = self.query()
         self.assertEqual(card["status"], "ready")
         self.assertEqual(card["records"], 20010)

@@ -76,7 +76,9 @@ def _values(raw, digest, source, locator, entity, path, name, undated, stamp):
         fields = [v.decode("utf-8") for v in (source, locator, entity, path, name)]
         if any("\0" in value for value in fields) or readers.target_name(fields[3]) != fields[4]:
             return None
-        if fields[2] != "path:" + fields[3].casefold():
+        # Older cases stored full Unicode folds. Accept either derivation
+        # from this exact target without using the entity as a link key.
+        if fields[2] not in ("path:" + observables.windows_key(fields[3]), "path:" + fields[3].casefold()):
             return None
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=distinct_fields,
                           parse_float=_score, parse_constant=_invalid)

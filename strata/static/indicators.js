@@ -25,7 +25,7 @@
       '<input type="text" id="iocPath" aria-label="Second case path" placeholder="Path to a STRATA .sqlite case" spellcheck="false" hidden>'+
       '<div class="iocCommands"><button type="button" id="iocReset">Clear</button><button type="submit" class="primary">Search indicators</button></div></div>'+
       '<details id="iocGuide"><summary>Supported formats and matching rules</summary>'+
-      '<p>Paste one value per line or use <code>type,value</code>. Import a CSV with <code>Type,Observable</code> headers and an optional <code>Label</code> or <code>Assessment</code> column. Matching ignores case and uses complete structured values. Duplicates share a row.</p>'+
+      '<p>Paste one value per line or use <code>type,value</code>. Import a CSV with <code>Type,Observable</code> headers and an optional <code>Label</code> or <code>Assessment</code> column. Matching uses complete structured values. Windows names ignore case without expanding single letters into multiple characters or equating non-ASCII lookalikes with ASCII. Duplicates share a row.</p>'+
       '<p>Use <code>ip</code>, <code>tcp</code>, <code>sha256</code>, <code>filename</code>, <code>account</code>, <code>path</code>, <code>domain</code>, <code>task</code>, <code>service</code> or <code>registry</code>. Specify types for domains, tasks, services and accounts without a domain. Use an explicit Registry hive such as HKLM or HKCU. HKCU checks every indexed user hive. A plain name is treated as a filename.</p>'+
       '<p>Searches use local indexed fields. No DNS lookup or file upload. A drive-qualified path and a volume-relative NTFS path are separate values. An address in a hostname or shared path can be a reference without a connection.</p></details>'+
     '</form>'+
@@ -42,7 +42,7 @@
   async function post(path,body){
     const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-STRATA":"1"},
       body:JSON.stringify(body)});
-    const data=await response.json();
+    const data=parseEvidenceJSON(await response.text());
     if(!response.ok) throw Error(data.error || "Unable to access this search.");
     return data;
   }
@@ -82,7 +82,10 @@
   }
   tab.onclick=async()=>{
     page("indicators");
-    if(loaded) return;
+    if(loaded){
+      if(report) revealSelection();
+      return;
+    }
     try{
       if(!info) info=await api("summary");
       $("iocCurrent").innerHTML=label(0,info.title);
@@ -135,28 +138,53 @@
 
 
   const hasMatches=i=>report.cases.some(c=>c.results[i].count);
+  function preview(value){
+    // Preserve both ends of a path and avoid splitting a surrogate pair.
+    if(value.length<=96) return esc(value);
+    const chars=Array.from(value);
+    if(chars.length<=68) return esc(value);
+    return esc(chars.slice(0,24).join("")+"…"+chars.slice(-44).join(""));
+  }
+  function selectedValue(value){
+    if(value.length<=96) return '<bdi>'+esc(value)+'</bdi>';
+    return '<bdi>'+preview(value)+'</bdi><details class="iocFull"><summary>Full indicator</summary>'+
+      '<bdi>'+esc(value)+'</bdi></details>';
+  }
   function inspect(){
     const entry=report.indicators[selected], c=report.cases[side], r=c.results[selected];
     const active=$("iocGrid").querySelector('[data-index="'+selected+'"]');
     $("iocGrid").querySelectorAll("[data-index]").forEach(row=>row.setAttribute("aria-pressed",String(row===active)));
     $("iocInspector").innerHTML=
-      '<div class="iocFocus"><span>'+types[entry.kind]+'</span><bdi>'+esc(entry.value)+'</bdi>'+
+      '<div class="iocFocus"><span>'+types[entry.kind]+'</span>'+selectedValue(entry.value)+
       (entry.label?'<p>'+esc(entry.label)+'</p>':'')+'</div>'+
       '<div class="iocSides">'+report.cases.map((v,i)=>
         '<button data-side="'+i+'" aria-pressed="'+(side===i)+'">'+label(i,v.title)+'</button>').join("")+'</div>'+
       '<div class="iocStats"><strong>'+num(r.count)+' matching record'+(r.count===1?'':'s')+'</strong>'+
-      (r.first?'<span>'+stamp(r.first)+(r.last!==r.first?' – '+stamp(r.last):'')+' UTC</span>':'')+
+      (r.first?'<span>'+reviewTime(r.first)+(r.last!==r.first?' – '+reviewTime(r.last):'')+' UTC</span>':'')+
       (r.undated?'<span>'+num(r.undated)+' undated</span>':'')+'</div>'+
       (r.count?'<div class="iocBreakdown">'+Object.entries(r.by_source).map(([kind,n])=>esc(kind)+' <strong>'+num(n)+'</strong>').join(' · ')+'</div>':'')+
       (r.count?'<div class="iocBreakdown" title="Each record counts under its first matching field">Fields · '+
         Object.entries(r.by_field).map(([field,n])=>esc(field)+' <strong>'+num(n)+'</strong>').join(' · ')+'</div>':'')+
+      (r.sample_limited?'<p class="iocBreakdown">Large examples reached the text limit. The count includes every match.</p>':"")+
       (r.samples.length?
       '<div class="iocListLabel">Source records · '+num(r.samples.length)+' of '+num(r.count)+' shown'+(side?' · Opens the second case':'')+'</div>'+
-      '<div class="iocSamples">'+r.samples.map(s=>'<button type="button" data-source="'+Number(s.id)+'">'+
-      '<span class="iocTime">'+stamp(s.time)+'</span><span><strong>'+esc(s.action)+'</strong>'+
-      '<small>'+esc(s.kind)+(s.record?' · Record '+esc(s.record):' · Row '+num(s.id))+'</small>'+
-      '<code>'+esc(s.field)+' = <bdi>'+esc(s.observed)+'</bdi></code></span><span aria-hidden="true">'+(side?'↗':'›')+'</span></button>').join("")+'</div>':
+      '<div class="iocSamples">'+r.samples.map(s=>'<div class="iocSample"><button type="button" data-source="'+Number(s.id)+'">'+
+      '<span class="iocTime">'+reviewTime(s.time)+'</span><span><strong>'+esc(s.action)+'</strong>'+
+      '<small>'+esc(s.kind)+(s.record?' · Record '+esc(s.record):' · Row '+num(s.id))+'</small>'+wallClockSummary(s)+
+      '<code>'+esc(s.field)+' = <bdi>'+preview(s.observed)+'</bdi></code></span><span aria-hidden="true">'+(side?'↗':'›')+'</span></button>'+reviewSource(s)+'</div>').join("")+'</div>':
+      r.count?'<p class="iocEmpty">Inspect the matching records in the case timeline.</p>':
       '<p class="iocEmpty">No matching indexed fields. Review the available evidence before ruling out activity.</p>');
+  }
+
+  // Keep the selected row below the sticky header without scrolling the
+  // whole workbench or stealing focus from the Matches only checkbox.
+  function revealSelection(){
+    const grid=$("iocGrid"), active=grid.querySelector('[aria-pressed=true]');
+    if(!active || !grid.clientHeight) return;
+    const top=active.offsetTop-grid.firstElementChild.offsetHeight;
+    if(top<grid.scrollTop || active.offsetTop+active.offsetHeight>grid.scrollTop+grid.clientHeight)
+      grid.scrollTop=top;
+    return active;
   }
 
   function grid(){
@@ -167,7 +195,7 @@
     $("iocGrid").innerHTML='<div class="iocHead"><span>Indicator</span>'+
       report.cases.map((c,i)=>'<span title="'+esc(c.title)+'">'+letters[i]+'</span>').join("")+'</div>'+
       rows.map(({entry,i})=>'<button data-index="'+i+'" class="iocLine"><span><small>'+types[entry.kind]+'</small>'+
-        '<bdi title="'+esc(entry.value)+'">'+esc(entry.value)+'</bdi></span>'+
+        '<bdi title="'+esc(entry.value)+'">'+preview(entry.value)+'</bdi></span>'+
         report.cases.map((c,k)=>'<span aria-label="Case '+letters[k]+' · '+num(c.results[i].count)+' records" class="'+
           (c.results[i].count?'iocMatch':'')+'">'+num(c.results[i].count)+'</span>').join("")+'</button>').join("");
     if(!rows.length){
@@ -179,6 +207,7 @@
       side=Math.max(0,report.cases.findIndex(c=>c.results[selected].count));
     }
     inspect();
+    return revealSelection();
   }
 
   function display(data){
@@ -197,7 +226,9 @@
     notice("");
     selected=Math.max(0,report.indicators.findIndex((_,i)=>hasMatches(i)));
     side=Math.max(0,report.cases.findIndex(c=>c.results[selected].count));
-    grid();
+    const active=grid();
+    if(active && (document.activeElement===document.body || document.activeElement===$("iocStop")))
+      active.focus();
   }
   $("iocHits").onchange=grid;
   $("iocGrid").onclick=e=>{
@@ -206,6 +237,7 @@
     selected=Number(row.dataset.index);
     side=Math.max(0,report.cases.findIndex(c=>c.results[selected].count));
     inspect();
+    revealSelection();
   };
   $("iocInspector").onclick=async e=>{
     const button=e.target.closest("button");

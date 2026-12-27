@@ -21,6 +21,7 @@
         <button id="combinedAdd" type="button">Add case</button>
       </div>
       <p id="combinedPickMessage" role="status"></p>
+      <div id="investigation"></div>
       <form id="combinedForm" autocomplete="off">
         <div class="mergeFields">
           <label>Scope<select name="scope"><option value="events">All records</option><option value="findings">Saved findings</option></select></label>
@@ -33,6 +34,7 @@
         <details id="combinedMore">
           <summary>More filters<span id="combinedExtra"></span></summary>
           <div class="mergeFields">
+            <label>Time coverage<select name="time_scope"></select></label>
             <label>Event family<select name="family"></select></label>
             <label>Event IDs<input name="event_id" placeholder="4624, 4648, 1149" maxlength="110"></label>
             <label>EVTX record ID<input name="record_id" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
@@ -65,7 +67,7 @@
   const status=$("combinedStatus"), controls=$("combinedControls"), pick=$("combinedPickMessage");
   const cases=[], titles=new Map(), limit=8;
   let reviewed=null, revision=0, picking=false, loaded=false;
-  for(const key of ["activity","family"]){
+  for(const key of ["activity","family","time_scope"]){
     const options=$("filters").elements[key].options;
     form.elements[key].replaceChildren(...Array.from(options,o=>new Option(o.text,o.value)));
   }
@@ -80,6 +82,7 @@
   function key(i){
     return '<span class="mergeKey">'+String.fromCharCode(65+i)+'</span>';
   }
+  const resetInvestigation=investigationPanel(cases);
   function selection(){
     $("combinedCases").innerHTML=cases.map((item,i)=>
       '<div role="listitem">'+key(i)+'<bdi title="'+esc(item.path || item.title)+'">'+esc(item.title)+'</bdi>'+
@@ -107,8 +110,9 @@
     status.textContent=message;
     const n=Array.from($("combinedMore").querySelectorAll("input,select")).filter(c=>c.value).length;
     $("combinedExtra").textContent=n?" · "+n+" applied":"";
-    $("combinedScopeNote").textContent=form.elements.scope.value==="findings"?
-      "Includes local analyst notes in results and exports. Sort uses evidence times.":"Time bounds exclude undated records. Leave both blank to include them.";
+    $("combinedScopeNote").textContent=(form.elements.scope.value==="findings"?
+      "Includes local analyst notes in results and exports. ":"")+
+      "UTC bounds exclude undated records. Use More filters to review undated records separately.";
   }
   tab.onclick=async()=>{
     page("combined");
@@ -133,6 +137,7 @@
   $("combinedCases").onclick=event=>{
     const item=event.target.closest("[data-remove]");
     if(!item || picking) return;
+    resetInvestigation();
     cases.splice(Number(item.dataset.remove),1);
     controls.open=true;
     selection();
@@ -172,6 +177,7 @@
       const token=/^view\/([\w-]+)\/$/.exec(url)?.[1];
       if(!token) throw new Error("Could not register this case.");
       const title=titles.get(value) || value.split(/[\\/]/).pop();
+      resetInvestigation();
       cases.push({token,title,path:value});
       path.value="";
     }catch(error){
@@ -195,18 +201,46 @@
   },true);
 
   function brief(value){
-    return esc(value && value.length>350?value.slice(0,350)+"…":value);
+    // Truncate only the preview and never split a Unicode surrogate pair.
+    if(typeof value==="string" && value.length>350){
+      let end=0, count=0;
+      for(const character of value){
+        if(count++===350) return esc(value.slice(0,end)+"…");
+        end+=character.length;
+      }
+    }
+    return esc(value);
   }
   function eventLabel(r){
-    if(r.kind==="PowerShell transcripts"){
-      try{return '<span class="mergeContext">'+transcriptContext(JSON.parse(r.details)).join(" · ")+'</span>';}
+    if(r.kind==="Memory observations" || r.kind==="Cloud transfers" || r.kind==="Firewall records"){
+      try{
+        const format=r.kind==="Firewall records"?firewallContext:
+          r.kind==="Cloud transfers"?transferClockContext:memoryClockContext;
+        const data=JSON.parse(r.details);
+        const clock=format(data);
+        if(r.kind==="Memory observations"){
+          if(data.PID!=null) clock.unshift("PID "+esc(data.PID));
+          if(data.Owner) clock.push("Owner "+esc(data.Owner));
+          if(data.State) clock.push(esc(data.State));
+        }
+        return clock.length?'<span class="mergeContext">'+clock.join(" · ")+'</span>':"";
+      }catch{return "";}
+    }
+    if(browserKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
+      try{
+        const context=browserKind(r.kind)?browserLabels(r.kind,JSON.parse(r.details)):
+          r.kind==="SRUM network usage"?srumContext(r.details,r.action):transcriptContext(JSON.parse(r.details));
+        return context.length?'<span class="mergeContext">'+context.join(" · ")+'</span>':"";
+      }
       catch{return "";}
     }
     if(r.kind!=="Windows events") return "";
     try{
       const fields=JSON.parse(r.details);
       return '<span class="mergeContext">'+[fields.Computer,"Event "+fields["Event ID"],
-        "Record "+exactRecordId(fields,r.locator)].filter(Boolean).map(brief).join(" · ")+'</span>';
+        "Record "+exactRecordId(fields,r.locator),...networkLabels(fields),...processRoleLabels(fields,r.path),
+        ...serviceLabels(fields),...defenderLabels(fields),logonLabel(fields),...logonContext(fields),
+        ...schedulerLabels(fields),...rdpLabels(fields,r.path)].filter(Boolean).map(brief).join(" · ")+'</span>';
     }catch{return "";}
   }
   function rows(data){
@@ -217,8 +251,7 @@
         day=date;
         html+='<h2>'+esc(day)+(r.time?" · UTC":" observations")+'</h2>';
       }
-      const time=r.time?esc(r.time.slice(11,19))+'<small>'+esc(r.time.slice(19).replace(/Z$/,""))+'</small>':"—";
-      html+='<details data-result="'+i+'"><summary><time>'+time+'</time>'+
+      html+='<details data-result="'+i+'"><summary>'+eventTime(r.time)+
         '<span class="mergeCase">'+key(r.case_index)+'<bdi>'+brief(r.case_title)+'</bdi></span>'+
         '<span class="mergeAction"><strong>'+esc(r.action)+'</strong><bdi>'+brief(r.historical_path || r.path)+'</bdi>'+
         eventLabel(r)+(r.note?'<span class="mergeComment">Note · '+brief(r.note)+'</span>':'')+'</span>'+
@@ -227,30 +260,24 @@
     $("combinedRows").innerHTML=html;
   }
   function expand(element,r){
-    const fields=[
-      ["Case",r.case_title],["Recorded time",r.time || "Undated"],["Record","R"+r.id],
-      ["Observed path",r.path],["Historical path",r.historical_path],["Path status",r.path_status],
-      ["Explanation",r.path_explanation],["Source",r.source],["Locator",r.locator],
-      ["Source SHA-256",r.sha256],["Analyst note",r.note],["Saved UTC",r.saved_utc]
-    ];
-    // Use the original details for numbers beyond JavaScript's exact integer range.
+    // The same record must carry the same clock interpretation, field roles
+    // and hash scope when opened here or in its own case.
+    let data;
     try{
-      const details=JSON.parse(r.details,(_,v)=>{
-        if(typeof v==="number" && Math.abs(v)>Number.MAX_SAFE_INTEGER) throw new Error();
-        return v;
-      });
-      for(const [field,value] of Object.entries(details))
-        fields.push([field,typeof value==="object"?JSON.stringify(value):value]);
+      data=parseEvidenceJSON(r.details);
     }catch{
-      fields.push(["Parser details",r.details]);
+      data={"Parser details":r.details};
     }
-    const context=hints[r.kind];
+    if(!data || typeof data!=="object" || Array.isArray(data)) data={"Parser details":r.details};
+    if(r.kind==="Windows events" && "Record ID" in data) data["Record ID"]=exactRecordId(data,r.locator);
     const body=document.createElement("div");
     body.className="mergeEvidence";
-    body.innerHTML='<button type="button" data-open="'+element.dataset.result+'">Open record in case '+
-      String.fromCharCode(65+r.case_index)+' ↗</button>'+(context?'<p>'+esc(context)+'</p>':'')+
-      '<dl>'+fields.filter(([,v])=>v!=null && v!=="").map(([k,v])=>
-        '<dt>'+esc(k)+'</dt><dd><bdi>'+esc(v)+'</bdi></dd>').join("")+'</dl>';
+    evidenceDetails(body,r,data,r.case_title);
+    const open=document.createElement("button");
+    open.type="button";
+    open.dataset.open=element.dataset.result;
+    open.textContent="Open record in case "+String.fromCharCode(65+r.case_index);
+    body.prepend(open);
     element.append(body);
   }
   $("combinedRows").addEventListener("toggle",event=>{
@@ -283,10 +310,23 @@
     }
     return labels.join("   /   ");
   }
+  function revealStatus(){
+    if(!panel.hidden && document.activeElement===status) status.scrollIntoView({block:"center"});
+  }
   async function build(offset=0){
     if(cases.length<2 || picking) return;
+    if(form.elements.time_scope.value==="undated" && (form.elements.start.value || form.elements.end.value)){
+      clear("Clear both UTC bounds to review undated records.");
+      controls.open=true;
+      $("combinedMore").open=true;
+      status.focus({preventScroll:true});
+      revealStatus();
+      return;
+    }
     const prior=reviewed;
     clear("Reading selected cases…");
+    status.focus({preventScroll:true});
+    revealStatus();
     const request=revision;
     $("combinedRun").disabled=true;
     const params=new URLSearchParams();
@@ -313,10 +353,12 @@
       }
       rows(data);
       $("combinedSummary").textContent=describe();
-      controls.open=false;
+      // Keep a filter visible if the reviewer moved there during the request.
+      if(!controls.contains(document.activeElement)) controls.open=false;
       status.textContent="Records "+num(offset+1)+"–"+num(offset+count)+" · "+cases.length+" cases";
-      $("combinedNotice").textContent=(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"UTC as recorded. Check clock differences. Ties follow case order. "+
-        "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.");
+      $("combinedNotice").textContent=(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"UTC order includes converted clocks. Check each time basis. Ties follow case order. "+
+        "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.")+
+        browserExportWarning(data.filters);
       $("combinedNotice").hidden=false;
       $("combinedPager").hidden=!offset && !data.more;
       $("combinedPrev").disabled=!offset;
@@ -325,16 +367,16 @@
       $("combinedCsv").href="combined.csv?"+params;
       $("combinedJson").href="combined.json?"+params;
       $("combinedExports").hidden=false;
-      if(!panel.hidden){
-        status.focus({preventScroll:true});
-        window.scrollTo(0,0);
-      }
     }catch(error){
       if(request!==revision) return;
       clear(error.message);
       controls.open=true;
+      revealStatus();
     }finally{
-      if(request===revision) $("combinedRun").disabled=false;
+      if(request===revision){
+        $("combinedRun").disabled=false;
+        revealStatus();
+      }
     }
   }
   form.onsubmit=e=>{e.preventDefault();build();};

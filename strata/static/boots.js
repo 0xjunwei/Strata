@@ -14,7 +14,7 @@
     '<div class="heading"><h1>Boot activity</h1><div class="exports" id="bootExports" hidden>'+
       '<a id="bootCSV" download>Export CSV</a><a id="bootJSON" download>Export JSON</a></div></div>'+
     '<div id="bootAnchor" hidden><div class="bootAnchorHead">'+
-      '<strong id="bootFocus"></strong><button id="bootClearAnchor">Clear selection</button></div>'+
+      '<strong id="bootFocus" tabindex="-1"></strong><button id="bootClearAnchor">Clear selection</button></div>'+
       '<div id="bootContext"></div><p id="bootContextHint"></p></div>'+
     '<div class="bootTools"><p id="bootHelp"></p>'+
       '<form id="bootForm" autocomplete="off"><input type="search" id="bootComputer" aria-label="Exact recorded computer name" '+
@@ -23,7 +23,7 @@
     '<div id="bootScopes" role="group" aria-label="Events to show and export">'+
       Object.entries(scopes).map(([key,[label]])=>'<button data-boot-scope="'+key+'">'+label+' <span></span></button>').join("")+'</div>'+
     '<div id="bootNotices" hidden></div><p id="bootError" role="alert"></p>'+
-    '<div class="bootSummary" role="status"><strong id="bootStatus"></strong><span id="bootCounts"></span></div>'+
+    '<div class="bootSummary" role="status"><strong id="bootStatus" tabindex="-1"></strong><span id="bootCounts"></span></div>'+
     '<div id="bootRows"></div><div class="pager" id="bootPager" hidden>'+
       '<button id="bootPrev">Previous</button><span id="bootRange"></span><button id="bootNext">Next</button></div>'+
     '<p id="bootLimit"></p>';
@@ -43,10 +43,9 @@
   }
   function source(row,index){
     const file=row.source.split(/[\\/]/).pop();
-    return '<div class="bootSource">'+record(row,index)+
-      '<details><summary>Source '+esc(row.source_id)+' · <bdi>'+esc(file)+'</bdi></summary>'+
-      '<div><bdi>'+esc(row.source)+'</bdi><strong>Channel</strong><bdi>'+esc(row.channel)+'</bdi>'+
-      '<strong>SHA-256</strong><code>'+esc(row.sha256||"Unavailable")+'</code></div></details></div>';
+    return '<div class="bootSource">'+record(row,index)+eventCitation(row,file,[
+      ["Reported UTC",row.reported_time],["Recorded Sysmon UtcTime",row.event_time_raw],
+      ["Sysmon clock status",row.event_time_status]])+'</div>';
   }
   function observation(row){
     const reported=row.event_id===12 || row.event_id===13;
@@ -65,11 +64,16 @@
   }
   function marker(label,row,key){
     return '<div><small>'+label+'</small>'+(row?
-      '<strong>'+esc(row.action||"Selected event")+' · '+esc(row.event_id)+'</strong>'+timestamp(row.time)+record(row,key):
+      '<strong>'+esc(row.action||"Selected event")+' · '+esc(row.event_id)+'</strong>'+timestamp(row.time)+source(row,key):
       '<span class="bootMissing">Unknown · no unique marker</span>')+'</div>';
   }
   function context(item){
-    $("bootFocus").innerHTML="Events on <bdi>"+esc(item.computer)+"</bdi>";
+    $("bootFocus").innerHTML=(item.computer_usable?"Events on ":"Recorded label · ")+"<bdi>"+esc(item.computer)+"</bdi>";
+    if(!item.computer_usable){
+      $("bootContext").innerHTML=marker("Selected · UTC",item,"selected");
+      $("bootContextHint").textContent="Startup context unavailable. The rows below match the recorded text only.";
+      return;
+    }
     $("bootContext").innerHTML=marker("Earlier · UTC",item.before,"before")+
       marker("Selected · UTC",item,"selected")+marker("Later · UTC",item.after,"after");
     $("bootContextHint").textContent=(item.coincident?
@@ -88,7 +92,7 @@
     status.textContent=num(total)+(total===1?" event":" events");
     $("bootCounts").textContent=num(source_count)+(source_count===1?" Windows log in case":" Windows logs in case");
     $("bootLimit").textContent=data.limitation+" Exports include all matching events across pages."+
-      (data.anchor?" Use JSON to include the earlier and later records shown above.":"");
+      (data.anchor?.computer_usable?" JSON includes full citations for the earlier and later records.":"");
     rows.innerHTML=total?
       '<div class="bootGrid bootHead" aria-hidden="true"><span>Logged · UTC</span><span>Observation and provider</span>'+
       '<span>Recorded Computer</span><span>Record and log</span></div>'+data.records.map(renderRow).join(""):
@@ -174,8 +178,7 @@
   }
   function move(step){
     if(!response) return;
-    load(response.offset+step*response.limit);
-    status.scrollIntoView({block:"start"});
+    focusReviewPage(status,load(response.offset+step*response.limit));
   }
   function reset(id=null){
     anchor=id;
@@ -192,5 +195,5 @@
   host.oninput=()=>{invalidate();timer=setTimeout(()=>load(),300);};
   $("bootClearAnchor").onclick=()=>{reset();host.focus();};
   $("boots").onclick=()=>{page("boots");if(!response) load();};
-  window.focusBoot=id=>{page("boots");reset(id);};
+  window.focusBoot=id=>{page("boots");reset(id);$("bootFocus").focus();};
 })();

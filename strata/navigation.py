@@ -252,6 +252,9 @@ def page(db, args):
     elif (kind, action) == (case.BROWSER, "Browser download"):
         mode = "matches"
         data = _details(db, key)
+        status = data.get("Redirect chain status")
+        if status in (downloads.CHAIN_INCOMPLETE, downloads.CHAIN_AMBIGUOUS):
+            warnings.append(status + ". Only retained URLs can be compared.")
         lookup = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='browser_profiles'"
         if not db.execute(lookup).fetchone():
             warnings.append("No browser profile index. Import History into a new case to compare visits.")

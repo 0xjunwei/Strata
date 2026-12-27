@@ -82,6 +82,59 @@ class BootReviewTests(unittest.TestCase):
         self.assertEqual((anchor["time"], anchor["coincident"]), (stamp(21), 0))
         self.assertEqual(anchor["record_id"], "1003")
 
+    def test_unusable_computers_allow_text_search_without_boot_context(self):
+        for index, host in enumerate(("Unknown", "unknown.", "node..example", "host?")):
+            first = index * 4 + 1
+            self.add(first, 4608, 1, host.upper())
+            self.add(first + 1, 4624, 2, host)
+            self.add(first + 2, 13, 3, host.lower())
+            self.add(first + 3, 12, 2, host)
+            with self.subTest(host=host):
+                args = {"anchor": first + 1}
+                page = boots.page(self.db, args)
+                focus = page["anchor"]
+                self.assertFalse(focus["computer_usable"])
+                self.assertIsNone(focus["before"])
+                self.assertIsNone(focus["after"])
+                self.assertIsNone(focus["coincident"])
+                self.assertEqual(page["total"], 3)
+                self.assertEqual(page["records"], boots.page(self.db, {"computer": host})["records"])
+                self.assertIn("computer names", " ".join(page["notices"]))
+                for exact in (True, False):
+                    bounds = boots.boundaries(self.db, exact=exact)
+                    self.assertFalse(bounds.separates(host, stamp(0), stamp(4)))
+                    self.assertIsNone(bounds.segment(host, stamp(4)))
+                csv_data = b"".join(boots.export(self.db, args, "csv")).decode("utf-8-sig")
+                for row in csv.DictReader(io.StringIO(csv_data)):
+                    self.assertEqual((row["before_id"], row["after_id"]), ("", ""))
+                    self.assertEqual(row["anchor_computer"], host)
+                    self.assertIn("computer names", row["notices"])
+
+    def test_filtered_exports_keep_marker_references_and_distinct_clocks(self):
+        self.add(1, 12, 1, StartTime=stamp(8))
+        self.add(2, 4624, 2, **{"Event creation SystemTime": stamp(2)[:-1] + "+00:00"})
+        self.add(3, 6005, 3, **{"Event creation FILETIME": str(2**64 - 1)})
+        self.add(4, 13, 4, StopTime=stamp(3))
+        self.db.execute("UPDATE events SET locator='row '||id")
+        self.db.execute("UPDATE events SET time=replace(time,'Z','+00:00') WHERE id=3")
+        self.db.execute("PRAGMA query_only=ON")
+        args = {"anchor": 2, "scope": "service"}
+        data = json.loads(b"".join(boots.export(self.db, args, "json")))
+        focus = data["anchor"]
+        self.assertEqual(focus["locator"], "row 2")
+        self.assertEqual(focus["before"]["reported_time"], stamp(8))
+        self.assertEqual(focus["after"]["locator"], "row 4")
+        self.assertEqual(focus["system_time_raw"], stamp(2)[:-1] + "+00:00")
+        self.assertEqual(boots.page(self.db, {"anchor": 1})["anchor"]["reported_time"], stamp(8))
+        self.assertEqual(data["records"][0]["indexed_time"], stamp(3)[:-1] + "+00:00")
+        csv_data = b"".join(boots.export(self.db, args, "csv")).decode("utf-8-sig")
+        row, = csv.DictReader(io.StringIO(csv_data))
+        self.assertEqual((row["before_id"], row["after_id"]), ("1", "4"))
+        self.assertEqual(row["anchor_locator"], focus["locator"])
+        self.assertEqual(row["anchor_system_time_raw"], focus["system_time_raw"])
+        self.assertEqual(row["locator"], "row 3")
+        self.assertEqual(row["creation_filetime"], str(2**64 - 1))
+
     def test_tied_direct_markers_do_not_pick_a_record_by_row_id(self):
         for i, tick in enumerate((1, 2, 2, 3, 3, 4, 4, 5), 1):
             self.add(i, 12, tick)

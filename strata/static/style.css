@@ -88,9 +88,17 @@ time{font:13px var(--mono);color:#51635d;width:68px;flex:none}
 #assessment:not(:empty){margin-bottom:18px;border-radius:10px}
 summary{display:grid;grid-template-columns:1fr 108px 112px 16px;align-items:center;padding:20px 26px;gap:10px}
 details+details{border-top:1px solid var(--line)}
+details.eventCitation{font-size:12.5px}
+.eventCitation summary{display:block;min-height:32px;padding:5px 0;line-height:1.6;overflow-wrap:anywhere;color:#24507a}
+.eventCitation summary:after{display:none}
+.eventCitation summary:before{content:"▸  "}
+.eventCitation[open] summary:before{content:"▾  "}
+.eventCitation>div{padding:6px 0 0 11px}
+.eventCitation b{display:block;margin-top:6px;font-size:12px;font-weight:590;color:#405970}
+.eventCitation code{display:block;font:12px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:#233d55;user-select:text}
 summary::-webkit-details-marker{display:none}
 summary:after{content:"+";font-size:18px;color:#71847d}
-details[open] summary:after{content:"−"}
+details[open]>summary:after{content:"−"}
 .total{color:var(--muted);font-size:13px}
 .badge{justify-self:start}
 .badge:not(.ok){color:#925613;background:#fcf1db}
@@ -98,7 +106,9 @@ details[open] summary:after{content:"−"}
 .sources div{padding:10px 0}.sources code{display:block;margin-top:5px;font-size:12px}
 .warning{color:#914718}
 .note{margin:16px 0 42px;font-size:13px}
-dialog{width:min(570px,95%);padding:0;max-height:88vh;overflow:auto;color:inherit;box-shadow:0 20px 90px #0e271d25}
+/* Modal dialogs use the viewport as their containing block. Percentage
+   bounds keep the close button reachable when the workbench is zoomed. */
+dialog{width:min(570px,95%);padding:0;max-height:88%;overflow:auto;color:inherit;box-shadow:0 20px 90px #0e271d25}
 dialog::backdrop{background:#10272055}
 .modalhead{padding:20px 23px;position:sticky;top:0;background:white}
 #close{width:30px;height:30px;border-radius:6px}

@@ -12,7 +12,7 @@
         '<button id="hostNames" aria-pressed="true">Recorded names <span id="hostNamesTotal"></span></button>'+
         '<button id="hostChanges" aria-pressed="false">Name changes <span id="hostChangesTotal"></span></button></div></div>'+
     '<p id="hostHelp"></p><div id="hostNotices" hidden></div><p id="hostError" role="alert"></p>'+
-    '<div class="hostSummary" role="status"><strong id="hostStatus"></strong><span id="hostCounts"></span></div>'+
+    '<div class="hostSummary" role="status"><strong id="hostStatus" tabindex="-1"></strong><span id="hostCounts"></span></div>'+
     '<div id="hostRows"></div><div class="pager" id="hostPager" hidden>'+
       '<button id="hostPrev">Previous</button><span id="hostRange"></span><button id="hostNext">Next</button></div>'+
     '<p id="hostLimit"></p>';
@@ -142,8 +142,7 @@
   };
   function move(step){
     if(!response) return;
-    load(response.offset+step*response.limit);
-    status.scrollIntoView({block:"start"});
+    focusReviewPage(status,load(response.offset+step*response.limit));
   }
   $("hostPrev").onclick=()=>move(-1);
   $("hostNext").onclick=()=>move(1);

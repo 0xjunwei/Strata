@@ -9,7 +9,7 @@ NEW = dict(TargetUserName="Jay", TargetDomainName="LAB", TargetLogonId="0x002a",
 SUBJECT = dict(SubjectUserName="SYSTEM", SubjectDomainName="NT AUTHORITY", SubjectLogonId=999,
                SubjectUserSid="S-1-5-18")
 KEYS = set(("kind role field luid account sid logon_type address image station privileges auth "
-            "process_id conflict").split())
+            "process_id conflict account_name account_domain").split())
 
 
 def record(code, **fields):

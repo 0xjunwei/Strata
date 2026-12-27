@@ -6,7 +6,7 @@
 .uiIcon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .ftShell :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .ftShell button:focus-visible,.ftShell summary:focus-visible{outline-offset:-2px}
-.ftRail{position:fixed;inset:0 auto 0 0;width:var(--nav);max-width:90vw;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:auto;padding:0 11px 16px;margin:0;background:var(--rail);z-index:40;color:#dfebf2;scrollbar-color:#466170 transparent;scrollbar-width:thin}
+.ftRail{position:fixed;inset:0 auto 0 0;width:var(--nav);max-width:90vw;display:flex;flex-direction:column;overflow:auto;padding:0 11px 16px;margin:0;background:var(--rail);z-index:40;color:#dfebf2;scrollbar-color:#466170 transparent;scrollbar-width:thin}
 .ftRail :focus-visible{outline:2px solid #78dcc3}
 .ftBrand{display:flex;align-items:center;gap:10px;color:white;font-size:20px;letter-spacing:-.48px;font-weight:650;padding:0 11px;min-height:66px}
 .ftBrand svg{width:29px;height:29px}
@@ -37,6 +37,11 @@
 .ftTop #case{min-width:0;margin-left:0;gap:10px;font-size:13px}
 .ftTop #case strong{max-width:none;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .ftTop .demo{white-space:nowrap}
+#caseTitle:not([hidden]){display:flex;align-items:center;gap:7px;min-width:0;min-height:34px;padding:4px;border-radius:5px}
+#caseTitle svg{flex:none;width:16px;height:16px}
+#caseName .modalhead{padding:16px 18px 10px}
+#caseName .modalhead button{width:34px;height:34px;border-radius:5px}
+#fullCaseName{padding:0 18px 20px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;user-select:text}
 .ftTop #ftToggle{margin-left:-6px;width:30px;height:30px;display:grid;place-items:center;border-radius:4px;color:#435966;flex:none}
 .ftTop #ftToggle:hover{background:#edf2f5}
 .ftTop #quit,.ftLocal,.ftClock{display:flex;align-items:center;gap:7px;color:#4d616e;font-size:12px;white-space:nowrap}
@@ -68,7 +73,7 @@
 .ftShell dialog::backdrop{background:#0e1b2780}
 .ftShell .modalhead{z-index:2}
 .ftShell .modalhead h2{font-size:19px}
-.ftShell #record{width:min(720px,95%);max-height:90vh}
+.ftShell #record{width:min(720px,95%);max-height:90%}
 .ftShell #record .modalhead{padding:15px 20px 12px}
 .ftShell #record .recordTools{padding:0 20px 15px}
 .ftShell #record .notice{padding:12px 20px}
@@ -140,7 +145,7 @@
 .ftCase #filters{gap:12px 14px;grid-template-columns:1.2fr 1fr 1fr 1fr}
 .ftCase #filters label{color:#3d5160}
 .ftCase #filters input{height:35px;margin-top:6px}
-.ftCase #filters .apply{gap:7px;flex-wrap:nowrap}
+.ftCase #filters .apply{gap:7px}
 .ftCase #filters .apply button{padding:6px 12px;min-height:35px;white-space:nowrap}
 .ftCase #eventFilters summary{padding:10px 0 0}
 .ftCase .resultBar{margin:16px 0 10px}
@@ -177,18 +182,11 @@
   .ftCase .event,.ftCase #chronology .event{gap:8px;padding-inline:11px}
   .ftCase .event .tag{font-size:11px}
   .ftCase .tabs{gap:13px}
-  .ftCase #pairForm{grid-template-columns:minmax(0,1fr) auto}
-  .ftCase .pairClient,.ftCase .pairTarget{grid-column:1/-1}
-  .ftCase .pairArrow{display:none}
   .ftCase .aiLayout{grid-template-columns:310px minmax(0,1fr)}
-  .ftCase .pairRow summary{grid-template-columns:68px 156px minmax(0,1fr) 140px 100px 10px;gap:10px;font-size:13px}
   .ftCase .treeFilters{flex-wrap:wrap}
 }
 @media(max-width:920px){
   .ftShell{padding-left:0}
-  .ftCase .pairRow summary{grid-template-columns:72px minmax(0,1fr) auto 12px}
-  .ftCase #pairForm{gap:9px 14px}
-  .ftCase .pairClient strong{padding-top:0}
   .ftCase .ftRail{width:222px}
   .ftLibrary .ftRail{width:268px}
   .ftTop #ftToggle{background:#e9eff2;color:#173245}
@@ -203,16 +201,13 @@
   .ftCase #files{max-height:162px;min-height:0}
   .ftShell main .heading{margin:16px 0 12px}
   .ftShell main h1{font-size:22px}
-  .ftCase .pairRow summary{grid-template-columns:minmax(0,1fr) auto 12px}
-  .ftCase .event .tag{grid-column:3;justify-self:start}
-  .ftCase .event,.ftCase #chronology .event{display:grid;grid-template-columns:60px 8px minmax(0,1fr);gap:0 7px;padding:6px 11px 8px}
-  .ftCase .event .action{padding:3px 0}
+  .ftCase .event .tag{grid-area:1/3;justify-self:end}
+  .ftCase .event time{grid-area:1/2}
+  .ftCase .event .track{grid-area:1/1}
+  .ftCase .event .action{grid-area:2/2/3/-1}
+  .ftCase .event,.ftCase #chronology .event{display:grid;grid-template-columns:10px auto minmax(0,1fr);gap:0 7px;padding:6px 11px 8px}
   .ftCase .arrow{display:none}
   .ftLibrary main.wrap{padding:22px 17px}
-  .ftCase .pairRow .pairDelta{grid-area:3/2}
-  .ftCase .pairRow summary time{grid-area:3/1}
-  .ftCase .pairRow summary:after{grid-area:1/3/4/4}
-  .ftCase .pairRow bdi{grid-area:2/1/3/3}
 }
 @media(max-width:575px){
   .ftTop{gap:8px}
@@ -230,5 +225,4 @@
   .ftShell #record dl{grid-template-columns:32% minmax(0,1fr);margin:10px 12px}
   .ftShell .recordTools,.ftCase .exports{gap:5px;flex-wrap:wrap}
   .ftCase .exports a,.ftCase #reviewPage{font-size:12px;padding-inline:8px}
-  .ftCase #pairForm{padding:12px}
 }

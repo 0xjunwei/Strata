@@ -36,6 +36,13 @@ class ConnectionReportTests(unittest.TestCase):
         self.assertIn("@media print", html)
         return html
 
+    def test_rdp_account_support_is_visible_in_index_and_explanation(self):
+        data = self.compare(*rdp())
+        html = self.render(data)
+        self.assertIn("1149 · Domain conflict", html)
+        self.assertIn("cannot corroborate the session account", html)
+        self.assertNotIn("1149 ·", self.render(self.compare(*winrm())))
+
     def test_signed_delta_and_evtx_verification_fields(self):
         for fixture, delta in ((rdp, "-500.000 ms"), (winrm, "+1250.000 ms")):
             with self.subTest(protocol=fixture.__name__):
@@ -84,6 +91,11 @@ class ConnectionReportTests(unittest.TestCase):
         self.assertIn("Ambiguous", html)
         self.assertIn(", ".join(str(i) for i in entry["candidate_ids"]), html)
         self.assertIn("EVTX record 5032 · Case row 32", html)
+        self.assertIn("Provider creation recorded after the shell", html)
+        for row in server:
+            self.assertEqual(html.count(f"EVTX record {row + 5000} · Case row {row}"), 1)
+        entry["candidates"][0]["conflict"] = "<img>"
+        self.assertIn("&lt;img&gt;", self.render(data))
         self.assertIn('href="#source-1"', html)
         self.assertNotIn('href="#pair-', html)
         self.assertIn("Insufficient corroboration", self.render(self.compare(client, {})))

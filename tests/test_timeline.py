@@ -35,6 +35,26 @@ class TimelineTests(unittest.TestCase):
     def page(self, **args):
         return query(self.db, "timeline", args)
 
+    def test_time_coverage_uses_indexed_instants_only(self):
+        all_rows = timeline.histogram(self.db, {})
+        for scope in ("undated", "dated"):
+            options = {"time_scope": scope}
+            page = self.page(**options)
+            hist = timeline.histogram(self.db, options)
+            self.assertGreater(page["total"], 0)
+            self.assertEqual(page["total"], all_rows[scope])
+            self.assertEqual(hist[scope], all_rows[scope])
+            self.assertEqual(hist["dated"] + hist["undated"], all_rows[scope])
+            self.assertTrue(all(bool(r["time"]) == (scope == "dated") for r in page["records"]))
+        for options in ({"time_scope": "unknown"}, {"time_scope": "undated", "start": "2026-01-01T00:00"},
+                        {"time_scope": "undated", "end": "2026-01-01T00:00"}):
+            with self.assertRaises(ValueError):
+                self.page(**options)
+            with self.assertRaises(ValueError):
+                timeline.histogram(self.db, options)
+            with self.assertRaises(ValueError):
+                b"".join(timeline.export(self.db, options, "csv"))
+
     def test_windows_event_family_and_log_coverage(self):
         self.assertEqual(self.page(family="Logon", event_id="4624")["total"], 2)
         row, = self.page(family="Logon", event_id="4624", principal="Casey")["records"]
@@ -172,7 +192,10 @@ class TimelineTests(unittest.TestCase):
         report = self.report(reference="08:03", activity="rename")
         self.assertEqual(report["strata"], __version__)
         self.assertEqual(report["filters"], {"reference": "8:3", "activity": "rename"})
-        self.assertEqual(len(report["case"]["sources"]), 29)
+        sources = report["case"]["sources"]
+        self.assertEqual(sum(s["kind"] not in case.EXTRA for s in sources), 29)
+        self.assertCountEqual([s["kind"] for s in sources if s["kind"] in case.EXTRA],
+                              [case.device_history.BAGS, case.device_history.SYSTEM])
         a, b = report["records"]
         self.assertEqual(a["name"], ' =1+1,"abc"\n')
         self.assertIsInstance(a["details"], dict)

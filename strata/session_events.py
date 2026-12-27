@@ -40,10 +40,21 @@ def _ambiguous(data):
     return False
 
 
-def _name(value):
-    if (isinstance(value, str) and value != "-" and value == value.strip()
-            and evtx.IDENTITY.fullmatch(value) and not observables.sid(value)):
-        return value
+def _name(value, *, recorded=False):
+    if isinstance(value, str) and evtx.IDENTITY.fullmatch(value):
+        token = value.strip()
+        if token not in ("", "-") and (recorded or value == token) and not observables.sid(token):
+            return value
+    return ""
+
+
+def station_account_warning(data):
+    for field in ("AccountName", "AccountDomain"):
+        value = data.get(field)
+        if isinstance(value, str) and value != value.strip():
+            return f"{field} contains leading or trailing whitespace. Verify the recorded account and domain."
+        if value not in (None, "", "-") and not _name(value):
+            return f"Unusable {field} on a session change. Verify the recorded account and domain."
     return ""
 
 
@@ -70,7 +81,8 @@ def _role(data, kind, role, prefix="", field=""):
     if value is None:
         return None
     number = int(value, 16) if isinstance(value, str) and value.lower().startswith("0x") else int(value)
-    row = dict(kind=kind, role=role, field=field, luid=hex(number), account="", sid="", logon_type="",
+    row = dict(kind=kind, role=role, field=field, luid=hex(number), account="", account_name="",
+               account_domain="", sid="", logon_type="",
                address="", image="", station="", privileges="", auth="", process_id="", conflict=0)
     if prefix:
         row["account"] = _account(data.get(prefix + "UserName"), data.get(prefix + "DomainName"))
@@ -151,7 +163,12 @@ def project(action, details):
         field = "LogonID" if "LogonID" in details else "LogonId"
         row = _role(details, "reconnect" if code == 4778 else "disconnect", "Session account", field=field)
         if row:
-            row["account"] = _account(details.get("AccountName"), details.get("AccountDomain"))
+            # Keep the bounded station fields verbatim for verification.
+            # An unusable domain cannot turn into an unqualified name.
+            row["account_name"] = _name(details.get("AccountName"), recorded=True)
+            row["account_domain"] = _name(details.get("AccountDomain"), recorded=True)
+            if not station_account_warning(details):
+                row["account"] = _account(row["account_name"], row["account_domain"])
             # Security 4778/4779 can record the literal LOCAL for the console.
             address = details.get("ClientAddress")
             row["address"] = "LOCAL" if address == "LOCAL" else _address(address)

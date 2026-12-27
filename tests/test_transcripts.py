@@ -161,6 +161,21 @@ class TranscriptTests(unittest.TestCase):
                     data[rng.randrange(len(data))] = rng.randrange(256)
                 self.parse(data)
 
+    def test_damaged_boundary_does_not_inherit_previous_session(self):
+        for boundary in (header(), footer()):
+            for border in ([], [FRAME[:-1]], [" " + FRAME]):
+                with self.subTest(boundary=boundary[1], border=border):
+                    # An isolated title in output is insufficient to break the session.
+                    first = header() + ["", boundary[1], "DO-NOT-RETAIN"] + marker() + [""]
+                    title = boundary[1] if border else "\ufeff" + boundary[1]
+                    damaged = border + [title] + boundary[2:] + marker() + footer()
+                    last = header(host="pwsh") + footer()
+                    rows, warnings = self.parse(raw(first + damaged + last, "utf-16-le", b"\xff\xfe"))
+                    self.assertEqual([r[1] for r in rows], ["Transcript started", "Command time recorded",
+                                                           "Transcript started", "Transcript ended"])
+                    self.assertEqual([r[0] for r in rows], [APP, APP, "pwsh", "pwsh"])
+                    self.assertTrue(any("unframed transcript boundary" in w for w in warnings))
+
     def test_partial_appended_session_breaks_prior_host_association(self):
         first = raw(header() + [""])
         second = raw(header(host="pwsh") + footer(), bom=b"\xef\xbb\xbf")

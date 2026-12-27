@@ -16,12 +16,30 @@ EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
 LINK = bytes.fromhex("4c0000000114020000000000c000000000000046")
 RECENT = r"Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs"
 LIMIT = 32 * 1024 * 1024
+AMBIGUOUS_BIN_PAIR = object()
 
 
 def utc(ticks):
     if ticks:
         moment = EPOCH + timedelta(microseconds=ticks // 10)
         return moment.replace(tzinfo=None).isoformat(timespec="microseconds") + str(ticks % 10) + "Z"
+
+
+def _filetime(ticks, details, warn, locator, field=None):
+    """Isolate an unrepresentable FILETIME from the enclosing record."""
+    # The MFT reader exposes signed LONGLONGs. Preserve all 64 bits and
+    # never turn a sentinel such as all ones into a date before 1601.
+    ticks &= (1 << 64) - 1
+    if field is None:
+        details["FILETIME"] = str(ticks)
+    try:
+        return utc(ticks)
+    except OverflowError:
+        label = f"{field} FILETIME" if field else "FILETIME"
+        details[label] = str(ticks)
+        details[label + " status"] = "Outside supported UTC range"
+        warn(f"{locator} · {label} outside supported UTC range. Raw value retained.")
+        return None
 
 
 def ref(number):
@@ -67,12 +85,13 @@ def mft(f, emit, warn, *, check=lambda: None, zone_sink=None, list_sink=None):
                 parent = fn.attr.ParentDirectory
                 meta = {"In use": bool(r.header.Flags & 1), "Directory": r.is_dir(),
                         "Parent reference": f"{segment_reference(parent)}:{parent.SequenceNumber}"}
+                locator = f"FILE {index} · offset {index * size}"
                 for prefix, attr in [("$FN", fn), ("$SI", info[0] if info else None)]:
                     if attr:
                         for key in ("CreationTime", "LastModificationTime", "LastChangeTime", "LastAccessTime"):
-                            meta[f"{prefix} {key}"] = utc(getattr(attr.attr, key))
-                emit(fn.file_name, "File record snapshot", f"FILE {index} · offset {index * size}",
-                     meta, identity=identity)
+                            field = f"{prefix} {key}"
+                            meta[field] = _filetime(getattr(attr.attr, key), meta, warn, locator, field)
+                emit(fn.file_name, "File record snapshot", locator, meta, identity=identity)
             if list_sink is not None:
                 related = bool(r.header.Flags & 1 and (base.SequenceNumber or r.attributes.ATTRIBUTE_LIST))
             if zone_sink is not None:
@@ -99,7 +118,7 @@ REASONS = {
 
 
 def usn(f, emit, warn, *, check=lambda: None):
-    """Only USN v2. Read bounded pages and recover at page boundaries after corrupt data."""
+    """Read USN v2. Stop at the page boundary if a record length cannot be trusted."""
     last_usn = None
     gap_start = None
     # NTFS retains logical offsets when old journal pages roll off.
@@ -138,20 +157,29 @@ def usn(f, emit, warn, *, check=lambda: None):
                     continue
                 file_id, parent, number, ticks, mask, source, sid, attrs, n, start = struct.unpack_from(
                     "<QQqQIIIIHH", data, 8)
-                if start < 60 or not n or n % 2 or start + n > length:
-                    raise ValueError("Invalid filename bounds")
-                name = data[start:start+n].decode("utf-16-le")
+                locator = f"USN {number} · offset {offset}"
+                # The complete v2 header and aligned length fit this page. A bad
+                # filename cannot justify scanning inside the record for a new one.
+                try:
+                    if start < 60 or start % 2 or not n or n % 2 or start + n > length:
+                        raise ValueError("Invalid filename bounds")
+                    name = data[start:start+n].decode("utf-16-le")
+                except ValueError as exc:
+                    reason = "Invalid UTF-16 filename" if isinstance(exc, UnicodeDecodeError) else str(exc)
+                    warn(f"{locator} · {reason}. Skipped record of {length} bytes")
+                    pos += length
+                    continue
                 if last_usn is not None and number <= last_usn:
                     warn(f"Non-increasing USN at offset {offset}. Verify journal order")
                 last_usn = number
                 actions = [label for bit, label in REASONS.items() if mask & bit]
                 if mask & ~sum(REASONS):
                     actions.append("Other change")
-                emit(name, " + ".join(actions) or "Journal record", f"USN {number} · offset {offset}",
-                     {"Parent reference": ref(parent), "Reason mask": hex(mask), "FILETIME": str(ticks),
-                      "Attributes": hex(attrs), "Source info": hex(source), "Security ID": sid,
-                      "Record length": length, "USN": number},
-                     identity=ref(file_id), time=utc(ticks))
+                meta = {"Parent reference": ref(parent), "Reason mask": hex(mask),
+                        "Attributes": hex(attrs), "Source info": hex(source), "Security ID": sid,
+                        "Record length": length, "USN": number}
+                time = _filetime(ticks, meta, warn, locator)
+                emit(name, " + ".join(actions) or "Journal record", locator, meta, identity=ref(file_id), time=time)
                 pos += length
             except (ValueError, OverflowError, struct.error) as exc:
                 warn(f"Offset {offset}: {exc}. Skipped remainder of page")
@@ -178,9 +206,13 @@ def recycle(f, emit, warn, partner=None):
     if end > len(data):
         raise ValueError("Truncated $I path")
     path = data[start:end].decode("utf-16-le").split("\0")[0]
-    emit(path, "Sent to Recycle Bin", f"$I v{version} · offset 16",
-         {"Original size": size, "FILETIME": str(ticks),
-          "Paired $R in folder": partner or "Not collected"}, time=utc(ticks))
+    locator = f"$I v{version} · offset 16"
+    if partner is AMBIGUOUS_BIN_PAIR:
+        warn(f"{locator}: multiple matching $I or $R entries in this folder. No unique pairing.")
+        partner = "Ambiguous · no pairing assigned"
+    meta = {"Original size": size, "Paired $R in folder": partner or "Not collected"}
+    time = _filetime(ticks, meta, warn, locator)
+    emit(path, "Sent to Recycle Bin", locator, meta, time=time)
 
 
 def shortcut(data, emit, where, jump=False, *, warn=lambda message: None):
@@ -219,6 +251,11 @@ def recent(f, emit, warn):
         return
     for key in chain([root], root.subkeys()):
         path = RECENT if key is root else RECENT + "\\" + key.name
+        # The key clock is shared. A datetime conversion drops the seventh
+        # digit and can hide a change between main and replayed hive views.
+        ticks = key.cell.LastWriteTime & ((1 << 64) - 1)
+        clock = {"Key last write FILETIME": str(ticks)}
+        clock["Key last write (shared)"] = _filetime(ticks, clock, warn, path, "Key last write")
         for value in key.values():
             if value.name.isdecimal() and value.type == 3:
                 if value.size > 1024 * 1024:
@@ -238,4 +275,4 @@ def recent(f, emit, warn):
                     warn(f"Invalid RecentDocs target in {path} / {value.name}")
                     continue
                 emit(target, "RecentDocs reference", path + " / " + value.name,
-                     {"Key last write (shared)": key.timestamp.isoformat()})
+                     clock.copy())

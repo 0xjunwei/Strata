@@ -14,6 +14,60 @@ const page = {
 };
 runInNewContext(readFileSync(join(__dirname, "../strata/static/app.js"), "utf8"), page);
 
+test("SRUM context keeps exact integer digits and the recorded SID", () => {
+  const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
+  const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");
+  const label=context(raw);
+  assert.match(label,/18,446,744,073,709,551,615 B sent/);
+  assert.match(label,/0 B received/);
+  assert.match(label,/User SID S-1-5-18/);
+  assert.doesNotMatch(context('{"UserID":"invalid"}'),/User SID/);
+  assert.equal(context('{"SRUM metadata status":"Check fields"}'), "Check fields");
+  assert.doesNotMatch(page.srumContext(raw,"Other").join(" "), /B sent|User SID/);
+  for(const invalid of ["-1","true","1.5","18446744073709551616",'"123456789012345678"']){
+    const text=context('{"Bytes sent":'+invalid+',"Bytes received":0}');
+    assert.match(text,/Invalid byte count · sent/);
+    assert.match(text,/0 B received/);
+    assert.doesNotMatch(text,/B sent/);
+  }
+});
+
+test("older JSON revivers retain the integer spelling of SRUM counters", () => {
+  const legacy = { ...page, JSON: {
+    parse: (raw,revive) => revive ? JSON.parse(raw,(k,v)=>revive(k,v)) : JSON.parse(raw)
+  }};
+  runInNewContext(readFileSync(join(__dirname, "../strata/static/app.js"), "utf8"), legacy);
+  for(const value of ["1.0","1e3",'"9007199254740993"']){
+    const raw='{"Bytes sent":'+value+',"Bytes received":9007199254740993}';
+    const text=legacy.srumContext(raw,"Network usage interval").join(" ");
+    assert.match(text,/Invalid byte count · sent/);
+    assert.match(text,/9,007,199,254,740,993 B received/);
+  }
+});
+
+test("context windows keep both inclusive UTC seconds at the Windows clock limits", () => {
+  for(const [value,from,to] of [
+    ["1601-01-01T00:00:00.0000000Z","1601-01-01T00:00:00","1601-01-01T00:05:00"],
+    ["9999-12-31T23:59:59.9999999Z","9999-12-31T23:54:59","9999-12-31T23:59:59"],
+    ["2024-03-01T00:00:00+00:00","2024-02-29T23:55:00","2024-03-01T00:05:00"]
+  ]) assert.deepEqual([...page.contextBounds(value)],[from,to]);
+  for(const value of [null,42,"2024-01-01T12:00:00","2024-02-30T12:00:00Z",
+                       "2024-02-01T12:00:00+01:00","1600-12-31T23:59:59Z"])
+    assert.equal(page.contextBounds(value),null);
+});
+
+test("timeline clocks keep each tick, including trailing zeroes", () => {
+  for(const part of ["0000000","1234560","1234561","9999999"]){
+    const instant="2026-03-12T23:59:59."+part+"Z";
+    const clock=page.eventTime(instant);
+    assert.ok(clock.includes('datetime="'+instant+'"'));
+    assert.ok(clock.includes('aria-label="'+instant+'"'));
+    assert.equal(clock.replace(/<[^>]+>/g,""), "23:59:59."+part);
+  }
+  assert.match(page.eventTime(null),/Undated/);
+  assert.doesNotMatch(page.eventTime('"><img>'),/<img>/);
+});
+
 function logon(fields = {}, action = "Logon succeeded") {
   const data = {
     Provider: "Microsoft-Windows-Security-Auditing", "Event ID": 4624, "Record ID": 9,
@@ -36,6 +90,62 @@ test("logon outcomes, type codes and endpoint roles remain distinct", () => {
   assert.match(failure.html, /Logon failed.*Remote interactive \(type 10\)/);
   assert.match(failure.hint, /attempt failed/);
   assert.match(logon({"Event ID": 4634}, "Session ended").hint, /end of a session/);
+});
+
+test("paired Sysmon previews identify both accounts and only show access masks on event 10", () => {
+  const data = {Provider:"Microsoft-Windows-Sysmon",Category:"Sysmon",Computer:"example.invalid",
+                SourceUser:"A  B",TargetUser:"<target>",SourceProcessId:7,TargetProcessId:9,
+                SourceImage:"source.exe",TargetImage:"target.exe",GrantedAccess:"0x1000"};
+  const preview=(id,extra={})=>page.eventLabel({kind:"Windows events",path:data.TargetImage,action:"Observation",
+    details:JSON.stringify({...data,"Event ID":id,...extra})});
+  const html=preview(10);
+  assert.match(html,/Source image source.exe.*Source PID 7.*Source user A  B.*Target PID 9.*Target user &lt;target&gt;/);
+  assert.match(html,/GrantedAccess 0x1000.*Host example.invalid/);
+  assert.doesNotMatch(html, /<target>|Target image target.exe/);
+  assert.doesNotMatch(preview(8), /GrantedAccess/);
+  assert.doesNotMatch(preview(10,{"Sysmon fields omitted":"SourceUser, GrantedAccess"}), /Source user A|0x1000/);
+  assert.doesNotMatch(preview(10,{Channel:"Security"}), /Source user|Target user/);
+});
+
+test("task previews keep queue, running, engine and child roles separate", () => {
+  const data = {Category:"Task",Provider:"Microsoft-Windows-TaskScheduler",Computer:"example.invalid",
+                RunningTaskInstanceId:"current",QueuedTaskInstanceId:"next",TaskInstanceId:"prior",
+                EnginePID:9,Execution_ProcessID:10,ProcessID:11,ResultCode:0};
+  const preview = (code,extra={})=>page.eventLabel({kind:"Windows events",path:"Task",action:"Reference",
+    details:JSON.stringify({...data,"Event ID":code,...extra})});
+  assert.match(preview(324), /Host example.invalid.*Running current.*Queued next/);
+  assert.doesNotMatch(preview(324), /prior|PID|Result/);
+  assert.doesNotMatch(preview(324,{"Task fields omitted":"RunningTaskInstanceId"}), /Running current/);
+  assert.match(preview(322), /Running prior/);
+  assert.doesNotMatch(preview(325), /Running/);
+  assert.match(preview(129), /Task PID 11/);
+  assert.doesNotMatch(preview(129), /Engine PID|10|prior/);
+  assert.match(preview(201), /Instance prior.*Engine PID 9.*Result 0/);
+  assert.doesNotMatch(preview(201,{Channel:"Security"}), /Instance|PID|Result/);
+});
+
+test("RDP previews retain separate server fields and reserve session IDs for session events", () => {
+  const fields = {Category:"RDP", Provider:"Microsoft-Windows-TerminalServices-RemoteConnectionManager",
+    Computer:"example.invalid", "Event ID":1149, Address:"192.0.2.4", User:"Example", DomainName:"LAB", SessionID:7};
+  const preview = data=>page.eventLabel({kind:"Windows events",path:fields.User,action:"Authentication",
+    details:JSON.stringify(data)});
+  assert.match(preview(fields), /Domain LAB.*Client address 192.0.2.4.*Host example.invalid/);
+  assert.doesNotMatch(preview(fields), /Session 7/);
+  assert.doesNotMatch(preview({...fields,Channel:"Security"}), /Domain LAB/);
+  const session = {...fields,"Event ID":25,Provider:"Microsoft-Windows-TerminalServices-LocalSessionManager"};
+  assert.match(preview(session), /Session 7/);
+  assert.match(preview({...session,DomainName:"<test>"}), /Domain &lt;test&gt;/);
+});
+
+test("failed target stays unknown even with a requester and no type", () => {
+  const fields = {"Event ID":4625, TargetUserName:null, SubjectUserName:"Requester", LogonType:null,
+                  Status:"0xc000006d", SubStatus:"0X00000000"};
+  const {html,hint} = logon(fields, "Logon failed");
+  assert.match(html, /Target account unavailable.*Source 192.0.2.4.*Status 0xc000006d.*SubStatus 0X00000000/);
+  assert.doesNotMatch(html, /Requester/);
+  assert.match(hint, /requesting session/);
+  assert.doesNotMatch(logon({...fields,Status:"4294967296",SubStatus:"bad"}).html, /Status/);
+  assert.doesNotMatch(logon({...fields,Provider:"Other"}).html, /Status|Target account unavailable/);
 });
 
 test("only interpret known types on supported Security audit events", () => {
@@ -69,4 +179,110 @@ test("zone inventory paginates streams and isolates issues outside the first pag
   assert.match(review, /Show all \(37\)/);
   assert.match(review, /&lt;unavailable&gt;.*&lt;missing&gt;/);
   assert.doesNotMatch(review, /<missing>|file-0|data-zone-review/);
+});
+
+test("transcript labels separate unknown, skipped, ambiguous and dated local times", () => {
+  const context = fields => page.transcriptContext({"Recorded time":"20251102013000", ...fields}).join(" ");
+  const zone = {"IANA zone":"America/New_York"};
+  assert.match(context({}), /Local 2025-11-02 01:30:00 Offset unknown/);
+  assert.match(context({"UTC offset":"+05:45"}), /Offset \+05:45/);
+  assert.match(context({...zone, "UTC offset":"-04:00"}), /America\/New_York Offset -04:00/);
+  assert.match(context({...zone, "Local time status":"Ambiguous"}), /Ambiguous · two possible instants/);
+  assert.match(context({...zone, "Local time status":"Skipped"}), /Skipped local time/);
+  assert.doesNotMatch(context({"IANA zone":"<test>"}), /<test>/);
+});
+
+test("memory clocks distinguish an unresolved exit from the primary observation", () => {
+  const html = page.eventLabel({kind:"Memory observations", path:"tool.exe", source:"pslist.csv",
+    action:"Memory process observed", details:JSON.stringify({"Exit time status":"Zone unspecified"})});
+  assert.match(html, /Exit · Zone unspecified/);
+  assert.doesNotMatch(html, /Creation ·/);
+  assert.equal(page.memoryClockContext({"Load time status":"<bad>"}).join(""), "Load · &lt;bad&gt;");
+  assert.match(page.memoryClockContext({"Lifetime warning":"Exit < creation"}).join(""), /Exit &lt; creation/);
+  assert.equal(page.memoryClockContext({Direction:"Not recorded"}).join(""), "Direction · Not recorded");
+});
+
+test("memory review shows only the selected citation with escaped roles and clocks", () => {
+  const row = {kind:"Memory observations",memory:{PID:0,State:"<unknown>",Owner:"app.exe",
+    "Recorded exit":"10:12:34", "Lifetime warning":"Exit < creation"},details:"excluded"};
+  const summary = page.wallClockSummary(row);
+  assert.match(summary, /PID 0/);
+  assert.match(summary, /Exit &lt; creation/);
+  const citation = page.reviewSource(row);
+  assert.match(citation, /Recorded exit/);
+  assert.match(citation, /app\.exe/);
+  assert.doesNotMatch(summary + citation, /<unknown>|excluded/);
+});
+
+test("record details preserve wide integers without changing quoted text or safe numbers", () => {
+  const note = '資料 \\"USN\\": 9007199254740993 \\\\server\\12345678912345678';
+  const raw = '{"USN":9007199254740993,"size":18446744073709551615,"signed":-9223372036854775807,' +
+    '"other":[9007199254740991,0.12345678912345678,1.25e+17,null,true],"note":' + JSON.stringify(note) + '}';
+  const data = page.parseEvidenceJSON(raw);
+  assert.equal(data.USN, "9007199254740993");
+  assert.equal(data.size, "18446744073709551615");
+  assert.equal(data.signed, "-9223372036854775807");
+  assert.deepEqual([...data.other], [Number.MAX_SAFE_INTEGER, 0.12345678912345678, 1.25e17, null, true]);
+  assert.equal(data.note, note);
+  assert.equal(page.parseEvidenceJSON(JSON.stringify({details: raw})).details, raw);
+});
+
+test("network direction requires the recorded initiation flag", () => {
+  for (const value of [1, "true", "True"]) assert.equal(page.networkDirection(value), "Outbound");
+  for (const value of [0, "false", "False"]) assert.equal(page.networkDirection(value), "Inbound");
+  const network={Provider:"Microsoft-Windows-Sysmon", Category:"Sysmon", "Event ID":3, Initiated:true};
+  assert.equal(page.networkLabels(network)[0], "Outbound");
+  assert.equal(page.networkLabels({...network,Initiated_1:false})[0], "Direction unknown");
+  assert.equal(page.networkLabels({...network,"Network fields omitted":"Initiated"})[0], "Direction unknown");
+  for (const value of [undefined, null, "", -1, "yes", " true ", ["true"], [1]]) {
+    assert.equal(page.networkDirection(value), "Direction unknown");
+  }
+  assert.equal(page.networkEndpoint("::1", 0), "[::1]:0");
+  assert.equal(page.networkEndpoint("::1"), "::1");
+  assert.equal(page.networkEndpoint(null, null), "Unknown");
+});
+
+test("transcript source panel displays both instants and escapes untrusted fields", () => {
+  const offset = "18446744073709551615";
+  const clock = {"Byte offset":offset, "Time basis":"<input>", "UTC candidates":[
+    {UTC:"first", "UTC offset":"+11:00"}, {UTC:"second", "UTC offset":"+10:30"}
+  ]};
+  const html = page.reviewSource({kind:"PowerShell transcripts", clock});
+  assert.ok(html.includes(offset));
+  assert.ok(html.includes("&lt;input&gt;"));
+  assert.doesNotMatch(html, /<input>|\[object Object\]/);
+  assert.match(html, /first.*\+11:00\)\nsecond.*\+10:30/);
+});
+
+test("source panels retain firewall line and stream provenance with exact identifiers", () => {
+  const digest="d".repeat(64);
+  const firewall={"Byte offset":"9007199254740993","Record SHA-256":digest,"Time basis":"<local>"};
+  const zone={"ZoneId":0,"Stream storage":"Resident","NTFS reference":"19:8"};
+  const line=page.reviewSource({kind:"Firewall records",firewall,zone});
+  assert.match(line,/9007199254740993/);
+  assert.ok(line.includes(digest));
+  assert.match(line,/&lt;local&gt;/);
+  assert.doesNotMatch(line,/<local>|ZoneId/);
+  const stream=page.reviewSource({kind:"Zone.Identifier",firewall,zone});
+  assert.match(stream,/ZoneId.*>0<.*Resident.*19:8/);
+  assert.doesNotMatch(stream,/Record SHA-256/);
+});
+
+test("download labels preserve browser state independently of timing and redirect warnings", () => {
+  const fields = {"Download state":"Interrupted", "Download time status":"<check>",
+    "Redirect chain status":"Incomplete", "History view":"Main database"};
+  const labels = page.browserLabels("Browser downloads", fields);
+  assert.deepEqual([...labels], ["Browser state · Interrupted", "&lt;check&gt;", "Incomplete", "Main database"]);
+  assert.deepEqual([...page.browserLabels("Browser visits", fields)], ["Main database"]);
+  assert.match(page.browserExportWarning({activity:"download"}), /URLs and local paths/);
+});
+
+test("Defender labels distinguish reported actions, blocked settings and result codes", () => {
+  const labels = page.defenderLabels({Category:"Defender", "Action Name":"Quarantine",
+    "Status Code":0, "Error Code":"0x1", "Defender fields omitted":"Path"});
+  assert.deepEqual([...labels], ["Reported action · Quarantine", "Status code 0", "Error code 0x1", "Omitted · Path"]);
+  const clock = page.defenderLabels({Category:"Defender", "Detection Time status":"Unusable clock"});
+  assert.deepEqual([...clock], ["Unusable clock"]);
+  const blocked = page.defenderLabels({Category:"Defender", "Blocked exclusion":"example"});
+  assert.deepEqual([...blocked], ["Blocked exclusion · example"]);
 });

@@ -1,4 +1,4 @@
-"""Match one typed, source-specific PID role. A number never identifies a lifetime."""
+"""Match typed, source-specific PID roles. A number never identifies a lifetime."""
 import json
 
 from . import case, defender, evtx, pid_events
@@ -7,7 +7,8 @@ from .review import distinct_fields
 KINDS = (case.EVENTS, case.MEMORY, case.firewall.KIND, case.TRANSCRIPTS)
 _ACTIONS = {
     case.MEMORY: {"Memory process observed", "Memory module observed", "Memory session context",
-                  "Memory network endpoint"},
+                  "Memory network endpoint", "Memory region flagged", "Memory handle observed",
+                  "Memory service observed"},
     case.firewall.KIND: {"Firewall allow", "Firewall drop"},
     case.TRANSCRIPTS: {"Transcript started", "Command time recorded", "Transcript ended"},
 }
@@ -16,7 +17,7 @@ _ACTIONS = {
 _EXTRA = {
     **{(pid_events.SYSMON, code): "ProcessId" for code in (2, 7, 11, 12, 13, 14, 15, 17, 18, 22, 23, 25, 26)},
     **{(provider, code): "Execution_ProcessID"
-       for provider in ("microsoft-windows-powershell", "powershellcore") for code in (4103, 4104)},
+       for provider in ("microsoft-windows-powershell", "powershellcore") for code in (4103, 4104, 4105, 4106)},
     **{(defender.PROVIDER, code): "Resource process ID" for code in (1006, 1007, 1008, 1116, 1117, 1118, 1119)},
 }
 
@@ -30,8 +31,7 @@ def number(value):
     return pid
 
 
-def recorded(source, action, raw):
-    """Return a primary subject PID or a specifically identified writer / resource PID."""
+def _details(source, raw):
     if source not in KINDS or not isinstance(raw, str) or len(raw) > 131072:
         return None
     try:
@@ -39,6 +39,32 @@ def recorded(source, action, raw):
     except (ValueError, RecursionError):
         return None
     if not isinstance(d, dict) or pid_events._ambiguous(d):
+        return None
+    return d
+
+
+def matches(source, action, raw, pid):
+    """Match either documented side of one Sysmon observation, counting a row only once."""
+    if source == case.EVENTS and action in (evtx.SYSMON[8][1], evtx.SYSMON[10][1]):
+        d = _details(source, raw)
+        if d is None:
+            return False
+        provider, channel, code = d.get("Provider"), d.get("Channel"), d.get("Event ID")
+        if (not isinstance(provider, str) or not provider.isascii() or provider.lower() != pid_events.SYSMON
+                or not isinstance(channel, str) or not channel.isascii()
+                or channel.lower() != pid_events.SYSMON + "/operational"
+                or type(code) is not int or code not in (8, 10)
+                or (d.get("Category"), action) != evtx.SYSMON[code]):
+            return False
+        roles = evtx.sysmon_roles(d) or {}
+        return any(pid_events.pid_number(roles.get(key)) == pid for key in ("SourceProcessId", "TargetProcessId"))
+    return recorded(source, action, raw) == pid
+
+
+def recorded(source, action, raw):
+    """Return a primary subject PID or a specifically identified writer / resource PID."""
+    d = _details(source, raw)
+    if d is None:
         return None
     if source != case.EVENTS:
         if action not in _ACTIONS[source]:
@@ -57,5 +83,9 @@ def recorded(source, action, raw):
     if (channel.lower() != provider + "/operational"
             or (d.get("Category"), action) != evtx.PROVIDERS[provider][code]):
         return None
+    if evtx.sysmon_role_event(d):
+        d = evtx.sysmon_roles(d)
     value = d.get(field)
+    if provider == pid_events.SYSMON:
+        return pid_events.pid_number(value)
     return int(value) if evtx.scheduler_pid(value) is not None else None

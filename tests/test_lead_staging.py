@@ -136,6 +136,62 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(set(result), {early, later, end})
         self.assertEqual(result[end][3], [end, later])
 
+    def test_tied_latest_placements_keep_direct_leads_without_network_assignment(self):
+        early = self.journal(r"\Team\Temp\ntds.dit")
+        first = self.journal(r"\Team\Temp\lsass.2376.dmp", 300)
+        second = self.journal(r"\Team\Temp\lsass.dmp", 300)
+        self.db.execute("UPDATE events SET time=? WHERE id=?", (stamp(300)[:-1] + "+00:00", second))
+        before = self.traffic(299)
+        self.traffic(301)
+        result = self.detect()
+        self.assertEqual(set(result), {early, first, second, before})
+        self.assertEqual(result[before][3], [before, early])
+        self.assertNotIn("SRUM", result[early][2])
+        for key in first, second:
+            self.assertEqual(result[key][3], [key])
+            self.assertIn("No placement was selected", result[key][2])
+
+    def test_windows_names_do_not_expand_or_fold_lookalikes_into_ascii(self):
+        self.journal(r"\Work\Straße\SAM")
+        self.journal(r"\Work\Strasse\SYSTEM", 1)
+        self.journal(r"\Work\lsaſs.dmp", 2)
+        first = self.journal(r"\Work\Straße\ntds.dit", 3, ref="ntfs:54:2")
+        second = self.journal(r"\Work\Strasse\ntds.dit", 4, ref="ntfs:54:2")
+        network = self.traffic(5)
+        result = self.detect()
+        self.assertEqual(set(result), {first, second, network})
+        self.assertEqual(result[network][3], [network, second])
+
+    def test_equal_maxima_cite_a_bounded_time_ordered_sample_and_preserve_counts(self):
+        from strata import lead_report, leads
+
+        self.db.execute("INSERT INTO info VALUES ('Test', 1)")
+        first = self.journal(r"\Work\SAM")
+        second = self.journal(r"\Work\SYSTEM", 1)
+        maximum = (1 << 64) - 1
+        self.traffic(2, sent=maximum-1)
+        peaks = [self.traffic(i, sent=maximum) for i in range(20, 8, -1)]
+        data = leads._collect(self.db, lambda *args: None, lambda: None)
+        lead, = [r for r in data["leads"] if r["rule"] == "staging-network"]
+        self.assertIn("12 SRUM rows tied", lead["summary"])
+        self.assertIn("10 of 12", lead["limit"])
+        self.assertEqual([r["id"] for r in lead["records"]], peaks[::-1][:10] + [second, first])
+        self.assertEqual(lead["records"][0]["srum_fields"]["Bytes sent"], str(maximum))
+        self.assertIn(str(maximum), lead_report.render(data))
+
+    def test_duplicate_counters_do_not_supply_an_interval(self):
+        placement = self.journal(r"\Work\ntds.dit")
+        network = self.traffic(2)
+        raw = self.db.execute("SELECT details FROM events WHERE id=?", (network,)).fetchone()[0]
+        self.db.execute("UPDATE events SET details=? WHERE id=?", ('{"Bytes received":99999999,' + raw[1:], network))
+        self.assertEqual(list(self.detect()), [placement])
+
+    def test_srum_source_alone_cannot_establish_network_activity(self):
+        stage = self.journal(r"\Team\Temp\ntds.dit")
+        other = self.traffic(1)
+        self.db.execute("UPDATE events SET action='' WHERE id=?", (other,))
+        self.assertEqual(list(self.detect()), [stage])
+
     def test_strict_order_and_cutoff_keep_the_seventh_timestamp_digit(self):
         stage = self.journal(r"\Lab\lsass.dmp")
         just_after = self.traffic(0)

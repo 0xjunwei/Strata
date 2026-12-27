@@ -62,6 +62,34 @@ class ProcessTreeTests(unittest.TestCase):
         self.assertEqual(result["selected"]["id"], child)
         self.assertFalse(result["network"])
 
+    def test_reported_image_disagreement_stays_visible_on_guid_links(self):
+        created = self.add(1)
+        path = self.page()["selected"]["image"]
+        changed = path.replace("Tools", "Tools  2")
+        self.add(1, code=3, Image=changed)
+        self.add(1, code=3, Image=path.upper())
+        self.add(1, code=3, Image=None)
+        self.add(2, parent=1, pid=43, ParentImage=path + " ")
+        tree = self.page(id=created)
+        link, same, missing = tree["network"]
+        self.assertEqual(link["image"], changed)
+        self.assertIn("differ", link["image_warning"])
+        self.assertNotIn("image_warning", same)
+        self.assertIn("missing", missing["image_warning"])
+        child, = tree["children"]
+        self.assertEqual(child["parent_image"], path + " ")
+        self.assertIn("differ", child["parent_image_warning"])
+
+    def test_network_flags_preserve_whitespace_and_reject_conflicts(self):
+        self.add(1)
+        self.add(1, code=3, Initiated=" true ")
+        self.add(1, code=3, Initiated=False)
+        self.add(1, code=3, Initiated="True", Initiated_1="False")
+        self.add(1, code=3, Initiated=1, **{"Network fields omitted": "Initiated"})
+        rows = self.page()["network"]
+        self.assertEqual([row["initiated"] for row in rows], [" true ", "False", "", ""])
+        self.assertEqual([row["omitted"] for row in rows], ["", "", "Initiated", "Initiated"])
+
     def test_host_isolation_missing_guid_and_pid_reuse(self):
         self.add(8, host="DC")
         self.add(8, code=3, host="dc")
@@ -71,16 +99,36 @@ class ProcessTreeTests(unittest.TestCase):
         self.add(None, code=3)
         self.add(0, code=3)
         self.add(11, code=3, ProcessGuid="bad")
-        self.add(9, code=3)
+        tied = self.add(9, code=3)
         result = self.page(id=proc)
         self.assertEqual(result["hosts"], ["DC", "WS"])
         self.assertEqual(result["host"], "WS")
         self.assertEqual(result["ancestors"], [])
         self.assertFalse(result["network"])
-        self.assertEqual(result["unlinked_count"], 4)
+        self.assertEqual(result["unlinked_count"], 5)
+        blocked = next(r for r in result["unlinked"] if r["id"] == tied)
+        self.assertEqual(blocked["conflict_id"], proc)
+        self.assertIn("same time", blocked["reason"])
         self.assertEqual(self.page(host="dc")["selected"]["network_count"], 1)
         with self.assertRaises(ValueError):
             self.page(host="dc", id=proc)
+
+    def test_placeholder_computers_cannot_supply_parent_or_network_links(self):
+        for host in ("Unknown", "node..test", "host?"):
+            with self.subTest(host=host):
+                parent = self.add(10, host=host, pid=1)
+                child = self.add(11, host=host.upper(), parent=10, ParentProcessId=1)
+                network = self.add(11, host=host.lower(), code=3)
+                page = self.page(id=child)
+                self.assertFalse(page["host_usable"])
+                self.assertEqual(page["selected"]["computer"], host.upper())
+                self.assertEqual(page["process_count"], 2)
+                self.assertFalse(page["ancestors"] or page["network"] or self.page(id=parent)["children"])
+                self.assertEqual(self.page(host=host, connected="1")["total"], 0)
+                event, = page["unlinked"]
+                self.assertEqual((event["id"], event["computer"]), (network, host.lower()))
+                self.assertIn("computer name", event["reason"])
+                self.assertIn("computer name", page["gap"])
 
     def test_duplicate_conflicting_and_cyclic_links(self):
         self.add(1)
@@ -113,12 +161,40 @@ class ProcessTreeTests(unittest.TestCase):
         self.assertEqual(result["unlinked_count"], 1)
         self.assertIsNone(result["selected"])
 
+    def test_lifetime_ties_on_either_clock_keep_the_competing_source(self):
+        for code in (1, 5):
+            for payload in (False, True):
+                for first in (False, True):
+                    with self.subTest(code=code, payload=payload, first=first):
+                        self.db.execute("DELETE FROM events")
+                        start = "2026-02-01 01:00:00.000"
+                        later = "2026-02-01 01:00:01.000"
+                        if first:
+                            other = self.add(None, code=code, UtcTime=start)
+                        owner = self.add(1, UtcTime=start)
+                        if not first:
+                            other = self.add(2, code=code, UtcTime=start)
+                        child = self.add(3, pid=43, parent=1, ParentProcessId=42, UtcTime=later)
+                        network = self.add(1, code=3, UtcTime=later)
+                        if payload:
+                            self.db.execute("UPDATE events SET time=? WHERE id=?",
+                                            ("2026-02-01T01:00:02Z", other))
+                        self.db.execute("UPDATE events SET time=? WHERE id IN (?,?)",
+                                        ("2026-02-01T01:00:01Z", child, network))
+                        result = self.page(id=owner)
+                        self.assertFalse(result["children"] or result["network"])
+                        row, = result["unlinked"]
+                        self.assertEqual((row["id"], row["conflict_id"]), (network, other))
+                        basis = "Sysmon UtcTime" if payload else "Logged UTC"
+                        self.assertTrue(row["reason"].startswith(basis))
+                        self.assertEqual(self.page(id=child)["selected"]["parent_conflict_id"], other)
+
     def test_limits_and_read_only_pagination(self):
         proc = self.add(1)
         for n in range(2, lineage.PAGE + 4):
-            self.add(n, parent=1)
+            self.add(n, pid=100 + n, parent=1)
             self.add(1, code=3)
-        leaf = self.add(1500, parent=2)
+        leaf = self.add(1500, pid=1600, parent=2)
         self.db.execute("PRAGMA query_only=ON")
         data = self.page(id=proc, offset=lineage.PAGE, child_offset=lineage.PAGE, network_offset=lineage.PAGE)
         self.assertEqual(len(data["matches"]), 4)

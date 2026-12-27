@@ -62,6 +62,45 @@ class ProgramsTests(unittest.TestCase):
         self.assertEqual(programs.page(self.db, {"q": "desk2"})["observations"], 1)
         self.assertEqual(programs.page(self.db, {"program": key, "location": first.lower()})["total"], 0)
 
+    def test_distinct_names_survive_filtering_and_earlier_indexes(self):
+        names = ["ß.exe", "SS.exe", "K.exe", "K.exe"]
+        for name in names:
+            self.process({**SYSMON, "Image": name})
+        programs.build_index(self.db)
+
+        def check():
+            self.assertEqual(programs.page(self.db, {})["total"], len(names))
+            for name in names:
+                self.assertEqual(programs.page(self.db, {"q": name})["observations"], 1)
+                record, = programs.page(self.db, {"program": name})["records"]
+                self.assertEqual(record["name"], name)
+                report = json.loads(b"".join(programs.export(self.db, {"program": name}, "json")))
+                self.assertEqual([r["name"] for r in report["records"]], [name])
+
+        check()
+        self.db.execute("ALTER TABLE program_coverage DROP COLUMN channel_conflicts")
+        self.db.executemany("UPDATE program_index SET key=? WHERE name=?", [(n.casefold(), n) for n in names])
+        self.db.execute("PRAGMA query_only=ON")
+        check()
+
+    def test_channel_conflicts_are_counted_without_promoting_process_records(self):
+        for provider in (SYSMON, SECURITY):
+            self.process({**provider, "Channel": "Application", "Image": "app.exe", "NewProcessName": "app.exe"})
+        self.observe(case.EVENTS, "Task process created", "app.exe", {
+            "Provider": "Microsoft-Windows-TaskScheduler", "Channel": "Security",
+            "Event ID": 129, "Category": "Task", "Path": "app.exe"})
+        event = self.process({**SYSMON, "Image": "app.exe", "UtcTime": LAST, "Record ID": 2**63,
+                              "CommandLine": "private"})
+        programs.build_index(self.db)
+        detail = programs.page(self.db, {"program": "app.exe"})
+        self.assertEqual((detail["omitted"], detail["channel_conflicts"]), (3, 3))
+        row, = detail["records"]
+        self.assertEqual((row["id"], row["time"], row["locator"], row["sha256"]), (event, FIRST, "record", "b" * 64))
+        self.assertEqual(row["event"]["Sysmon UtcTime"], LAST)
+        self.assertEqual(row["event"]["Record ID"], str(2**63))
+        self.assertNotIn("private", json.dumps(row))
+        self.assertEqual(json.loads(b"".join(programs.export(self.db, {}, "json")))["channel_conflicts"], 3)
+
     def test_identifiers_and_environment_context_are_labelled(self):
         package = "Northwind.Widget_0123456789abc"
         sid = "S-1-5-21-32-42-53-1003"
@@ -85,10 +124,25 @@ class ProgramsTests(unittest.TestCase):
         session, = programs.page(self.db, {"program": "widget.exe"})["records"]
         self.assertEqual((session["role"], session["identity"], session["pid"]), ("Environment", "Robin", "0"))
 
+    def test_memory_citation_preserves_both_clocks_and_lifetime_warning(self):
+        clocks = {"Recorded creation": "2025-11-02 01:30:00 UTC", "Recorded exit": "2025-11-02 01:00:00 UTC",
+                  "Lifetime warning": "Exit precedes creation in UTC", "Offset (V)": "0x10"}
+        self.observe(case.MEMORY, "Memory process observed", "widget.exe", dict(clocks, PID=7, Other="private"))
+        programs.build_index(self.db)
+        args = {"program": "widget.exe"}
+        row, = programs.page(self.db, args)["records"]
+        self.assertEqual(row["event"], clocks)
+        self.assertIn(clocks["Lifetime warning"], row["meaning"])
+        for fmt in ("json", "csv"):
+            data = b"".join(programs.export(self.db, args, fmt))
+            for value in clocks.values():
+                self.assertIn(value.encode(), data)
+
     def test_service_targets_have_distinct_roles_and_one_citation(self):
         targets = {"Image path": r"C:\Tools\host.exe", "Service DLL": r"D:\Apps\worker.dll"}
         event = self.observe(case.SERVICES, "Service configuration snapshot", targets["Image path"],
-                             {**targets, "Account": "LocalSystem"}, when=None, locator="service key")
+                             {**targets, "Account": "LocalSystem", "Service name": "ExampleService",
+                              "Control set": "ControlSet001", "Start mode": "Manual"}, when=None, locator="service key")
         programs.build_index(self.db)
         self.assertEqual(programs.page(self.db, {})["total"], 2)
         for role, path in targets.items():
@@ -96,6 +150,10 @@ class ProgramsTests(unittest.TestCase):
             self.assertEqual((row["id"], row["program"], row["target_role"]), (event, path, role))
             self.assertEqual((row["identity"], row["category"], row["time"]),
                              ("LocalSystem", "Configuration", None))
+            self.assertEqual(row["service"]["Service name"], "ExampleService")
+            self.assertEqual(row["service"]["Account"], row["identity"])
+            self.assertEqual(row["service"]["Start mode"], "Manual")
+            self.assertIn("Configuration only", row["service"]["Interpretation"])
         data = json.loads(b"".join(programs.export(self.db, {}, "json")))["records"]
         csv_data = b"".join(programs.export(self.db, {}, "csv")).decode("utf-8-sig")
         for rows in (data, list(csv.DictReader(io.StringIO(csv_data)))):

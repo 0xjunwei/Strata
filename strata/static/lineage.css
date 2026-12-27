@@ -1,4 +1,4 @@
-#ancestry{--branch:#aac0d4;overflow-wrap:anywhere}
+#ancestry{container-type:inline-size;--branch:#aac0d4;overflow-wrap:anywhere}
 #ancestry .panel{border:0;box-shadow:none}
 #ancestry #treeFilters{padding:20px 22px;background:#f5f7fa;gap:16px}
 #ancestry .treeDetail>.panel{border-radius:0}
@@ -32,14 +32,22 @@
 #ancestry .treePick small{font-size:12px;margin:0;line-height:1.45}
 .treePick{
   display:grid;width:100%;text-align:left;align-items:center;
-  border-left:3px solid transparent;grid-template-columns:minmax(0,1fr) auto
+  border-left:3px solid transparent;grid-template-columns:minmax(0,1fr)
 }
 .treePick[aria-pressed=true]{background:var(--selection);color:#143a62;border-left-color:var(--accent)}
 .treePick span,.treePick small,.treeHead span,.treeTime,.branchNode span,.treeFocus span{color:var(--muted);font-size:12px}
 .treePick small{grid-column:1/-1}
 .treeHead{justify-content:space-between}
 .treeFacts{display:flex;gap:9px 20px;flex-wrap:wrap;padding:0 0 20px;font-size:13px;line-height:1.5;color:#3f566e}
-.treeFacts .event-path{width:100%}
+.treeFacts .event-path{width:100%;white-space:pre-wrap;user-select:text}
+#ancestry .treeImageWarning{
+  display:block;grid-column:1/-1;min-width:0;margin-top:5px;padding:8px 10px;
+  border-left:3px solid #bf8138;background:#fff9ed;color:#754e1a;
+  font-size:12.5px;font-weight:400;line-height:1.55;overflow-wrap:anywhere
+}
+#ancestry .treeImageWarning .event-path{
+  display:block;white-space:pre-wrap;user-select:text;margin-top:4px;color:#32465a
+}
 #ancestry .treeDetail h3{font-size:14px;color:#304965;font-weight:600;background:none;padding:18px 0 10px;margin:0}
 .treeDetail h3,.treeConnection+.treeConnection,.treePager{border-top:1px solid var(--line)}
 .treeHint{background:#fff9ed;color:#754e1a;font-size:13px;line-height:1.55;padding:12px 15px;margin:5px 0 10px;border-radius:7px}
@@ -57,7 +65,10 @@
 }
 .branchNode::after{top:50%;border-bottom:none}
 .treeChildren .branchNode:last-child::after,.treeFocus:only-child::before{display:none}
-.treeTime{font-family:var(--mono)}
+#ancestry .treeClock{display:block;grid-column:1/-1;width:100%;min-width:0;color:#425d76;font:12px/1.55 var(--mono);overflow-wrap:anywhere}
+.treeConnection .treeClock{margin-top:5px}
+#ancestry .treeHead button:focus-visible,#ancestry .treePick:focus-visible{outline:2px solid #164f88;outline-offset:-3px}
+.treeTime{font-family:var(--mono);line-height:1.5;overflow-wrap:anywhere}
 .treeConnection{
   width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;text-align:left;
   align-items:center;padding:16px 6px;font-size:13px;line-height:1.5
@@ -69,18 +80,24 @@
 #ancestry #treeNetwork{margin-top:9px;border-top:1px solid var(--line);padding-top:10px}
 #treeUnlinked{margin-top:24px;background:#f5f8fa}
 #treeUnlinked .treeConnection{padding-inline:20px}
+#ancestry .treeConflict{display:block;margin:0 14px 12px;padding:8px 6px;max-width:calc(100% - 28px);
+  text-align:left;color:var(--green);font-size:13px;font-weight:560;line-height:1.5;overflow-wrap:anywhere}
+#treeUnlinked .treeConnection:has(+.treeConflict){padding-bottom:4px}
+#treeUnlinked .treeConflict+.treeConnection{border-top:1px solid var(--line)}
 #treeUnlinked summary{grid-template-columns:minmax(0,1fr) auto;font-weight:600;color:var(--green);padding:16px 20px}
 #treeContent>.panel.empty{margin-top:18px}
 #ancestry[aria-busy=true] #treeContent{opacity:.58;pointer-events:none}
-@media(max-width:1050px){
+@container (max-width:1050px){
   #ancestry #treeFilters{padding:18px;gap:14px}
   #ancestry .treeFilters{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto auto}
   .treeFilters label:nth-child(2){grid-column:2/-1}
   .treeCheck{grid-column:span 2}
   .treeConnection{grid-template-columns:minmax(0,1fr) auto}
   .treeConnection .treeTime{grid-column:1/-1}
+  .branchNode{grid-template-columns:minmax(0,1fr) auto auto}
+  .branchNode .treeTime{grid-row:2;grid-column:1/-1}
 }
-@media(max-width:760px){
+@container (max-width:760px){
   #ancestry .treeLayout{grid-template-columns:minmax(0,1fr);gap:16px}
   .treeResults{position:static;max-height:285px}
   #ancestry #treeFilters{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:16px}
@@ -88,9 +105,8 @@
   .treeChildren{padding-left:25px}
   .branchNode,.treeFocus{padding:11px 8px;gap:6px 9px}
   #treeUnlinked summary,#treeUnlinked .treeConnection{padding-inline:14px}
+  #treeUnlinked .treeConflict{margin-inline:8px;max-width:calc(100% - 16px)}
   .treeFilters label:not(.treeCheck){grid-column:1/-1}
-  .branchNode{grid-template-columns:minmax(0,1fr) auto auto}
-  .branchNode .treeTime{grid-row:2;grid-column:1/-1}
 }
 
 #ancestry .pidLink{color:var(--green);font-weight:560;text-decoration:underline;text-underline-offset:3px;

@@ -4,7 +4,7 @@ import json
 import sqlite3
 import unittest
 
-from strata import case, evtx, notebook
+from strata import case, evtx, notebook, relationships
 from strata.relationship_keys import Key, extract
 
 
@@ -28,6 +28,16 @@ def ntfs(**changes):
 
 
 class RelationshipKeyTests(unittest.TestCase):
+    def test_failures_can_only_link_an_unambiguous_requesting_session(self):
+        for code in (4625, "4625"):
+            row = event(Provider="Microsoft-Windows-Security-Auditing", SubjectLogonId="0x59",
+                        TargetLogonId=10, TargetLinkedLogonId=11, LogonId=12, **{"Event ID": code})
+            key, = extract(row, {"session"})
+            self.assertEqual((key.key, key.fields), ("89", ("SubjectLogonId",)))
+            row["details"]["Logon fields omitted"] = "SubjectLogonId"
+            self.assertEqual(extract(row, {"session"}), [])
+        self.assertFalse(extract(event(Correlation_ActivityID=" " + GUID), {"activity"}))
+
     def test_group_guid_roles_and_preserve_original_spelling(self):
         row = event(ProcessGuid=BRACED, ParentProcessGuid=SECOND, SourceProcessGuid=GUID.replace("-", ""),
                     TargetProcessGuid=GUID, ProcessId=15)
@@ -140,12 +150,20 @@ class RelationshipKeyTests(unittest.TestCase):
         self.assertTrue(all(len(k.fields) == 2 and k.portable and not k.scope for k in result.values()))
         self.assertIn("www.demo.example", [k.key for k in extract(row, {"domain"})])
 
+    def test_task_comparison_does_not_trim_recorded_names(self):
+        for name in ("\\Folder\\Daily ", " Daily"):
+            self.assertFalse(extract(event(Category="Task", TaskName=name), {"task"}))
+
     def test_task_and_service_names_are_local_to_the_recorded_computer(self):
         for kind, raw, canonical in (("task", "Reports/Daily", r"\reports\daily"), ("service", "Agent", "agent")):
             data = {"Category": kind.title(), kind.title() + "Name": raw}
             key, = extract(event(**data), {kind})
             self.assertEqual((key.key, key.scope, key.portable), (canonical, "station.lab.example", False))
-            self.assertEqual(extract(event(**data, Computer="-"), {kind})[0].scope, "")
+            unknown, = extract(event(**data, Computer="-"), {kind})
+            invalid, = extract(event(**data, Computer="invalid host"), {kind})
+            self.assertEqual(unknown.scope, "")
+            self.assertFalse(relationships._same(unknown, invalid))
+            self.assertFalse(relationships._same(key, unknown))
         self.assertFalse(extract(event(Category="Logon", ServiceName="Agent"), {"service"}))
 
     def test_deterministic_roles_and_no_client_or_free_text_keys(self):

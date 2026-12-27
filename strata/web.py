@@ -55,6 +55,7 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "indicators.css": ("indicators.css", "text/css"),
         "relationships.js": ("relationships.js", "text/javascript"),
         "relationships.css": ("relationships.css", "text/css"),
+        "investigation.js": ("investigation.js", "text/javascript"),
         "combined.js": ("combined.js", "text/javascript"),
         "combined.css": ("combined.css", "text/css"),
         "timeline.js": ("timeline.js", "text/javascript"),
@@ -140,7 +141,7 @@ def server(path=None, port=0, *, manager=None):
     if manager:
         assistant = Assistant()
         explorer = relationships.Explorer()
-        reviews = {name: jobs.Searches() for name in ("indicators", "leads")}
+        reviews = {name: jobs.Searches() for name in ("indicators", "leads", "investigation")}
         library = notebook.Notebook(manager.library)
         demo = notebook.Notebook(Path(manager.temp.name))
 
@@ -256,8 +257,8 @@ def server(path=None, port=0, *, manager=None):
                             source = manager.views[match[1]]
                         route = match[2]
                     elif route == "library":
-                        from .library import inventory
-                        return self.respond(inventory(manager.library, manager.recent()))
+                        from .library import browser_inventory
+                        return self.respond(browser_inventory(manager.library, manager.recent()))
                     elif route == "state":
                         return self.respond(manager.state())
                     else:
@@ -281,13 +282,17 @@ def server(path=None, port=0, *, manager=None):
                     else:
                         body = json.dumps(data, indent=2).encode("utf-8")
                     return self.download((body,), route)
-                if manager and source and route in ("indicators.json", "indicators.html", "leads.json", "leads.html"):
+                if manager and source and route in ("indicators.json", "indicators.html", "leads.json", "leads.html",
+                                                       "investigation.json", "investigation.csv"):
                     kind = route.split(".")[0]
                     params = parse_qs(urlsplit(self.path).query, max_num_fields=1)
                     try:
                         data = reviews[kind].report(match[1], params["job"][0])
                     except ValueError as error:
                         return self.respond({"error": str(error)}, status=409)
+                    if route == "investigation.csv":
+                        from .investigation import export_csv
+                        return self.download((export_csv(data),), route)
                     if route.endswith(".html"):
                         from . import indicator_report, lead_report
                         renderer = indicator_report if kind == "indicators" else lead_report
@@ -398,7 +403,7 @@ def server(path=None, port=0, *, manager=None):
                 return self.mcp()
             try:
                 route = self.route()
-                match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(findings|indicators|leads|relationships|assistant/[a-z]+)", route)
+                match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(findings|indicators|leads|investigation|relationships|assistant/[a-z]+)", route)
                 if not manager or not (match or route.startswith("api/")):
                     raise PermissionError
                 # JSON + a custom header disallow cross-site form submissions.
@@ -427,6 +432,16 @@ def server(path=None, port=0, *, manager=None):
                         searches = reviews[operation]
                         if args["action"] != "start":
                             return self.respond(searches.action(view, args["job"], args["action"]))
+                        if operation == "investigation":
+                            from . import investigation
+                            peers = args.get("peers", [])
+                            if not isinstance(peers, list) or len(peers) > 7:
+                                raise ValueError("Choose up to seven other cases.")
+                            with manager.lock:
+                                paths = [source] + [manager.views[token] for token in peers]
+                            return self.respond(searches.start(view, investigation.scan, paths, args["mode"],
+                                                              args.get("value", ""), args.get("start", ""),
+                                                              args.get("end", ""), cases=len(paths)))
                         if operation == "leads":
                             return self.respond(searches.start(view, leads.scan, source))
                         from .observables import parse

@@ -23,8 +23,9 @@
     '<option value="XML">Task file</option><option value="Tree">TaskCache · Tree</option>'+
     '<option value="Tasks">TaskCache · Tasks</option><option value="Scheduler">Task Scheduler</option>'+
     '<option value="Security">Security</option></select></label>'+
-    '<span id="taskInstance" hidden></span><button id="taskClear" hidden>Clear instance</button></div></div>'+
-    '<div class="taskStats"><strong role="status" id="taskStatus"></strong>'+
+    '<span id="taskInstance" hidden></span><button id="taskClear" aria-describedby="taskInstance" hidden>Clear instance</button></div></div>'+
+    '<section id="taskInstanceReview" aria-labelledby="taskInstanceHeading" hidden></section>'+
+    '<div class="taskStats"><strong role="status" id="taskStatus" tabindex="-1"></strong>'+
     '<button id="taskToggle" aria-expanded="false" aria-controls="taskCoverage">Coverage</button></div>'+
     '<div id="taskCoverage" hidden></div><p id="taskError" role="alert"></p><div id="taskRows"></div>'+
     '<div class="pager" id="taskPages" hidden><button id="taskPrev">Previous</button><span id="taskRange"></span><button id="taskNext">Next</button></div>'+
@@ -32,11 +33,10 @@
   const rows=$("taskRows"), search=$("taskSearch"), scope=$("taskScope"), sort=$("taskSort");
   const detail=$("taskDetail"), origin=$("taskOrigin"), status=$("taskStatus"), error=$("taskError");
   const coverage=$("taskCoverage"), toggle=$("taskToggle"), pager=$("taskPages"), downloads=$("taskExports");
-  let result=null, current=null, instance=null, previous=null, version=0, timer, lookup=0;
+  let result=null, current=null, instance=null, previous=null, beforeFollow=null, version=0, timer, lookup=0;
   const count=(n,label)=>num(n)+" "+label+(n===1?"":"s");
   const field=x=>'<bdi>'+esc(x)+'</bdi>';
-  const time=t=>t?'<time title="'+esc(t)+'">'+esc(String(t).slice(0,10))+' <span>'+
-    esc(String(t).slice(11).replace(/Z$/,"").replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,""))+'</span></time>':"—";
+  const time=t=>t?'<time datetime="'+esc(t)+'" title="'+esc(t)+'">'+reviewTime(t)+'</time>':"—";
   const label={XML:"Task file",Tree:"TaskCache · Tree",Tasks:"TaskCache · Tasks",Scheduler:"Task Scheduler",Security:"Security"};
   const head=names=>'<div class="taskRow taskHead">'+names.map(x=>'<span>'+x+'</span>').join("")+'<span></span></div>';
   const arrow='<span aria-hidden="true" class="taskArrow">›</span>';
@@ -117,21 +117,16 @@
         entries.slice(3).map(item).join("")+'</details>':"")+'</section>';
   }
 
-  // Trigger events describe the request. Never derive a launch reason from
-  // task XML, a neighboring event or the account attached to a process.
   function requestNote(r){
-    if(r.origin!=="Scheduler") return "";
-    const code=String(r.details["Event ID"]);
-    if(code==="110" && r.action==="Task triggered by user")
-      return "User request. The account alone cannot distinguish manual activity from automation.";
-    if(code==="107" && r.action==="Task triggered by schedule")
-      return "Schedule request. Check the same instance for a start and action result.";
-    return "";
+    const notes=[];
+    if(r.origin==="Scheduler" && ["107","110","153","322","324","325"].includes(String(r.details["Event ID"]))) notes.push(r.meaning);
+    if(r.details["Task fields omitted"]) notes.push("Omitted · "+r.details["Task fields omitted"]);
+    return notes.join(" ");
   }
-
 
   function cautions(g){
     return [g.unnamed?"Missing task path":"",g.uri_mismatch?"File path and URI differ":"",
+      g.name?.endsWith(" ")?"Task name ends in a space":"",
       g.shared_guid?"One Registry ID has multiple names":"",g.guid_mismatch?"Registry IDs differ":"",
       g.unpaired?"Unpaired Registry key":"",g.hosts>1?"Multiple computers":"",g.xml>1?"Multiple task files":""].filter(Boolean);
   }
@@ -158,7 +153,8 @@
     }
     if(r.origin==="Tree" || r.origin==="Tasks"){
       return [r.origin==="Tree"?"Name to ID":"ID to path",r.guid || "ID unavailable",r.view || "Registry snapshot",
-        d["Key last write (UTC)"]?"Key write · "+stamp(d["Key last write (UTC)"]):"Key time unavailable"];
+        d["Key last write (UTC)"]?"Key write · "+d["Key last write (UTC)"]:
+          d["Key last write FILETIME status"]?"Key write · "+d["Key last write FILETIME status"]:"Key time unavailable"];
     }
     const identifier=d["Event ID"]?"Event "+d["Event ID"]+" · Record "+(exactRecordId(d,r.locator)??"—"):"";
     const pid=r.pid?"Process ID "+r.pid:d.EnginePID?"Engine PID "+d.EnginePID:"";
@@ -167,22 +163,41 @@
   }
   function record(r,i){
     const [title,description,primary,secondary]=content(r);
-    const canFollow=!instance && r.host && r.host.length<=512;
-    let button=canFollow && r.instance?
-      '<button class="taskFollow" data-follow="'+i+'" title="'+esc(r.instance)+'">Follow '+(r.instance_role==="Queued"?"queued ":"")+'instance</button>':"";
-    if(canFollow && r.running_instance) button+='<button class="taskFollow" data-running="'+i+'" title="'+esc(r.running_instance)+'">Follow running instance</button>';
-    if(r.pid) button+='<button class="taskFollow" data-check="'+i+'">Compare process records</button>';
+    const canFollow=!instance && r.host && !r.host_warning;
+    function instanceButton(key,guid,role){
+      if(!canFollow || !guid) return "";
+      const label=role==="Queued"?"Follow queued instance":role==="Running"?"Follow running instance":"Follow instance";
+      return '<button class="taskFollow" data-'+key+'="'+i+'" title="'+esc(guid)+'" aria-label="'+
+        esc(label+" "+guid+" on "+r.host+" · Case row "+r.id)+'">'+label+'</button>';
+    }
+    const shared=r.instance && r.instance===r.running_instance;
+    let button=instanceButton("follow",r.instance,shared?"Instance":r.instance_role);
+    if(!shared) button+=instanceButton("running",r.running_instance,"Running");
+    const roles=[];
+    if(r.instance_role==="Queued") roles.push(["Queued",r.details.QueuedTaskInstanceId]);
+    if(r.instance_role==="Running") roles.push(["Running",r.details.TaskInstanceId]);
+    if(r.running_instance) roles.push(["Running",r.details.RunningTaskInstanceId]);
+    const references=roles.map(([name,value])=>
+      '<small class="taskReference">'+name+' · '+field(value)+'</small>').join("");
+    if(r.pid && r.time && !r.host_warning) button+='<button class="taskFollow" data-check="'+i+'">Compare process records</button>';
     const reason=requestNote(r);
+    const uri=r.origin==="XML" && r.details["URI mismatch"]===true && r.details["Declared URI"];
     const hasTime=r.origin==="Scheduler" || r.origin==="Security";
+    const original=r.indexed_time && r.indexed_time!==r.time?
+      '<small class="taskClock'+(r.time?'':' taskNotice')+'">'+(r.time?'Indexed time':'Unusable UTC')+
+      ' · '+field(r.indexed_time)+'</small>':"";
     const path=String(r.artifact_path||"").replace(/\//g,"\\").replace(/^\\/,"");
     const expected=r.origin==="XML"?"Windows\\System32\\Tasks"+r.name:"Windows\\System32\\config\\SOFTWARE";
     const alternate=!hasTime && path.toLowerCase()!==expected.toLowerCase();
     return '<div class="taskEntry"><button type="button" data-record="'+i+'" class="taskRow">'+
-      '<span><strong>'+esc(label[r.origin])+'</strong>'+(hasTime?time(r.time):'<small>Configuration</small>')+
+      '<span><strong>'+esc(label[r.origin])+'</strong>'+(hasTime?(r.time?time(r.time):'<small>Undated event</small>'):'<small>Configuration</small>')+original+
         (alternate?'<small>Check source · '+field(r.artifact_path)+'</small>':'')+'</span>'+
       '<span><strong>'+field(title)+'</strong>'+(description?'<small>'+field(description)+'</small>':'')+
-        (reason?'<small class="taskReason">'+esc(reason)+'</small>':'')+'</span>'+
-      '<span>'+field(primary)+(secondary?'<small>'+field(secondary)+'</small>':'')+'</span>'+arrow+'</button>'+
+        (typeof uri==="string"?'<small class="taskNotice">Declared URI'+
+          (uri.endsWith(" ")?" (ends in a space)":"")+' · '+field(uri)+'</small>':'')+
+        (reason?'<small class="taskReason">'+esc(reason)+'</small>':'')+
+        (r.host_warning?'<small class="taskNotice">'+esc(r.host_warning)+'</small>':'')+'</span>'+
+      '<span>'+field(primary)+(secondary?'<small>'+field(secondary)+'</small>':'')+references+'</span>'+arrow+'</button>'+
       (r.origin==="XML"?configuration(r.details):"")+button+'</div>';
   }
   function drawCoverage(c){
@@ -198,10 +213,25 @@
       line("Windows logs","Windows events",num(n.Scheduler)+" Scheduler · "+num(n.Security)+" Security")+
       '<p>'+count(c.processes,"Scheduler process record")+' · '+count(c.failures,"failure event")+' in named task groups. A task can have several failure events.</p>'+
       (limited?'<p class="taskNotice">'+count(limited,"Registry input")+' with partial or skipped replay. Check Recovery details.</p>':'')+
-      (c.omitted?'<p>'+count(c.omitted,"record")+' outside these groups because the full task path or event fields were unusable. Review the original timeline entries.</p>':'')+
+      (c.omitted?'<p>'+count(c.omitted,"record")+' outside these groups because of missing or invalid paths, unusable fields or conflicting event channels. Review the original timeline entries.</p>':'')+
       '<p>A Registry pair requires the same path and ID in one SOFTWARE hive. Missing records can reflect collection gaps, retention or parser limits. Reimport older sources to include additional triggers and failures.</p>';
   }
   toggle.onclick=()=>{coverage.hidden=!coverage.hidden;toggle.setAttribute("aria-expanded",String(!coverage.hidden));};
+
+  function instanceReview(review){
+    const panel=$("taskInstanceReview");
+    if(!review?.total) return;
+    const counts=[["Task starts",100,review.starts],["Task completions",102,review.completions],
+      ["Action starts",200,review.action_starts],["Action completions",201,review.action_completions],
+      ["Schedule triggers",107,review.schedule_requests],["Queued requests","324, 325",review.queued_requests],
+      ["Already running",324,review.running_references],["Ignored requests",322,review.ignored]];
+    panel.innerHTML='<h3 id="taskInstanceHeading">Scheduler records matching this instance ID</h3>'+
+      '<dl>'+counts.map(([name,code,n])=>'<div><dt>'+name+' · '+code+'</dt><dd>'+num(n)+'</dd></div>').join("")+'</dl>'+
+      '<p>Counts cover all matching pages. Triggers and queue records cannot establish a new start. Check action results before inferring success.</p>'+
+      (review.notices.length?'<ul class="taskNotice">'+review.notices.map(t=>'<li>'+esc(t)+'</li>').join("")+'</ul>':"");
+    panel.hidden=false;
+    status.setAttribute("aria-describedby",panel.id);
+  }
 
   function render(data,args){
     drawCoverage(data.coverage);
@@ -216,7 +246,8 @@
       const problems=g?cautions(g):[];
       $("taskCaution").hidden=!problems.length;
       $("taskCaution").textContent=problems.join(" · ");
-      status.textContent=count(total,"record")+(instance?" in this instance":"");
+      status.textContent=count(total,"record")+(instance?" matching this instance ID":"");
+      instanceReview(data.instance_review);
       rows.innerHTML=total?head(["Source · UTC","Observation","Context"])+data.records.map(record).join(""):"";
     }else{
       status.textContent=count(total,"task group")+" · "+count(data.observations,"record");
@@ -241,12 +272,20 @@
     version++; lookup++; result=null;
     error.textContent="";
     downloads.hidden=pager.hidden=true;
+    $("taskInstanceReview").hidden=true;
+    status.removeAttribute("aria-describedby");
     rows.replaceChildren();
     rows.setAttribute("aria-busy","true");
     status.textContent="Searching…";
   }
   async function load(offset=0,restore){
     invalidate();
+    // The initiating button can disappear during paging, Back or Clear.
+    // Restore the row only if the reviewer stayed on the loading status.
+    if(restore){
+      status.focus({preventScroll:true});
+      status.scrollIntoView({block:"start"});
+    }
     const request=version;
     const args=current?{task:current,origin:origin.value,...instance}:
       {q:search.value.trim(),scope:scope.value,sort:sort.value};
@@ -255,7 +294,11 @@
       if(version!==request) return;
       result=data;
       render(data,args);
-      if(restore!=null && !root.hidden) rows.querySelector('[data-group="'+restore+'"]')?.focus();
+      if(restore && !root.hidden && document.activeElement===status){
+        const target=rows.querySelector(restore) || status;
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:"nearest"});
+      }
     }catch{
       if(version===request) {status.textContent="Task review unavailable";error.textContent="Check the case and your filters, then try again.";}
     }finally{
@@ -270,6 +313,7 @@
   }
   function change(key){
     current=key;
+    beforeFollow=null;
     detail.hidden=!key;
     $("taskFilters").hidden=!!key;
     $("taskIntro").textContent=key?"Task files show configuration at collection. Follow a logged instance to compare its trigger, start and action result.":
@@ -285,9 +329,14 @@
   }
   $("taskBack").onclick=()=>{
     change(null);
-    load(previous?.offset||0,previous?.index);
+    load(previous?.offset||0,previous?`[data-group="${previous.index}"]`:null);
   };
-  $("taskClear").onclick=()=>{follow(null);load();};
+  $("taskClear").onclick=()=>{
+    follow(null);
+    if(beforeFollow) origin.value=beforeFollow.origin;
+    load(beforeFollow?.offset||0,beforeFollow?.selector);
+    beforeFollow=null;
+  };
   rows.onclick=async event=>{
     const button=event.target.closest("button");
     if(!button || !result) return;
@@ -298,13 +347,22 @@
     }
     if(button.hasAttribute("data-follow") || button.hasAttribute("data-running")){
       const running=button.hasAttribute("data-running");
-      const item=result.records[Number(running?button.dataset.running:button.dataset.follow)];
-      follow({host:item.host,instance:running?item.running_instance:item.instance});load();detail.scrollIntoView({block:"start"});return;
+      const index=Number(running?button.dataset.running:button.dataset.follow);
+      const item=result.records[index];
+      beforeFollow={origin:origin.value,offset:result.offset,selector:`[data-${running?"running":"follow"}="${index}"]`};
+      follow({host:item.host,instance:running?item.running_instance:item.instance});
+      load();
+      $("taskClear").focus({preventScroll:true});
+      $("taskClear").scrollIntoView({block:"center"});
+      return;
     }
     const r=result.records[Number(button.dataset.record ?? button.dataset.check)], token=++lookup;
     try{
       const entry=await api("record",{id:r.id});
-      if(token===lookup && button.isConnected && !root.hidden) show(entry);
+      if(token===lookup && button.isConnected && !root.hidden){
+        show(entry);
+        if(button.hasAttribute("data-check")) $("processComparison").focus();
+      }
     }catch{
       if(token===lookup) error.textContent="Could not load this source record. Try again.";
     }
@@ -315,8 +373,7 @@
   $("taskReset").onclick=()=>{search.value=scope.value="";sort.value="latest";load();};
   function move(step){
     if(!result) return;
-    load(result.offset+step*result.page_size);
-    status.scrollIntoView({block:"start"});
+    load(result.offset+step*result.page_size,current?"button[data-record]":"button[data-group]");
   }
   $("taskPrev").onclick=()=>move(-1);
   $("taskNext").onclick=()=>move(1);
@@ -332,20 +389,24 @@
 (() => {
   const panel=document.createElement("section");
   panel.id="processComparison";
+  panel.tabIndex=-1;
+  panel.setAttribute("aria-label","Scheduler process comparison");
   panel.hidden=true;
   $("noteTools").before(panel);
   let revision=0;
   const pathLabels={match:"Same absolute path",mismatch:"Different absolute paths",
     missing:"Path unavailable",unresolved:"No full path comparison"};
-  window.compareTaskProcess=async (record,details,anchor)=>{
+  window.compareTaskProcess=async (record,details,context)=>{
     const token=++revision;
     panel.hidden=true;
     panel.replaceChildren();
-    if(anchor){
+    panel.onclick=null;
+    if(context?.anchor){
+      const {anchor,restore}=context;
       panel.hidden=false;
       const back=document.createElement("button");
-      back.textContent="← Return to Scheduler record "+anchor.id;
-      back.onclick=()=>show(anchor);
+      back.textContent="← Return to Scheduler event · Case row "+anchor.id;
+      back.onclick=()=>{show(anchor,{restore});panel.focus();};
       panel.append(back);
       return;
     }
@@ -362,25 +423,63 @@
       const data=await api("task-process",{id:record.id});
       if(token!==revision) return;
       const a=data.anchor, n=data.candidates.length;
+      const conflicts=data.conflicts||[];
+      const clocks=r=>{
+        const lines=["Logged UTC · "+r.time];
+        if(r.system_time_raw) lines.push("SystemTime · "+r.system_time_raw);
+        if(r.creation_filetime) lines.push("Creation FILETIME · "+r.creation_filetime);
+        if(r.creation_status) lines.push(r.creation_status);
+        if(r.event_time_raw) lines.push("Sysmon UtcTime · "+r.event_time_raw);
+        if(r.event_time_status) lines.push(r.event_time_status);
+        return lines.map(line=>'<small>'+esc(line)+'</small>').join("");
+      };
+      const source=r=>reviewSource({...r,observed:r.image,event:{
+        Computer:r.computer,Channel:r.channel,Provider:r.provider,"Event ID":r.event_id,
+        "Logged UTC":r.time,"PID field":r.pid_field,"Recorded PID":r.pid_raw,"Process GUID":r.guid_raw
+      }});
+      const link=(r,title)=>'<button data-source="'+esc(r.id)+'">'+esc(title)+clocks(r)+
+        '<small>'+esc(r.locator)+' · Case row '+esc(r.id)+'</small></button>'+source(r);
       panel.innerHTML='<h3>Nearby process records · ±'+esc(data.window_seconds)+' seconds</h3>'+
-        '<p><bdi>'+esc(a.computer)+'</bdi> · PID '+esc(a.pid)+' · '+esc(a.time.replace("T"," "))+'</p>'+
+        '<p><bdi>'+esc(a.computer)+'</bdi> · PID '+esc(a.pid)+' · '+esc(a.time)+'</p>'+
         '<p class="processPath"><bdi>'+esc(a.image||"Image path unavailable")+'</bdi></p>'+
-        (data.notice?'<p class="taskNotice">'+esc(data.notice)+'</p>':'')+
+        source(a)+(data.notice?'<p class="taskNotice">'+esc(data.notice)+'</p>':'')+
         (n?'<strong>'+num(n)+(n===1?' candidate':' candidates')+'</strong>':
-          '<strong>No matching Sysmon 1 or Security 4688 records found.</strong>')+
+          '<strong>No supported candidates in the records checked.</strong>')+
         data.candidates.map((r,i)=>'<button data-candidate="'+i+'"><span><b>'+esc(r.event_id===1?"Sysmon 1":"Security 4688")+
           '</b> · '+esc(r.delta_seconds)+' s · '+esc(pathLabels[r.path_status])+'</span><bdi>'+esc(r.image||"Image path unavailable")+
-          '</bdi><small>'+esc(r.locator)+' · Case row '+esc(r.id)+'</small></button>').join("")+
+          '</bdi>'+clocks(r)+'<small>'+esc(r.locator)+' · Case row '+esc(r.id)+'</small></button>'+source(r)).join("")+
+        (conflicts.length?'<details class="taskBoundaries"><summary>Conflicts and unresolved order · '+num(conflicts.length)+'</summary>'+
+          conflicts.map(({record:r,boundary,reason})=>'<div class="taskConflict"><strong>'+esc(reason)+'</strong>'+
+            link(r,"Process creation · "+r.delta_seconds+" s")+
+            link(boundary,"Check boundary · "+boundary.provider+" "+boundary.event_id)+'</div>').join("")+'</details>':"")+
         '<p class="comparisonNote">Event 129 has no instance GUID. '+esc(data.limitation)+'</p>';
+      const buttons=Array.from(panel.querySelectorAll("[data-candidate],[data-source]"));
+      const rowId=btn=>btn.dataset.source ?? String(data.candidates[Number(btn.dataset.candidate)].id);
+      const restore=context?.restore, previous=buttons[restore?.index];
+      if(previous && rowId(previous)===restore.id && document.activeElement===panel){
+        const group=previous.closest(".taskBoundaries");
+        if(group) group.open=true;
+        previous.focus();
+      }
       panel.onclick=async e=>{
-        const btn=e.target.closest("[data-candidate]");
+        const btn=e.target.closest("[data-candidate],[data-source]");
         if(!btn || token!==revision) return;
         btn.disabled=true;
         try{
-          const candidate=await api("record",{id:data.candidates[Number(btn.dataset.candidate)].id});
-          if(token===revision && $("record").open) show(candidate,record);
+          const id=rowId(btn);
+          const candidate=await api("record",{id});
+          if(token===revision && $("record").open){
+            show(candidate,{anchor:record,restore:{index:buttons.indexOf(btn),id}});
+            panel.querySelector("button").focus();
+          }
         }catch{
-          if(token===revision) panel.querySelector(".comparisonNote").textContent="The candidate could not be opened. Check the case connection.";
+          if(token===revision){
+            const note=panel.querySelector(".comparisonNote");
+            note.setAttribute("role","alert");
+            note.textContent="The record could not be opened. Check the case connection. "+data.limitation;
+            btn.disabled=false;
+            btn.focus();
+          }
         }finally{btn.disabled=false;}
       };
     }catch{

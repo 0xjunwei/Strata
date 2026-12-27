@@ -103,6 +103,7 @@ class BootWebTests(unittest.TestCase):
                         detail = json.loads(record["details"])
                         self.assertEqual(row["record_id"], str(detail["Record ID"]))
                         self.assertEqual(row["time"], record["time"])
+                        self.assertEqual(row["locator"], record["locator"])
                         self.assertEqual(row["sha256"], self.hashes[record["source"]])
                         self.assertEqual(row["computer"], "demo.invalid")
 

@@ -20,19 +20,47 @@ def check(ok, message):
         raise RuntimeError("STRATA self-test failed: " + message)
 
 
+def _transcript_zone(root):
+    # Exercise the actual installed resources, including the frozen Mac engine.
+    check("America/New_York" in case.transcripts.zone_names(), "offline transcript timezone list")
+    source = root / "clock"
+    source.mkdir()
+    frame = "*" * 22
+    lines = [frame, "PowerShell transcript start", "Start time: 20250309015959",
+             "Machine: LAB", "Username: Synthetic", "Process ID: 7", "Host Application: pwsh", frame,
+             frame, "Command start time: 20250309023000", frame,
+             frame, "Command start time: 20251102013000", frame,
+             frame, "PowerShell transcript end", "End time: 20251102020000", frame]
+    (source / "PowerShell_transcript.LAB.txt").write_bytes("\r\n".join(lines).encode("ascii"))
+    output = root / "clock.sqlite"
+    case.build(source, output, transcript_zone="America/New_York")
+    with closing(readonly(output)) as db:
+        records = timeline.page(db, {"activity": "transcript"})["records"]
+        markers = {json.loads(r["details"])["Recorded time"]: r for r in records}
+        check(len(records) == 4 and markers["20250309015959"]["time"] == "2025-03-09T06:59:59.0000000Z"
+              and markers["20251102020000"]["time"] == "2025-11-02T07:00:00.0000000Z"
+              and markers["20250309023000"]["time"] is None
+              and markers["20251102013000"]["time"] is None
+              and len(json.loads(markers["20251102013000"]["details"])["UTC candidates"]) == 2,
+              "offline transcript timezone rules")
+
+
 def run():
     check(callable(open_vmdk), "VMDK reader")
     for filename, _ in [*HOME.values(), *VIEW.values()]:
         check((STATIC / filename).stat().st_size, "missing " + filename)
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
+        _transcript_zone(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)
         recovery = next(s["registry"] for s in info["sources"] if s["kind"] == case.SERVICES)
         check(recovery["state"] == "replayed" and recovery["applied"] == 1
               and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")
-        check({s["kind"] for s in info["sources"]} == set(case.READERS) - {case.SRUM, case.firewall.KIND} and all(s["n"] and not s["issues"] for s in info["sources"]),
+        required = set(case.READERS) - {case.SRUM, case.firewall.KIND, *case.EXTRA}
+        check({s["kind"] for s in info["sources"] if s["n"]} == required
+              and all(not s["issues"] and (s["n"] or s["kind"] in case.EXTRA) for s in info["sources"]),
               "artifact parser coverage")
         history = {s["kind"]: s["history"] for s in info["sources"] if s["kind"] in (case.BROWSER, case.VISITS)}
         check(history[case.BROWSER]["state"] == "wal" and history[case.BROWSER]["comparison"]["changed"] == 1

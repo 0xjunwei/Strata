@@ -7,9 +7,13 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from itertools import islice
 
-from . import __version__, case, evtx, notebook, task_xml, timeline
+from . import __version__, boots, case, evtx, notebook, task_xml, timeline
+from .log_coverage import computer_key, correlation_computer_key
+from .observables import windows_key
+from .review import distinct_fields
 
 PAGE_SIZE = 50
+INDEX_FORMAT = 4  # Retain the reported host separately from a usable correlation key.
 ORIGINS = ("XML", "Tree", "Tasks", "Scheduler", "Security")
 PROVIDERS = {"microsoft-windows-taskscheduler": "Scheduler",
              "microsoft-windows-security-auditing": "Security"}
@@ -30,7 +34,7 @@ CREATE TABLE task_index (
     time TEXT, guid TEXT, host TEXT, host_key TEXT, instance TEXT, identity TEXT,
     executable TEXT, result TEXT, view TEXT, uri_mismatch INTEGER, needle TEXT
 );
-CREATE TABLE task_coverage (omitted INTEGER);
+CREATE TABLE task_coverage (omitted INTEGER, index_format INTEGER NOT NULL);
 CREATE TABLE task_running (id INTEGER PRIMARY KEY, instance TEXT NOT NULL);
 """
 # A Tree and Tasks pair must agree on the key path and GUID in the same
@@ -102,23 +106,32 @@ def _name(value):
 def _observation(row):
     number, sid, kind, action, when, raw = row
     try:
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=distinct_fields)
     except (ValueError, TypeError, RecursionError):
         return
     if not isinstance(data, dict):
         return
     origin = SNAPSHOTS.get((kind, action))
-    name = guid = host = instance = running = identity = image = result = view = None
+    name = guid = host = host_key = instance = running = identity = image = result = view = None
     mismatch = False
     search = []
     if kind == case.EVENTS:
-        provider = (_text(data.get("Provider")) or "").casefold()
-        code = str(data.get("Event ID"))
-        if EVENTS.get((provider, code)) != action:
+        provider = data.get("Provider")
+        if not isinstance(provider, str) or not provider.isascii():
             return
+        provider = provider.lower()
+        code = str(data.get("Event ID"))
+        if (EVENTS.get((provider, code)) != action or data.get("Category", "Task") != "Task"
+                or not (evtx.scheduler_channel(data) if PROVIDERS[provider] == "Scheduler"
+                        else evtx.security_channel(data))):
+            return
+        # Text order is chronological only with uniform UTC precision.
+        # The source record retains the indexed spelling for citation.
+        when = boots.logged_utc(when)
         origin = PROVIDERS[provider]
         name = _name(data.get("TaskName"))
-        host = _text(data.get("Computer"))
+        host = data.get("Computer") if computer_key(data.get("Computer")) else None
+        host_key = correlation_computer_key(host, exact=True) or None
         if origin == "Scheduler":
             # Enforce the event schema on older imports too. A correlation ID,
             # writer PID or engine PID cannot identify a task's child process.
@@ -171,10 +184,12 @@ def _observation(row):
         return
     if not name and not (origin == "Tasks" and guid):
         return
-    key = (name or "guid:" + guid).casefold()
+    # Broad search can include spelling variants. Instance and Registry
+    # joins must not expand a single character into multiple letters.
+    key = windows_key(name or "guid:" + guid)
     search.extend((name, guid, instance, running, action, host, identity, image, result))
     needle = "\n".join(v for v in search if v).casefold().replace("/", "\\")
-    return (number, sid, key, name, origin, action, when, guid, host, host and host.casefold(),
+    return (number, sid, key, name, origin, action, when, guid, host, host_key,
             instance, identity, image, result, view, int(mismatch), needle), running
 
 
@@ -199,18 +214,28 @@ def build_index(db, check=lambda: None, *, target=None):
             # stays one observation, regardless of how many instances it cites.
             if running:
                 idx.execute("INSERT INTO task_running VALUES (?,?)", (row[0], running))
-    idx.execute("INSERT INTO task_coverage VALUES (?)", (omitted,))
+    idx.execute("INSERT INTO task_coverage VALUES (?,?)", (omitted, INDEX_FORMAT))
     check()
     idx.executescript(GROUPS)
     check()
 
 
+def _current_index(db):
+    tables = db.execute("""SELECT count(*) FROM sqlite_master WHERE type='table'
+                           AND name IN ('task_groups','task_running')""").fetchone()[0]
+    if tables != 2:
+        return False
+    if any(col[1] == "index_format" for col in db.execute("PRAGMA table_info(task_coverage)")):
+        row = db.execute("SELECT index_format FROM task_coverage LIMIT 1").fetchone()
+        return bool(row and row[0] == INDEX_FORMAT)
+
+    # A versionless index cannot attest to the channel of each grouped event.
+    return False
+
+
 @contextmanager
 def _index(db):
-    # Earlier indexes lack the second instance role. Recompute only from
-    # retained events, never alter the original case or assume log coverage.
-    if db.execute("""SELECT count(*) FROM sqlite_master WHERE type='table'
-                      AND name IN ('task_groups','task_running')""").fetchone()[0] == 2:
+    if _current_index(db):
         yield db
     else:
         with closing(sqlite3.connect(":memory:")) as scratch:
@@ -269,7 +294,11 @@ def _options(args):
             value = _guid(value)
             if not value:
                 raise ValueError("Invalid task instance.")
-        values[key] = value.casefold() if key in ("task", "host") else value
+        if key == "host":
+            value = correlation_computer_key(value, exact=True)
+            if not value:
+                raise ValueError("Use the full recorded computer name.")
+        values[key] = windows_key(value) if key == "task" else value
     if ("host" in values) != ("instance" in values):
         raise ValueError("Task instance review requires both host and instance ID.")
     if "task" in values:
@@ -308,8 +337,118 @@ WHY = {
 }
 FIELDS = ("id", "key", "name", "origin", "action", "time", "host", "instance",
           "instance_role", "running_instance", "guid", "identity", "pid",
-          "executable", "result", "view", "meaning", "artifact_path", "locator", "sha256", "details")
+          "executable", "result", "view", "meaning", "artifact_path", "locator", "sha256", "details",
+          "indexed_time", "host_warning")
 JOIN = " FROM task_groups g JOIN task_index t ON g.key=t.key LEFT JOIN task_running running ON running.id=t.id"
+
+
+_REQUEST_NOTES = {
+    "107": "Schedule request. Check the same instance for a start and action result.",
+    "110": "User request. The account alone cannot distinguish manual activity from automation.",
+    "129": ("Scheduler reported a process creation without a task instance ID. "
+            "Check host, PID, path and time against process records."),
+    "153": "The missed start was rejected. This record cannot establish execution.",
+    "322": "The request was ignored. The recorded instance was already running. No new start is established.",
+    "324": "The queued request and the already running instance have separate roles. A queue event cannot establish a new start.",
+    "325": "Task request queued. Check later start and completion records.",
+}
+
+
+# Count log observations, never inferred runs. In particular, a request
+# referring to a running instance contributes no new start.
+_INSTANCE_EVENTS = {"starts": 100, "completions": 102, "action_starts": 200,
+                    "action_completions": 201, "ignored": 322, "schedule_requests": 107}
+_INSTANCE_COUNTS = (*_INSTANCE_EVENTS, "queued_requests", "running_references")
+_ROLE_CONFLICT = ("Event 324 lists the same ID as both queued and running. "
+                  "Both roles refer to one record. Check the original event before linking activity.")
+
+
+_CITATION_ROLES = ("InstanceId", "TaskInstanceId", "QueuedTaskInstanceId", "RunningTaskInstanceId",
+                   "ProcessID", "EnginePID", "ResultCode")
+CITATION_FIELDS = (*_CITATION_ROLES, "Task fields omitted", "Task interpretation")
+
+
+def _meaning(code, instance, running):
+    if code == "324" and instance and instance == running:
+        return _ROLE_CONFLICT
+    return _REQUEST_NOTES.get(code, WHY["Scheduler"])
+
+
+def scheduler_citation(data):
+    """Keep the recorded ID roles separate in compact evidence reports."""
+    code = data.get("Event ID")
+    provider = data.get("Provider")
+    if (not isinstance(provider, str) or not provider.isascii()
+            or provider.lower() != "microsoft-windows-taskscheduler" or not evtx.scheduler_channel(data)
+            or type(code) is not int or code not in evtx.SCHEDULER_EVENTS):
+        return {}
+    omitted = set()
+    roles = evtx._task_fields(code, {k: v if type(v) in (str, int) else None for k, v in data.items()}, omitted)
+    allowed = evtx._TASK_CONTEXT + evtx.SCHEDULER_EVENTS[code][1]
+    prior = data.get("Task fields omitted")
+    if isinstance(prior, str):
+        omitted.update(set(prior.split(", ")).intersection(allowed))
+    result = {k: roles[k] for k in _CITATION_ROLES if k in roles and k not in omitted}
+    if omitted:
+        result["Task fields omitted"] = ", ".join(sorted(omitted))
+    result["Task interpretation"] = _meaning(str(code), _guid(result.get("QueuedTaskInstanceId")),
+                                             _guid(result.get("RunningTaskInstanceId")))
+    return result
+
+
+def _instance_review(db, idx, filters):
+    """Check the complete selection before applying the display page limit."""
+    where, params = _where(filters)
+    actions = [evtx.SCHEDULER_EVENTS[code][0] for code in _INSTANCE_EVENTS.values()]
+    counts = ",".join("count(*) FILTER (WHERE t.action=?)" for _ in actions)
+    labels = evtx.SCHEDULER_EVENTS
+    action_events = (labels[200][0], labels[201][0])
+    selected = filters["instance"]
+    # An event can be selected through either role. Count only roles
+    # matching the selected ID, keeping the underlying row count distinct.
+    sql = f"""SELECT count(*), count(t.time), min(t.time), max(t.time),
+                     min(t.time) FILTER (WHERE t.action=?), min(t.time) FILTER (WHERE t.action=?),
+                     min(t.time) FILTER (WHERE t.action IN (?,?)),
+                     max(t.time) FILTER (WHERE t.action IN (?,?)),
+                     count(*) FILTER (WHERE t.instance=running.instance),
+                     {counts},
+                     count(*) FILTER (WHERE t.instance=? AND t.action IN (?,?)),
+                     count(*) FILTER (WHERE running.instance=?)""" + JOIN + where
+    args = (labels[100][0], labels[102][0], *action_events, *action_events, *actions,
+            selected, labels[324][0], labels[325][0], selected, *params)
+    total, dated, first, last, start, end, earliest, latest, collision, *values = idx.execute(sql, args).fetchone()
+    result = dict(zip(_INSTANCE_COUNTS, values, strict=True))
+    notices = []
+    if collision:
+        notices.append(_ROLE_CONFLICT)
+    if total and not result["starts"]:
+        notices.append("No Scheduler 100 start in this selection. Check coverage before inferring execution.")
+    if result["starts"] > 1 or result["completions"] > 1:
+        notices.append("Multiple task starts or completions share this ID. Check for duplicate logs or ID reuse.")
+    elif start and end and end <= start:
+        notices.append("Task completion is before the start." if end < start else
+                       "Task start and completion have equal logged times. Order is unresolved.")
+    if result["starts"] == 1 and start and earliest and earliest < start:
+        notices.append("An action record precedes the task start. Check clocks, coverage and instance ID reuse.")
+    if result["completions"] == 1 and end and latest and latest > end:
+        notices.append("An action record follows the task completion. Check clocks, coverage and instance ID reuse.")
+    if total > dated:
+        notices.append("One undated record cannot be placed in the sequence." if total - dated == 1 else
+                       f"{total - dated:,} undated records cannot be placed in the sequence.")
+    if dated > 1:
+        try:
+            starts = boots.boundaries(db, exact=True)
+        except ValueError:
+            notices.append("Startup checks unavailable. Verify the original System and Security logs.")
+        else:
+            host = filters["host"]
+            if crossing := starts.first_between(host, first, last):
+                marker = f" (case row #{crossing[1]})" if crossing[1] else ""
+                notices.append(f"A startup{marker} falls at or between these records. "
+                               "The instance ID cannot establish a single run.")
+            if starts.has_undated(host):
+                notices.append(boots.UNDATED_STARTUP)
+    return dict(result, total=total, notices=notices)
 
 
 def _records(db, idx, filters, offset=None):
@@ -330,22 +469,28 @@ def _records(db, idx, filters, offset=None):
             source = citations[record["id"]]
             record.update(meaning=WHY[record["origin"]], artifact_path=source["source"],
                           locator=source["locator"], sha256=source["sha256"], details=source["details"],
-                          pid=None, instance_role=None)
+                          pid=None, instance_role=None, indexed_time=None, host_warning=None)
+            if record["origin"] in ("Scheduler", "Security"):
+                record["indexed_time"] = source["time"]
+                if not correlation_computer_key(record["host"], exact=True):
+                    record["host_warning"] = ("Missing or unusable computer name. "
+                                              "Instance and process comparison unavailable.")
             if record["origin"] == "Scheduler":
                 details = record["details"]
                 code = str(details.get("Event ID"))
                 if record["instance"]:
-                    record["instance_role"] = "Queued" if code in ("324", "325") else "Instance"
+                    record["instance_role"] = ("Queued" if code in ("324", "325") else
+                                               "Running" if code == "322" else "Instance")
                 if code == "129":
                     pid = evtx.scheduler_pid(details.get("ProcessID"))
                     record["pid"] = str(pid) if pid is not None else None
-                    record["meaning"] = ("Scheduler reported a process creation without a task instance ID. "
-                                         "Check host, PID, path and time against process records.")
-                elif code == "324":
-                    record["meaning"] = ("The queued request and the already running instance have separate "
-                                         "roles. A queue event cannot establish a new start.")
-                elif code == "325":
-                    record["meaning"] = "Task request queued. Check later start and completion records."
+                record["meaning"] = _meaning(code, record["instance"], record["running_instance"])
+            if record["indexed_time"] and not record["time"]:
+                record["meaning"] += " Unusable logged UTC. Check the indexed time in the source record."
+            if record["origin"] == "XML" and record["details"].get("URI mismatch") is True:
+                record["meaning"] += " The declared URI differs from the task file location."
+            if record["name"] and record["name"].endswith(" "):
+                record["meaning"] += " Task name ends in a space. Compare the exact spelling."
             yield record
 
 
@@ -356,9 +501,12 @@ def page(db, args):
     with _index(db) as idx:
         if "task" in filters:
             groups = case.rows(idx, "SELECT * FROM task_groups WHERE key=?", (filters["task"],))
-            total, = idx.execute("SELECT count(*)" + JOIN + where, params).fetchone()
+            review = _instance_review(db, idx, filters) if "instance" in filters else None
+            total = review["total"] if review else idx.execute("SELECT count(*)" + JOIN + where, params).fetchone()[0]
             results = dict(total=total, observations=total, group=groups[0] if groups else None,
                            records=list(_records(db, idx, filters, offset)))
+            if review:
+                results["instance_review"] = review
         else:
             base = " FROM task_groups g" + where
             total, n = idx.execute("SELECT count(*),coalesce(sum(n),0)" + base, params).fetchone()
@@ -372,21 +520,30 @@ def page(db, args):
 
 def _download(db, filters, fmt):
     with _index(db) as idx:
+        review = _instance_review(db, idx, filters) if "instance" in filters else None
         rows = _records(db, idx, filters)
         buf = io.StringIO(newline="")
         if fmt == "csv":
             buf.write("\ufeff")
             writer = csv.writer(buf)
-            writer.writerow(FIELDS)
+            context = {}
+            if review:
+                context["selected_instance"] = filters["instance"]
+                context.update(("instance_" + key, review[key]) for key in _INSTANCE_COUNTS)
+                context["instance_notices"] = " ".join(review["notices"])
+            writer.writerow((*FIELDS, *context))
         else:
             title, = db.execute("SELECT title FROM info LIMIT 1").fetchone()
             header = dict(strata=__version__, case=title, exported_utc=datetime.now(timezone.utc).isoformat(),
                           filters=filters, coverage=_coverage(db, idx), limitation=LIMITATION)
+            if review:
+                header["instance_review"] = review
             buf.write(json.dumps(header)[:-1] + ', "records": [\n')
         for i, row in enumerate(rows):
             if fmt == "csv":
                 row["details"] = json.dumps(row["details"], ensure_ascii=False)
-                writer.writerow(timeline._spreadsheet(row[k]) for k in FIELDS)
+                row.update(context)
+                writer.writerow(timeline._spreadsheet(row[k]) for k in (*FIELDS, *context))
             else:
                 buf.write((",\n" if i else "") + json.dumps(row, ensure_ascii=False))
             if buf.tell() >= 65536:

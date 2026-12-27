@@ -76,6 +76,17 @@ class TaskXMLTests(unittest.TestCase):
                 self.assertEqual(row["COM action numbers"], [2])
                 self.assertNotIn("2025-12-15", str(row))
 
+    def test_declared_uri_keeps_distinct_unicode_and_trailing_spaces(self):
+        for leaf, declared in (("K", "K"), ("i\u0307", "İ"), ("Daily", "Daily ")):
+            with self.subTest(leaf=leaf):
+                name = "\\Folder\\" + leaf
+                uri = "\\Folder\\" + declared
+                fields = f"<RegistrationInfo><URI>{uri}</URI></RegistrationInfo>"
+                (row,), warnings = self.parse(document(fields), name=name)
+                self.assertTrue(row["URI mismatch"])
+                self.assertEqual(row["Declared URI"], uri)
+                self.assertTrue(any("URI differs" in warning for warning in warnings))
+
     def test_prefixed_names_group_and_different_file_location(self):
         task = fr'''<t:Task xmlns:t="{NS}">
           <t:RegistrationInfo><t:URI>\Example\Weekly</t:URI></t:RegistrationInfo>

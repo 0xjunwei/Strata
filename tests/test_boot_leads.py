@@ -26,7 +26,8 @@ class BootLeadTests(unittest.TestCase):
                             (source, case.EVENTS, name + ".evtx", str(source) * 64))
 
     def add(self, second, provider, code, fields=None, host=HOST, fraction=0):
-        channel, source = {SECURITY: ("Security", 2), SYSMON: ("Sysmon", 3)}.get(provider, ("System", 1))
+        channel, source = {SECURITY: ("Security", 2),
+                           SYSMON: ("Microsoft-Windows-Sysmon/Operational", 3)}.get(provider, ("System", 1))
         record = self.db.total_changes + 1
         stamp = f"2025-03-12T01:00:{second:02d}.{fraction:07d}Z"
         event = evtx.compact(dict(provider=provider, event_id=code, channel=channel, computer=host,
@@ -101,6 +102,22 @@ class BootLeadTests(unittest.TestCase):
         parent = self.add(second + 3, SYSMON, 1, process(2, 1, 10))
         child = self.add(second + 5, SYSMON, 1, process(3, 2, 11))
         return [child, parent, low, high, privilege]
+
+    def test_undated_startup_warns_on_identifier_links_but_keeps_independent_outcomes(self):
+        self.pair(0)
+        for i in range(3):
+            self.add(7 + i, SECURITY, 4625, LOGON)
+        self.add(10, SECURITY, 4624, LOGON)
+        self.add(11, SYSMON, 1, WMI)
+        marker = self.add(12, SECURITY, 4608, host=HOST.upper())
+        self.db.execute("UPDATE events SET time=NULL WHERE id=?", (marker,))
+        result = {}
+        for detector in (lead_access, lead_privilege):
+            detector.detect(self.db, lambda rule, title, summary, limit, ids: result.update({rule: limit}),
+                            lambda: None)
+        self.assertIn(boots.UNDATED_STARTUP, result["wmi-logon"])
+        self.assertIn(boots.UNDATED_STARTUP, result["linked-elevation"])
+        self.assertNotIn(boots.UNDATED_STARTUP, result["network-retries"])
 
     def test_elevation_requires_all_proof_in_one_segment(self):
         for second in (0, 1, 2, 3, 4, 5):

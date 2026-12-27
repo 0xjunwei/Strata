@@ -48,6 +48,29 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(meta["Offset (V)"], "0x10104000")
         self.assertNotIn("Exited (UTC)", meta)
 
+    def test_memory_review_citations_preserve_offsets_without_unrelated_columns(self):
+        from strata import report
+
+        self.parse(memory.sample())
+        (_, _, _, details, _), = self.events
+        citation = report.source_citations(case.MEMORY, dict(details, CommandLine="excluded"))
+        fields = citation["memory"]
+        for key in ("Time basis", "Recorded creation", "Created (UTC)", "Offset (V)", "Process", "PID", "PPID"):
+            self.assertEqual(fields[key], details[key])
+        self.assertNotIn("excluded", json.dumps(citation))
+        printed = dict(report.citation_fields(dict(kind=case.MEMORY, **citation)))
+        self.assertIn("PID reuse", printed.pop("Interpretation"))
+        self.assertEqual(printed, fields)
+
+    def test_invalid_memory_roles_do_not_leak_into_a_citation(self):
+        bad = {"PID": True, "PPID": -1, "Session ID": 2**32, "Local port": 65536, "Foreign port": False,
+               "State": "x" * 33, "Direction": "SEND", "Protocol": "invalid", "Local address": "invalid",
+               "Foreign address": "fe80::1%1", "Owner": "app.exe --excluded", "Process": "x" * 257,
+               "Offset (P)": "0x" + "1" * 17, "Recorded exit": "x" * 81, "Time basis": "a\nb",
+               "Computer": "unverified", "CommandLine": "excluded"}
+        self.assertEqual(memory.citation(bad), {})
+        self.assertEqual(memory.citation({"PID": 0, "Foreign port": "*"}), {"PID": 0, "Foreign port": "*"})
+
     def test_basename_time_precision_and_excluded_columns(self):
         self.parse(b"PID,PPID,ImageFileName,CreateTime,ExitTime,File output,CommandLine,Password\n"
                    b'0,0,"C:\\private\\one,two.exe",2026-01-01T07:01:02.7654321+08:00,'
@@ -84,12 +107,14 @@ class MemoryTests(unittest.TestCase):
                    b"0,0x51001,UDPv6,::,123,*,0,,N/A,-,-\n")
         self.assertFalse(self.errors)
         a, b = self.events
-        self.assertEqual(a[0], "TCPv4 192.0.2.24:1234 → 198.51.100.6:443")
+        self.assertEqual(a[0], "TCPv4 · Local 192.0.2.24:1234 · Foreign 198.51.100.6:443")
+        self.assertEqual(a[3]["Direction"], "Not recorded")
         self.assertEqual(a[1], "Memory network endpoint")
         self.assertEqual(a[3]["Owner"], "client.exe")
         self.assertEqual(a[3]["Foreign port"], 443)
         self.assertEqual(a[4], "2026-01-01T00:00:00.5000000Z")
-        self.assertEqual(b[0], "UDPv6 [::]:123 → *:0")
+        self.assertEqual(b[0], "UDPv6 · Local [::]:123 · Foreign *:0")
+        self.assertEqual(b[3]["Direction"], "Not recorded")
         self.assertNotIn("PID", b[3])
         self.assertNotIn("Owner", b[3])
         self.assertIsNone(b[4])
@@ -188,7 +213,7 @@ class MemoryImportTests(unittest.TestCase):
     def test_check_reaches_reader_and_stops_import(self):
         (self.root / "dc-pslist.csv").write_bytes(memory.sample())
 
-        def interrupt(stream, emit, warn, *, check):
+        def interrupt(stream, emit, warn, *, check, **options):
             check()
             raise case.ImportCancelled()
 

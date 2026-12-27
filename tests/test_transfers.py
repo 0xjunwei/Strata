@@ -130,6 +130,88 @@ class TransferTests(unittest.TestCase):
         with self.assertRaises(InterruptedError):
             self.parse(complete(), check=stop)
 
+    def test_clock_counts_cover_all_states_beyond_sampled_warnings(self):
+        from contextlib import closing
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import sqlite3
+        from strata import case, report
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            inputs = root / "input"
+            inputs.mkdir()
+            log = inputs / "MEGAsync.log"
+            index = root / "review.sqlite"
+            repeats = case.MAX_WARNINGS + 1
+            segment = b"---------------- Client start ----------------\n"
+            log.write_bytes((sdk("starting") + sdk("finished") + segment) * repeats
+                            + ANCHORS + complete() + sdk("finished") + segment + clock() + complete())
+            case.build(inputs, index)
+            with closing(sqlite3.connect(index)) as db:
+                source, = case.summary(db)["sources"]
+                self.assertGreater(source["issues"], len(json.loads(source["warnings"])))
+                self.assertEqual(source["transfer_clock"]["counts"], {
+                    "Inferred UTC": 1, "Insufficient independent references": 1,
+                    "No same-day reference": 2 * repeats})
+                self.assertEqual(source["undated"], 2 * repeats + 1)
+                html = report._coverage(case.summary(db))
+                self.assertIn(f"<small>No same-day reference {2 * repeats}</small>", html)
+                self.assertIn("<small>Inferred UTC 1</small>", html)
+                html_fragment = report._clock_totals(source["kind"], [source, source])
+                self.assertIn(f"<small>No same-day reference {4 * repeats}</small>", html_fragment)
+                self.assertFalse(report._clock_totals(source["kind"], [source, dict(source, n=1)]))
+                with closing(sqlite3.connect(":memory:")) as legacy:
+                    db.backup(legacy)
+                    legacy.execute("DROP TABLE source_clocks")
+                    self.assertNotIn("transfer_clock", case.summary(legacy)["sources"][0])
+
+    def test_client_filename_links_are_leads_with_clock_and_state(self):
+        from contextlib import closing
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import sqlite3
+        from strata import case, indicators, indicator_report, notebook, observables, relationship_keys, relationships
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            inputs = root / "input"
+            inputs.mkdir()
+            index = root / "review.sqlite"
+            name = "notes 2.txt"
+            (inputs / "MEGAsync.log").write_bytes(
+                ANCHORS + complete(name) + sdk("finished", name)
+                + b"---------------- Client start ----------------\n" + sdk("failed", name, level="ERR"))
+            case.build(inputs, index)
+            with closing(sqlite3.connect(index)) as db:
+                first, second = notebook.records(db, [1, 2])
+            key, = relationship_keys.extract(first)
+            self.assertEqual((key.kind, key.fields), ("filename", ("Client filename",)))
+            self.assertIn("lead only", key.caution)
+            for value in (" " + name, name + ".", name + " ", "x" * 256):
+                self.assertFalse(relationship_keys.extract(dict(first, path=value, name=value)))
+            for changes in ({"Evidence": "Transfer callback"}, {"Direction": "Download"},
+                            {"Name scope": ""}, {"Transfer state": "failed"}):
+                self.assertFalse(relationship_keys.extract(dict(first, details={**first["details"], **changes})))
+            self.assertFalse(relationship_keys.extract(dict(first, path="C:\\" + name)))
+            result = indicators.scan([index], observables.parse("filename," + name.upper() + "\npath,C:\\" + name))
+            hit, miss = result["cases"][0]["results"]
+            self.assertEqual((hit["count"], hit["undated"], miss["count"]), (2, 1, 0))
+            self.assertFalse(any(s["path"] for s in hit["samples"]))
+            self.assertIn("Year evidence 2", indicator_report.render(result))
+            explorer = relationships.Explorer()
+            start = explorer.action("view", index, dict(action="open", id=first["id"]))
+            state = explorer.action("view", index, dict(action="follow", reviewed=start["reviewed"],
+                                                       field=0, target=0, id=second["id"]))
+            path = explorer.report("view", state["reviewed"])
+            for rows in (path["records"], hit["samples"]):
+                for row, original in zip(rows, (first, second), strict=True):
+                    self.assertEqual(row["transfer"], original["details"])
+                    self.assertEqual(row["locator"], original["locator"])
+                    self.assertEqual(row["sha256"], original["sha256"])
+                    self.assertIsNone(row["path"])
+            self.assertNotIn("not projected", json.dumps([path, result]))
+
     def test_source_digest_separate_entities_and_scoped_export(self):
         from contextlib import closing
         from hashlib import sha256
@@ -156,6 +238,9 @@ class TransferTests(unittest.TestCase):
                 filters = {"activity": "uploaded"}
                 self.assertEqual(timeline.histogram(db, filters)["dated"], 1)
                 report = json.loads(b"".join(timeline.export(db, filters, "json")))
+                source_summary, = report["case"]["sources"]
+                self.assertEqual(source_summary["transfer_clock"]["counts"], {"Inferred UTC": 4})
+                self.assertEqual(source_summary["transfer_clock"]["basis"]["Time basis"], transfers.CLOCK_POLICY)
                 record, = report["records"]
                 self.assertEqual(record["kind"], transfers.KIND)
                 self.assertEqual(record["action"], "Upload completed")

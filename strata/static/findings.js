@@ -18,7 +18,7 @@ const findingTools = (() => {
       '<a href="findings.json" download="STRATA-findings.json">Export JSON</a></div></div>'+
     '<div id="findingStatus" role="status"></div>'+
     '<div id="findingBody" hidden>'+
-      '<div class="findingSummary"><strong id="findingCount"></strong><p id="findingStorage"></p></div>'+
+      '<div class="findingSummary"><strong id="findingCount" tabindex="-1"></strong><p id="findingStorage"></p></div>'+
       '<div class="panel" id="findingList"></div>'+
       '<p class="note" id="findingFoot"></p>'+
     '</div>';
@@ -33,7 +33,7 @@ const findingTools = (() => {
     $("findingList").innerHTML=data.findings.map((item,i)=>{
       const e=record(item);
       return '<article class="findingRow"><div class="findingMeta"><span class="tag">'+esc(e.kind)+
-        '</span><span>'+esc(e.time?stamp(e.time)+" UTC":"Undated record")+'</span>'+
+        '</span>'+(e.time?'<time>'+reviewTime(e.time)+'</time>':'<span>Undated record</span>')+
         '<span>Record #'+esc(e.id)+'</span></div>'+
         '<button class="findingEvidence" data-open="'+i+'">'+eventLabel(e,true)+'</button>'+
         (item.note?'<p class="findingNote" dir="auto">'+esc(item.note)+'</p>':'')+
@@ -51,17 +51,37 @@ const findingTools = (() => {
       method:"POST",headers:{"Content-Type":"application/json","X-STRATA":"1"},
       body:JSON.stringify(change)
     });
-    const result=await response.json();
+    const result=parseEvidenceJSON(await response.text());
     if(!response.ok) throw new Error(result.error || "Could not update findings.");
     return result;
+  }
+
+  // Reloads replace every row. Follow the record across reordering and choose
+  // a non-destructive target if the finding disappeared while it was open.
+  function returnFocus(button){
+    const {open,edit,remove}=button.dataset;
+    const index=Number(open??edit??remove), id=data.findings[index].record.id;
+    const action=open!=null?"open":edit!=null?"edit":"remove";
+    return ()=>{
+      if($("notebook").hidden || $("record").open) return;
+      const row=data.findings.findIndex(item=>item.record.id===id);
+      if(!data.findings.length) return $("findingCount").focus();
+      const target=row>=0 ? row : Math.min(index,data.findings.length-1);
+      const attr=row>=0 ? action : "open";
+      $("findingList").querySelector(`[data-${attr}="${target}"]`).focus();
+    };
   }
 
   // A reopened dialog or tab can join an in-flight read or update.
   function load(change){
     if(pending) return pending;
     pending=(change?post(change):api("findings")).then(result=>{
+      // Escape may already have returned focus while the request was pending.
+      const active=$("findingList").querySelector("button:focus");
+      const restore=active && returnFocus(active);
       data=result;
       render();
+      restore?.();
     }).finally(()=>{pending=null;});
     return pending;
   }
@@ -80,6 +100,7 @@ const findingTools = (() => {
     if(!button) return;
     const {open,edit,remove}=button.dataset;
     const e=record(data.findings[Number(open??edit??remove)]);
+    $("record").addEventListener("close",returnFocus(button),{once:true});
     show(e);
     if(open==null) editor(e,remove!=null);
   };
@@ -108,13 +129,14 @@ const findingTools = (() => {
     if(!saved && removing) return collapsed(e,"Finding already removed.");
     if(!saved && data.findings.length>=500) return collapsed(e,"Remove a finding before adding another.");
     pane.innerHTML=
-      '<div id="noteEditor"><label for="findingText">Investigator note <span>Optional</span></label>'+
-      '<textarea rows="3" maxlength="4000" autocomplete="off" spellcheck="false" dir="auto" id="findingText" '+
-        'placeholder="What does this record establish? What needs verification?"></textarea>'+
+      '<div id="noteEditor"><div id="noteInput"><div class="noteHeading">'+
+        '<label for="findingText">Investigator note <span>Optional</span></label><span id="noteLength"></span></div>'+
+      '<textarea rows="3" aria-describedby="noteLength noteMessage" autocomplete="off" spellcheck="false" dir="auto" id="findingText" '+
+        'placeholder="What does this record establish? What needs verification?"></textarea></div>'+
       '<div class="findingActions"><button id="saveFinding" class="saveFinding">'+(saved?"Save changes":"Save finding")+'</button>'+
       '<button id="dismissNote">Cancel</button>'+
       (saved?'<button id="removeFinding" class="findingRemove">Remove</button>':'')+
-      '<span id="noteLength"></span></div><small>'+esc(storage())+'</small></div>'+
+      '</div><small>'+esc(storage())+'</small></div>'+
       '<div id="confirmFinding" hidden><strong>Remove this finding and its note?</strong>'+
         (saved?.note?'<p class="findingNote" dir="auto">'+esc(saved.note)+'</p>':'')+
         '<p>The evidence record will stay in the case.</p>'+
@@ -123,17 +145,38 @@ const findingTools = (() => {
       '<p role="status" id="noteMessage"></p>';
     const field=$("findingText"), status=$("noteMessage");
     field.value=saved?.note??"";
-    field.oninput=()=>$("noteLength").textContent=num(field.value.length)+" / 4,000";
-    field.oninput();
+    // HTML maxlength counts UTF-16 units and silently truncates pasted
+    // text. Keep the draft intact and count code points like Notebook.save.
+    function validate(){
+      if(status.nextElementSibling!==field) field.before(status);
+      let length=0;
+      for(const character of field.value) length++;
+      const excess=length-4000;
+      const showWarning=excess>0 && !$("saveFinding").disabled;
+      $("noteLength").textContent=num(length)+" / 4,000";
+      field.setAttribute("aria-invalid",String(excess>0));
+      $("saveFinding").disabled=excess>0;
+      status.textContent=excess>0 ?
+        "Remove "+num(excess)+(excess===1?" character":" characters")+" to save.":"";
+      if(showWarning) $("noteInput").scrollIntoView({block:"nearest"});
+      return excess<=0;
+    }
+    field.oninput=validate;
     function confirmRemoval(on){
       $("noteEditor").hidden=on;
       $("confirmFinding").hidden=!on;
       status.textContent="";
-      if(on) $("keepFinding").focus();
-      else field.focus();
+      if(on){
+        $("confirmFinding").append(status);
+        $("keepFinding").focus();
+      }else{
+        validate();
+        field.focus();
+      }
     }
     async function commit(action){
-      if(pending) return;
+      if(pending || (action==="save" && !validate())) return;
+      const button=$(action==="save"?"saveFinding":"deleteFinding");
       const controls=pane.querySelectorAll("button,textarea");
       for(const control of controls) control.disabled=true;
       status.textContent=action==="save"?"Saving…":"Removing…";
@@ -147,7 +190,12 @@ const findingTools = (() => {
         }
       } catch(error){
         for(const control of controls) control.disabled=false;
+        button.parentElement.before(status);
         status.textContent=error.message || "Could not update findings. Try again.";
+        if(pane.isConnected && $("record").open && document.activeElement===document.body){
+          button.focus();
+          status.scrollIntoView({block:"nearest"});
+        }
       }
     }
     $("saveFinding").onclick=()=>commit("save");

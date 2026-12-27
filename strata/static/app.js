@@ -3,6 +3,18 @@ const $ = id => document.getElementById(id);
 const esc = value => String(value ?? "—").replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
 const num = n => typeof n==="number" && Number.isFinite(n)?n.toLocaleString("en-US"):"—";
+// Keep wide integers as decimal text in the viewer. JSON.parse rounds them
+// before an ordinary reviver can recover the digits. Match complete strings
+// first so embedded numbers, escaped quotes and paths are left untouched.
+function mapNumberTokens(raw,render){
+  const tokens=/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  return raw.replace(tokens,token=>token[0]==='"'?token:render(token));
+}
+function parseEvidenceJSON(raw){
+  if(!/\d{16}/.test(raw)) return JSON.parse(raw);
+  return JSON.parse(mapNumberTokens(raw,token=>
+    /^-?\d{16,}$/.test(token) && !Number.isSafeInteger(Number(token)) ? '"'+token+'"' : token));
+}
 // The locator retains all decimal digits even when a JSON integer exceeds
 // JavaScript's safe range. Never cite a rounded EVTX record number.
 function exactRecordId(details,locator){
@@ -46,10 +58,10 @@ const hints = {
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
-  "Memory observations":"Volatility CSVs from an artifact folder. Times describe process or endpoint creation. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
+  "Memory observations":"Volatility CSVs from an artifact folder. Times describe process creation, module load or endpoint creation. Check the recorded CSV clock and UTC conversion. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
   "USN Journal":"One change record can accumulate several reasons. Close alone does not establish a person opened the file.",
   "MFT":"Metadata reflects the record at acquisition. Its timestamps do not date a deletion.",
-  "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion.",
+  "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion. Verify any $R match independently. Pairing uses names in one folder.",
   "Shortcuts":"A shortcut records a reference. Its timestamps describe the target. Check independent evidence for an open, edit or execution.",
   "Jump Lists":"The timeline dates changes to DestList entries. Shell Link timestamps describe the target. Check independent evidence for an open, edit or execution.",
   "Browser visits":"History can include redirects, synced visits and imports. Check the visit source before attributing activity. Titles reflect the URL table in the indexed view.",
@@ -74,15 +86,73 @@ const logonTypes = new Map([
   ["9", "New credentials"], ["10", "Remote interactive"],
   ["11", "Cached interactive"], ["12", "Cached remote interactive"], ["13", "Cached unlock"]
 ]);
+function schedulerCode(data) {
+  const provider="microsoft-windows-taskscheduler";
+  if(data.Category!=="Task" || String(data.Provider).toLowerCase()!==provider ||
+     (data.Channel!=null && String(data.Channel).toLowerCase()!==provider+"/operational")) return "";
+  return String(data["Event ID"]);
+}
+function schedulerLabels(data) {
+  const code=schedulerCode(data), labels=[];
+  if(!code) return labels;
+  const omitted=String(data["Task fields omitted"] || "").split(", ");
+  function add(key,label) {
+    if(data[key]!=null && !omitted.includes(key)) labels.push(label+" "+data[key]);
+  }
+  if(code==="322") add("TaskInstanceId","Running");
+  if(code==="324") add("RunningTaskInstanceId","Running");
+  if(code==="324" || code==="325") add("QueuedTaskInstanceId","Queued");
+  if(["100","102","103","107","108","109","110","111","114","118","119"].includes(code))
+    add("InstanceId","Instance");
+  if(["200","201","202","203","328","329"].includes(code)) add("TaskInstanceId","Instance");
+  if(code==="129") add("ProcessID","Task PID");
+  if(["200","201","202"].includes(code)) add("EnginePID","Engine PID");
+  if(["101","103","200","201","202","203"].includes(code)) add("ResultCode","Result");
+  return labels;
+}
+function rdpServerCode(data) {
+  if(data.Category!=="RDP") return "";
+  const provider=String(data.Provider).toLowerCase(), code=String(data["Event ID"]);
+  if(data.Channel!=null && String(data.Channel).toLowerCase()!==provider+"/operational") return "";
+  if(provider==="microsoft-windows-terminalservices-remoteconnectionmanager" && code==="1149") return code;
+  if(provider==="microsoft-windows-terminalservices-localsessionmanager" && ["21","25"].includes(code)) return code;
+  return "";
+}
+function rdpLabels(data,path) {
+  const code=rdpServerCode(data);
+  if(!code) return [];
+  const labels=[];
+  if(data.User && data.User!==path) labels.push("User "+data.User);
+  if(data.DomainName) labels.push("Domain "+data.DomainName);
+  if(data.Address && data.Address!==path) labels.push("Client address "+data.Address);
+  if(code!=="1149" && data.SessionID!=null) labels.push("Session "+data.SessionID);
+  return labels;
+}
+function securityLogon(data) {
+  return String(data.Provider).toLowerCase() === "microsoft-windows-security-auditing" &&
+    ["4624","4625","4634"].includes(String(data["Event ID"]));
+}
+function logonContext(data) {
+  if (!securityLogon(data)) return [];
+  const labels=[];
+  if (!data.TargetUserName || data.TargetUserName==="-") labels.push("Target account unavailable");
+  if (data.IpAddress && data.IpAddress!=="-") labels.push("Source "+data.IpAddress);
+  if (String(data["Event ID"])==="4625") {
+    for (const field of ["Status","SubStatus"]) {
+      const value=data[field];
+      if (["number","string"].includes(typeof value) && /^(?:0x[0-9a-f]{1,16}|[0-9]{1,20})$/i.test(value)
+          && Number(value)<=0xffffffff) labels.push(field+" "+value);
+    }
+  }
+  return labels;
+}
 function logonLabel(data) {
-  if (String(data.Provider).toLowerCase() !== "microsoft-windows-security-auditing" ||
-      !["4624","4625","4634"].includes(String(data["Event ID"])) ||
-      data.LogonType == null || data.LogonType === "") return "";
+  if (!securityLogon(data) || data.LogonType == null || data.LogonType === "") return "";
   const code = String(data.LogonType), name = logonTypes.get(code);
   return name ? name+" (type "+code+")" : "Logon type "+code;
 }
 function logonGuidance(data) {
-  if (String(data["Event ID"]) === "4625") return "This attempt failed. Look for a separate successful logon before attributing any activity to this account.";
+  if (String(data["Event ID"]) === "4625") return "This attempt failed. A nonzero SubjectLogonId refers to the requesting session. Look for a separate successful logon by the target account.";
   if (String(data["Event ID"]) === "4634") return "This records the end of a session. Check the logon ID and computer against the original logon on the same boot.";
   if (String(data.LogonType) === "3") return "A network logon can come from a user or a computer. It does not establish a remote desktop session. Check the source address and the target account.";
   if (String(data.LogonType) === "8") return "Cleartext describes how the authentication package received credentials. This event alone cannot establish how they crossed the network.";
@@ -103,14 +173,214 @@ function transcriptContext(data){
   if(data.User) items.push(esc(data.User));
   const wall=String(data["Recorded time"] || "");
   if(/^[0-9]{14}$/.test(wall)) items.push("Local "+wall.replace(/^(....)(..)(..)(..)(..)(..)$/, "$1-$2-$3 $4:$5:$6"));
-  items.push(data["UTC offset"]?"Offset "+esc(data["UTC offset"]):"Offset unknown");
+  if(data["IANA zone"]) items.push(esc(data["IANA zone"]));
+  if(data["UTC offset"]) items.push("Offset "+esc(data["UTC offset"]));
+  if(data["Local time status"]==="Outside UTC range") items.push("Outside UTC range");
+  else if(data["Local time status"]==="Ambiguous") items.push("Ambiguous · two possible instants");
+  else if(data["Local time status"]==="Skipped") items.push("Skipped local time");
+  else if(!data["UTC offset"]) items.push("Offset unknown");
   return items;
+}
+function reviewTime(value){
+  return value ? esc(value).replace("T","T<wbr>") : "Undated";
+}
+function registryLogFields(logs){
+  return logs.flatMap(log=>[
+    ["Transaction log",log.name],["Sequence range",log.first+" – "+log.last+" · "+log.entries+" applied"],
+    ["Log SHA-256",log.sha256]
+  ]);
+}
+function reviewSource(row){
+  const label=row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
+    row.kind==="Registry services"?"Main hive SHA-256":
+    row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
+  const service=row.kind==="Registry services"?Object.entries(row.service || {}).flatMap(([key,value])=>
+    key==="Applied Registry logs" && Array.isArray(value)?registryLogFields(value):[[key,value]]):[];
+  const clock=row.kind==="PowerShell transcripts"?Object.entries(row.clock || {}).map(([key,value])=>
+    [key,evidenceValue(row.kind,key,value)]):[];
+  const extra=row.kind==="Firewall records"?row.firewall:row.kind==="Memory observations"?row.memory:
+    row.kind==="Zone.Identifier"?row.zone:null;
+  const transfer=row.kind==="Cloud transfers"?Object.entries(row.transfer || {}).flatMap(([key,value])=>
+    key==="Year evidence" && Array.isArray(value)?value.map((v,i)=>[key+" "+(i+1),v]):[[key,value]]):[];
+  const module=row.kind==="Memory observations" && row.action==="Memory module observed";
+  const entries=[["Observed value",row.observed],["Module path or name",module?row.path:null],
+    ...Object.entries(row.event || {}),...clock,...transfer,...service,
+    ...Object.entries(extra || {}),
+    ["Source",row.source],["Record locator",row.locator],
+    [label,row.sha256 || "Unavailable"],...Object.entries(row.history || {})];
+  return '<details class="reviewSource"><summary>Source and verification</summary><dl>'+
+    entries.filter(([,value])=>value!=null && value!=="").map(([key,value])=>
+      '<dt>'+esc(key)+'</dt><dd><bdi>'+esc(value)+'</bdi></dd>').join("")+'</dl></details>';
+}
+function wallClockSummary(row){
+  if(row.kind==="Cloud transfers" && row.transfer){
+    return '<small>'+transferClockContext(row.transfer).join(" · ")+'</small>';
+  }
+  if(row.kind==="Memory observations"){
+    const data=row.memory || (typeof row.details==="string" ? JSON.parse(row.details) : row.details);
+    if(!data) return "";
+    const items=[data["Time basis"],data.PID!=null?"PID "+data.PID:"",data.State].filter(Boolean).map(esc);
+    items.push(...memoryClockContext(data));
+    return items.length?'<small>'+items.join(" · ")+'</small>':"";
+  }
+  const firewall=row.kind==="Firewall records";
+  if(!firewall && row.kind!=="PowerShell transcripts") return "";
+  const data=(firewall?row.firewall:row.clock) ||
+    (typeof row.details==="string" ? JSON.parse(row.details) : row.details);
+  if(!data) return "";
+  const items=firewall?firewallContext(data):transcriptContext(data);
+  return '<small>'+items.join(" · ")+'</small>';
+}
+function sysmonPair(data){
+  return String(data.Provider).toLowerCase()==="microsoft-windows-sysmon" &&
+    (data.Channel==null || String(data.Channel).toLowerCase()==="microsoft-windows-sysmon/operational") &&
+    data.Category==="Sysmon" && [8,10].includes(data["Event ID"]);
+}
+function sysmonNetwork(data){
+  return data.Category==="Sysmon" && data["Event ID"]===3 &&
+    String(data.Provider).toLowerCase()==="microsoft-windows-sysmon";
+}
+function networkDirection(initiated){
+  if(!["boolean","number","string"].includes(typeof initiated)) return "Direction unknown";
+  switch(String(initiated).toLowerCase()){
+    case "1": case "true": return "Outbound";
+    case "0": case "false": return "Inbound";
+    default: return "Direction unknown";
+  }
+}
+function networkEndpoint(ip,port){
+  const address=String(ip||"Unknown");
+  if(port==null || port==="") return address;
+  return (address.includes(":")?"["+address+"]":address)+":"+port;
+}
+function networkLabels(data){
+  if(!sysmonNetwork(data)) return [];
+  const omitted=String(data["Network fields omitted"] ?? "").split(", ").includes("Initiated");
+  const duplicate=Object.keys(data).some(key=>key!=="Initiated" && /^initiated(?:_[0-9]+)?$/i.test(key));
+  const labels=[networkDirection(omitted || duplicate ? null : data.Initiated)];
+  if(data.Protocol) labels.push(data.Protocol);
+  for(const role of ["Source","Destination"]){
+    labels.push(role+" "+networkEndpoint(data[role+"Ip"],data[role+"Port"]));
+  }
+  if(data.ProcessId!=null) labels.push("PID "+data.ProcessId);
+  return labels;
+}
+function defenderLabels(data){
+  if(data.Category!=="Defender") return [];
+  const labels=[];
+  for(const side of ["Old","New","Blocked"]){
+    const target=data[side+" exclusion"];
+    if(target) labels.push(side+" exclusion · "+target);
+  }
+  if(data["Threat Name"]) labels.push(data["Threat Name"]);
+  if(data["Action Name"] && data["Action Name"]!=="Not Applicable") labels.push("Reported action · "+data["Action Name"]);
+  for(const [key,label] of [["Status Code","Status code"],["Error Code","Error code"],["Resource process ID","Resource PID"]]){
+    if(data[key]!=null) labels.push(label+" "+data[key]);
+  }
+  if(data["Detection Time status"]) labels.push(data["Detection Time status"]);
+  if(data["Defender fields omitted"]) labels.push("Omitted · "+data["Defender fields omitted"]);
+  return labels;
+}
+function processRoleLabels(data,path){
+  const labels=[];
+  if(sysmonPair(data)){
+    const omitted=String(data["Sysmon fields omitted"] || "").split(", ");
+    for(const side of ["Source","Target"]){
+      const image=data[side+"Image"];
+      if(image && image!==path && !omitted.includes(side+"Image")) labels.push(side+" image "+image);
+      const pid=data[side+"ProcessId"];
+      if(pid!=null && !omitted.includes(side+"ProcessId")) labels.push(side+" PID "+pid);
+      const user=data[side+"User"];
+      if(user && !omitted.includes(side+"User")) labels.push(side+" user "+user);
+    }
+    if(data["Event ID"]===10 && data.GrantedAccess!=null && !omitted.includes("GrantedAccess"))
+      labels.push("GrantedAccess "+data.GrantedAccess);
+  }
+  for(const key of ["Sysmon fields omitted","Logon fields omitted","RDP fields omitted","Network fields omitted","Task fields omitted"]){
+    if(data[key]) labels.push("Omitted · "+data[key]);
+  }
+  return labels;
+}
+function serviceLabels(data){
+  if(data.Category!=="Service") return [];
+  const labels=[];
+  if(data.ServiceName) labels.push("Service "+data.ServiceName);
+  for(const key of ["Service display name","Reported state","Previous start type","New start type","Service fields omitted"]){
+    if(data[key]) labels.push(key+" · "+data[key]);
+  }
+  const account=data.ServiceAccount || data.AccountName;
+  if(account) labels.push("Configured account · "+account);
+  if(data.SubjectUserName) labels.push("Installing subject · "+data.SubjectUserName);
+  return labels;
+}
+function firewallContext(data){
+  const items=[];
+  if(data.Direction) items.push(esc(data.Direction));
+  if(data.PID!=null) items.push("PID "+esc(data.PID));
+  if(data["Recorded time"]) items.push("Local "+esc(data["Recorded time"]));
+  items.push(data["UTC offset"]?"Offset "+esc(data["UTC offset"]):"Offset unknown");
+  if(data["Local time status"]==="Outside UTC range") items.push("Outside UTC range");
+  return items;
+}
+function transferClockContext(data){
+  const items=[];
+  if(data["Recorded time"]) items.push("Client clock "+esc(data["Recorded time"]));
+  if(data["Inferred year"]) items.push("Inferred UTC · "+esc(data["Inferred year"]));
+  else if(data["Time status"]) items.push(esc(data["Time status"]));
+  return items;
+}
+function memoryClockContext(data){
+  const items=[];
+  if(data["Lifetime warning"]) items.push(esc(data["Lifetime warning"]));
+  if(data.Direction) items.push("Direction · "+esc(data.Direction));
+  for(const role of ["Creation","Load","Exit"]){
+    const status=data[role+" time status"];
+    if(status) items.push(role+" · "+esc(status));
+  }
+  return items;
+}
+function srumContext(raw,action){
+  if(action!=="Network usage interval") return ["Unrecognized SRUM activity · Check source"];
+  // JSON numbers and quoted strings must remain distinct. Older viewers
+  // lack the reviver's source token, so recover wide digits from the raw JSON.
+  let exact;
+  const data=JSON.parse(raw,(key,value,token)=>{
+    if(key!=="Bytes sent" && key!=="Bytes received") return value;
+    if(typeof value!=="number") return null;
+    const digits=token?.source ?? (exact ??= JSON.parse(mapNumberTokens(raw,n=>'"'+n+'"')))[key];
+    if(!/^[0-9]{1,20}$/.test(digits) || digits.length===20 && digits>"18446744073709551615") return null;
+    return digits.replace(/\B(?=(\d{3})+(?!\d))/g,",");
+  });
+  if(data["SRUM metadata status"]) return [esc(data["SRUM metadata status"])];
+  const parts=["sent","received"].map(direction=>{
+    const value=data["Bytes "+direction];
+    return value?value+" B "+direction:"Invalid byte count · "+direction;
+  });
+  if(typeof data.UserID==="string" && data.UserID.length<=256 && /^[Ss]-[0-9]+(?:-[0-9]+){2,18}$/.test(data.UserID))
+    parts.push("User SID "+esc(data.UserID));
+  return parts;
+}
+function browserExportWarning(filters){
+  if(filters.activity==="download" || filters.kind==="Browser downloads")
+    return " Download details may include sensitive URLs and local paths.";
+  if(filters.activity==="visit" || filters.kind==="Browser visits") return " Includes full URLs and titles.";
+  return "";
+}
+function browserLabels(kind,data){
+  const labels=[];
+  if(kind==="Browser downloads"){
+    labels.push("Browser state · "+(data["Download state"] || "Unavailable"));
+    if(data["Path field"]==="current_path") labels.push("Current path");
+    labels.push(data["Download time status"],data["Redirect chain status"]);
+  }
+  return [...labels,data["History view"],data["History comparison"]].filter(Boolean).map(esc);
 }
 function eventLabel(e, related) {
   const status = pathLabels.get(e.path_status);
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
-  let logon = "";
+  let logon = "", isLogon = false;
+  if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
   if(e.kind==="PowerShell transcripts") context.push(...transcriptContext(JSON.parse(e.details)));
   if(shortcutKind(e.kind)){
     const data=JSON.parse(e.details);
@@ -130,47 +400,32 @@ function eventLabel(e, related) {
     else if(data.ReferrerUrl) context.push("ReferrerUrl recorded");
     if(data["Attribute list SHA-256"]) context.push("Attribute list");
   }
-  if(browserKind(e.kind)){
-    const data=JSON.parse(e.details);
-    for(const key of ["History view","History comparison"]){
-      if(data[key]) context.push(esc(data[key]));
-    }
-  }
+  if(browserKind(e.kind)) context.push(...browserLabels(e.kind,JSON.parse(e.details)));
   if(e.kind==="Windows events"){
     const a=JSON.parse(e.details);
+    isLogon=securityLogon(a);
     logon=logonLabel(a);
-    if(logon && a.IpAddress && a.IpAddress!=="-") context.push("Source "+esc(a.IpAddress));
-    if(logon && a.Computer) context.push("Host "+esc(a.Computer));
+    context.push(...networkLabels(a).map(esc),...processRoleLabels(a,e.path).map(esc),...serviceLabels(a).map(esc));
+    const rdp=rdpServerCode(a);
+    context.push(...logonContext(a).map(esc),...rdpLabels(a,e.path).map(esc));
+    if((isLogon || rdp || a.Category==="Task" || sysmonNetwork(a) || sysmonPair(a)) && a.Computer) context.push("Host "+esc(a.Computer));
     context.push("Event "+esc(a["Event ID"])+" · Record "+esc(exactRecordId(a,e.locator)));
-    const user=a.TargetUserName||a.User||a.SubjectUserName||a.AccountName;
+    const user=isLogon ? a.TargetUserName : a.TargetUserName||a.User||a.SubjectUserName||a.AccountName;
     const ip=a.IpAddress||a.SourceIp||a.Address||a.ClientAddress;
-    if(user && user!==e.path) context.push(esc(user));
-    if(ip && !logon) context.push(esc(ip));
+    if(user && !rdp && !sysmonPair(a) && user!==e.path && a.Category!=="Service") context.push(esc(user));
+    if(ip && !rdp && !isLogon && !sysmonNetwork(a)) context.push(esc(ip));
     if(!logon && a.LogonType!=null) context.push("Logon type "+esc(a.LogonType));
-    if(a.DestinationIp) context.push("→ "+esc(a.DestinationIp)+(a.DestinationPort?":"+esc(a.DestinationPort):""));
-    if(a.Category==="Task" && a["Event ID"]===129 && a.ProcessID) context.push("Task PID "+esc(a.ProcessID));
+    if(a.DestinationIp && !sysmonNetwork(a)) context.push("Destination "+esc(networkEndpoint(a.DestinationIp,a.DestinationPort)));
+    if(a.Category==="Task") context.push(...schedulerLabels(a).map(esc));
     if(a.Category==="Process" && a["Event ID"]===4688 && a.NewProcessId) context.push("New PID "+esc(a.NewProcessId));
     if(a.Category==="PowerShell" && a.Execution_ProcessID) context.push("Writer PID "+esc(a.Execution_ProcessID));
     if(a.Category==="Defender"){
-      for(const side of ["Old","New","Blocked"]){
-        const target=a[side+" exclusion"];
-        if(target) context.push(side+" exclusion · "+esc(target));
-      }
-      if(a["Resource process ID"]) context.push("Resource PID "+esc(a["Resource process ID"]));
+      if(a.Computer) context.push("Host "+esc(a.Computer));
+      context.push(...defenderLabels(a).map(esc));
     }
-    if(a["Threat Name"]) context.push(esc(a["Threat Name"]));
-    if(a["Action Name"] && a["Action Name"]!=="Not Applicable") context.push(esc(a["Action Name"]));
   }
-  if(e.kind==="Firewall records"){
-    const a=JSON.parse(e.details);
-    if(a.PID) context.push("PID "+esc(a.PID));
-    if(a["Recorded time"]) context.push("Local "+esc(a["Recorded time"]));
-    context.push(a["UTC offset"]?"Offset "+esc(a["UTC offset"]):"Offset unknown");
-  }
-  if(e.kind==="SRUM network usage"){
-    const a=JSON.parse(e.details);
-    context.push(esc(num(a["Bytes sent"]))+" B sent",esc(num(a["Bytes received"]))+" B received");
-  }
+  if(e.kind==="Firewall records") context.push(...firewallContext(JSON.parse(e.details)));
+  if(e.kind==="SRUM network usage") context.push(...srumContext(e.details,e.action));
   if(e.entity?.startsWith("registry:") || e.kind==="RecentDocs" || e.kind==="UserAssist"){
     const a=JSON.parse(e.details);
     if(a["Registry view"]) context.push(esc(a["Registry view"]));
@@ -189,8 +444,9 @@ function eventLabel(e, related) {
     if(a.PPID!=null) context.push("Parent PID "+esc(a.PPID));
     if(a["Session ID"]!=null) context.push("Session "+esc(a["Session ID"]));
     if(a["User name"]) context.push("Account context "+esc(a["User name"]));
-    if(a.Owner) context.push(esc(a.Owner));
+    if(a.Owner) context.push("Owner "+esc(a.Owner));
     if(a.State) context.push(esc(a.State));
+    context.push(...memoryClockContext(a));
     context.push(esc(e.source));
   }
   // A rename pair can also record a move. Keep the observed parent IDs visible
@@ -199,7 +455,7 @@ function eventLabel(e, related) {
     const parent = JSON.parse(e.details)["Parent reference"];
     if (parent) context.push("Parent "+esc(parent));
   }
-  if (related && !logon && e.kind!=="Memory observations" && e.kind!=="Browser visits" && !shortcutKind(e.kind))
+  if (related && !isLogon && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -210,19 +466,28 @@ let info, files=[], selected, mode="history", events=[], more=false, listRequest
 async function api(route, params={}) {
   const response = await fetch(route+"?"+new URLSearchParams(params));
   if (!response.ok) throw new Error("Failed to load "+route);
-  return response.json();
+  return route==="findings"?parseEvidenceJSON(await response.text()):response.json();
 }
 window.addEventListener("unhandledrejection", () => {
   $("error").hidden=false;
   $("error").textContent="Unable to read the case. Check the local server and reload.";
 });
+// Show the literal path for path-based groups. File references can span
+// renames, and URL or event display labels are not local file paths.
+function fileGroupPath(f){
+  return /^(path|observation):/.test(f.entity) && /^(?:[a-z]:[\\/]|\\)/i.test(f.path) ? f.path : "";
+}
 function renderList(){
+  const index=Array.prototype.indexOf.call($("files").children,document.activeElement);
   $("files").innerHTML=files.map(f =>
-    '<button class="file '+(selected?.id===f.id?"chosen":"")+'" title="'+esc(f.name)+'" data-file="'+f.id+'">'+fileIcon(f.name)+
-    '<span><strong>'+esc(f.name)+'</strong><small>'+esc(f.entity.startsWith("visit:")?f.path:ident(f.entity))+'</small></span><b>'+num(f.n)+'</b></button>'
+    '<button class="file '+(selected?.id===f.id?"chosen":"")+'" title="'+esc(fileGroupPath(f)||f.name)+'" data-file="'+f.id+'">'+fileIcon(f.name)+
+    '<span><strong><bdi>'+esc(f.name)+'</bdi></strong><small><bdi>'+
+    esc(f.entity.startsWith("visit:")?f.path:fileGroupPath(f)||ident(f.entity))+'</bdi></small></span><b>'+num(f.n)+'</b></button>'
   ).join("") + (more?'<button class="more" id="next">More files ↓</button>':"") +
     (!files.length?'<p class="empty">No matching names or paths</p>':"");
   $("count").textContent=num(files.length)+(more?"+":"");
+  // After paging, the old More button's position holds the first new file.
+  if(index>=0) $("files").children[Math.min(index,files.length-1)]?.focus();
 }
 async function loadFiles(append=false){
   const request=++listRequest;
@@ -250,26 +515,57 @@ async function loadEvents(append=false){
   const f=selected, related=mode==="related";
   const batch=await api(mode,{id:f.id,offset:append?events.length:0});
   if(request!==eventRequest) return;
+  const start=append?events.length:0;
   events=append?events.concat(batch):batch;
   const ntfs=f.entity.startsWith("ntfs:"), memory=f.entity.startsWith("memory:");
   const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const visit=f.entity.startsWith("visit:");
   const explanation=f.entity.startsWith("transcript:") && !related?hints["PowerShell transcripts"]:visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
-    related?"Same filename as this record or a former name. Verify the path, volume and file reference before linking these observations.":
+    related?"These observations share a current or former name. Verify the path, volume and file reference before linking them.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("zone:")?hints["Zone.Identifier"]:
     f.entity.startsWith("registry:")?(hints[batch[0]?.kind] || "Check the original Registry key and corroborate activity independently."):
     ntfs?"":"Grouped by matching path or name only. Different files may have used this location.";
   let html='<div class="subject">'+fileIcon(f.name)+'<div><h2>'+esc(f.name)+'</h2><p>'+subtitle+'</p></div></div>'+
-    '<div class="tabs"><button data-mode="history" class="'+(!related?"active":"")+'">Timeline</button>'+
-    (visit?"":'<button data-mode="related" class="'+(related?"active":"")+'">Possible matches</button>')+
+    '<div class="tabs"><button data-mode="history" aria-pressed="'+(!related)+'" class="'+(!related?"active":"")+'">Timeline</button>'+
+    (visit?"":'<button data-mode="related" aria-pressed="'+related+'" class="'+(related?"active":"")+'">Possible matches</button>')+
     (related?'':'<button class="toCase" id="scopeFile">Filter &amp; export</button>')+
     '<span class="utc">UTC</span></div>';
   if(explanation) html+='<p class="notice">'+explanation+'</p>';
   html+=eventHTML(events,related);
   if(!events.length) html+='<p class="empty">No other records share these names.</p>';
   if(batch.length===100) html+='<button class="more" id="older">Show more records ↓</button>';
-  $("detail").innerHTML=html;
+  const detail=$("detail"), active=document.activeElement;
+  const paging=append && active===$("older");
+  const switching=detail.contains(active) && active.dataset.mode===mode;
+  detail.innerHTML=html;
+  if(paging){
+    const next=detail.querySelector('[data-record="'+Math.min(start,events.length-1)+'"]');
+    next?.focus({preventScroll:true});
+    next?.scrollIntoView({block:"center"});
+  }else if(switching){
+    detail.querySelector(".tabs .active")?.focus();
+  }
+}
+// Timeline filters include the whole boundary second. Accept only an explicit
+// UTC clock and keep datetime-local fields within the Windows timestamp range.
+function contextBounds(value){
+  if(typeof value!=="string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7}0{0,2})?(?:Z|\+00:00)$/.test(value)) return null;
+  const second=value.slice(0,19);
+  const instant=Date.parse(second+"Z"), first=Date.UTC(1601,0,1), last=Date.UTC(9999,11,31,23,59,59);
+  if(!Number.isFinite(instant) || instant<first || instant>last) return null;
+  const format=ms=>new Date(ms).toISOString().slice(0,19);
+  if(format(instant)!==second) return null;
+  return [format(Math.max(first,instant-300000)),format(Math.min(last,instant+300000))];
+}
+
+// The day header supplies the date. Keep the full indexed instant on
+// each row and show every fractional digit, including the 100 ns tick.
+function eventTime(value){
+  if(!value) return '<time aria-label="Undated">—</time>';
+  const clock=String(value).slice(11).replace(/(?:Z|\+00:00)$/,"");
+  return '<time datetime="'+esc(value)+'" title="'+esc(value)+'" aria-label="'+esc(value)+'">'+
+    esc(clock.slice(0,8))+(clock.length>8?'<small>'+esc(clock.slice(8))+'</small>':"")+'</time>';
 }
 function eventHTML(records,related){
   let html="";
@@ -278,23 +574,33 @@ function eventHTML(records,related){
     const day=e.time?e.time.slice(0,10):"Undated records";
     if(day!==previous) {
       const title=e.time?new Date(day+"T00:00Z").toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"}):day;
-      html+='<div class="label day"><span>'+title+'</span><span>Activity &amp; path</span><span>Artifact</span></div>';
+      html+='<div class="label day"><span>'+esc(title)+(e.time?' · UTC':'')+'</span><span>Activity &amp; path</span><span>Artifact</span></div>';
       previous=day;
     }
     const tone=e.action.includes("deleted")||e.kind==="Recycle Bin"?"red":
       e.action.includes("Rename")?"blue":!e.time?"grey":"";
-    html+='<button class="event '+tone+'" data-record="'+i+'"><time title="'+esc(e.time || 'Undated')+'">'+(e.time?esc(e.time.slice(11,19)):"—")+
-      '</time><span class="track"></span><span class="action">'+eventLabel(e,related)+
+    html+='<button class="event '+tone+'" data-record="'+i+'">'+eventTime(e.time)+
+      '<span class="track"></span><span class="action">'+eventLabel(e,related)+
       '</span><span class="tag">'+esc(e.kind)+
       '</span><span class="arrow">›</span></button>';
   }
   return html;
 }
 // Render trusted case metadata separately from fields named by an artifact.
+// Use the same clock references in record dialogs and the combined timeline.
+function evidenceValue(kind,key,value) {
+  if(kind==="PowerShell transcripts" && key==="UTC candidates" && Array.isArray(value)){
+    return value.map(item=>String(item?.UTC)+"  (offset "+String(item?.["UTC offset"])+")").join("\n");
+  }
+  if(kind==="Cloud transfers" && key==="Year evidence" && Array.isArray(value) && value.every(x=>typeof x==="string")){
+    return value.join("\n");
+  }
+  return typeof value==="object"?JSON.stringify(value):value;
+}
 // Keep both values even when an event also contains a field named "Source".
 function evidenceDetails(container, row, data, caseLabel) {
   const taskTriggers=row.kind==="Task definitions" ? window.taskTriggerGroups?.(data) || [] : [];
-  const logon = row.kind === "Windows events" && logonLabel(data);
+  const logon = row.kind === "Windows events" && securityLogon(data);
   const iconOnly = row.action==="Shortcut icon reference";
   let hint = iconOnly ?
     "Only the icon reference is available. The link target remains unresolved." :
@@ -306,9 +612,66 @@ function evidenceDetails(container, row, data, caseLabel) {
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
   const special=[];
+  const scheduler=row.kind==="Windows events" && schedulerCode(data);
+  if(scheduler){
+    if(["107","108","109","110","118","119","153","322","324","325"].includes(scheduler))
+      hint="A request cannot establish a new start. Check Scheduler event 100 for the same task, host and instance. An ignored request refers to the instance already running.";
+    else if(scheduler==="129")
+      hint="ProcessID belongs to the reported child. A writer or engine PID cannot supply its identity. Check the host, time and process lifetime separately.";
+    else if(["200","201","202","203"].includes(scheduler))
+      hint="EnginePID identifies the Scheduler engine. Check action starts, completions and result codes separately before inferring success.";
+    special.push(["Scheduler record",["TaskName","InstanceId","TaskInstanceId","QueuedTaskInstanceId",
+                  "RunningTaskInstanceId","ResultCode","Task fields omitted"]]);
+  }
+  const rdp=row.kind==="Windows events" && rdpServerCode(data);
+  if(rdp){
+    hint=rdp==="1149" ?
+      "Authentication alone cannot establish a session logon or reconnect. Compare the user, domain, client address and activity ID with a separate session record." :
+      rdp==="25" ? "A reconnection cannot establish when the session began. Check the earlier logon and any intervening disconnects." :
+      "A session number can be reused. Compare the user, domain, client address and activity ID before linking an authentication record.";
+    special.push([rdp==="1149"?"Remote authentication":"Reported session",
+      ["User","DomainName","Address",...(rdp==="1149"?[]:["SessionID"]),"Correlation_ActivityID","RDP fields omitted"]]);
+    if(rdp==="1149") special.push(["Unsupported session fields",["SessionID"]]);
+  }
+  if(logon && String(data["Event ID"])==="4625"){
+    special.push(["Failure details",["Status","SubStatus","AuthenticationPackageName","Logon fields omitted"]],
+                 ["Requesting subject",["SubjectUserName","SubjectDomainName","SubjectUserSid","SubjectLogonId"]],
+                 ["Unsupported session fields",["TargetLogonId","TargetLinkedLogonId","LogonId"]]);
+  }
+  if(row.kind==="Windows events" && data.Category==="Service"){
+    hint="Compare the reported service name and display label separately. Configuration, state or a failed request alone cannot identify a process or prove persistence.";
+    special.push(["Service record",["ServiceName","Service display name","Service executable","ServiceType",
+                  "StartType","ServiceStartType","Previous start type","New start type","Reported state",
+                  "ServiceErrorCode","ServiceTimeoutMs","Service fields omitted"]],
+                 ["Configured service account",["AccountName","ServiceAccount"]],
+                 ["Installing subject",["SubjectDomainName","SubjectUserName","SubjectUserSid","SubjectLogonId"]]);
+  }
+  if(row.kind==="Windows events" && sysmonNetwork(data)){
+    hint="Direction uses the reported Initiated field. A connection alone cannot establish a completed transfer or the identity of a process.";
+    special.push(["Network observation",["Protocol","Initiated","Network fields omitted"]],
+                 ["Recorded source",["SourceIp","SourcePort","SourceHostname"]],
+                 ["Recorded destination",["DestinationIp","DestinationPort","DestinationHostname"]],
+                 ["Reported process",["Image","ProcessId","ProcessGuid"]]);
+  }
+  if(row.kind==="Windows events" && sysmonPair(data)){
+    hint="Compare the source and target roles independently. A PID can be reused. An image name or recorded access mask alone cannot prove identity, intent or a read of process memory.";
+    special.push(["Source process",["SourceImage","SourceProcessId","SourceProcessGuid","SourceUser"]],
+                 ["Target process",["TargetImage","TargetProcessId","TargetProcessGuid","TargetUser"]],
+                 ["Reported operation",["GrantedAccess","Sysmon fields omitted"]]);
+  }
+  if(row.kind==="Cloud transfers"){
+    special.push(["Client clock and year evidence",["Recorded time","Time precision","Time status",
+                                                   "Time basis","Inferred year","Year evidence"]]);
+  }
+  if(row.kind==="Memory observations"){
+    special.push(["CSV timestamps",["Time basis","Recorded creation","Created (UTC)","Creation time status",
+                                   "Recorded load","Loaded (UTC)","Load time status",
+                                   "Recorded exit","Exited (UTC)","Exit time status","Lifetime warning"]]);
+  }
   if(transcript){
     special.push(["Transcript header",["Machine","User","RunAs user","Host executable","PID","PSVersion","PSEdition"]],
-                 ["Local clock and frame",["Recorded time","Time basis","UTC offset","Session offset","Byte offset","Line","Encoding","Transcript header","Interpretation"]]);
+                 ["Local clock and frame",["Recorded time","Recorded precision","Time basis","IANA zone","Timezone database",
+                   "Local time status","UTC offset","UTC candidates","Session offset","Byte offset","Line","Encoding","Transcript header","Interpretation"]]);
   }
   if(defender && [5007,5013].includes(data["Event ID"])){
     const blocked=data["Event ID"]===5013;
@@ -317,8 +680,21 @@ function evidenceDetails(container, row, data, caseLabel) {
     for(const side of blocked?["Blocked"]:["Old","New"]){
       special.push([side+" setting",["field","setting","value","exclusion type","exclusion"].map(s=>side+" "+s)]);
     }
-  }else if(defender && data["Event ID"]===1009){
-    hint="Defender recorded a restore. Verify the resource path against its quarantine record and look for separate process evidence of any later execution.";
+  }else if(defender && data["Event ID"]<5000){
+    const code=data["Event ID"];
+    if([1009,1010,1011,1012].includes(code)){
+      hint=code===1009?"Defender recorded a restore. Verify the resource path against its quarantine record and look for separate process evidence of any later execution.":
+        code===1011?"Defender recorded a quarantine deletion. Check for other copies and later activity.":
+        "Defender recorded a failed quarantine operation. Check the error and subsequent records before concluding that the item changed state.";
+      special.push(["Quarantine operation",["User","Domain","SID","Error Code"]]);
+    }else{
+      hint="Compare Detection Time with the logged UTC timestamp. A detection or action alone cannot prove execution or successful remediation. A resource PID may be reused.";
+      special.push(["Detection context",["Detection ID","Detection Time","Detection Time (raw)",
+                    "Detection Time status","Detection User","Source Name"]],
+                   ["Reported response",["Action Name","Action ID","Remediation User","Status Code","Error Code"]]);
+    }
+    special.push(["Threat and resource",["Threat Name","Threat ID","Severity Name","Category Name","Resource type","Path",
+                  "Resource process ID","Resource process start (raw)","Process Name","Defender fields omitted"]]);
   }
   const shown=new Set(special.flatMap(([,keys])=>keys));
   const registry = row.entity?.startsWith("registry:");
@@ -400,13 +776,14 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Site",row.name], ["Visit ID",data["Visit ID"]], ["Visit source",data["Visit source"]],
     ["Transition",data.Transition], ["Transition qualifiers",data["Transition qualifiers"]]
   ] : logon ? [
-    ["Logon type",logon], ["Target account",data.TargetUserName],
+    ["Logon type",logonLabel(data)], ["Target account",data.TargetUserName || "Unavailable"],
     ["Target domain",data.TargetDomainName], ["Source address",data.IpAddress],
     ["Host",data.Computer], ["Event ID",data["Event ID"]]
   ] : [
     ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
+  const combined=row.case_index!=null;
   const groups=[
     ["Main hive and replay",differences],
     ["Observation",[
@@ -416,8 +793,13 @@ function evidenceDetails(container, row, data, caseLabel) {
       ...subject,
       ["Artifact",row.kind], ["Case",caseLabel], ["Case row ID",row.id]
     ]],
+    ["Finding",[
+      ["Analyst note",row.note], ["Saved UTC",row.saved_utc]
+    ]],
     ["Path evidence",[
-      ["Status",pathLabels.get(row.path_status)], ["Volume path",row.historical_path],
+      ["Observed path",combined && !subject.some(([,v])=>v===row.path)?row.path:null],
+      ["Path status",combined?row.path_status:pathLabels.get(row.path_status)],
+      ["Volume path",row.historical_path],
       ["Explanation",row.path_explanation]
     ]],
     ["Browser database",history],
@@ -431,14 +813,12 @@ function evidenceDetails(container, row, data, caseLabel) {
       (!zone || !zoneFields.includes(key) && !ntfsListFields.includes(key)))],
     ["Registry reconstruction",recovered?[
       ["Recovered hive SHA-256",data["Recovered hive SHA-256"]],
-      ...data["Applied Registry logs"].flatMap(log=>[
-        ["Transaction log",log.name],["Sequence range",log.first+" – "+log.last+" · "+log.entries+" applied"],
-        ["Log SHA-256",log.sha256]
-      ])
+      ...registryLogFields(data["Applied Registry logs"])
     ]:[]],
     ["Source and verification",[
       ["Source",row.source], ["Record locator",row.locator],
-      [browser?"Main database SHA-256":zone?"Stream SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
+      [browser?"Main database SHA-256":zone?"Stream SHA-256":
+        row.kind==="Registry services"?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
   container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+
@@ -448,9 +828,9 @@ function evidenceDetails(container, row, data, caseLabel) {
       const entries=pairs.filter(([,value])=>value!=null).map(([k,v])=>{
         const digest=(browser || zone || shortcut) && k.endsWith("SHA-256") && /^[0-9a-f]{64}$/i.test(v);
         return '<div><dt><bdi>'+esc(k)+'</bdi></dt><dd><bdi'+(digest?' class="historyDigest"':"")+'>'+
-          esc(typeof v==="object"?JSON.stringify(v):v)+'</bdi></dd></div>';
+          esc(evidenceValue(row.kind,k,v))+'</bdi></dd></div>';
       });
-      return entries.length?'<section class="recordGroup"><h3>'+title+'</h3><dl>'+entries.join("")+'</dl></section>':"";
+      return entries.length?'<section class="recordGroup"><h3>'+esc(title)+'</h3><dl>'+entries.join("")+'</dl></section>':"";
     }).join("");
   const input=container.querySelector("input"), status=container.querySelector('[role="status"]');
   function filter(){
@@ -475,7 +855,7 @@ function evidenceDetails(container, row, data, caseLabel) {
 function show(e,fromTask=null,browserOrigin=null,originContext={}){
   findingTools(e);
   window.relationshipTools?.(e.id);
-  const details=JSON.parse(e.details);
+  const details=parseEvidenceJSON(e.details);
   if(e.kind==="Windows events" && "Record ID" in details) details["Record ID"]=exactRecordId(details,e.locator);
   const taskName=e.kind==="Windows events" && details.Category==="Task"?details.TaskName:
     (e.kind==="Task definitions" || e.kind==="Registry TaskCache")?details["Task name"]:null;
@@ -529,10 +909,20 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     if(provider==="microsoft-windows-sysmon" && [2,7,11,12,13,14,15,17,18,22,23,25,26].includes(eventID))
       number=details.ProcessId;
   }
-  const positive=["string","number"].includes(typeof number) && /^[0-9]{1,10}$/.test(number) && Number(number)>0 && Number(number)<=4294967295;
-  $("timelinePid").hidden=!positive;
-  if(positive) $("timelinePid").textContent="Find PID "+Number(number)+" in case";
-  $("timelinePid").onclick=()=>{$("record").close();focusTimelinePid(Number(number));};
+  function pidSearch(id,value,role){
+    const button=$(id);
+    button.hidden=true;
+    button.onclick=null;
+    if(!["string","number"].includes(typeof value) || !/^(?:[0-9]{1,10}|0[xX][0-9a-fA-F]{1,8})$/.test(value)
+       || Number(value)<1 || Number(value)>4294967295) return;
+    button.textContent="Find "+role+"PID "+Number(value)+" in case";
+    button.onclick=()=>{$("record").close();focusTimelinePid(Number(value));};
+    button.hidden=false;
+  }
+  const pair=e.kind==="Windows events" && channel===provider+"/operational" && sysmonPair(details);
+  pidSearch("timelinePid",number,"");
+  pidSearch("sourceProcessPid",pair?details.SourceProcessId:null,"source ");
+  pidSearch("targetProcessPid",pair?details.TargetProcessId:null,"target ");
   $("pidPivot").onclick=()=>{$("record").close();window.openPidHistory(e.id);};
   $("sessionPivot").hidden=e.kind!=="Windows events" || !window.focusSession ||
     !((provider==="microsoft-windows-security-auditing" && channel==="security" &&
@@ -542,8 +932,12 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   $("bootPivot").hidden=e.kind!=="Windows events" || !e.time || !window.focusBoot ||
     typeof details.Computer!=="string" || !validComputer(details.Computer) || !details["Record ID"];
   $("bootPivot").onclick=()=>{$("record").close();window.focusBoot(e.id);};
-  $("context").hidden=!e.time;
-  $("context").onclick=()=>eventContext(e);
+  const bounds=contextBounds(e.time);
+  $("context").hidden=!bounds;
+  $("context").onclick=bounds?()=>{
+    $("record").close();
+    openWindow(...bounds);
+  }:null;
   $("pivot").hidden=!$("explorer").hidden && mode==="history";
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
@@ -570,6 +964,13 @@ function imageDetails(image) {
     "Volume size":bytes(image.size),
     "NTFS serial":esc(image.serial)
   };
+  if (image.shadow) {
+    facts["Shadow store"]=esc(image.shadow.id);
+    facts["Shadow creation · UTC"]=reviewTime(image.shadow.created);
+    facts["Shadow FILETIME"]=esc(image.shadow.filetime);
+    facts["Historical volume size"]=bytes(image.shadow.size);
+    facts["Shadow reader"]=esc(image.shadow.reader);
+  }
   if (image.member) {
     facts["ZIP disk member"]=esc(image.member.name);
     facts["Member CRC-32"]=esc(image.member.crc32);
@@ -639,7 +1040,34 @@ function browserInventory(s,issues){
     '<details><summary>Source files and SHA-256</summary><dl class="historyFacts">'+
     (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
 }
+function sourceClockCoverage(s){
+  const clock=s.transcript_clock || s.transfer_clock || s.firewall_clock;
+  if(!clock?.basis || !clock.counts) return "";
+  const {basis,counts}=clock;
+  const policy=[basis["Time basis"],basis["IANA zone"],basis["Timezone database"],basis["UTC offset"]]
+    .filter(Boolean).map(esc).join(" · ");
+  const statuses=["Unique","Fixed offset","Undated","Ambiguous","Skipped","Outside UTC range",
+    "Inferred UTC","No same-day reference","Insufficient independent references","Conflicting years"]
+    .filter(key=>Number.isSafeInteger(counts[key]) && counts[key]>0);
+  if(statuses.reduce((n,key)=>n+counts[key],0)!==s.n)
+    return '<p class="warning">Clock totals do not match this source. Check the individual records.</p>';
+  return '<p class="clockBasis">'+policy+'</p><ul class="clockCounts" aria-label="Records by clock status">'+statuses.map(key=>
+    '<li>'+key+' <strong>'+num(counts[key])+'</strong></li>').join("")+'</ul>';
+}
 function coverageSource(s){
+  if(s.memory_run || ["PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+    const warnings=s.issues?JSON.parse(s.warnings):[];
+    const counts=Number.isInteger(s.undated)?
+      num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
+    const sourceClass=s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
+    return '<div class="'+sourceClass+'"><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
+      ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+
+      (s.memory_run?Object.entries(s.memory_run).map(([label,value])=>
+        '<code>'+esc(label)+' · '+esc(String(value))+'</code>').join(""):sourceClockCoverage(s))+
+      (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
+        (s.issues>warnings.length?' · first '+num(warnings.length)+' shown':'')+'</p>'+
+        '<ul class="warning">'+warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>':"")+'</div>';
+  }
   const issues=s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue · ':' issues · ')+
     JSON.parse(s.warnings).map(esc).join(" · ")+'</p>':"";
   if(browserKind(s.kind)) return browserInventory(s,issues);
@@ -697,8 +1125,8 @@ function coverage(){
     const n=sources.reduce((a,s)=>a+s.n,0), errors=sources.reduce((a,s)=>a+s.issues,0);
     const label=!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":"No records";
     const dates=sources.filter(s=>s.first);
-    const range=dates.length?"<time>"+esc(stamp(dates.map(s=>s.first).sort()[0]))+"</time> → <time>"+
-      esc(stamp(dates.map(s=>s.last).sort().pop()))+" UTC</time>":
+    const range=dates.length?"<time>"+reviewTime(dates.map(s=>s.first).sort()[0])+"</time> → <time>"+
+      reviewTime(dates.map(s=>s.last).sort().pop())+"</time>":
       n?"Snapshot or undated reference":"No dated records";
     return '<details><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
       '<span class="total">'+num(n)+(n===1?' record':' records')+'</span><span class="badge '+(label==="Parsed"?"ok":"")+'">'+label+
@@ -746,10 +1174,30 @@ function assess(){
       return '<tr><td title="'+esc(s.path)+'"><button class="logOpen" data-log="'+esc(s.id)+'" aria-label="Inspect event IDs for source '+esc(s.id)+' · '+esc(s.path)+'">'+
         esc(s.path.split(/[\\/]/).pop().replace(/^Microsoft-Windows-/i,"").replace(/%4Operational\.evtx$/i,""))+' ›</button>'+
         '<small class="logId">Source '+esc(s.id)+'</small>'+
-        (s.issues?' <b>Check warnings</b>':'')+'</td><td>'+(first?esc(stamp(first))+'<br>'+esc(stamp(last)):"—")+'</td><td>'+
+        (s.issues?' <b>Check warnings</b>':'')+'</td><td>'+(first?reviewTime(first)+'<br>'+reviewTime(last):"—")+'</td><td>'+
         (bounds?num(bounds.decoded):"—")+' / '+num(s.n)+(difference>0?'<small class="logGap">'+num(difference)+' outside timeline</small>':'')+'</td><td>'+note+'</td></tr>';
     }).join("")+'</tbody></table></div>';
 }
+function eventCitation(row,caption,readings){
+  const fields=[["Source",row.source],["Case row",row.id],["Record ID",row.record_id],["Record locator",row.locator||"Unavailable"],
+    ["Computer",row.computer||"Unavailable"],["Provider",row.provider],["Channel",row.channel],
+    ["Logged UTC",row.time||"Unavailable"],["Indexed time",row.indexed_time!==row.time?row.indexed_time:null],
+    ["Recorded SystemTime",row.system_time_raw],["Creation FILETIME",row.creation_filetime],
+    ["Event creation status",row.creation_status],...readings,
+    ["SHA-256",row.sha256||"Unavailable"]];
+  return '<details class="eventCitation"><summary>Source '+esc(row.source_id)+' · <bdi>'+esc(caption)+'</bdi></summary>'+
+    '<div>'+fields.filter(([,v])=>v!=null).map(([label,value])=>
+      '<b>'+esc(label)+'</b><code><bdi>'+esc(value)+'</bdi></code>').join("")+'</div></details>';
+}
+
+// Paging replaces the controls and briefly collapses the result list.
+// Keep focus through the request, then scroll only if the user stayed here.
+async function focusReviewPage(status,loading){
+  status.focus({preventScroll:true});
+  await loading;
+  if(document.activeElement===status) status.scrollIntoView({block:"start"});
+}
+
 function page(name){
   const currentTab=name==="pids"?"processes":name;
   $("pidView").hidden=name!=="pids";
@@ -788,7 +1236,11 @@ async function init(){
     $("cases").onclick=()=>location.assign("../../");
   }
   info=await api("summary");
-  $("case").innerHTML=(info.demo?'<span class="demo">Demo case</span>':"")+'<strong>'+esc(info.title)+'</strong>';
+  $("caseDemo").hidden=!info.demo;
+  $("caseTitle").querySelector("strong").textContent=info.title;
+  $("caseTitle").hidden=false;
+  $("fullCaseName").textContent=info.title;
+  $("caseTitle").onclick=()=>$("caseName").showModal();
   $("stats").textContent=num(info.files)+" groups · "+num(info.sources.reduce((a,s)=>a+s.n,0))+" records";
   coverage();
   await loadFiles();

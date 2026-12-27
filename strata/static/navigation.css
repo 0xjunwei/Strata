@@ -9,7 +9,7 @@
 .ftShell #record button.visitStep:hover,.ftShell #record button.visitStep:focus-visible,.ftShell .visitHead button:hover{background:#eff6f6}
 .ftShell #record .visitStep:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
 .visitWhen,.visitPage{display:flex;flex-direction:column;min-width:0;gap:3px;font-size:12px;color:var(--muted)}
-.ftShell #record .visitWhen time{width:auto;min-width:0;white-space:nowrap;font:inherit;font-variant-numeric:tabular-nums;color:var(--ink);text-align:left}
+.ftShell #record .visitWhen time{width:auto;min-width:0;white-space:normal;overflow-wrap:anywhere;font:inherit;font-variant-numeric:tabular-nums;color:var(--ink);text-align:left}
 .visitPage bdi:first-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--ink);font-size:14px;font-weight:600}
 .visitWhen strong,.visitArrow{color:var(--green)}
 .visitArrow{font-size:20px;align-self:center}
@@ -30,14 +30,19 @@
 .zoneMatches button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .originAnchor bdi{color:var(--ink);font-weight:560}
 .originOutput p{margin:6px 0}
-.originOutput ol{list-style:none;margin:8px 0;padding:0;max-height:285px;overflow:auto;overscroll-behavior:contain;border-bottom:1px solid var(--line)}
-.ftShell #record .originOutput button{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) 12px;gap:6px 18px;padding:13px 11px;background:none;box-shadow:none;width:100%;min-height:0;height:auto;min-width:0;align-items:start;text-align:left;font:inherit;color:inherit;white-space:normal;border:0;border-radius:0;border-top:1px solid var(--line)}
+.originOutput ol{list-style:none;margin:8px 0;padding:0;border-bottom:1px solid var(--line)}
+.ftShell #record .originOutput button{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 12px;gap:6px 18px;padding:13px 11px;background:none;box-shadow:none;width:100%;min-height:0;height:auto;min-width:0;align-items:start;text-align:left;font:inherit;color:inherit;white-space:normal;border:0;border-radius:0;border-top:1px solid var(--line)}
 .ftShell #record .originOutput button:is(:hover,:focus-visible){background:#eef4fa}
 .originOutput button:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
 .originIdentity,.originEvidence{display:flex;flex-direction:column;gap:4px;min-width:0}
 .originIdentity bdi,.originEvidence strong{font-weight:570;color:var(--ink)}
 .originEvidence strong bdi{display:inline-block;max-width:100%}
-.originAnchor,.originIdentity bdi,.originEvidence span:last-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.originAnchor,.originIdentity{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.originOutput .reviewSource{margin:0 6px 10px}
+.originOutput .reviewSource summary{display:flex;justify-content:flex-start;width:fit-content;max-width:100%}
+.originOutput .reviewSource dl{display:block}
+.originOutput .reviewSource dd{font-variant-ligatures:none}
+.originContext :is(button,summary),.visitContext :is(button,h3){scroll-margin-top:85px}
 .originEvidence span:last-child{font-size:12px}
 .originWarning{color:#874d09}
 .originReference{color:#245785;font-weight:620}

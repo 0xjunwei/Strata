@@ -29,21 +29,18 @@
 #bootView time span{display:inline-block}
 .bootLogged time span{display:block}
 .bootRow small{display:none}
-.bootMachine button,.bootPayload,.bootSource details{font-size:12.5px}
+.bootMachine button,.bootPayload{font-size:12.5px}
 .bootPayload{margin-top:6px}
-.bootSource summary{display:block;padding:0}
-.bootSource summary:after{display:none}
-.bootSource summary:before{content:"▸  "}
-.bootSource details[open] summary:before{content:"▾  "}
-.bootSource details>div{padding:6px 0 0 11px}
-#bootView .bootRow .bootSource strong{margin-top:5px;font-size:12px;color:#405970}
-.bootSource code{font:12px/1.6 var(--mono);white-space:normal;word-break:break-all}
+#bootView :is(button,summary,#bootFocus,#bootStatus){scroll-margin-block:5rem}
+#bootView :is(button,summary,#bootFocus,#bootStatus):focus-visible{outline:2px solid #164f88;outline-offset:2px}
+#bootView :is(.bootRow,#bootContext) button{min-height:32px;max-width:100%}
 .bootEmpty{padding:16px 0;margin:0;border-top:1px solid var(--line);color:#405970}
 #bootAnchor{padding:0 0 15px;border-bottom:1px solid var(--line);margin-bottom:14px}
 .bootAnchorHead{gap:3px 15px}
 #bootFocus{font-size:15px;font-weight:590;color:var(--ink)}
 #bootContext{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;padding-top:10px}
-#bootContext>div{position:relative;padding-top:12px}
+#bootContext>div{position:relative;min-width:0;padding-top:12px}
+#bootContext>div:only-child{grid-column:1/-1}
 #bootContext>div:before,#bootContext>div:after{content:"";position:absolute;top:0;left:0}
 #bootContext>div:not(:last-child):before{width:calc(100% + 18px);height:1px;background:#bdccda}
 #bootContext>div:after{top:-3px;width:7px;height:7px;border:1px solid #788fa5;border-radius:50%;background:white}
@@ -71,7 +68,7 @@
   #bootContext>div:not(:last-child):before{left:4px;top:8px;width:1px;height:100%}
   #bootContext>div:after{top:5px}
   #bootContext time{display:inline}
-  #bootView #bootContext button{display:inline-block;margin-left:12px}
+  #bootContext .bootSource{margin-top:3px}
 }
 @container (max-width:470px){
   .bootRow{grid-template-columns:minmax(0,1fr);gap:8px;padding:17px 0}
@@ -80,5 +77,4 @@
 }
 @container (max-width:355px){
   #bootScopes{grid-template-columns:repeat(2,minmax(0,1fr))}
-  #bootView #bootContext button{display:block;margin-left:0}
 }

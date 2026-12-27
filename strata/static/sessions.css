@@ -24,6 +24,7 @@
 .sessionGrid{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr) minmax(255px,1.45fr) minmax(121px,.75fr);
   align-items:start;column-gap:18px;padding:15px 14px;line-height:1.75;color:#36526d;border-bottom:1px solid var(--line)}
 .sessionGrid>*,.sessionFacts>*{min-width:0}
+#sessionView bdi{white-space:break-spaces;overflow-wrap:anywhere;user-select:text}
 .sessionHead{padding-block:9px;font-size:12px;font-weight:560;background:#f3f6fa;color:#405970}
 #sessionView .sessionGroup{width:100%;text-align:left;border-radius:0;white-space:normal;overflow-wrap:anywhere}
 #sessionView :is(.sessionGroup,.sessionEvent):hover{background:#f7f9fc}
@@ -51,12 +52,14 @@
 .sessionLogged time span{display:block}
 .sessionAction>span{display:block;margin-bottom:5px}
 .sessionSource details{margin-top:3px;font-size:12.5px}
-.sessionSource summary{display:block;padding:0;color:#405970}
+.sessionCaution{color:#854510;font-weight:560}
+.sessionSource summary:focus-visible{outline:2px solid #164f88;outline-offset:2px}
+.sessionSource summary{display:block;padding:6px 0;color:#405970}
 .sessionSource summary:after{display:none}
 .sessionSource summary:before{content:"▸  "}
 .sessionSource details[open] summary:before{content:"▾  "}
 .sessionSource details>strong{margin-top:5px;color:#405970;font-size:12px}
-.sessionSource code{font:12px/1.65 var(--mono);white-space:normal;word-break:break-all}
+.sessionSource code{font:12px/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .sessionEmpty{padding:16px 0;border-top:1px solid var(--line);color:#405970}
 @container (max-width:840px){
   .sessionHead{display:none}

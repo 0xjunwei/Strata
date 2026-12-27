@@ -29,6 +29,35 @@ def services(entries, clock="09:00"):
 
 
 class RegistryComparisonTests(unittest.TestCase):
+    def test_recentdocs_keeps_one_tick_key_change_without_dating_the_reference(self):
+        def recent(ticks):
+            return reg.hive({case.readers.RECENT: {"0": ("early.txt\0").encode("utf-16-le")}},
+                            timestamp=ticks)
+
+        ticks = sample.stamp("09:01") + 1
+        result = self.build(transaction("NTUSER.DAT", recent(ticks), recent(ticks + 1)))
+        report, [(_, time, details)] = result["RecentDocs", "NTUSER.DAT"]
+        self.assertIsNone(time)
+        self.assertEqual(report["comparison"]["key_time_only"], 1)
+        self.assertEqual(details["Hive comparison"], "Key timestamp differs")
+        self.assertEqual(details["Key last write FILETIME"], str(ticks + 1))
+        self.assertEqual(details["Key last write (shared)"], "2026-03-12T09:01:00.0000002Z")
+        self.assertEqual(details["Main hive fields"]["Key last write (shared)"], "2026-03-12T09:01:00.0000001Z")
+        self.assertEqual(details["Main hive fields"]["Key last write FILETIME"], str(ticks))
+
+    def test_unrepresentable_key_clock_keeps_recentdocs_rows(self):
+        values = {str(i): (target + "\0").encode("utf-16-le") for i, target in enumerate(("early.txt", "later.txt"))}
+        for ticks in (0, 2**64-1):
+            hive = reg.hive({case.readers.RECENT: values}, timestamp=ticks)
+            _, rows = self.build({"NTUSER.DAT": hive})["RecentDocs", "NTUSER.DAT"]
+            self.assertEqual(len(rows), len(values))
+            for _, time, details in rows:
+                self.assertIsNone(time)
+                self.assertIsNone(details["Key last write (shared)"])
+                self.assertEqual(details["Key last write FILETIME"], str(ticks))
+                if ticks:
+                    self.assertIn("outside", details["Key last write FILETIME status"].lower())
+
     def test_recentdocs_keeps_drive_and_unc_roots_and_compares_later_values(self):
         def recent(last):
             targets = ["C:\\", "\\\\files\\projects\\", last]
@@ -67,6 +96,27 @@ class RegistryComparisonTests(unittest.TestCase):
                 results[source["kind"], source["path"]] = (
                     source["registry"], [(key, time, json.loads(meta)) for key, time, meta in rows])
         return results
+
+    def test_invalid_key_times_cannot_compare_as_unchanged(self):
+        def startup(ticks):
+            return reg.hive({reg.RUN: {"Example": reg.EXAMPLE}}, timestamp=ticks)
+
+        invalid = 2**64 - 2
+        for before, after in [(invalid+1, invalid), (sample.stamp("09:01"), invalid),
+                              (invalid, sample.stamp("09:01"))]:
+            with self.subTest(before=before, after=after):
+                files = transaction("SOFTWARE", startup(before), startup(after))
+                report, [(_, time, details)] = self.build(files)[case.STARTUP, "SOFTWARE"]
+                self.assertIsNone(time)
+                self.assertEqual(report["comparison"]["state"], "unavailable")
+                self.assertFalse(DIFF_KEYS.intersection(details))
+                if after == invalid:
+                    self.assertEqual(details["Key last write FILETIME"], str(after))
+                    self.assertIn("outside", details["Key last write FILETIME status"].lower())
+                    self.assertIsNone(details["Key last write (UTC)"])
+                else:
+                    self.assertTrue(details["Key last write (UTC)"])
+                    self.assertNotIn("Key last write FILETIME status", details)
 
     def test_comparison_is_specific_to_each_reader(self):
         files = {k: v for name in logs.NAMES for k, v in logs.files(name).items()}

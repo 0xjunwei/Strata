@@ -90,6 +90,13 @@
         <div id="checking" role="status" hidden>Inspecting evidence…</div>
         <div class="error" id="sourceError" role="alert" hidden></div>
         <div id="volumes" hidden></div>
+        <div id="shadowPanel" class="offsetPanel" hidden>
+          <label for="shadowStore">Volume view</label>
+          <select id="shadowStore" aria-describedby="shadowHelp"></select>
+          <p id="shadowHelp">Use a separate case for each shadow copy. Historical import requires local
+            libvshadow-python. Some catalog entries may lack readable backing data.</p>
+          <p id="shadowLabel" role="status"></p>
+        </div>
         <div id="firewallPanel" class="offsetPanel" hidden>
           <label for="firewallOffset">Firewall log UTC offset <span>Optional</span></label>
           <div class="offsetRow">
@@ -98,6 +105,10 @@
             <p id="firewallHelp">Use the host’s UTC offset at the time, such as −07:00. One offset applies to all firewall rows. Check for daylight saving changes.</p>
           </div>
           <p id="offsetStatus" role="status"></p>
+          <label class="volChoice"><input type="checkbox" id="runVol" aria-describedby="volHint">
+            Run Volatility 3 offline</label>
+          <p id="volHint">Flat RAM only. Requires STRATA_VOL_PYTHON and local symbols. Leave off for firewall logs
+            or attached CSVs. Review sensitive process, service, handle and network metadata before sharing.</p>
         </div>
         <fieldset id="historyPanel" aria-describedby="historyHelp" hidden>
           <legend>Browser history <span id="historyCount"></span></legend>
@@ -117,18 +128,27 @@
           <p id="commandHelp">Off by default. Sysmon 1 and Security 4688 can contain passwords or tokens. These fields are stored in the local case and detailed exports. STRATA excludes them from AI previews.</p>
         </div>
         <div id="transcriptPanel" class="offsetPanel" hidden>
-          <label for="transcriptOffset">PowerShell transcript UTC offset <span>Optional</span></label>
+          <label for="transcriptMode">PowerShell transcript times <span>Optional</span></label>
           <div class="offsetRow">
+            <select id="transcriptMode" aria-describedby="transcriptHelp transcriptStatus" disabled>
+              <option value="">Keep undated</option>
+              <option value="zone">IANA time zone</option>
+              <option value="offset">Fixed UTC offset</option>
+            </select>
+            <datalist id="transcriptZones"></datalist>
+            <input id="transcriptZone" list="transcriptZones" type="text" dir="ltr" placeholder="America/New_York" spellcheck="false"
+              aria-label="IANA time zone" aria-describedby="transcriptStatus" autocomplete="off" autocapitalize="none"
+              maxlength="128" required hidden disabled>
             <input id="transcriptOffset" type="text" dir="ltr" placeholder="±HH:MM" spellcheck="false"
-              aria-describedby="transcriptHelp transcriptStatus" autocomplete="off" disabled>
-            <p id="transcriptHelp">STRATA indexes transcript metadata only. Commands and output are omitted. A fixed offset applies to all transcript times. Check for daylight saving changes.</p>
+              aria-label="Transcript UTC offset" aria-describedby="transcriptStatus" autocomplete="off" required hidden disabled>
           </div>
+          <p id="transcriptHelp">Only metadata is indexed. Commands, arguments and output are omitted.</p>
           <p id="transcriptStatus" role="status"></p>
         </div>
         <div id="memoryPanel" hidden>
           <label><input type="checkbox" id="attachMemory">Add Volatility CSVs from the same host <span>Optional</span></label>
           <div id="memoryOptions" hidden>
-            <p>Select Volatility 3 pslist, dlllist, sessions, netscan or netstat CSVs from the same host as the selected evidence. STRATA checks this folder only.</p>
+            <p>Select Volatility 3 process, module, session, handle, service, malfind or network CSVs from the same host as the selected evidence. STRATA checks this folder only.</p>
             <div class="inputRow">
               <input id="memoryPath" type="text" aria-label="Volatility CSV folder" placeholder="Full folder path" spellcheck="false">
               <button type="button" class="outline" id="memoryBrowse">Browse…</button>

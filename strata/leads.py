@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from itertools import zip_longest
 from pathlib import Path
 
-from . import __version__, case, evtx, notebook
+from . import __version__, boots, case, defender, evtx, notebook, srum
 from .jobs import Cancelled, identity
 from .manager import readonly
 
@@ -28,27 +28,71 @@ def _detectors():
             ("Staging and transfers", lead_staging.detect))
 
 
-def _reference(row):
-    return dict(id=row["id"], time=row["time"], kind=row["kind"], action=row["action"],
-                name=row["name"], source=row["source"], locator=row["locator"],
-                sha256=row["sha256"], path=row["historical_path"] or row["path"],
-                record=row["details"].get("Record ID"))
+SERVICE_IDS = {(provider, str(code)) for provider, code in evtx.SERVICE_EVENTS}
+
+
+def _reference(row, *, process_context=False, access_context=False):
+    fields = row["details"]
+    ref = dict(id=row["id"], time=row["time"], kind=row["kind"], action=row["action"],
+               name=row["name"], source=row["source"], locator=row["locator"],
+               sha256=row["sha256"], path=row["historical_path"] or row["path"],
+               record=fields.get("Record ID"))
+    if row["kind"] == case.SRUM and row["action"] == srum.ACTION:
+        ref["srum_fields"] = srum.citation(fields)
+    if row["kind"] == case.EVENTS:
+        ref.update(computer=fields.get("Computer"), provider=fields.get("Provider"),
+                   channel=fields.get("Channel"), event_id=fields.get("Event ID"),
+                   **evtx.clock_citation(fields))
+        if (roles := evtx.sysmon_roles(fields)) is not None:
+            if omitted := roles.pop("Sysmon fields omitted", None):
+                ref["omitted_process_fields"] = omitted
+            ref["process_roles"] = roles
+        if roles := evtx.rdp_citation(fields):
+            ref["rdp_fields"] = roles
+        if access_context:
+            from .lead_access import logon_citation
+            if roles := logon_citation(fields):
+                ref["logon_fields"] = roles
+        if (process_context or access_context) and (roles := evtx.process_citation(fields)):
+            ref["process_roles"] = roles
+        if (str(ref["provider"]).lower() == "microsoft-windows-taskscheduler"
+                and str(ref["event_id"]) in ("100", "200")):
+            code = int(ref["event_id"])
+            roles = evtx._task_fields(code, {k: v for k, v in fields.items() if type(v) in (str, int)})
+            ref["task_fields"] = {k: roles[k] for k in ("InstanceId", "TaskInstanceId", "ActionName")
+                                  if k in roles}
+        if (str(ref["provider"]).lower(), str(ref["event_id"])) in SERVICE_IDS:
+            ref["service_fields"] = evtx.service_citation(int(ref["event_id"]), fields)
+        # Only the logged UTC instant participates in lead ordering.
+        ref["time"] = boots.logged_utc(row["time"])
+        if ref["time"] != row["time"]:
+            if evtx.clock_literal(row["time"]):
+                ref["indexed_time"] = row["time"]
+            if not ref["time"]:
+                ref["indexed_time_status"] = "Unusable logged UTC"
+        if str(ref["provider"]).lower() == defender.PROVIDER:
+            alert = defender.alert_citation(ref["event_id"], fields, evtx._field_names(fields))
+            if detected := alert.pop("Detection Time", None):
+                ref["detection_time_raw"] = detected
+            if alert:
+                ref["defender_fields"] = alert
+    return ref
 
 
 def _telemetry(db, check):
     # Coverage is about records actually indexed, not whether a sensor was
     # installed. Display useful zeros as well as observed provider/ID pairs.
     providers = {
-        "microsoft-windows-sysmon": ("Sysmon", (1, 3, 8, 10, 11, 12, 13, 22, 25)),
-        "microsoft-windows-security-auditing": ("Security", (4624, 4625, 4672, 4688, 5140, 5145)),
+        "microsoft-windows-sysmon": ("Sysmon", (1, 3, 5, 8, 10, 11, 12, 13, 22, 23, 25, 26)),
+        "microsoft-windows-security-auditing": ("Security", (4624, 4625, 4672, 4688, 4697, 5140, 5145)),
         "microsoft-windows-terminalservices-localsessionmanager": ("Terminal Services", (21, 25)),
         "microsoft-windows-winrm": ("WinRM", (6, 91)),
-        "service control manager": ("Service Control Manager", (7045, 7000, 7009, 7011)),
-        "microsoft-windows-taskscheduler": ("Task Scheduler", (106, 200, 201)),
-        "microsoft-windows-windows defender": ("Defender", (1116, 1117)),
+        "service control manager": ("Service Control Manager", (7000, 7009, 7011, 7036, 7040, 7045)),
+        "microsoft-windows-taskscheduler": ("Task Scheduler", (100, 102, 106, 107, 110, 129, 140, 141, 200, 201, 322, 324, 325)),
+        defender.PROVIDER: ("Defender", tuple(defender.ACTIONS)),
     }
     channels = {(provider, str(code)):dict(provider=label, code=code, action=evtx.PROVIDERS[provider][code][1],
-                                          count=0, first=None, last=None)
+                                          count=0, undated=0, first=None, last=None)
                 for provider, (label, codes) in providers.items() for code in codes}
     sql = """SELECT e.time,e.details FROM sources s CROSS JOIN events e ON e.source_id=s.id
              WHERE s.kind=?"""
@@ -60,9 +104,12 @@ def _telemetry(db, check):
         if item is None:
             continue
         item["count"] += 1
+        stamp = boots.logged_utc(stamp)
         if stamp:
             item["first"] = min(stamp, item["first"] or stamp)
             item["last"] = max(stamp, item["last"] or stamp)
+        else:
+            item["undated"] += 1
     return list(channels.values())
 
 
@@ -119,9 +166,16 @@ def _collect(db, progress, check):
         leads.extend(rows)
     refs = {}
     ids = list(dict.fromkeys(i for row in leads for i in row["ids"]))
+    process_rules = {"service-install", "write-then-run", "process-shell", "process-tcp", "recurrent-tcp",
+                     "writes-before-archive"}
+    process_refs = {i for lead in leads if lead["rule"] in process_rules for i in lead["ids"]}
+    access_refs = {i for lead in leads if lead["rule"] in ("wmi-logon", "winrm-logon", "network-retries", "linked-elevation")
+                   for i in lead["ids"]}
     for offset in range(0, len(ids), 200):
         check()
-        refs.update((r["id"], _reference(r)) for r in notebook.records(db, ids[offset:offset+200]))
+        for record in notebook.records(db, ids[offset:offset+200]):
+            key = record["id"]
+            refs[key] = _reference(record, process_context=key in process_refs, access_context=key in access_refs)
     if len(refs) != len(ids):
         raise ValueError("An evidence record is unavailable. Verify the case and rerun the review.")
     for lead in leads:

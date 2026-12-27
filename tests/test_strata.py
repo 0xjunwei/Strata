@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import io
 import json
@@ -30,7 +31,7 @@ class CaseTests(unittest.TestCase):
         before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.root.rglob("*") if p.is_file()}
         self.build()
         self.assertEqual({s["kind"] for s in self.info["sources"] if s["n"] and not s["issues"]},
-                         set(case.READERS) - {case.SRUM, case.firewall.KIND})
+                         set(case.READERS) - {case.SRUM, case.firewall.KIND, *case.EXTRA})
         for s in self.info["sources"]:
             if s["kind"] == case.ZONE:
                 # A resident stream is a logical source inside the $MFT.
@@ -69,6 +70,64 @@ class CaseTests(unittest.TestCase):
         self.assertEqual(case.history(self.db, groups[1]["id"])[0]["action"], "File deleted")
         self.assertEqual(case.search(self.db, "%"), [])
 
+    def test_possible_matches_recheck_former_names_before_pagination(self):
+        records = [
+            sample.usn("Straße.txt", 20, 0x100, "08:00:00", 1),
+            sample.usn("K.txt", 20, 0x2000, "08:00:01", 2),
+            sample.usn("STRASSE.txt", 21, 0x100, "08:00:02", 3),
+            sample.usn("K.txt", 22, 0x100, "08:00:02", 4),
+        ]
+        records.extend(sample.usn("STRAẞE.txt", 23, 1, "08:00:03", n) for n in range(5, 105))
+        records.append(sample.usn("K.TXT", 20, 0x100, "08:00:04", 105, seq=4))
+        with (self.root / "$J").open("wb") as journal:
+            for record in records:
+                remaining = 4096 - journal.tell() % 4096
+                if len(record) > remaining:
+                    journal.write(bytes(remaining))
+                journal.write(record)
+        self.build()
+        first = case.history(self.db, 2, related=True)
+        second = case.history(self.db, 2, related=True, offset=100)
+        self.assertEqual([row["name"] for row in first], ["STRAẞE.txt"] * 100)
+        self.assertEqual([row["name"] for row in second], ["K.TXT"])
+        self.assertFalse(case.history(self.db, 3, related=True))
+        self.assertFalse(case.history(self.db, 4, related=True))
+        self.assertEqual([row["name"] for row in case.history(self.db, 2)], ["Straße.txt", "K.txt"])
+
+    def test_invalid_journal_names_do_not_hide_later_records(self):
+        first = sample.usn("first", 10, 256, "10:00", 0)
+        bad = bytearray(sample.usn("bad", 11, 256, "10:01", len(first)))
+        odd = bytearray(bad)
+        struct.pack_into("<H", odd, 58, 61)
+        bounds = bytearray(bad)
+        struct.pack_into("<H", bounds, 56, 65534)
+        bad[60:62] = b"\x00\xd8"  # Unpaired UTF-16 surrogate
+        prefix = first + bad + bounds + odd
+        data = prefix + sample.usn("資料.txt", 12, 256, "10:02", len(prefix))
+        (self.root / "$J").write_bytes(data)
+        self.build()
+        source, = self.info["sources"]
+        self.assertEqual((source["n"], source["issues"]), (2, 3))
+        self.assertEqual(source["sha256"], hashlib.sha256(data).hexdigest())
+        for i, warning in enumerate(json.loads(source["warnings"])):
+            self.assertIn(f"offset {len(first)+i*len(bad)}", warning)
+            self.assertIn("Skipped record", warning)
+        rows = self.db.execute("SELECT name, locator FROM events ORDER BY id").fetchall()
+        self.assertEqual(rows, [("first", "USN 0 · offset 0"),
+                                ("資料.txt", f"USN {len(prefix)} · offset {len(prefix)}")])
+
+    def test_invalid_journal_length_still_stops_the_page(self):
+        valid = sample.usn("next", 12, 256, "10:02", 4096)
+        for length in (0, 8, 57, 65, 4104):
+            with self.subTest(length=length):
+                page = struct.pack("<IHH", length, 2, 0) + sample.usn("ignore", 10, 256, "10:00", 8)
+                rows, warnings = [], []
+                readers.usn(io.BytesIO(page.ljust(4096, b"\0") + valid),
+                            lambda name, *args, **kwargs: rows.append(name), warnings.append)
+                self.assertEqual(rows, ["next"])
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("Skipped remainder of page", warnings[0])
+
     def test_recovery_at_next_page(self):
         data = sample.usn("doc", 1, 256, "10:30", 0)
         (self.root / "$UsnJrnl_$J").write_bytes(
@@ -84,9 +143,60 @@ class CaseTests(unittest.TestCase):
         for name in ("$I123456.txt", "$MFT", "bad.lnk", "NTUSER.DAT", "$J"):
             (self.root / name).write_bytes(b"broken")
         self.build()
-        self.assertEqual(len(self.info["sources"]), 7)
+        self.assertEqual(len(self.info["sources"]), 8)
+        self.assertIn(case.device_history.BAGS, {s["kind"] for s in self.info["sources"]})
         self.assertTrue(all(s["issues"] and not s["n"] for s in self.info["sources"]))
         self.assertEqual(self.info["files"], 0)
+
+    def test_file_filter_keeps_distinct_unicode_paths_separate(self):
+        from strata import link_groups, timeline
+
+        names = ("Straße", "STRAẞE", "STRASSE", "Strasse")
+        targets = ["C:\\" + folder + "\\note.txt" for folder in names]
+        for i, path in enumerate(targets):
+            (self.root / f"{i}.lnk").write_bytes(sample.link(path))
+        self.build()
+        groups = case.search(self.db, "strasse")
+        self.assertEqual(len(groups), 2)
+        for group in groups:
+            events = case.history(self.db, group["id"])
+            expected = targets[:2] if group["path"] in targets[:2] else targets[2:]
+            self.assertCountEqual([e["path"] for e in events], expected)
+            for event in events:
+                link_groups.page(self.db, {"record": event["id"]})
+            data = json.loads(b"".join(timeline.export(self.db, {"file": group["id"]}, "json")))
+            self.assertCountEqual([r["path"] for r in data["records"]], expected)
+
+    def test_bin_pairing_requires_a_unique_suffix_within_the_folder(self):
+        from tests.test_images import ntfs
+        from tests.test_zone_ntfs import resident, zone_record
+
+        # Use NTFS records to exercise duplicate names on any host filesystem.
+        variants = (
+            (("$I123456.ß", "$R123456.SS"), "Not collected"),
+            (("$I123456.Doc", "$R123456.DOC"), "$R123456.DOC"),
+            (("$I123456.Doc", "$R123456.doc", "$R123456.DOC"), "Ambiguous"),
+            (("$I123456.Doc", "$I123456.doc", "$R123456.DOC"), "Ambiguous"))
+        for index, (names, expected) in enumerate(variants):
+            with self.subTest(names=names):
+                disk = bytearray(ntfs())
+                for i, name in enumerate(names, 1):
+                    raw = sample.bin_item(r"C:\Doc.txt", "08:00") if name.startswith("$I") else b""
+                    start = 4096 + 1024 * i
+                    disk[start:start+1024] = zone_record(resident(raw, "", 3), index=i, target=name)
+                image = self.root / "test.raw"
+                image.write_bytes(disk)
+                output = self.root.parent / f"pair-{index}.sqlite"
+                summary = case.build(image, output)
+                sources = [s for s in summary["sources"] if s["kind"] == "Recycle Bin"]
+                self.assertEqual(len(sources), sum(n.startswith("$I") for n in names))
+                for source in sources:
+                    self.assertEqual(source["issues"], int(expected == "Ambiguous"))
+                with closing(sqlite3.connect(output)) as db:
+                    rows = db.execute("SELECT details FROM events WHERE action='Sent to Recycle Bin'").fetchall()
+                    self.assertEqual(len(rows), len(sources))
+                    for raw, in rows:
+                        self.assertTrue(json.loads(raw)["Paired $R in folder"].startswith(expected))
 
     def test_bin_v1_same_folder_only(self):
         data = struct.pack("<QQQ", 1, 50, sample.stamp("13:10")) + sample.wide("D:\\old.doc")

@@ -5,7 +5,7 @@ import struct
 
 from dissect.regf.regf import Error, REG_DWORD, REG_QWORD, REG_SZ, RegistryKeyNotFoundError
 
-from .registry_common import open_hive, timestamp
+from .registry_common import key_time_fields, open_hive
 
 
 _INVENTORY = "InventoryApplicationFile"
@@ -45,7 +45,7 @@ def _decode(name, value):
     return text or None
 
 
-def _record(key, parent):
+def _record(key, parent, warn):
     name = key.name
     if not name or len(name) > 255 or not name.isprintable() or "\\" in name:
         raise ValueError
@@ -83,9 +83,7 @@ def _record(key, parent):
     if (not re.match(r"^(?:[A-Za-z]:)?[\\/]", path) or ntpath.basename(path) in ("", ".", "..")
             or re.search(r'["<>|*]', path)):
         return None
-    details = {"Registry key": location}
-    if modified := timestamp(key):
-        details["Key last write (UTC)"] = modified
+    details = {"Registry key": location, **key_time_fields(key, location, warn)}
     for field, label in _FIELDS.items():
         if field in values:
             details[label] = values[field]
@@ -140,7 +138,7 @@ def read(stream, emit, warn, *, check=lambda: None):
             warn("Amcache inventory exceeds the declared key count")
             return
         try:
-            record = _record(key, parent)
+            record = _record(key, parent, warn)
         except _MALFORMED:
             warn(f"Unreadable Amcache file record {index + 1}")
             continue

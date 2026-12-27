@@ -32,6 +32,9 @@ NUMERIC = {
 TIMES = {"start_time": "Start", "end_time": "End", "last_access_time": "Last access"}
 MAX_TEXT = 256 * 1024
 MAX_URLS = 64
+CHAIN_INCOMPLETE = "Incomplete redirect chain"
+CHAIN_AMBIGUOUS = "Incomplete redirect chain. Duplicate positions omitted"
+REVERSED_TIMES = "Recorded download end precedes start"
 
 
 def _text(raw):
@@ -71,28 +74,36 @@ def _chains(db, warn, check):
         warn("Missing downloads_url_chains columns. Redirect chains unavailable")
         return
     rows = db.execute("SELECT id, chain_index, url FROM main.downloads_url_chains ORDER BY id, chain_index")
-    for download_id, links in groupby(rows, itemgetter(0)):
+    for _, links in groupby(rows, itemgetter(0)):
         data = {}
         length = 0
-        incomplete = False
-        for _, index, url in links:
-            check()
-            if (type(index) is not int or index < 0 or not _valid_text(url)
-                    or len(data) >= MAX_URLS or length + len(url) > MAX_TEXT):
-                incomplete = True
+        incomplete = ambiguous = False
+        download_id = None
+        # SQLite can sort numerically equal INTEGER and REAL keys together.
+        # Validate every row and finish each position before accepting a URL.
+        for index, entries in groupby(links, itemgetter(1)):
+            count = 0
+            for owner, _, url in entries:
+                check()
+                count += 1
+                if type(owner) is int:
+                    download_id = owner
+            if count > 1:
+                ambiguous = True
                 continue
-            key = f"URL [{index}]"
-            if key in data:
+            if (type(owner) is not int or type(index) is not int or index < 0 or not _valid_text(url)
+                    or len(data) >= MAX_URLS or length + len(url) > MAX_TEXT):
                 incomplete = True
                 continue
             if index != len(data):
                 incomplete = True
-            data[key] = url
+            data[f"URL [{index}]"] = url
             length += len(url)
-        if type(download_id) is not int:
+        if download_id is None:
             warn("Invalid download ID in downloads_url_chains")
             continue
-        if incomplete:
+        if incomplete or ambiguous:
+            data["Redirect chain status"] = CHAIN_AMBIGUOUS if ambiguous else CHAIN_INCOMPLETE
             warn(f"downloads.id={download_id}: URL chain incomplete, duplicated or over the size limit")
         yield download_id, data
 
@@ -156,6 +167,10 @@ def _record(row, legacy, chain, warn):
                 except OverflowError:
                     pass
         warn(f"{locator}: invalid {field}")
+    start, end = meta.get("Start time (UTC)"), meta.get("End time (UTC)")
+    if start and end and end < start:
+        meta["Download time status"] = REVERSED_TIMES
+        warn(f"{locator}: {REVERSED_TIMES}")
     return path, locator, meta
 
 
@@ -189,7 +204,7 @@ def _records(db, warn, check):
             yield target, "Browser download", locator, metadata, metadata.get("Start time (UTC)")
 
 
-def _history(path, warn, check, reader=_records):
+def _history(path, warn, check, reader=_records, *, label='Chromium History'):
     interrupted = None
 
     def poll():
@@ -218,7 +233,7 @@ def _history(path, warn, check, reader=_records):
         if interrupted is not None:
             raise interrupted from None
         # Keep corrupt input separate from failures writing to the case database.
-        raise ValueError(f"Cannot read Chromium History main database: {exc}") from exc
+        raise ValueError(f"Cannot read {label} main database: {exc}") from exc
 
 
 @dataclass(frozen=True)

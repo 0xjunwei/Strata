@@ -196,3 +196,28 @@ def inventory(library, recent):
         except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError):
             continue
     return entries
+
+
+def browser_inventory(library, recent):
+    """Scale valid UTC ranges before sending numbers to a millisecond-resolution browser."""
+    from . import clock, evtx
+
+    cards = inventory(library, recent)
+    for card in cards:
+        # SQLite counters can exceed the exact integer range of JSON.parse.
+        if card["records"] is not None and card["records"] >= 2**53:
+            card["records"] = str(card["records"])
+        ranges = []
+        for row in card["kinds"]:
+            for field in ("n", "issues"):
+                if row[field] >= 2**53:
+                    row[field] = str(row[field])
+            first, last = evtx.logged_utc(row["first"]), evtx.logged_utc(row["last"])
+            if first and last and first <= last:
+                ranges.append((row, clock._ticks(first), clock._ticks(last)))
+        if ranges:
+            start = min(first for _, first, _ in ranges)
+            duration = max(1, max(last for _, _, last in ranges) - start)
+            for row, first, last in ranges:
+                row["span"] = [100 * (t - start) / duration for t in (first, last)]
+    return cards

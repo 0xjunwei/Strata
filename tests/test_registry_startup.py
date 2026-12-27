@@ -161,9 +161,9 @@ class RegistryStartupTests(unittest.TestCase):
             def data(self):
                 raise AssertionError("Oversized data must not be read")
 
-        key = SimpleNamespace(values=lambda: iter([Oversized()]))
+        key = SimpleNamespace(values=lambda: iter([Oversized()]), cell=SimpleNamespace(LastWriteTime=0))
         registry = SimpleNamespace(open=lambda path: key)
-        with patch.object(startup, "open_hive", return_value=registry), patch.object(startup, "timestamp", return_value=None):
+        with patch.object(startup, "open_hive", return_value=registry):
             rows, warnings = self.parse(startup.read_machine, BytesIO())
             self.assertFalse(rows)
             self.assertTrue(warnings)

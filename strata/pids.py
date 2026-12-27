@@ -6,8 +6,8 @@ import io
 import json
 import re
 
-from . import __version__, boots, case, clock, timeline
-from .log_coverage import computer_key
+from . import __version__, boots, case, clock, evtx, timeline
+from .log_coverage import computer_key, correlation_computer_key
 from .pid_events import ACTIONS, pid_number, project
 from .review import distinct_fields, json_rows
 
@@ -22,17 +22,20 @@ LIMITATION = ("A PID can be reused. Compare the source field, computer, process 
               "obscure ordering. A WinRM writer PID alone cannot identify the account running a process.")
 _COLUMNS = ("id", "computer", "time", "event_time", "delta_seconds", "selected", "relation", "boot_id",
             "kind", "action", "event_id", "record_id", "pid", "pid_raw", "field", "role", "image", "guid",
-            "account", "account_role", "logon_id", "provider", "channel", "source", "source_id", "sha256")
+            "account", "account_role", "logon_id", "provider", "channel", "source", "source_id", "sha256",
+            "locator", "system_time_raw", "creation_filetime", "creation_status",
+            "event_time_raw", "event_time_status")
 _BASE = """SELECT e.id,e.time,e.action,
            CASE WHEN length(CAST(e.details AS BLOB))<=131072 THEN e.details END,
            s.id,CASE WHEN length(CAST(s.path AS BLOB))<=16384 THEN s.path END,
-           CASE WHEN length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END
+           CASE WHEN length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END,
+           CASE WHEN length(CAST(e.locator AS BLOB))<=16384 THEN e.locator END
            FROM sources s JOIN events e ON e.source_id=s.id WHERE s.kind=? AND """
 _SCAN = _BASE + "e.action IN (" + ",".join("?" for _ in ACTIONS) + ") LIMIT ?"
 
 
 def _record(values):
-    eid, when, action, raw, source_id, source, sha = values
+    eid, when, action, raw, source_id, source, sha, locator = values
     if (not isinstance(raw, str) or not isinstance(source, str) or not source
             or any(type(n) is not int or not 0 < n < 2**53 for n in (eid, source_id))):
         return None
@@ -48,7 +51,9 @@ def _record(values):
     role = project(action, fields)
     if not role:
         return None
-    return dict(role, id=eid, computer=fields["Computer"], time=boots.logged_utc(when), action=action,
+    return dict(role, **evtx.clock_citation(fields),
+                locator=locator if isinstance(locator, str) else None,
+                id=eid, computer=fields["Computer"], time=boots.logged_utc(when), action=action,
                 provider=fields["Provider"], channel=fields["Channel"], event_id=fields["Event ID"],
                 record_id=str(record), source_id=source_id, source=source,
                 sha256=sha if isinstance(sha, str) and re.fullmatch("[0-9a-fA-F]{64}", sha) else None)
@@ -123,12 +128,33 @@ def _compare(rows, starts, anchor):
         row["relation"] = relation
 
 
+def _security_reuse(rows):
+    """Cite the first ordered start/exit/start for one host and PID in one Security log."""
+    previous = {}
+    for row in rows:  # Already sorted by logged time, then case row ID.
+        if row["event_id"] not in (4688, 4689) or not row["time"]:
+            continue
+        source = row["source_id"]
+        start, exit_row = previous.get(source, (None, None))
+        previous[source] = exit_row, row
+        if (start and start["event_id"] == row["event_id"] == 4688 and exit_row["event_id"] == 4689
+                and start["time"] < exit_row["time"] < row["time"]
+                and int(start["record_id"]) < int(exit_row["record_id"]) < int(row["record_id"])):
+            return (f"Possible PID reuse. One Security log records creation (4688, row #{start['id']}), "
+                    f"exit (4689, row #{exit_row['id']}) and another creation (4688, row #{row['id']}). "
+                    "Check startup markers and clock changes before attributing other events.")
+
+
 def _review(db, args):
     computer, pid, anchor, offset = _request(db, args)
     host = computer_key(computer)
+    scoped = correlation_computer_key(computer, exact=True)
     rows, notices = [], []
     size = 0
-    for row in _read(db, notices):
+    # A literal search can show the recorded spelling. A selected event
+    # without a usable host cannot anchor any cross-record comparisons.
+    source = (anchor,) if anchor and not scoped else _read(db, notices)
+    for row in source:
         if row["pid"] != pid or computer_key(row["computer"]) != host:
             continue
         size += sum(len(v.encode("utf-8")) for v in row.values() if isinstance(v, str))
@@ -136,22 +162,33 @@ def _review(db, args):
             raise ValueError("Too many PID matches. Review a smaller collection of logs.")
         rows.append(row)
     rows.sort(key=lambda r: (r["time"] is None, r["time"], r["id"]))
-    try:
-        starts = boots.boundaries(db, exact=True)
-    except ValueError:
-        starts = None
-        notices.append("Startup context unavailable. Verify the original System and Security records.")
+    starts = None
+    if scoped:
+        try:
+            starts = boots.boundaries(db, exact=True)
+            if starts.has_undated(scoped):
+                notices.append(boots.UNDATED_STARTUP)
+        except ValueError:
+            notices.append("Startup context unavailable. Verify the original System and Security records.")
+    else:
+        notices.append("Unusable computer name. " + (
+            "Only the selected event is shown." if anchor else
+            "These are text and PID matches only. They may come from different computers."))
     _compare(rows, starts, anchor)
     counts = Counter(r["kind"] for r in rows)
     guids = Counter(r["guid"] for r in rows if r["kind"] == "start" and r["guid"])
-    if len(guids) > 1:
+    if scoped and (warning := _security_reuse(rows)):
+        notices.append(warning)
+    if scoped and len(guids) > 1:
         notices.append(f"Possible PID reuse. {len(guids):,} distinct process GUIDs appear on Sysmon starts.")
-    if any(n > 1 for n in guids.values()):
+    if scoped and any(n > 1 for n in guids.values()):
         notices.append("Multiple starts share a process GUID. Check for overlapping logs or duplicate records.")
     if any(not r["boot_id"] for r in rows) and starts is not None:
         notices.append("Some records have no unique preceding startup marker.")
     if any(not r["time"] for r in rows):
         notices.append("Rows without a usable logged time appear last.")
+    if any(not r["locator"] for r in rows):
+        notices.append("Some records lack a usable source locator. Check the event record ID and source log.")
     if any(not r["sha256"] for r in rows):
         notices.append("Some records have no usable source hash. Verify the original logs.")
     if db.execute("SELECT 1 FROM sources WHERE kind=? AND issues>0 LIMIT 1", (case.EVENTS,)).fetchone():

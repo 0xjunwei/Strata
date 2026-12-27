@@ -65,19 +65,37 @@ def main():
     ingest.add_argument("--firewall-offset", metavar="±HH:MM",
                         help="Fixed offset for firewall records only, e.g. --firewall-offset=-03:00. "
                              "Use with --format memory. Leave unset for undated records.")
-    ingest.add_argument("--transcript-offset", metavar="±HH:MM",
-                        help="Fixed UTC offset for PowerShell transcript wall times in folders or images. "
-                             "Example --transcript-offset=-03:00. Omit to keep the records undated.")
+    clock = ingest.add_mutually_exclusive_group()
+    clock.add_argument("--transcript-offset", metavar="±HH:MM",
+                       help="Fixed UTC offset for all transcript markers, e.g. --transcript-offset=-03:00.")
+    clock.add_argument("--transcript-zone", metavar="AREA/CITY",
+                       help="IANA zone for transcript wall times, e.g. America/New_York. "
+                            "Omit both clock options to keep markers undated.")
     ingest.add_argument("--command-lines", action="store_true",
                         help="retain sensitive process command lines from supported EVTX events")
     ingest.add_argument("--history-mode", choices=("wal", "both", "main"), default="wal",
                         help="Chromium History view. Use validated WAL commits by default (wal), "
                              "also consider a pre-transaction rollback journal view (both), or "
                              "read only the main database (main). Recovery uses private copies.")
+    ingest.add_argument("--shadow", help="Import one in-volume shadow store by UUID using libvshadow-python")
+    ingest.add_argument("--volatility", action="store_true",
+                        help="Run offline Volatility 3 via STRATA_VOL_PYTHON with --format memory")
     ingest.add_argument("--memory-dir", type=Path,
                         help="Include same-host Volatility CSVs from this folder with a disk image")
     ingest.add_argument("--memory-file", action="append", metavar="NAME",
                         help="Include only this CSV basename from --memory-dir (repeat for multiple exports)")
+    trace = commands.add_parser("trace", help="Review selected values, file history or activity across cases")
+    trace.add_argument("case", type=Path, nargs="+")
+    trace.add_argument("--mode", required=True)
+    trace.add_argument("--value", default="")
+    trace.add_argument("--start", default="", help="First UTC second, YYYY-MM-DDTHH:MM:SS")
+    trace.add_argument("--end", default="", help="Last UTC second, YYYY-MM-DDTHH:MM:SS")
+    trace.add_argument("--format", choices=("csv", "json"), default="json")
+    recover = commands.add_parser("recover-bin", help="Copy an independently verified Recycle Bin companion")
+    recover.add_argument("case", type=Path)
+    recover.add_argument("id", type=int, help="Case record number of the $I observation")
+    recover.add_argument("source", type=Path, help="Original disk image or extracted $R file")
+    recover.add_argument("output", type=Path, help="A new .bin file in a private output directory")
     view = commands.add_parser("view", help="Open a local read-only case server")
     view.add_argument("case", type=Path)
     compare = commands.add_parser("compare", help="Correlate RDP and WinRM from a client case to a server case")
@@ -104,6 +122,18 @@ def main():
         if not 0 <= args.recent_limit <= MAX_RECENT_LIMIT:
             launch.error(f"--recent-limit must be between 0 and {MAX_RECENT_LIMIT}.")
         return gui(args.port, args.no_browser, args.library, args.recent_limit)
+    if args.command == "trace":
+        from . import investigation
+        data = investigation.scan(args.case, args.mode, args.value, args.start, args.end)
+        if args.format == "csv":
+            sys.stdout.buffer.write(investigation.export_csv(data))
+        else:
+            print(json.dumps(data, indent=2))
+        return
+    if args.command == "recover-bin":
+        from .recycle import recover
+        print(json.dumps(recover(args.case, args.id, args.source, args.output), indent=2))
+        return
     if args.command == "leads":
         from . import leads, lead_report
         result = leads.scan(args.case)
@@ -147,16 +177,17 @@ def main():
             args.source, args.case = Path(temp) / "demo", Path(temp) / "demo.sqlite"
             args.format, args.volume = "auto", None
             args.memory_dir, args.memory_file = None, None
-            args.firewall_offset = args.transcript_offset = None
-            args.command_lines = False
+            args.firewall_offset = args.transcript_offset = args.transcript_zone = None
+            args.command_lines = args.volatility = False
+            args.shadow = None
             args.registry_replay = True
             args.history_mode = "wal"
             sample.generate(args.source)
         if args.command != "view":
             summary = case.build(args.source, args.case, args.command == "demo", fmt=args.format,
-                                 volume=args.volume, memory_dir=args.memory_dir, memory_files=args.memory_file,
+                                 volume=args.volume, shadow=args.shadow, volatility=args.volatility, memory_dir=args.memory_dir, memory_files=args.memory_file,
                                  firewall_offset=args.firewall_offset, command_lines=args.command_lines,
-                                 transcript_offset=args.transcript_offset,
+                                 transcript_offset=args.transcript_offset, transcript_zone=args.transcript_zone,
                                  registry_replay=args.registry_replay, history_mode=args.history_mode,
                                  progress=lambda msg: print(msg, flush=True))
             if summary["path_counts"]:

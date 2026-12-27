@@ -15,8 +15,8 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, memory, pca, prefetch, readers, srum, transfers, userassist
-from . import registry_comparison, registry_recovery, registry_services, registry_startup
-from . import history_recovery, task_cache, task_xml, transcripts, visits, zone, zone_ntfs
+from . import observables, registry_comparison, registry_recovery, registry_services, registry_startup
+from . import artifact_databases, device_history, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, visits, zone, zone_ntfs
 from .images import open_image
 from .paths import build_paths, _valid as valid_reference
 
@@ -24,6 +24,8 @@ ZONE = zone.KIND
 BROWSER = "Browser downloads"
 VISITS = "Browser visits"
 EVENTS = "Windows events"
+MAX_WARNINGS = 6
+MAX_WARNING_LENGTH = 300
 MEMORY = "Memory observations"
 SRUM = "SRUM network usage"
 PCA = "PCA launches"
@@ -32,6 +34,7 @@ USERASSIST = "UserAssist"
 BAM = "BAM/DAM"
 AMCACHE = "Amcache"
 TRANSCRIPTS = transcripts.KIND
+CLOCK_FIELDS = {TRANSCRIPTS: "transcript_clock", transfers.KIND: "transfer_clock", firewall.KIND: "firewall_clock"}
 TASK_XML = "Task definitions"
 TASK_CACHE = "Registry TaskCache"
 SERVICES = "Registry services"
@@ -45,7 +48,12 @@ HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
 HISTORY_SIDECARS = history_recovery.NAMES
-READERS = {"MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
+EXTRA = {**artifact_databases.READERS, packets.KIND: packets.read, device_history.BAGS: device_history.bags,
+         device_history.SYSTEM: device_history.system, ntfs_history.LOG: ntfs_history.logfile,
+         ntfs_history.SHADOW: ntfs_history.shadows}
+NAMES = {**artifact_databases.NAMES, "usrclass.dat": device_history.BAGS, "$logfile": ntfs_history.LOG,
+         "$logfile.bin": ntfs_history.LOG}
+READERS = {**EXTRA, "MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
            "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
            ZONE: zone.read, BROWSER: downloads.read, VISITS: visits.read, EVENTS: evtx.read, MEMORY: memory.read,
            transfers.KIND: transfers.read, firewall.KIND: firewall.read,
@@ -61,6 +69,7 @@ CREATE TABLE info (title TEXT, demo INTEGER);
 CREATE TABLE sources (id INTEGER PRIMARY KEY, kind TEXT, path TEXT, bytes INTEGER, sha256 TEXT,
                       issues INTEGER DEFAULT 0, warnings TEXT DEFAULT '[]');
 CREATE TABLE browser_profiles (downloads INTEGER PRIMARY KEY, visits INTEGER UNIQUE);
+CREATE TABLE source_clocks (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
 CREATE TABLE history_recovery (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
 CREATE TABLE events (id INTEGER PRIMARY KEY, source_id INTEGER, entity TEXT, name TEXT,
                      folded TEXT, path TEXT, action TEXT, time TEXT, locator TEXT, details TEXT);
@@ -69,7 +78,7 @@ CREATE TABLE events (id INTEGER PRIMARY KEY, source_id INTEGER, entity TEXT, nam
 # to open without scanning a multi-gigabyte timeline on every request.
 SOURCE_TOTALS = """
 CREATE TABLE source_totals AS
-    SELECT source_id, count(*) AS n, min(time) AS first, max(time) AS last
+    SELECT source_id, count(*) AS n, min(time) AS first, max(time) AS last, count(*) - count(time) AS undated
     FROM events GROUP BY source_id;
 """
 # The boot review and same-host correlation guards share this partial index.
@@ -166,8 +175,11 @@ class _Progress:
 def _task_name(parts):
     """Require the scheduler directory, including when the file has no extension."""
     for i in range(len(parts) - 3):
-        if (parts[i].casefold() == "windows" and parts[i+1].casefold() == "system32"
-                and parts[i+2].casefold() == "tasks"):
+        # The scheduler location uses fixed ASCII directory names. Broad
+        # Unicode case folding would also admit unrelated lookalike paths.
+        if (observables.windows_key(parts[i]) == "windows"
+                and observables.windows_key(parts[i+1]) == "system32"
+                and observables.windows_key(parts[i+2]) == "tasks"):
             relative = parts[i+3:]
             if any(not p or p in (".", "..") or any(c in p for c in "\\/:\0") for p in relative):
                 return None
@@ -182,6 +194,10 @@ def identify(p):
     name = p.name.casefold()
     if transcripts.supported(name):
         return TRANSCRIPTS
+    if name.endswith((".pcap", ".pcapng", ".cap")):
+        return packets.KIND
+    if name in NAMES:
+        return NAMES[name]
     if name == "megasync.log":
         return transfers.KIND
     if name == "srudb.dat":
@@ -232,10 +248,21 @@ def _history_candidate(ancestors, opener):
         return True
 
 
+def _bin_name(siblings, name):
+    """Require one metadata entry and one companion for a suffix in this folder."""
+    key = observables.windows_key(name)
+    siblings[key] = readers.AMBIGUOUS_BIN_PAIR if key in siblings else name
+
+
 def _companion(kind, name, siblings):
     if kind == "Recycle Bin":
-        return siblings.get("$r" + name[2:].casefold())
-
+        suffix = observables.windows_key(name[2:])
+        metadata = siblings.get("$i" + suffix)
+        partner = siblings.get("$r" + suffix)
+        if partner and metadata is readers.AMBIGUOUS_BIN_PAIR:
+            return readers.AMBIGUOUS_BIN_PAIR
+        if metadata == name:
+            return partner
 
 
 def _link(path):
@@ -291,7 +318,15 @@ def collect(root, *, check=lambda: None):
     found = []
     for folder, dirs, files in os.walk(root, onerror=fail):
         check()
-        siblings = {x.casefold(): x for x in files + dirs if not (Path(folder) / x).is_symlink()}
+        siblings = {}
+        for entry in files:
+            if entry[:2].lower() in ("$i", "$r"):
+                item = Path(folder) / entry
+                if not _link(item) and item.is_file():
+                    _bin_name(siblings, entry)
+        for entry in dirs:
+            if entry[:2].lower() == "$r" and not _link(Path(folder) / entry):
+                _bin_name(siblings, entry)
         in_bin = any(x.casefold() == "$recycle.bin" for x in Path(folder).parts)
         dirs[:] = sorted(d for d in dirs if not _link(Path(folder) / d)
                          and not (in_bin and d.casefold().startswith("$r")))
@@ -511,8 +546,29 @@ class _Hive(NamedTuple):
     raw: object
 
 
-def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None,
-           history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None, transcript_offset=None):
+def _bin_content(opener, local, progress, warn):
+    """Verify only a unique allocated sibling. Never interpret the original path as input."""
+    try:
+        with opener() as data:
+            before = _memory_stamp(os.fstat(data.fileno())) if local else None
+            size = data.seek(0, 2)
+            if not 0 <= size <= 256 * 1024**2:
+                raise ValueError
+            data.seek(0)
+            digest = progress.digest(data, size, "Recycle Bin content")
+            if local and before != _memory_stamp(os.fstat(data.fileno())):
+                raise ValueError
+            return {"Paired $R SHA-256": digest, "Paired $R bytes": size}
+    except (ImportCancelled, sqlite3.Error):
+        raise
+    except Exception:
+        warn("Cannot verify paired $R content. It may be unavailable, changed or over 256 MiB.")
+        return {}
+
+
+def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None, bin_content=None, bin_reference=None,
+           history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None,
+           transcript_offset=None, transcript_zone=None, provenance=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -522,6 +578,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
     count = 0
     comparison = None
     browser_report = None
+    clock_counts = {}
+    clock_basis = {}
 
     def warn(message):
         nonlocal issues
@@ -529,8 +587,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
         if comparison:
             comparison.stop("The replayed hive reader reported a warning. Compare the sources manually.")
         issues += 1
-        if len(warnings) < 6:
-            warnings.append(str(message)[:300])
+        if len(warnings) < MAX_WARNINGS:
+            warnings.append(str(message)[:MAX_WARNING_LENGTH])
 
     def emit(path, action, locator, meta, identity=None, time=None):
         nonlocal count
@@ -549,11 +607,15 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             path = name + (" · " + title[:300] if title else "")
         else:
             name = readers.target_name(path)
-            entity = "ntfs:" + identity if identity else "path:" + path.casefold()
         if not name or "\0" in path:
             raise ValueError("Missing or invalid target name")
         if kind == EVENTS:
-            entity = "event:" + meta["Category"] + ":" + path.casefold()
+            for label in ("Logon", "RDP", "Network", "Task", "Defender", "Directory"):
+                if omitted := meta.get(label + " fields omitted"):
+                    warn(f"{locator} · ambiguous {label} fields omitted · {omitted}")
+            entity = "event:" + meta["Category"] + ":" + observables.windows_key(path)
+        elif kind in EXTRA:
+            entity = f"artifact:{sid}:{count}"
         elif kind == TRANSCRIPTS:
             # The header identifies a transcript session, not a process lifetime or a file.
             entity = f"transcript:{sid}:{meta['Session offset']}"
@@ -573,17 +635,40 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             # Keep each observation independent even with duplicate locators.
             entity = f"registry:{sid}:{count}"
         elif kind in (PREFETCH, USERASSIST, PCA, SRUM):
-            entity = f"observation:{sid}:{path.casefold()}"
+            entity = f"observation:{sid}:{observables.windows_key(path)}"
         elif kind == MEMORY:
             # A PID, image name or endpoint can recur across captures and hosts.
             # The source and row identify one observation, never a process lifetime.
             entity = f"memory:{sid}:{locator}"
+        elif kind != VISITS:
+            # Keep the broader casefolded index below for candidate searches.
+            entity = "ntfs:" + identity if identity else "path:" + observables.windows_key(path)
+        if kind == "Recycle Bin" and isinstance(partner, str) and bin_content:
+            meta.update(_bin_content(bin_content, local, progress, warn))
+            if "Paired $R bytes" in meta:
+                meta["Paired size matches"] = meta["Original size"] == meta["Paired $R bytes"]
+                if bin_reference:
+                    meta["Paired $R NTFS reference"] = bin_reference
         stored = {**meta, **hive.details} if hive else meta
         if browser:
             stored = {**meta, **browser.fields}
         row_id = db.execute("""INSERT INTO events(source_id,entity,name,folded,path,action,time,locator,details)
                        VALUES (?,?,?,?,?,?,?,?,?)""",
                    (sid, entity, name, name.casefold(), path, action, time, locator, json.dumps(stored))).lastrowid
+        if kind in CLOCK_FIELDS:
+            # Count emitted observations, independently of warning sampling.
+            # A transfer file can contain several inferred and unresolved dates.
+            if not clock_counts:
+                if kind == transfers.KIND:
+                    clock_basis["Time basis"] = transfers.CLOCK_POLICY
+                else:
+                    clock_basis.update({key: meta[key] for key in
+                                        ("Time basis", "IANA zone", "Timezone database") if key in meta})
+                    fixed = firewall_offset if kind == firewall.KIND else transcript_offset
+                    if fixed is not None:
+                        clock_basis["UTC offset"] = fixed
+            status = meta["Time status" if kind == transfers.KIND else "Local time status"]
+            clock_counts[status] = clock_counts.get(status, 0) + 1
         if comparison:
             comparison.observe(row_id, path, action, locator, meta, time)
         count += 1
@@ -658,7 +743,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["zone_sink"] = zones.add
                 options["list_sink"] = zones.related
             if kind == TRANSCRIPTS:
-                options.update(utc_offset=transcript_offset, check=progress.check)
+                options.update(utc_offset=transcript_offset, zone=transcript_zone, check=progress.check)
             if kind == firewall.KIND:
                 options.update(utc_offset=firewall_offset, check=progress.check)
             if kind == EVENTS:
@@ -669,10 +754,12 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["tally"] = Tally()
             if kind in (PREFETCH, "Jump Lists"):
                 options["filename"] = ntpath.basename(label)
+            if kind == MEMORY:
+                options.update(filename=label, provenance=provenance)
             if kind == TASK_XML:
                 options["task_name"] = partner or _task_name(label.replace("/", "\\").split("\\"))
             if kind in ("MFT", "USN Journal", BROWSER, VISITS, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST, transfers.KIND,
-                        TASK_XML, *REGISTRY_SOURCES):
+                        TASK_XML, *REGISTRY_SOURCES, *EXTRA):
                 options["check"] = progress.check
             progress(f"Reading {kind}", force=size >= 4 * 1024 * 1024)
             reader = READERS[kind]
@@ -701,6 +788,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 after = os.fstat(f.fileno())
                 if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                     db.execute("DELETE FROM events WHERE source_id=?", (sid,))
+                    clock_counts.clear()
                     warn("Input changed while reading. Records discarded")
                     options.pop("coverage", None)
                     if zones is not None:
@@ -711,6 +799,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
         raise
     except Exception as exc:  # Isolate corrupt inputs and report failures in the source inventory.
         warn(f"{type(exc).__name__}: {exc}")
+    if clock_counts:
+        db.execute("INSERT INTO source_clocks VALUES (?,?)",
+                   (sid, json.dumps(dict(basis=clock_basis, counts=clock_counts))))
     if browser_report:
         db.execute("INSERT INTO history_recovery VALUES (?,?)", (sid, json.dumps(browser_report)))
     if hive:
@@ -738,6 +829,10 @@ def _ingest_hive(db, kind, label, opener, logs, *, progress=None, registry_repla
     """Hash the physical source once, and give all readers the same verified view."""
     progress = progress or _Progress()
     roles = (kind, *HIVE_READERS.get(kind, ()))
+    if kind == SERVICES:
+        roles += (device_history.SYSTEM,)
+    elif kind == "RecentDocs":
+        roles += (device_history.BAGS,)
     with ExitStack() as stack:
         progress.check()
         try:
@@ -779,7 +874,7 @@ def _ingest_hive(db, kind, label, opener, logs, *, progress=None, registry_repla
 
 
 def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mode="wal", command_lines=False,
-                          transcript_offset=None):
+                          transcript_offset=None, transcript_zone=None):
     """Discover secondary artifacts from live MFT names. Never mount or follow reparse targets."""
     def stream(entity):
         segment, sequence = map(int, entity.removeprefix("ntfs:").split(":"))
@@ -799,9 +894,11 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
          OR (h.status='snapshot' AND h.path LIKE '%\\Windows\\System32\\Tasks\\%')
          OR e.folded LIKE '%.pf' OR e.folded IN ({','.join('?' for _ in HIVE_LOGS)})
          OR e.folded GLOB 'powershell_transcript.*.txt'
+         OR e.folded IN ({','.join('?' for _ in NAMES)})
          OR e.folded IN ('history', 'history-wal', 'history-journal', 'srudb.dat', 'pcaapplaunchdic.txt', 'megasync.log'))
-    """, tuple(HIVE_LOGS))
+    """, (*HIVE_LOGS, *NAMES))
     items, siblings, hive_logs = [], {}, {}
+    contents = {}
     history_logs, history_mains = {}, {}
     for entity, name, data, full, status, raw_name in candidates:
         progress.check()
@@ -823,8 +920,12 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
                 history_logs.setdefault(parent, []).append(
                     history_recovery.Companion(name, lambda ref=entity: stream(ref), entity))
                 continue
+        if folded.startswith(("$r", "$i")) and name == raw_name and valid_reference(parent):
+            if folded.startswith("$r") or not meta["Directory"]:
+                _bin_name(siblings.setdefault(parent, {}), name)
+                if folded.startswith("$r") and not meta["Directory"]:
+                    contents[parent, name] = entity
         if folded.startswith("$r"):
-            siblings.setdefault(parent, {})[folded] = name
             continue
         if meta["Directory"]:
             continue
@@ -835,7 +936,9 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
             continue
         kind = identify(Path(name))
         # Volatility exports are deliberately supplied in an evidence folder.
-        if not kind or kind in (MEMORY, ZONE):
+        if not kind or kind in (MEMORY, ZONE, packets.KIND):
+            continue
+        if kind == ntfs_history.LOG and (folded != "$logfile" or not entity.startswith("ntfs:2:")):
             continue
         if kind == EVENTS and not evtx.supported_log(name):
             continue
@@ -852,7 +955,9 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
         if kind == BROWSER and not _history_candidate(ancestors, lambda: stream(entity)):
             continue
         label = full if full and status == "snapshot" else f"[{entity}] {full or name}"
-        items.append((kind, entity, label, parent, name))
+        # Only the complete FILE_NAME can identify a sibling, never a
+        # basename taken from a malformed value containing separators.
+        items.append((kind, entity, label, parent, raw_name if kind == "Recycle Bin" else name))
 
     for i, (kind, entity, label, parent, name) in enumerate(items, 1):
         progress(f"Reading additional artifacts · {i:,} of {len(items):,}", force=i == 1)
@@ -867,17 +972,23 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
             valid = (valid_reference(parent) and history_mains.get(parent) == 1
                      and not label.startswith("[ntfs:"))
             partner = history_recovery.Inputs(history_logs.get(parent, []), valid)
+        sibling = contents.get((parent, partner)) if kind == "Recycle Bin" and isinstance(partner, str) else None
         ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode,
-               command_lines=command_lines, transcript_offset=transcript_offset)
+               bin_content=(lambda: stream(sibling)) if sibling else None, bin_reference=sibling,
+               command_lines=command_lines, transcript_offset=transcript_offset, transcript_zone=transcript_zone)
 
 
 def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=True, history_mode="wal",
-                  command_lines=False, transcript_offset=None):
+                  command_lines=False, transcript_offset=None, transcript_zone=None, shadow=None):
     progress("Opening disk image")
-    with open_image(path, fmt, progress=progress) as image:
+    with open_image(path, fmt, progress=progress) as image, ExitStack() as stack:
         volume = image.select(number)
         metadata = image.metadata(volume, progress, hash_stream=progress.digest)
-        fs = image.filesystem(volume)
+        if shadow:
+            progress("Opening selected shadow copy")
+            fs = ntfs_history.snapshot(image, volume, shadow, stack, metadata)
+        else:
+            fs = image.filesystem(volume)
         progress(f"Reading NTFS volume {volume.number} at byte {volume.offset:,}")
         ingest(db, "MFT", r"\$MFT", lambda: nullcontext(fs.mft.fh), progress=progress, zones=zones)
         if not db.execute("SELECT 1 FROM events LIMIT 1").fetchone():
@@ -887,12 +998,22 @@ def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=Tru
             progress("Reading the USN change journal")
             ingest(db, "USN Journal", r"\$Extend\$UsnJrnl:$J", lambda: nullcontext(fs.usnjrnl.fh),
                    progress=progress)
+        from .images import RangeStream
+        try:
+            catalog = None if shadow else ntfs_history.shadow_data(
+                RangeStream(image.stream, volume.offset, volume.size), progress.check)
+        except (ValueError, EOFError, OSError) as error:
+            metadata["warnings"].append(f"Could not inspect shadow catalog ({type(error).__name__})")
+        else:
+            if catalog:
+                ingest(db, ntfs_history.SHADOW, "VSS header and catalog", lambda: catalog, progress=progress)
         _reconstruct(db, progress)
         zones.ingest(progress, fs)
         metadata["file_hashes"] = filehash.collect(db, fs, progress)
         progress("Locating additional artifacts")
         _additional_artifacts(db, fs, progress, registry_replay=registry_replay, history_mode=history_mode,
-                              command_lines=command_lines, transcript_offset=transcript_offset)
+                              command_lines=command_lines, transcript_offset=transcript_offset,
+                              transcript_zone=transcript_zone)
         db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(metadata),))
 
 
@@ -926,7 +1047,8 @@ def _publish(staging, output, progress):
 
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
           title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True,
-          history_mode="wal", command_lines=False, firewall_offset=None, transcript_offset=None):
+          history_mode="wal", command_lines=False, firewall_offset=None, transcript_offset=None, transcript_zone=None,
+          volatility=False, shadow=None):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
@@ -940,15 +1062,21 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
     output = Path(output).absolute()
     if root.is_symlink() or not (root.is_file() or root.is_dir()):
         raise ValueError("Supply a regular image file or an extracted evidence directory")
+    if shadow is not None:
+        shadow = ntfs_history.store_id(shadow)
+        if not root.is_file() or fmt == "memory" or memory_dir is not None:
+            raise ValueError("Use a disk image without attached memory for a separate historical case.")
+    if type(volatility) is not bool or (volatility and (fmt != "memory" or memory_dir is not None)):
+        raise ValueError("Run Volatility on a memory capture without attached CSVs.")
     if fmt == "memory":
         if not root.is_file() or volume is not None:
             raise ValueError("Select one flat memory capture or firewall log without a disk volume.")
-        if transcript_offset is not None:
-            raise ValueError("A transcript offset only applies to disk images or artifact folders.")
+        if transcript_offset is not None or transcript_zone is not None:
+            raise ValueError("A transcript offset or zone only applies to disk images or artifact folders.")
         firewall.validate_offset(firewall_offset)
     elif firewall_offset is not None:
         raise ValueError("A firewall offset only applies to a memory capture or firewall log.")
-    firewall.validate_offset(transcript_offset)
+    transcripts.validate_clock(transcript_offset, transcript_zone)
     inputs = None
     if (memory_files is not None or expected_memory is not None) and memory_dir is None:
         raise ValueError("--memory-file requires --memory-dir.")
@@ -993,11 +1121,16 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         raise ValueError("Capture changed during analysis. Results discarded.")
                     if not db.execute("SELECT sha256 FROM sources WHERE sha256 IS NOT NULL").fetchone():
                         raise ValueError("Cannot verify the selected memory capture.")
+                    if volatility:
+                        from .volatility import analyze
+                        analyze(db, root, Path(folder), progress)
+                        if before != _memory_stamp(root.lstat()):
+                            raise ValueError("Capture changed during offline analysis. Results discarded.")
                     _reconstruct(db, progress)
                 else:
                     _ingest_image(db, root, fmt, volume, progress, zones=zones, registry_replay=registry_replay,
                                   history_mode=history_mode, command_lines=command_lines,
-                                  transcript_offset=transcript_offset)
+                                  transcript_offset=transcript_offset, transcript_zone=transcript_zone, shadow=shadow)
                 if memory_dir is not None:
                     _ingest_memory(db, memory_dir, memory_inputs, progress)
             else:
@@ -1008,10 +1141,16 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         _ingest_hive(db, kind, p.relative_to(root).as_posix(), lambda: _open_regular(p), logs,
                                      progress=progress, registry_replay=registry_replay, local=True)
                         continue
+                    companion = None
+                    if kind == "Recycle Bin" and isinstance(partner, str):
+                        sibling = p.with_name(partner)
+                        if not _link(sibling) and sibling.is_file():
+                            companion = lambda: _open_regular(sibling)
                     ingest(db, kind, p.relative_to(root).as_posix(),
                            lambda: _open_regular(p) if kind in (BROWSER, ZONE, TRANSCRIPTS, "MFT") else p.open("rb"),
-                           partner, True, progress=progress, history_mode=history_mode, command_lines=command_lines,
-                           transcript_offset=transcript_offset, zones=zones if kind == "MFT" else None)
+                           partner, True, bin_content=companion, progress=progress, history_mode=history_mode, command_lines=command_lines,
+                           transcript_offset=transcript_offset, transcript_zone=transcript_zone,
+                           zones=zones if kind == "MFT" else None)
                 _reconstruct(db, progress)
                 zones.ingest(progress)
             progress("Indexing the case")
@@ -1040,6 +1179,15 @@ def rows(db, sql, params=()):
     return [dict(zip(fields, row)) for row in cur.fetchall()]
 
 
+def event_rows(db, sql, params=()):
+    """Prepare individual case rows for review without altering the index."""
+    result = rows(db, sql, params)
+    for row in result:
+        if row["kind"] == SRUM:
+            row["details"] = srum.review_text(row["details"])
+    return result
+
+
 def _has_paths(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historical'").fetchone()
 
@@ -1048,8 +1196,11 @@ def summary(db):
     result = rows(db, "SELECT * FROM info")[0]
     result["files"] = db.execute("SELECT COUNT(*) FROM files").fetchone()[0]
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_totals'").fetchone():
-        result["sources"] = rows(db, """
-            SELECT s.*, COALESCE(t.n, 0) AS n, t.first, t.last FROM sources s
+        # Older cases have only the range and total. Never rescan their event tables for this count.
+        columns = {row[1] for row in db.execute("PRAGMA table_info(source_totals)")}
+        extra = ", t.undated" if "undated" in columns else ""
+        result["sources"] = rows(db, f"""
+            SELECT s.*, COALESCE(t.n, 0) AS n, t.first, t.last{extra} FROM sources s
             LEFT JOIN source_totals t ON t.source_id=s.id ORDER BY s.kind,s.path""")
     else:
         result["sources"] = rows(db, """
@@ -1070,6 +1221,26 @@ def summary(db):
         for source in result["sources"]:
             if source["id"] in histories:
                 source["history"] = json.loads(histories[source["id"]])
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_runs'").fetchone():
+        runs = dict(db.execute("SELECT source_id,report FROM memory_runs"))
+        for source in result["sources"]:
+            if source["id"] in runs:
+                source["memory_run"] = json.loads(runs[source["id"]])
+    # Read the original transcript-only inventory too. Never reconstruct
+    # clock decisions for an older case from warnings or current rules.
+    tables = {name for name, in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('source_clocks','transcript_clocks')")}
+    if tables:
+        if "source_clocks" in tables:
+            fields = CLOCK_FIELDS
+            clocks = dict(db.execute("SELECT source_id,report FROM source_clocks"))
+        else:
+            fields = {TRANSCRIPTS: "transcript_clock"}
+            clocks = dict(db.execute("SELECT source_id,report FROM transcript_clocks"))
+        for source in result["sources"]:
+            field = fields.get(source["kind"])
+            if field and source["id"] in clocks:
+                source[field] = json.loads(clocks[source["id"]])
     result["kinds"] = list(READERS)
     result["image"] = None
     result["path_counts"] = {}
@@ -1098,15 +1269,24 @@ def history(db, file_id, related=False, offset=0):
     if not row:
         return []
     entity = row[0]
-    if related and entity.startswith("visit:"):
-        return []
-    condition = ("e.entity<>? AND e.action<>'Browser visit' AND e.folded IN (SELECT folded FROM events WHERE entity=?)"
-                 if related else "e.entity=?")
+    if related:
+        if entity.startswith("visit:"):
+            return []
+        # The persisted index folds some distinct spellings together. Recheck
+        # every current or former name before applying the page boundary.
+        db.create_function("windows_name", 1, observables.windows_key, deterministic=True)
+        condition = """e.entity<>? AND e.action<>'Browser visit'
+            AND e.folded IN (SELECT folded FROM events WHERE entity=?)
+            AND windows_name(e.name) IN (SELECT windows_name(name) FROM events WHERE entity=?)"""
+        params = (entity, entity, entity)
+    else:
+        condition = "e.entity=?"
+        params = (entity,)
     columns, join = "", ""
     if _has_paths(db):
         columns = ", h.path AS historical_path, h.status AS path_status, h.explanation AS path_explanation"
         join = "LEFT JOIN historical h ON h.event_id=e.id"
-    return rows(db, f"""SELECT e.*, s.kind, s.path AS source, s.sha256 {columns}
+    return event_rows(db, f"""SELECT e.*, s.kind, s.path AS source, s.sha256 {columns}
         FROM events e JOIN sources s ON s.id=e.source_id {join} WHERE {condition}
         ORDER BY e.time IS NULL, e.time, e.id LIMIT 100 OFFSET ?""",
-        (entity, entity, offset) if related else (entity, offset))
+        (*params, offset))

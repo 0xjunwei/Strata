@@ -7,6 +7,9 @@ from datetime import datetime, timezone
 
 
 _HEADERS = {
+    "handles": {"pid", "process", "offset", "handlevalue", "type", "grantedaccess", "name"},
+    "svcscan": {"offset", "pid", "start", "state", "type", "name", "display"},
+    "malfind": {"pid", "process", "startvpn", "endvpn", "protection", "tag"},
     "pslist": {"pid", "ppid", "imagefilename"},
     "sessions": {"sessionid", "sessiontype", "processid", "process", "username"},
     "dlllist": {"pid", "process", "base", "size", "name", "path"},
@@ -21,7 +24,7 @@ _ROW_LIMIT = 64 * 1024
 
 def supported(name):
     """Match e.g. ws-pslist.csv and windows.pslist.PsList.csv."""
-    return bool(re.search(r"(?:^|[._ -])(?:pslist|sessions|netscan|netstat|dlllist)\.csv\Z",
+    return bool(re.search(r"(?:^|[._ -])(?:pslist|psscan|pstree|sessions|netscan|netstat|dlllist|handles|svcscan|malfind)\.csv\Z",
                           ntpath.basename(name).casefold()))
 
 
@@ -52,18 +55,34 @@ def _rows(stream, check):
         remaining = _ROW_LIMIT
 
 
-def _utc(value):
-    """Accept the renderer's '%Y-%m-%d %H:%M:%S.%f %Z' or zoned ISO time."""
+def _clock(value, role, meta):
+    """Keep valid CSV clocks even when the UTC sequence cannot represent them."""
     if value is None:
         return None
     match = re.fullmatch(
-        r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)(?:\.(\d{1,7}))? *(?:UTC|Z|([+-]\d\d:?[0-5]\d))",
-        value, re.I)
+        r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(?: *(UTC|Z|[+-]\d\d:?[0-5]\d))?",
+        value, re.I | re.ASCII)
     if not match:
         raise ValueError
-    seconds, fraction, offset = match.groups()
-    dt = datetime.fromisoformat(seconds + (offset or "+00:00")).astimezone(timezone.utc)
-    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + (fraction or "").ljust(7, "0") + "Z"
+    seconds, fraction, zone = match.groups()
+    offset = "+00:00" if zone and zone.upper() in ("UTC", "Z") else zone or ""
+    local = datetime.fromisoformat(seconds + offset)
+    meta["Recorded " + role] = value
+    digits = (fraction or "").ljust(7, "0")
+    if not zone:
+        reason = "Zone unspecified"
+    elif digits[7:].strip("0"):
+        reason = "Finer than 100 ns"
+    else:
+        try:
+            utc = local.astimezone(timezone.utc)
+        except OverflowError:
+            utc = None
+        if utc is not None and utc.year >= 1601:
+            return utc.replace(tzinfo=None).isoformat() + "." + digits[:7] + "Z"
+        reason = "Outside Windows UTC range"
+    meta[role.capitalize() + " time status"] = reason
+    return None
 
 
 def _number(value, maximum=0xFFFFFFFF):
@@ -122,7 +141,11 @@ def _network(row):
         endpoints.append(_endpoint(addr, port) if addr else "?")
     if not row["localaddr"]:
         raise ValueError
-    return f"{proto} {endpoints[0]} → {endpoints[1]}", "Memory network endpoint", meta
+    # Volatility describes the two socket endpoints. Their order does not
+    # establish which peer initiated traffic, including for a closed socket.
+    meta["Direction"] = "Not recorded"
+    label = f"{proto} · Local {endpoints[0]} · Foreign {endpoints[1]}"
+    return label, "Memory network endpoint", meta
 
 
 def _module_hex(value, digits):
@@ -161,18 +184,57 @@ def _module(row):
                "Module base": _module_hex(row["base"], 16),
                "Module size": _module_hex(row["size"], 8),
                "Context": "Loader entry only. Verify execution and process identity separately."}
-    loaded = _utc(row.get("loadtime"))
-    if loaded:
+    loaded = _clock(row.get("loadtime"), "load", details)
+    if row.get("loadtime"):
         details.update({"Time basis": "Module load", "Loaded (UTC)": loaded})
     return path or name, "Memory module observed", {k: v for k, v in details.items() if v is not None}, loaded
 
 
+def _object(kind, row):
+    # Keep kernel identifiers as strings. Never ingest service commands,
+    # disassembly, hex dumps, output files or arbitrary plugin columns.
+    pid = _number(row["pid"])
+    meta = {"PID": pid, "Offset": _module_hex(row.get("offset"), 16)}
+    if kind == "svcscan":
+        path = _identifier(row["name"])
+        if not path:
+            raise ValueError
+        action = "Memory service observed"
+        meta.update({"Service": path, "Display name": _identifier(row["display"]),
+                     "Service type": _identifier(row["type"]), "Start mode": _identifier(row["start"]),
+                     "State": _identifier(row["state"]), "Context": "Service record. Verify state and PID separately."})
+    else:
+        path = _process(row["process"])
+        if pid is None:
+            raise ValueError
+        meta["Process"] = path
+        if kind == "handles":
+            action = "Memory handle observed"
+            name = row["name"]
+            if name and (not name.isprintable() or len(name) > 4096):
+                raise ValueError
+            meta.update({"Handle": _module_hex(row["handlevalue"], 16),
+                         "Granted access": _module_hex(row["grantedaccess"], 16),
+                         "Object type": _identifier(row["type"]), "Object name": name,
+                         "Context": "Open handle. Granted rights do not establish an operation."})
+        else:
+            action = "Memory region flagged"
+            start, end = (_module_hex(row[key], 16) for key in ("startvpn", "endvpn"))
+            if not start or not end or int(start, 16) > int(end, 16):
+                raise ValueError
+            meta.update({"Start VPN": start, "End VPN": end, "Protection": _identifier(row["protection"]),
+                         "Tag": _identifier(row["tag"]), "Context": "Review heuristic. Injection is unconfirmed."})
+    return path, action, {k: v for k, v in meta.items() if v is not None}, None
+
+
 def _observation(kind, row):
+    if kind in ("handles", "svcscan", "malfind"):
+        return _object(kind, row)
     if kind == "dlllist":
         return _module(row)
     if kind == "network":
         path, action, meta = _network(row)
-        created = _utc(row.get("created"))
+        created = _clock(row.get("created"), "creation", meta)
         basis = "Endpoint creation"
     else:
         session = kind == "sessions"
@@ -191,10 +253,15 @@ def _observation(kind, row):
             meta["PPID"] = _number(row["ppid"])
             meta["Threads"] = _number(row.get("threads"))
             meta["Handles"] = _number(row.get("handles"))
-            meta["Exited (UTC)"] = _utc(row.get("exittime"))
-        created = _utc(row.get("createtime"))
+            meta["Exited (UTC)"] = _clock(row.get("exittime"), "exit", meta)
+        created = _clock(row.get("createtime"), "creation", meta)
         basis = "Process creation"
-    if created:
+        # Only compare resolved instants. _clock returns canonical UTC with
+        # seven fractional digits, retaining even a one-tick contradiction.
+        exited = meta.get("Exited (UTC)")
+        if created and exited and exited < created:
+            meta["Lifetime warning"] = "Exit precedes creation in UTC"
+    if "Recorded creation" in meta:
         meta["Time basis"] = basis
         meta["Created (UTC)"] = created
     for key, label in (("offset(v)", "Offset (V)"), ("offset(p)", "Offset (P)"), ("offset", "Offset")):
@@ -204,7 +271,63 @@ def _observation(kind, row):
     return path, action, {k: v for k, v in meta.items() if v is not None}, created
 
 
-def read(stream, emit, warn, *, check=lambda: None):
+def clock_citation(details):
+    """Copy bounded stored clocks and row offsets without reinterpreting the case."""
+    fields = {}
+    for key in ("Time basis", "Recorded creation", "Created (UTC)", "Creation time status",
+                "Recorded exit", "Exited (UTC)", "Exit time status", "Lifetime warning",
+                "Recorded load", "Loaded (UTC)", "Load time status"):
+        value = details.get(key)
+        if isinstance(value, str) and 0 < len(value) <= 80 and value.isprintable():
+            fields[key] = value
+    for key in ("Offset (V)", "Offset (P)", "Offset", "Module base", "Module size"):
+        value = details.get(key)
+        if isinstance(value, str) and re.fullmatch(r"0x[0-9a-f]{1,16}", value, re.I):
+            fields[key] = value
+    return fields
+
+
+def citation(details):
+    """Preserve the CSV field roles for a review without inferring an owner or peer."""
+    fields = clock_citation(details)
+    for key in ("PID", "PPID", "Session ID"):
+        value = details.get(key)
+        if type(value) is int and 0 <= value < 2**32:
+            fields[key] = value
+    for key in ("Process", "Owner", "Module name"):
+        value = details.get(key)
+        if isinstance(value, str) and len(value) <= 256:
+            try:
+                if _process(value) == value:
+                    fields[key] = value
+            except ValueError:
+                continue
+    for key in ("Session type", "User name"):
+        value = details.get(key)
+        if isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable():
+            fields[key] = value
+    for key, pattern in (("Protocol", r"(?:TCP|UDP)(?:v[46])?"), ("State", r"[a-z0-9_ -]{1,32}")):
+        value = details.get(key)
+        if isinstance(value, str) and re.fullmatch(pattern, value, re.I | re.ASCII):
+            fields[key] = value
+    if details.get("Direction") == "Not recorded":
+        fields["Direction"] = "Not recorded"
+    for side in ("Local", "Foreign"):
+        addr, port = side + " address", side + " port"
+        value = details.get(addr)
+        if isinstance(value, str) and len(value) <= 45:
+            try:
+                _endpoint(value, None)
+                fields[addr] = value
+            except ValueError:
+                pass
+        value = details.get(port)
+        if value == "*" or (type(value) is int and 0 <= value <= 65535):
+            fields[port] = value
+    return fields
+
+
+def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=None):
     """Index only allowlisted fields. Warnings never include input row values."""
     rows = _rows(stream, check)
     try:
@@ -213,6 +336,11 @@ def read(stream, emit, warn, *, check=lambda: None):
         kinds = [kind for kind, required in _HEADERS.items() if required.issubset(fields)]
         if len(kinds) != 1 or len(fields) != len(set(fields)) or "" in fields or len(fields) > 64:
             warn("Missing, ambiguous or unsupported Volatility CSV headers")
+            return
+        method = re.split(r"[._ -]", ntpath.basename(filename).lower())[-2] if filename and supported(filename) else None
+        expected = {"psscan": "pslist", "pstree": "pslist", "netscan": "network", "netstat": "network"}
+        if method and expected.get(method, method) != kinds[0]:
+            warn("Filename and Volatility CSV schema disagree. Check the export.")
             return
         for line, values in rows:
             locator = f"CSV row {line}"
@@ -223,9 +351,24 @@ def read(stream, emit, warn, *, check=lambda: None):
                    for k, v in zip(fields, values)}
             try:
                 path, action, meta, created = _observation(kinds[0], row)
+                if method:
+                    meta["CSV method"] = method
+                if method == "pstree":
+                    meta["Tree depth"] = _number(row.get("treedepth"), 4096)
+                if method in ("pslist", "pstree", "psscan"):
+                    meta["Exit evidence"] = ("Recorded exit" if meta.get("Exited (UTC)") else
+                                             "Unresolved exit" if meta.get("Recorded exit") else "No exit recorded")
+                if provenance:
+                    meta.update(provenance)
             except (ValueError, OverflowError):
                 warn(f"{locator} · skipped invalid memory observation")
                 continue
+            for role in ("Creation", "Load", "Exit"):
+                reason = meta.get(role + " time status")
+                if reason:
+                    warn(f"{locator} · {role} time has no UTC conversion ({reason})")
+            if warning := meta.get("Lifetime warning"):
+                warn(f"{locator} · {warning}")
             emit(path, action, locator, meta, time=created)
     except (csv.Error, UnicodeDecodeError):
         warn("Stopped at malformed, oversized or non-UTF-8 Volatility CSV data")

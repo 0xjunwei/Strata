@@ -6,7 +6,7 @@ import struct
 
 import olefile
 
-from . import destlist, link_extra, link_info, link_items
+from . import destlist, link_extra, link_info, link_items, observables
 from .readers import LIMIT, LINK, bounded, target_name, utc
 
 
@@ -180,7 +180,10 @@ def _automatic(compound, emit, warn, context):
             warn(f"{where}: duplicate numeric stream identifier. No entry paired.")
         elif number in entries:
             entry = entries[number]
-            same = path.replace("/", "\\").lower() == entry["DestList path"].replace("/", "\\").lower()
+            # A broad Unicode fold can collapse distinct targets and put
+            # the index timestamp on the wrong Shell Link.
+            target = observables.windows_key(path.replace("/", "\\"))
+            same = target == observables.windows_key(entry["DestList path"].replace("/", "\\"))
             meta.update(entry)
             meta["DestList path match"] = "Same" if same else "Different"
             where += " · " + _entry_locator(entry)

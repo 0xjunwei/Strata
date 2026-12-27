@@ -54,6 +54,13 @@ class LinkGroupsTest(unittest.TestCase):
     def ids(self, role, **filters):
         return {r["id"] for r in timeline.page(self.db, self.scope(role, **filters))["records"]}
 
+    def test_legacy_unicode_path_group_still_has_verifiable_metadata(self):
+        self.selected = self.add(META, name="Straße.docx")
+        self.assertTrue(self.review()["groups"])
+        self.db.execute("UPDATE events SET entity='path:unrelated' WHERE id=?", (self.selected,))
+        with self.assertRaises(ValueError):
+            self.review()
+
     def test_pairs_require_both_members_in_the_same_roles(self):
         t = self.add(TRACKER, name="Renamed.txt", jump=True, stamp=WHEN)
         b = self.add(BIRTH)

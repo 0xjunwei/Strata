@@ -169,6 +169,44 @@ class LogCoverageTests(unittest.TestCase):
         self.assertEqual(report["records"][0]["provider"], "  =1+2")
         self.assertEqual(report["records"][0]["action"], "-1+2")
 
+    def test_omissions_are_counted_once_and_retained_warnings_follow_filtered_rows(self):
+        fields = ((4624, "ElevatedToken"), (4672, "SubjectUserName"),
+                  (4647, "TargetUserName"), (4778, "AccountDomain"))
+        records = [(i, code, [(key, "private"), (key, "other")], FIRST)
+                   for i, (code, key) in enumerate(fields * 2, 1)]
+        raw = sample_evtx.generate(records)
+        sid = case.ingest(self.db, case.EVENTS, "Security.evtx", lambda: io.BytesIO(raw))
+        args = {"log_source": sid, "event_id": "4672"}
+        data = log_coverage.page(self.db, args)
+        src = data["source"]
+        self.assertEqual(src["issues"], len(records))
+        self.assertEqual(len(src["warnings"]), case.MAX_WARNINGS)
+        for message, (number, code, values, _) in zip(src["warnings"], records):
+            self.assertIn(f"EVTX record {number} · event {code}", message)
+            self.assertIn(values[0][0], message)
+            self.assertNotIn("private", message)
+        raw = b"".join(log_coverage.export(self.db, args, "csv")).decode("utf-8-sig")
+        row, = csv.DictReader(io.StringIO(raw))
+        self.assertEqual(row["event_id"], args["event_id"])
+        self.assertEqual(int(row["issues"]), len(records))
+        self.assertEqual(json.loads(row["warnings"]), src["warnings"])
+        empty = dict(args, event_id="0")
+        report = json.loads(b"".join(log_coverage.export(self.db, empty, "json")))
+        self.assertEqual(report["records"], [])
+        self.assertEqual(report["source"], src)
+        self.assertEqual(report["filters"], empty)
+
+    def test_unbounded_warnings_are_not_amplified_in_csv(self):
+        sid = self.source()
+        args = {"log_source": sid}
+        self.legacy_row(sid, {"Provider": "HistoricalProvider", "Event ID": 12})
+        warnings = ["warning"] * (case.MAX_WARNINGS + 1)
+        self.db.execute("UPDATE sources SET warnings=?", (json.dumps(warnings),))
+        with self.assertRaisesRegex(ValueError, "JSON"):
+            log_coverage.export(self.db, args, "csv")
+        report = json.loads(b"".join(log_coverage.export(self.db, args, "json")))
+        self.assertEqual(report["source"]["warnings"], warnings)
+
     def test_empty_decoded_log_and_unreadable_input_are_distinct(self):
         header = sample_evtx.generate()[:evtx.HEADER]
         clean = case.ingest(self.db, case.EVENTS, "Empty.evtx", lambda: io.BytesIO(header))

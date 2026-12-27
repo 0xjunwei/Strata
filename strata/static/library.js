@@ -1,9 +1,9 @@
 "use strict";
 (() => {
   const grid=$("caseGrid"), inspector=$("caseInspector"), pane=$("libraryPane");
-  const fmt=n=>n==null?"—":Number(n).toLocaleString("en-US");
+  const fmt=n=>n==null?"—":BigInt(n).toLocaleString("en-US").replaceAll(",",",<wbr>");
   const text=v=>String(v??"—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  const stamp=t=>t?text(t.slice(0,19).replace("T"," ")):"—";
+  const stamp=t=>t?'<span class="libTime">'+text(t).replace("T","T<wbr>")+'</span>':"—";
   const badge='<svg class="uiIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM8 21h8m-4-4v4M6 8h6m-6 4h3"/></svg>';
   let items=[], chosen=null, init=false, request=0;
   function mode(library){
@@ -24,14 +24,12 @@
     }
     if(!item){inspector.replaceChildren();return;}
     const ready=item.status==="ready";
-    const kinds=[...(item.kinds||[])].sort((a,b)=>b.n-a.n||a.kind.localeCompare(b.kind));
-    const dateRows=kinds.filter(k=>k.first && k.last);
-    const times=dateRows.flatMap(k=>[Date.parse(k.first),Date.parse(k.last)]).filter(Number.isFinite);
-    const lo=Math.min(...times),hi=Math.max(...times),span=Math.max(1,hi-lo);
+    const kinds=[...(item.kinds||[])].sort((a,b)=>Number(BigInt(b.n)-BigInt(a.n))||a.kind.localeCompare(b.kind));
     const timeline=k=>{
-      if(!k.first||!k.last)return '<span class="noTime">Undated</span>';
-      const x=100*(Date.parse(k.first)-lo)/span,y=100*(Date.parse(k.last)-lo)/span;
-      if(!Number.isFinite(x+y))return "—";
+      if(!k.first&&!k.last)return '<span class="noTime">Undated</span>';
+      if(!k.span)return '<span class="libWarn">UTC range unverified</span>';
+      const [x,y]=k.span;
+      if(!Number.isFinite(x)||!Number.isFinite(y))return "—";
       return '<svg class="rangeLine" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">'+
         '<path d="M0 6H100" stroke="#dfe6eb" stroke-width="1"/><path d="M'+x+' 6H'+y+'" stroke="currentColor" stroke-width="5"/>'+
         '<path d="M'+x+' 1v10M'+y+' 1v10" stroke="currentColor" vector-effect="non-scaling-stroke" stroke-width="2"/></svg>';

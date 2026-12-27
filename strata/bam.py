@@ -9,7 +9,7 @@ import struct
 from dissect.regf.c_regf import REG_BINARY
 
 from .readers import utc
-from .registry_common import open_hive, timestamp
+from .registry_common import key_time_fields, open_hive
 from .registry_services import MALFORMED, _values
 from .registry_startup import _entries, _open
 
@@ -44,7 +44,7 @@ def _settings(root, location, manager, emit, warn, check):
         if authority >= 1 << 48 or any(n >= 1 << 32 for n in subauthorities):
             continue
         path = location + "\\" + sid
-        modified = timestamp(key)
+        clock = key_time_fields(key, path, warn, include_missing=True)
         for index, value in enumerate(_entries(key, path, warn, check, 65536), 1):
             # Skip bookkeeping and unrecognized labels before reading any value data.
             name = value.name
@@ -66,7 +66,7 @@ def _settings(root, location, manager, emit, warn, check):
                 continue
             emit(name, manager + " activity", path + " / " + name, {
                 "Manager": manager, "User SID": sid, "Registry key": path, "Target type": kind,
-                "Key last write (UTC)": modified, "Activity FILETIME": str(ticks),
+                **clock, "Activity FILETIME": str(ticks),
                 "Interpretation": "Activity associated with this SID. The timestamp alone cannot "
                                   "establish a process start or identify the person who initiated it.",
             }, time=when)

@@ -146,6 +146,61 @@ class DefenderProjection(unittest.TestCase):
         for raw in (proc+"; "+proc, proc+"!", proc.replace("57", "4294967296")):
             self.assertNotIn("Resource process ID", event(1116, {"Path": raw})["meta"])
 
+    def test_detection_clock_is_distinct_from_the_logged_instant(self):
+        from strata import case, report
+
+        for value in (STAMP, STAMP[:-1]+"00Z", STAMP[:-1]+"+00:00"):
+            item = binary(1116, [("Detection Time", value)])
+            self.assertEqual(item["meta"]["Detection Time"], value)
+            self.assertEqual(item["time"], STAMP)
+        for value in ("2026-02-30T17:02:03Z", STAMP[:-1]+"01Z", STAMP[:-1], "omit-this"):
+            item = binary(1117, [("Detection Time", value), ("Detection ID", TOKEN)])
+            self.assertEqual(item["time"], STAMP)
+            meta = item["meta"]
+            self.assertNotIn("Detection Time", meta)
+            self.assertIn("Unusable", meta["Detection Time status"])
+            self.assertEqual(meta.get("Detection Time (raw)"), None if value == "omit-this" else value)
+            record = report.event_citation(case.EVENTS, meta)
+            self.assertEqual(record["Detection Time status"], meta["Detection Time status"])
+            self.assertNotIn("omit-this", json.dumps([item, record]))
+        self.assertNotIn("Detection Time status", binary(1116, [("Detection ID", TOKEN)])["meta"])
+
+    def test_quarantine_and_settings_citations_recheck_the_event_schema(self):
+        from strata import case, report
+
+        row = binary(1010, [("User", "Casey"), ("Domain", "LAB"), ("SID", "S-1-5-19"),
+                            ("Error Code", "0x1"), ("Path", "file:_" + FILE)])
+        meta = dict(row["meta"], Security_UserID="S-1-5-18", **{"Remediation User": "omit-this"})
+        fields = report.event_citation(case.EVENTS, meta)
+        self.assertIn("failed", fields["Defender interpretation"])
+        self.assertEqual((fields["SID"], fields["Security_UserID"]), ("S-1-5-19", "S-1-5-18"))
+        self.assertEqual(fields["Domain"], "LAB")
+        self.assertEqual(fields["Resource type"], "file")
+        self.assertNotIn("Remediation User", fields)
+        self.assertNotIn("User", report.event_citation(case.EVENTS, dict(meta, Channel="Other")))
+        change = binary(5007, [("New Value", exclusion("Paths", FILE)), ("Old Value", "omit-this")])
+        meta = change["meta"]
+        fields = report.event_citation(case.EVENTS, meta)
+        self.assertEqual((fields["Old field"], fields["New exclusion"]), ("Withheld", FILE))
+        meta["New exclusion type"] = "Processes"
+        fields = report.event_citation(case.EVENTS, meta)
+        self.assertEqual(fields["New field"], "Withheld")
+        self.assertNotIn("New exclusion", fields)
+        blocked = binary(5013, [("Value", exclusion("Processes", FILE))])
+        fields = report.event_citation(case.EVENTS, blocked["meta"])
+        self.assertEqual(fields["Blocked exclusion"], FILE)
+        self.assertNotIn("New exclusion", fields)
+
+    def test_disputed_alert_fields_are_named_without_retaining_rejected_values(self):
+        fields = [("Detection ID", TOKEN), ("Path", FILE), ("Path", FILE),
+                  ("Action Name", "omit-this"), ("action name", "omit-this")]
+        row = binary(1117, fields)
+        meta = row["meta"]
+        self.assertEqual(meta["Defender fields omitted"], "Action Name, Path")
+        self.assertEqual(meta["Detection ID"], TOKEN)
+        self.assertNotIn("Path", meta)
+        self.assertNotIn("omit-this", json.dumps(row))
+
     def test_provider_channel_and_collisions_are_checked(self):
         for code in defender.STRICT:
             for channel in ("System", CHANNEL+" ", CHANNEL.replace("s", "ſ")):

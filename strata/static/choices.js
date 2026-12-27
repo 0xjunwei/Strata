@@ -36,11 +36,17 @@
     prefix = "";
   }
 
+  // The native option.label getter collapses whitespace in the fallback
+  // text. Distinct recorded paths can differ only in their spacing.
+  function optionText(option) {
+    return option?.getAttribute("label") || option?.textContent || "";
+  }
+
   function sync(select) {
     const trigger = controls.get(select);
     if (!trigger) return;
     const native = select.multiple || select.size > 1;
-    const value = select.options[select.selectedIndex]?.label || "";
+    const value = optionText(select.options[select.selectedIndex]);
     const disabled = select.matches(":disabled") || !select.options.length;
     trigger.firstChild.textContent = value;
     trigger.title = value;
@@ -110,16 +116,23 @@
       close();
       return;
     }
+    // Bounding rectangles include CSS zoom. Fixed positioning, offset
+    // sizes and scrollTop use the menu's own CSS pixels.
+    const zoom = menu.currentCSSZoom || 1;
     const style = menu.style;
-    style.minWidth = Math.min(r.width, width) + "px";
-    style.maxWidth = Math.min(width, Math.max(400, r.width * 1.5)) + "px";
-    const above = r.top - top - 4, below = bottom - r.bottom - 4;
+    const oldWidth = menu.clientWidth, oldHeight = menu.clientHeight;
+    style.minWidth = Math.min(r.width, width) / zoom + "px";
+    style.maxWidth = Math.min(width / zoom, Math.max(400, r.width * 1.5 / zoom)) + "px";
+    const above = (r.top - top - 4) / zoom, below = (bottom - r.bottom - 4) / zoom;
     const up = below < Math.min(326, menu.scrollHeight + 2) && above > below;
     style.maxHeight = Math.max(40, Math.min(326, up ? above : below)) + "px";
-    const x = Math.min(r.left, left + width - menu.offsetWidth);
-    const y = up ? r.top - 4 - menu.offsetHeight : r.bottom + 4;
-    style.left = Math.max(left, x) + "px";
-    style.top = Math.max(top, Math.min(y, bottom - menu.offsetHeight)) + "px";
+    const x = Math.min(r.left / zoom, (left + width) / zoom - menu.offsetWidth);
+    const y = up ? (r.top - 4) / zoom - menu.offsetHeight : (r.bottom + 4) / zoom;
+    style.left = Math.max(left / zoom, x) + "px";
+    style.top = Math.max(top / zoom, Math.min(y, bottom / zoom - menu.offsetHeight)) + "px";
+    if (active >= 0 && (oldWidth !== menu.clientWidth || oldHeight !== menu.clientHeight)) {
+      revealOption(items[active], true);
+    }
   }
 
   function schedulePosition(event) {
@@ -133,10 +146,29 @@
     const item = items[active = index];
     item.classList.add("ftActive");
     controls.get(current).setAttribute("aria-activedescendant", item.id);
-    if (!reveal) return;
+    if (reveal) revealOption(item);
+  }
+
+  function revealOption(item, resizing = false) {
     const list = menu.getBoundingClientRect(), row = item.getBoundingClientRect();
-    if (row.top < list.top + 5) menu.scrollTop += row.top - list.top - 5;
-    else if (row.bottom > list.bottom - 5) menu.scrollTop += row.bottom - list.bottom + 5;
+    const zoom = menu.currentCSSZoom || 1;
+    const above = (row.top - list.top) / zoom - 5;
+    const below = (row.bottom - list.bottom) / zoom + 5;
+    // Keep the current reading position inside an oversized, paged option.
+    if (resizing && above <= 0 && below >= 0) return;
+    if (above < 0 || row.height > list.height - 10 * zoom) menu.scrollTop += above;
+    else if (below > 0) menu.scrollTop += below;
+  }
+
+  // Let keyboard users read all of an option taller than the popup.
+  function pageOption(direction) {
+    const list = menu.getBoundingClientRect(), row = items[active].getBoundingClientRect();
+    const zoom = menu.currentCSSZoom || 1;
+    if (row.height <= list.height - 10 * zoom) return false;
+    const remaining = (direction > 0 ? row.bottom - list.bottom : list.top - row.top) / zoom + 5;
+    if (remaining <= 1) return direction > 0 ? active === items.length - 1 : active === 0;
+    menu.scrollTop += direction * Math.min(remaining, Math.max(1, menu.clientHeight - 32));
+    return true;
   }
 
   function populate() {
@@ -168,7 +200,7 @@
       row.className = "ftChoiceOption";
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", String(option.selected));
-      row.textContent = option.label;
+      row.textContent = optionText(option);
       if (option.disabled || group?.disabled) {
         row.setAttribute("aria-disabled", "true");
       } else {
@@ -231,10 +263,15 @@
       const character = key.toLocaleLowerCase(), now = Date.now();
       if (now-lastKey >= 750) prefix = "";
       lastKey = now;
-      prefix = prefix === character ? character : prefix + character;
+      // A repeated initial can be part of a computer name. Only cycle
+      // through single-letter matches if no option has the typed prefix.
+      prefix += character;
+      const matches = (item, text) => item.textContent.trim().toLocaleLowerCase().startsWith(text);
+      if (prefix.length > 1 && prefix === character.repeat(prefix.length) &&
+          !items.some(item => matches(item, prefix))) prefix = character;
       for (let i = 0; i < items.length; i++) {
         const index = (active + i + (prefix.length === 1 ? 1 : 0)) % items.length;
-        if (items[index].textContent.trim().toLocaleLowerCase().startsWith(prefix)) {
+        if (matches(items[index], prefix)) {
           highlight(index);
           break;
         }
@@ -244,8 +281,8 @@
     prefix = "";
     if (key === "Home") highlight(0);
     else if (key === "End") highlight(items.length - 1);
-    else if (key === "PageUp") highlight(Math.max(0, active - 8));
-    else if (key === "PageDown") highlight(Math.min(items.length - 1, active + 8));
+    else if (key === "PageUp" && !pageOption(-1)) highlight(Math.max(0, active - 8));
+    else if (key === "PageDown" && !pageOption(1)) highlight(Math.min(items.length - 1, active + 8));
     else if (visible && key === "ArrowDown") highlight(active + 1);
     else if (visible && key === "ArrowUp") highlight(active - 1);
   }

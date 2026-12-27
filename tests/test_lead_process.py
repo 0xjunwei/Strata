@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
-from strata import case, lead_process
+from strata import case, evtx, lead_process
 from strata.leads import CoverageLimit
 
 
@@ -75,6 +75,25 @@ class ProcessLeadsTest(unittest.TestCase):
         self.event(3, 4)
         self.assertEqual(self.results(), [])
 
+    def test_competing_pid_boundary_at_creation_blocks_the_process_link(self):
+        for code in (1, 5):
+            for at_start in (False, True):
+                host = f"host-{code}-{int(at_start)}"
+                self.event(1, 2, Computer=host, UtcTime="2026-05-02 15:02:02")
+                self.event(code, 2 if at_start else 1, Computer=host, ProcessGuid=B,
+                           UtcTime="2026-05-02 15:02:01" if at_start else "2026-05-02 15:02:02")
+                self.event(3, 4, Computer=host, UtcTime="2026-05-02 15:02:04")
+        self.assertEqual(self.results(), [])
+
+    def test_malformed_hosts_cannot_supply_process_identity(self):
+        for host in ("unknown", "bad..host", "bad:host"):
+            self.event(1, 1, Computer=host)
+            self.event(3, 2, Computer=host)
+        first = self.event(1, 1, Computer="Δomain.example")
+        second = self.event(3, 2, Computer="ΔOMAIN.example")
+        (row,) = self.results()
+        self.assertEqual(row[-1], [first, second])
+
     def test_bad_timestamp_direction_and_lifetime(self):
         self.event(1, 10)
         self.event(3, 9)
@@ -101,6 +120,45 @@ class ProcessLeadsTest(unittest.TestCase):
         self.assertEqual(row[0], "recurrent-tcp")
         self.assertEqual(row[-1], ids)
         self.assertIn("lacks", row[3])
+        self.assertIn("distinct logged times", row[3])
+        self.assertIn("Sysmon UtcTime", row[3])
+        self.assertIn("cannot establish completion", row[3])
+
+    def test_repeated_tcp_uses_distinct_clock_pairs_in_either_import_order(self):
+        def add(host, logged, recorded):
+            value = f"2026-05-02 15:02:{recorded:02d}" if recorded else None
+            return self.event(3, logged, Computer=host, UtcTime=value)
+
+        expected = []
+        for reverse in (False, True):
+            host = f"host-{int(reverse)}"
+            rows = [(1, 1), (1, 2), (2, 1), (3, 3)]
+            ids = {pair: add(host, *pair) for pair in (reversed(rows) if reverse else rows)}
+            expected.append([ids[1, 2], ids[2, 1], ids[3, 3]])
+            # A copy missing its payload clock must not evade deduplication.
+            for t, recorded in ((1, None), (1, 1), (2, 1), (3, 3)):
+                add(host + "-copy", t, recorded)
+            # Three values on each clock, but no three independent pairs.
+            for t, recorded in ((1, 1), (1, 2), (2, 3), (3, 3)):
+                add(host + "-overlap", t, recorded)
+        self.assertCountEqual([row[-1] for row in self.results()], expected)
+
+    def test_clockless_copies_cannot_bridge_pid_reuse_or_double_the_count(self):
+        def clock(second):
+            return f"2026-05-02 15:02:{second:02d}"
+
+        for boundary in (1, 3):
+            host = f"host-{boundary}"
+            self.event(5, 0, Computer=host, ProcessGuid=B, UtcTime=clock(boundary))
+            ids = []
+            for when in (2, 3, 4):
+                self.event(3, when, Computer=host)
+                ids.append(self.event(3, when, Computer=host, UtcTime=clock(when)))
+            if boundary == 1:
+                expected = ids
+        (lead,) = self.results()
+        self.assertEqual(lead[-1], expected)
+        self.assertIn("3 repeated", lead[2])
 
     def test_write_before_start_uses_latest_and_seventh_digit(self):
         self.event(11, 1, **WRITE)
@@ -109,6 +167,43 @@ class ProcessLeadsTest(unittest.TestCase):
         (row,) = self.results()
         self.assertEqual(row[0], "write-then-run")
         self.assertEqual(row[-1], [start, latest])
+
+    def test_deletion_blocks_an_old_write_even_without_a_writer(self):
+        for code in (23, 26):
+            for second in (1, 2, 3):
+                host = f"{code}-{second}"
+                self.event(1, 3, Computer=host)
+                self.event(11, 1, Computer=host, **WRITE)
+                self.event(code, second, Computer=host, ProcessGuid=None, ProcessId=None,
+                           TargetFilename=IMG)
+        self.assertEqual(self.results(), [])
+
+    def test_replacement_after_deletion_can_support_a_new_lead(self):
+        self.event(11, 1, **WRITE)
+        self.event(26, 2, **WRITE)
+        latest = self.event(11, 3, **WRITE)
+        launch = self.event(1, 4)
+        (lead,) = self.results()
+        self.assertEqual(lead[-1], [launch, latest])
+        data, = self.db.execute("SELECT details FROM events WHERE id=?", (latest,)).fetchone()
+        self.assertEqual(evtx.process_citation(json.loads(data)), WRITE)
+
+    def test_competing_file_changes_on_the_sysmon_clock(self):
+        def utc(second):
+            return f"2026-05-02 15:02:{second:02d}"
+        for code in (11, 23, 26):
+            for logged in (1, 5):
+                for recorded in (2, 3, 4):
+                    host = f"{code}-{logged}-{recorded}"
+                    self.event(11, 2, Computer=host, UtcTime=utc(2), **WRITE)
+                    self.event(1, 4, Computer=host, UtcTime=utc(4))
+                    self.event(code, logged, Computer=host, UtcTime=utc(recorded), **WRITE)
+        self.assertEqual(self.results(), [])
+
+    def test_unicode_expansion_cannot_supply_an_exact_path(self):
+        self.event(11, 1, **dict(WRITE, TargetFilename=IMG[:-4] + "ß.exe"))
+        self.event(1, 2, Image=IMG[:-4] + "SS.exe")
+        self.assertEqual(self.results(), [])
 
     def test_no_ambiguous_or_distant_write(self):
         self.event(11, 1, **WRITE)

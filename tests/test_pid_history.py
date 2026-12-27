@@ -143,6 +143,51 @@ class PidHistoryTests(unittest.TestCase):
         self.assertTrue(undated["records"][-1]["selected"])
         self.assertTrue(all(r["delta_seconds"] is None for r in undated["records"]))
 
+    def test_security_reuse_warning_is_scoped_and_preserves_pid_only_rows(self):
+        self.add(SECURITY, 4608, 1)
+        second = self.add(SECURITY, 4688, 5, NewProcessId="0x2c", NewProcessName=IMAGE)
+        first = self.add(SECURITY, 4688, 2, NewProcessId="0x2c", NewProcessName=IMAGE)
+        middle = self.add(SECURITY, 4689, 3, ProcessId="0x2c", ProcessName=IMAGE)
+        task = self.add(TASK, 129, 4, ProcessID=44)
+        page = self.page(anchor=second)
+        notice, = [n for n in page["notices"] if "4689" in n]
+        self.assertIn("Possible PID reuse", notice)
+        for rid in (first, middle, second):
+            self.assertIn(f"row #{rid}", notice)
+        self.assertEqual(next(r for r in page["records"] if r["id"] == task)["relation"], "PID only")
+        self.assertEqual(page["start_guids"], 0)
+        self.assertIn(notice, self.export("json", computer=HOST, pid=44)["notices"])
+        self.assertTrue(all(notice in r["notices"] for r in self.export("csv", anchor=first)))
+
+    def test_security_reuse_requires_one_source_and_unambiguous_order(self):
+        for pid, (host, when, record, other_source) in enumerate((
+                ("Elsewhere", 2, 502, False), (HOST, None, 502, False),
+                (HOST, 1, 502, False), (HOST, 3, 502, False),
+                (HOST, 2, 501, False), (HOST, 2, 506, False), (HOST, 2, 502, True)), 10):
+            with self.subTest(pid=pid):
+                first = self.add(SECURITY, 4688, 1, NewProcessId=hex(pid))
+                middle = self.add(SECURITY, 4689, when, host, record=record, ProcessId=hex(pid))
+                if other_source:
+                    self.db.execute("UPDATE events SET source_id=1 WHERE id=?", (middle,))
+                self.add(SECURITY, 4688, 3, NewProcessId=hex(pid))
+                self.assertFalse(any("4689" in n for n in self.page(anchor=first)["notices"]))
+
+    def test_undated_startup_notices_preserve_observed_intervals_and_exports(self):
+        start = self.add(KERNEL, 12, 1)
+        anchor = self.add(SYSMON, 1, 2, ProcessId=44, ProcessGuid=GUID)
+        self.add(SYSMON, 3, 3, ProcessId=44, ProcessGuid=GUID)
+        self.add(SECURITY, 4608, None, HOST + ".other")
+        before = self.page(anchor=anchor)
+        self.assertNotIn("undated startup", " ".join(before["notices"]))
+        self.add(SECURITY, 4608, None, HOST.lower())
+        page = self.page(anchor=anchor)
+        self.assertEqual(page["records"], before["records"])
+        self.assertEqual([r["boot_id"] for r in page["records"]], [start, start])
+        self.assertIn("undated startup", " ".join(page["notices"]))
+        self.assertEqual(self.export("json", anchor=anchor)["notices"], page["notices"])
+        for record in self.export("csv", anchor=anchor):
+            self.assertIn("undated startup", record["notices"])
+
     def test_incomplete_inputs_keep_context_uncertain_and_report_coverage_issues(self):
         self.add(KERNEL, 12, 1)
         bad_marker = self.add(SECURITY, 4608, 2)
@@ -206,6 +251,23 @@ class PidHistoryTests(unittest.TestCase):
         self.assertEqual((empty["total"], empty["records"]), (0, []))
         self.assertEqual(sum(empty["counts"].values()), 0)
         self.assertEqual(self.export("csv", computer=HOST, pid=18), [])
+
+    def test_unusable_computer_allows_literal_search_but_no_pid_link(self):
+        for host in ("UNKNOWN", "name..example", "@node"):
+            with self.subTest(host=host):
+                self.add(SECURITY, 4608, 1, host)
+                key = self.add(SYSMON, 1, 2, host, ProcessId=42, ProcessGuid=GUID)
+                self.add(SYSMON, 1, 3, host.lower(), ProcessId=42, ProcessGuid=SECOND)
+                single = self.page(anchor=key)
+                self.assertEqual([r["id"] for r in single["records"]], [key])
+                self.assertIn("selected event", " ".join(single["notices"]))
+                args = dict(computer=host, pid=42)
+                direct = self.page(**args)
+                self.assertEqual(direct["total"], 2)
+                self.assertNotIn("Possible PID reuse", " ".join(direct["notices"]))
+                self.assertTrue(all(not r["boot_id"] and not r["relation"] for r in direct["records"]))
+                self.assertEqual(self.export("json", **args)["records"], direct["records"])
+                self.assertIn("different computers", self.export("csv", **args)[0]["notices"])
 
     def test_invalid_filters_fail_in_views_and_exports(self):
         active = self.add(SYSMON, 1, 1, ProcessId=42)

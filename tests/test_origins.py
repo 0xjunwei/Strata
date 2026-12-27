@@ -129,6 +129,18 @@ class OriginTests(unittest.TestCase):
         for path in (r"\\server\Docs\Report.pdf", r"C:Docs\Report.pdf", r"C:\Docs\..\Docs\Report.pdf"):
             self.assertTrue(self.page(self.download(path))["records"][0]["weak"])
 
+    def test_windows_path_keys_do_not_expand_unicode(self):
+        selected = self.download(DEST.replace("Docs", "ß"))
+        matching = self.stream(SNAPSHOT.replace("Docs", "ß"))
+        similar = self.stream(SNAPSHOT.replace("Docs", "SS"))
+        rows = self.page(selected)["records"]
+        self.assertEqual([r["id"] for r in rows], [matching, similar])
+        self.assertTrue(rows[1]["weak"])
+        same_name = self.download(DEST.replace("Report", "ß"))
+        literal = self.stream(SNAPSHOT.replace("Report", "ß"))
+        self.stream(SNAPSHOT.replace("Report", "SS"))
+        self.assertEqual([r["id"] for r in self.page(same_name)["records"]], [literal])
+
     def test_weak_name_and_explicit_conflicts(self):
         selected = self.stream(HostUrl=HOST, ReferrerUrl=REF)
         self.download("Report.pdf", URL=HOST.lower(), Referrer="https://other.example.invalid")

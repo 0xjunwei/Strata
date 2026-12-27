@@ -9,6 +9,22 @@ def distinct_fields(pairs):
     return result
 
 
+def record_details(kind, raw):
+    """Reject conflicting transfer and service configuration fields during review."""
+    if kind in ("Cloud transfers", "Registry services"):
+        return json.loads(raw, object_pairs_hook=distinct_fields)
+    return json.loads(raw)
+
+
+def unique_metadata(raw):
+    """Return only an unambiguous mapping for comparisons on stored fields."""
+    try:
+        value = json.loads(raw, object_pairs_hook=distinct_fields)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def json_rows(data, rows):
     yield json.dumps(data).encode()[:-1] + b', "records": ['
     for i, row in enumerate(rows):

@@ -4,7 +4,7 @@ import struct
 
 from dissect.regf.regf import Error, RegistryHive
 
-from .readers import utc
+from .readers import _filetime
 
 
 class _BoundedHive(RegistryHive):
@@ -46,13 +46,13 @@ def open_hive(stream, warn):
     return hive
 
 
-def timestamp(key):
-    """Keep all seven fractional digits. A key time cannot date one value."""
-    try:
-        ticks = key.cell.LastWriteTime
-        return utc(ticks) if ticks > 0 else None
-    except (OverflowError, ValueError):
-        return None
+def key_time_fields(key, location, warn, *, include_missing=False):
+    """Shared key metadata only. Preserve invalid ticks and warn before comparing hives."""
+    fields = {}
+    written = _filetime(key.cell.LastWriteTime, fields, warn, location, "Key last write")
+    if written or include_missing:
+        fields["Key last write (UTC)"] = written
+    return fields
 
 
 def program(text):
@@ -64,7 +64,9 @@ def program(text):
         return None
     if text.startswith('"'):
         path, close, remainder = text[1:].partition('"')
-        if not close or (remainder and not remainder[0].isspace()):
+        # Whitespace inside the quotes belongs to the token. Trimming it
+        # on a later pass could manufacture a different absolute path.
+        if not close or path != path.strip() or (remainder and not remainder[0].isspace()):
             return None
     else:
         path = text.split(maxsplit=1)[0]

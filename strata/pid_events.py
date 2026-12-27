@@ -51,15 +51,6 @@ def _ambiguous(data):
     return False
 
 
-def _utc_time(value):
-    """Sysmon's UtcTime field and the event header are separate clocks."""
-    if not isinstance(value, str) or not 19 <= len(value) <= 30:
-        return ""
-    if value[10] == " ":
-        value = value[:10] + "T" + value[11:]
-    return evtx.clock_time(value if value.endswith("Z") else value + "Z") or ""
-
-
 def _security_account(data, code):
     # A 4688 creator may have launched a process under a different account.
     # A 4689 subject requested termination and need not be the process owner.
@@ -106,7 +97,7 @@ def project(action, details):
         value = details.get("ProcessGuid")
         if isinstance(value, str) and value == value.strip():
             guid = _guid(value)
-        event_time = _utc_time(details.get("UtcTime"))
+        event_time = evtx.sysmon_time(details.get("UtcTime"))
         account = _account(details.get("User"))
         if account:
             account_role = "Process account"

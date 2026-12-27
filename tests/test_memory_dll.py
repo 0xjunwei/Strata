@@ -100,6 +100,32 @@ class ModuleTests(unittest.TestCase):
         (last,) = self.records
         self.assertEqual(last[2], f"CSV row {len(invalid)+3}")
 
+    def test_module_indicators_keep_loader_and_process_roles_separate(self):
+        from strata import indicators, observables, programs, relationship_keys
+
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "source"
+            source.mkdir()
+            path = r"\\files.example\library" + "\\" + ROW["Name"]
+            (source / "dlllist.csv").write_bytes(render(ROW, dict(ROW, Path=path, LoadTime="-")))
+            output = Path(folder) / "case.sqlite"
+            case.build(source, output)
+            items = observables.parse("\n".join((
+                ROW["Name"], ROW["Process"], ROW["Path"], path, "domain,files.example", "filename,private")))
+            result, = indicators.scan([output], items)["cases"]
+            self.assertEqual([r["count"] for r in result["results"]], [2, 2, 1, 1, 1, 0])
+            self.assertEqual(result["results"][0]["by_field"], {"Module name": 2})
+            self.assertEqual(result["results"][1]["by_field"], {"Process": 2})
+            self.assertEqual(result["results"][4]["by_field"], {"Module path": 1})
+            self.assertIn("loader entry", " ".join(result["warnings"]))
+            with closing(readonly(output)) as db:
+                self.assertEqual(programs.page(db, {})["total"], 0)
+                record = json.loads(b"".join(timeline.export(db, {}, "json")))["records"][0]
+                keys = relationship_keys.extract(record, "filename")
+                roles = {k.value: set(k.fields) for k in keys}
+                self.assertEqual(roles[ROW["Name"]], {"Module path", "Module name"})
+                self.assertEqual(roles[ROW["Process"]], {"Process"})
+
     def test_provenance_separate_rows_and_timeline(self):
         with TemporaryDirectory() as folder:
             source = Path(folder) / "source"

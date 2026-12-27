@@ -13,7 +13,7 @@ select.ftChoiceSource,.ftChoice[hidden],.ftChoiceMenu[hidden]{display:none!impor
 }
 #pairForm .ftChoice{margin-top:0}
 .pairInputs .ftChoice{flex:1 1 auto;width:auto}
-.ftChoice>span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ftChoice>span{min-width:0;overflow:hidden;white-space:pre;max-height:1.4em;text-overflow:ellipsis}
 .ftChoice::after{
   content:"";flex:none;width:6px;height:6px;margin:-3px 1px 0 0;
   border:solid #51636f;border-width:0 1.6px 1.6px 0;transform:rotate(45deg)
@@ -37,7 +37,7 @@ select.ftChoiceSource,.ftChoice[hidden],.ftChoiceMenu[hidden]{display:none!impor
 .ftChoiceMenu [role=group]+[role=group]{border-top:1px solid #e3e9ec;margin-top:4px}
 .ftChoiceOption{
   position:relative;display:flex;align-items:center;box-sizing:border-box;
-  min-height:32px;padding:6px 32px 6px 9px;cursor:pointer;border-radius:4px
+  white-space:pre-wrap;min-height:32px;padding:6px 32px 6px 9px;cursor:pointer;border-radius:4px
 }
 .ftChoiceOption[aria-selected=true]{color:#076660;font-weight:600}
 .ftChoiceOption[aria-selected=true]::after{

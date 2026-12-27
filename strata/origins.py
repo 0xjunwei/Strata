@@ -10,6 +10,7 @@ import re
 import unicodedata
 
 from . import boots, case, downloads, indicator_fields, navigation, observables, zone
+from .report import history_citation
 from .review import distinct_fields
 
 
@@ -71,7 +72,7 @@ def _file(obs, path, *, snapshot=False, label=""):
         folded = observables.key("filename", name)
     except ValueError:
         return
-    if folded != name.casefold():
+    if name != name.strip():
         return
     obs.files.setdefault(folded, label)
     if snapshot:
@@ -83,7 +84,7 @@ def _file(obs, path, *, snapshot=False, label=""):
     else:
         return  # An export directory is not an original folder.
     if indicator_fields.volume_path(relative, name):
-        obs.locations.setdefault(relative.casefold(), label)
+        obs.locations.setdefault(observables.windows_key(relative), label)
 
 
 def _parse(values):
@@ -119,7 +120,12 @@ def _parse(values):
                 or view not in (None, "Committed WAL", "Main database", "Rollback candidate")
                 or state not in (None, "Unknown", *downloads.STATES.values())):
             raise ValueError
-        row.update(time=boots.logged_utc(stamp), state=state, view=view)
+        start = boots.logged_utc(stamp)
+        end = boots.logged_utc(data.get("End time (UTC)"))
+        status = data.get("Redirect chain status")
+        row.update(time=start, end_time=end, state=state, view=view, history=history_citation(kind, data),
+                   time_status=downloads.REVERSED_TIMES if start and end and end < start else None,
+                   redirect_status=status if status in (downloads.CHAIN_INCOMPLETE, downloads.CHAIN_AMBIGUOUS) else None)
         _file(obs, path, label="Current path" if data.get("Path field") == "current_path" else "")
         if "Current path" in data:
             current = data["Current path"]

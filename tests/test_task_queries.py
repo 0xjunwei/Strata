@@ -126,6 +126,22 @@ class TaskQueryTests(unittest.TestCase):
         exported, = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
         self.assertEqual((int(exported["id"]), exported["name"]), (row, NAME))
 
+    def test_placeholder_host_retained_without_instance_link_in_old_index(self):
+        self.event(host="UNKNOWN", InstanceId=GUID)
+        self.event(host="unknown", InstanceId=GUID)
+        tasks.build_index(self.db)
+        self.db.execute("UPDATE task_coverage SET index_format=3")
+        self.db.execute("UPDATE task_index SET host_key='unknown'")
+        self.db.execute("UPDATE task_groups SET hosts=1")
+        self.db.execute("PRAGMA query_only=ON")
+        page = self.review(task=NAME)
+        self.assertEqual(page["group"]["hosts"], 0)
+        self.assertEqual({r["host"] for r in page["records"]}, {"UNKNOWN", "unknown"})
+        self.assertTrue(all(r["host_warning"] for r in page["records"]))
+        self.assertEqual(page["records"], self.exported(task=NAME))
+        with self.assertRaises(ValueError):
+            self.review(task=NAME, host="unknown", instance=GUID)
+
     def test_task_instances_require_the_same_host_name_and_instance(self):
         start = self.event(InstanceId=GUID.strip("{}").lower())
         finish = self.event(NAME.upper(), "pc-1", code=201, action="Task action completed",
@@ -162,6 +178,24 @@ class TaskQueryTests(unittest.TestCase):
         self.assertEqual(review["coverage"]["omitted"], len(invalid) + 3)
         self.assertEqual((review["total"], review["observations"]), (1, 1))
         self.assertEqual(review["items"][0]["name"], OTHER)
+
+    def test_explicit_channel_conflicts_removed_from_legacy_groups_read_only(self):
+        legacy = self.event()
+        sched = self.event(Channel=SCHEDULER + "/Operational")
+        audit = self.event(code=4698, action="Scheduled task created", provider=SECURITY, Channel="Security")
+        bad = self.event(Channel="Security")
+        self.event(code=4698, action="Scheduled task created", provider=SECURITY, Channel="System")
+        tasks.build_index(self.db)
+        self.assertEqual(self.review()["coverage"]["omitted"], 2)
+        # Simulate a pre-validation index with a stale group count.
+        self.db.execute("UPDATE task_coverage SET index_format=2, omitted=0")
+        self.db.execute("UPDATE task_groups SET n=5")
+        self.db.execute("PRAGMA query_only=ON")
+        before = list(self.db.iterdump())
+        self.assertEqual(self.review()["observations"], 3)
+        self.assertEqual({r["id"] for r in self.exported(task=NAME)}, {legacy, sched, audit})
+        self.assertTrue(self.db.execute("SELECT 1 FROM events WHERE id=?", (bad,)).fetchone())
+        self.assertEqual(before, list(self.db.iterdump()))
 
     def test_search_exports_the_whole_matching_group_across_pages(self):
         group = {self.xml(NAME, Executables=[r"C:\Apps\Ledger.exe"]),

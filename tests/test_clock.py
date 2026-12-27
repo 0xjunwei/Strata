@@ -75,6 +75,31 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(one["peers"], [dict(id=1, record_id="1", source_id=1)])
         self.assertEqual(clock.page(self.db, {"host": "Lan"})["total"], 2)
 
+    def test_unusable_names_are_searchable_but_cannot_link_providers(self):
+        for i, value in enumerate(("Unknown", "?", "PC..lan", "PC/lan", "pc.."), 1):
+            self.add(2*i, host=value)
+            self.add(2*i+1, 2, host=value.upper())
+            page = clock.page(self.db, {"host": value})
+            self.assertTrue(page["records"])
+            self.assertEqual(page["counts"]["paired"], 0)
+            self.assertTrue(all(not r["computer_usable"] and not r["peers"] for r in page["records"]))
+            self.assertIn("computer", " ".join(page["notices"]))
+        self.add(20, host="PC.")
+        self.add(21, 2, host="PC")
+        self.assertEqual(clock.page(self.db, {})["counts"]["paired"], 0)
+
+    def test_logged_utc_and_provider_values_have_distinct_validation(self):
+        indexed = END[:-1] + "+00:00"
+        self.add(1, time=indexed, **{"Recorded PreviousTime": END, "Recorded NewTime": "invalid"})
+        self.add(2, 2, time=indexed, new=indexed)
+        first, second = clock.page(self.db, {})["records"]
+        self.assertEqual((first["time"], first["indexed_time"]), (END, indexed))
+        self.assertEqual((first["previous_raw"], first["current_raw"]), (START, END))
+        self.assertEqual(second["current_raw"], indexed)
+        self.assertIsNone(second["current"])
+        self.assertIsNone(second["delta_seconds"])
+        self.assertFalse(second["peers"])
+
     def test_multiple_copies_never_prove_unique_changes(self):
         for i in range(1, 51):
             self.add(i)

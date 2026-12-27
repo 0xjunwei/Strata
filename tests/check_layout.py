@@ -1,0 +1,1294 @@
+"""Optional browser checks. Run python -m tests.check_layout with Playwright and Chromium."""
+from contextlib import closing
+import json
+from pathlib import Path
+from shutil import which
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+from playwright.sync_api import sync_playwright
+
+from strata import case, manager, notebook, sample, web
+
+
+class WorkbenchLayout(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        sample.generate(root / "inputs")
+        self.usn = 2**53 + 1
+        with (root / "inputs" / "$J").open("ab") as journal:
+            journal.write(sample.usn("precision.txt", 42, 256, "08:01:30", self.usn))
+        self.title = "資料 <synthetic> " + "LongCaseName" * 6 + " Ω"
+        case.build(root / "inputs", root / "case.sqlite", title=self.title)
+        self.case_file = root / "case.sqlite"
+        with closing(manager.readonly(self.case_file)) as db:
+            self.record, self.record_time = db.execute(
+                "SELECT id, time FROM events WHERE name='precision.txt'").fetchone()
+            self.bounds = db.execute(
+                "SELECT first, last FROM inventory_totals WHERE kind='USN Journal'").fetchone()
+        notebook.Notebook(root).save(root / "case.sqlite", self.record, "Check the locator")
+        self.other = root / "second.sqlite"
+        case.build(root / "inputs", self.other, title="Second case")
+        self.app = app = manager.Manager(root, recent_limit=1)
+        self.addCleanup(app.close)
+        http, base = web.server(manager=app)
+        self.addCleanup(http.server_close)
+        Thread(target=http.serve_forever, daemon=True).start()
+        self.addCleanup(http.shutdown)
+        self.base = base
+        self.url = base + app.register(root / "case.sqlite")
+        driver = sync_playwright().start()
+        self.addCleanup(driver.stop)
+        self.browser = driver.chromium.launch(executable_path=which("chromium"))
+        self.addCleanup(self.browser.close)
+
+    def navigate(self, page, tab):
+        if not page.locator("#ftRail").is_visible():
+            page.click("#ftToggle")
+        page.click("#" + tab)
+
+    def test_investigation_trace_and_offline_choice(self):
+        for width, zoom in ((320, 1), (390, 1), (1220, 1.5), (1440, 1)):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 760})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(6000)
+                page.goto(self.url)
+                page.evaluate("z=>document.body.style.zoom=z", zoom)
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.fill("#traceValue", "precision.txt")
+                page.press("#traceRun", "Enter")
+                page.locator("#traceRows summary").first.press("Enter")
+                self.assertIn(str(self.usn), page.locator("#traceRows").inner_text())
+                self.assertTrue(page.locator("#traceRows dd,#traceCoverage section,#traceRows article").evaluate_all(
+                    "xs=>xs.length>0 && xs.every(x=>x.scrollWidth<=x.clientWidth+2)"))
+                page.fill("#traceValue", "")
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.goto(self.base)
+                page.click("#libNew")
+                page.click("#memory")
+                page.click("#typePath")
+                page.fill("#sourcePath", str(self.case_file.parent / "inputs" / "$J"))
+                page.click("#inspect")
+                page.wait_for_selector("#runVol")
+                self.assertFalse(page.is_checked("#runVol"))
+                page.press("#runVol", "Space")
+                self.assertTrue(page.is_disabled("#attachMemory"))
+                page.press("#runVol", "Space")
+                self.assertFalse(page.is_disabled("#attachMemory"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_file_scope_distinguishes_equal_basenames(self):
+        root = self.case_file.parent
+        folder = root / "paths"
+        folder.mkdir()
+        paths = ["\\\\files.invalid\\share\\" + "資料   " * 12 + name + "\\notes.txt"
+                 for name in ("Straße", "Strasse")]
+        for number, path in enumerate(paths):
+            (folder / f"{number}.lnk").write_bytes(sample.link(path))
+        index = root / "paths.sqlite"
+        case.build(folder, index)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.base + self.app.register(index))
+            self.navigate(page, "history")
+            buttons = page.locator("#files .file")
+            buttons.first.wait_for()
+            self.assertCountEqual(buttons.locator("small bdi").all_inner_texts(), paths)
+            button = buttons.filter(has_text="Straße")
+            button.press("Enter")
+            page.locator("#detail .subject p").filter(has_text="Straße").wait_for()
+            page.press("#scopeFile", "Enter")
+            page.wait_for_selector("#results .event")
+            self.assertEqual(page.locator("#scopeName bdi").inner_text(), paths[0])
+            self.assertEqual(page.locator("#results .event-path").all_inner_texts(), paths[:1])
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_file_history_paging_keeps_keyboard_position(self):
+        root = self.case_file.parent
+        folder = root / "history"
+        folder.mkdir()
+        with (folder / "$J").open("wb") as journal:
+            for i in range(1, 103):
+                row = sample.usn("same.txt", i + 50, 256, "08:00:00", i)
+                remaining = 4096 - journal.tell() % 4096
+                if len(row) > remaining:
+                    journal.write(bytes(remaining))
+                journal.write(row)
+        index = root / "history.sqlite"
+        case.build(folder, index)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.base + self.app.register(index))
+            self.navigate(page, "history")
+            page.press("#next", "Enter")
+            page.wait_for_selector("#files .file:nth-child(61):focus")
+            page.keyboard.press("Enter")
+            page.wait_for_selector("#files .file.chosen:focus")
+            related = "#detail [data-mode=related]"
+            page.press(related, "Enter")
+            page.wait_for_selector(related + "[aria-pressed=true]:focus")
+            page.press("#older", "Enter")
+            page.wait_for_selector("#detail [data-record='100']:focus")
+            self.assertEqual(page.locator("#detail .event").count(), 101)
+            page.press("#detail [data-mode=history]", "Enter")
+            page.wait_for_selector("#scopeFile")
+
+            def move_focus(route):
+                page.focus("#search")
+                route.continue_()
+
+            page.route(self.base + "**/related?**", move_focus)
+            page.press(related, "Enter")
+            page.wait_for_selector("#older")
+            self.assertTrue(page.locator("#search:focus").is_visible())
+
+    def test_timeline_rows_keep_fractional_seconds_at_zoom(self):
+        with closing(self.browser.new_page(viewport={"width": 1280, "height": 800})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            page.wait_for_selector("#caseTitle")
+            page.evaluate("document.body.style.zoom=2")
+            self.navigate(page, "history")
+            page.fill("#search", "precision.txt")
+            for panel in ("#detail", "#results"):
+                if panel == "#results":
+                    page.press("#scopeFile", "Enter")
+                row = page.locator(panel + " .event").filter(has_text="precision.txt").first
+                row.wait_for()
+                clock = row.locator("time")
+                self.assertEqual(clock.get_attribute("datetime"), self.record_time)
+                self.assertEqual(clock.text_content(), self.record_time[11:-1])
+                self.assertTrue(clock.locator("small").is_visible())
+                self.assertTrue(page.locator(panel).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                row.press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn(self.record_time, page.locator("#record").inner_text())
+                page.keyboard.press("Escape")
+                self.assertTrue(row.evaluate("e=>e===document.activeElement"))
+
+    def test_dropdown_distinguishes_repeated_prefix_from_cycling(self):
+        with closing(self.browser.new_page(viewport={"width": 390, "height": 760})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(4000)
+            page.goto(self.url)
+            self.navigate(page, "timeline")
+            select = page.locator("#filters [name=activity]")
+            select.evaluate("""e=>{
+                const label=e.options[1].text;
+                e.options[2].text=label[0]+label;
+            }""")
+            control = page.locator("#filters [name=activity] + .ftChoice")
+            control.evaluate('e=>e.scrollIntoView({block:"center"})')
+            control.press("Enter")
+            page.keyboard.type(select.evaluate("e=>e.options[2].text.slice(0,4)"))
+            page.keyboard.press("Enter")
+            self.assertEqual(select.evaluate("e=>e.selectedIndex"), 2)
+            # With no double initial left, a repeated key cycles matches.
+            select.evaluate("e=>{e.options[2].text=e.options[1].text; e.selectedIndex=0;}")
+            control.press("Enter")
+            page.keyboard.type(select.evaluate("e=>e.options[1].text[0].repeat(2)"))
+            page.keyboard.press("Enter")
+            self.assertEqual(select.evaluate("e=>e.selectedIndex"), 2)
+
+    def test_timeline_dropdown_keeps_active_option_visible_on_resize(self):
+        with closing(self.browser.new_page(viewport={"width": 1100, "height": 680})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(4000)
+            page.goto(self.url)
+            self.navigate(page, "timeline")
+            control = page.locator("#filters [name=activity] + .ftChoice")
+            control.evaluate('e=>e.scrollIntoView({block:"center"})')
+            control.press("Enter")
+            page.keyboard.press("End")
+            active = page.locator("#ftChoiceList .ftActive")
+            option = active.text_content()
+            height = page.locator("#ftChoiceList").evaluate("e=>e.clientHeight")
+            page.set_viewport_size({"width": 1100, "height": 400})
+            page.wait_for_function("h=>document.getElementById('ftChoiceList').clientHeight<h", arg=height)
+            self.assertEqual(active.text_content(), option)
+            self.assertTrue(active.evaluate("""e=>{
+                const row=e.getBoundingClientRect(), box=e.closest('[role=listbox]').getBoundingClientRect();
+                return row.top>=box.top && row.bottom<=box.bottom && box.bottom<=innerHeight;
+            }"""))
+            page.keyboard.press("Enter")
+            self.assertEqual(control.text_content(), option)
+            self.assertTrue(control.evaluate("e=>e===document.activeElement"))
+
+    def test_zoomed_dialogs_keep_close_button_reachable(self):
+        with closing(self.browser.new_page(viewport={"width": 1080, "height": 510})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+
+            def check(selector):
+                dialog = page.locator(selector + "[open]")
+                dialog.wait_for(timeout=4000)
+                self.assertTrue(dialog.evaluate("""e=>{
+                    const r=e.getBoundingClientRect(), close=e.querySelector(".modalhead button");
+                    const b=close.getBoundingClientRect();
+                    return r.top>=-1 && r.bottom<=innerHeight+1 && r.left>=-1 && r.right<=innerWidth+1 &&
+                        close.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+                }"""), selector)
+                page.keyboard.press("Escape")
+
+            page.goto(self.url + "#record=" + str(self.record))
+            page.evaluate("document.body.style.zoom=2")
+            check("#record")
+            self.navigate(page, "relationships")
+            page.fill("#relID", str(self.record))
+            page.press("#relID", "Enter")
+            page.press("#relFocus [data-focus]", "Enter")
+            check("#relInspect")
+            page.press("#caseTitle", "Enter")
+            check("#caseName")
+            page.goto(self.base)
+            page.evaluate("document.body.style.zoom=2")
+            page.press("#open", "Enter")
+            check("#existing")
+
+    def test_journal_digits(self):
+        with closing(self.browser.new_page()) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url + "#record=" + str(self.record))
+            for view in ("record", "findings", "relationships"):
+                if view == "findings":
+                    self.navigate(page, "findings")
+                    page.click(".findingEvidence")
+                elif view == "relationships":
+                    self.navigate(page, "relationships")
+                    page.fill("#relID", str(self.record))
+                    page.press("#relID", "Enter")
+                    page.wait_for_selector("#relFocus:focus", timeout=5000)
+                    page.press("#relFocus [data-focus]", "Enter")
+                dialog = page.locator("dialog[open]")
+                field = dialog.locator("dt").get_by_text("USN", exact=True).locator("../..")
+                value = field.locator("dd").inner_text()
+                with self.subTest(view=view):
+                    self.assertEqual(value, str(self.usn))
+                    self.assertIn(f"USN {self.usn} · offset", dialog.inner_text())
+                page.keyboard.press("Escape")
+
+            self.navigate(page, "combined")
+            page.fill("#combinedPath", str(self.other))
+            page.click("#combinedAdd")
+            page.fill("#combinedForm input[name=q]", "precision.txt")
+            page.click("#combinedRun")
+            rows = page.locator("#combinedRows details")
+            rows.first.wait_for()
+            self.assertEqual(rows.count(), 2)
+            for row in rows.all():
+                clock = row.locator("summary time")
+                self.assertEqual(clock.get_attribute("datetime"), self.record_time)
+                self.assertEqual(clock.text_content(), self.record_time[11:-1])
+                row.locator("summary").click()
+                field = row.locator("dt").get_by_text("USN", exact=True).locator("../..")
+                self.assertEqual(field.locator("dd").inner_text(), str(self.usn))
+
+    def test_combined_fields_preserve_hash_scope_and_filter_one_row(self):
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 610})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            self.navigate(page, "combined")
+            page.fill("#combinedPath", str(self.other))
+            page.click("#combinedAdd")
+            for kind, label in (("Zone.Identifier", "Stream SHA-256"), ("Browser visits", "Main database SHA-256"),
+                                ("PowerShell transcripts", "Source SHA-256")):
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.select_option("#combinedForm select[name=kind]", kind, force=True, timeout=4000)
+                page.press("#combinedRun", "Enter")
+                items = page.locator("#combinedRows details").filter(has_text=kind)
+                for i in range(2):
+                    items.nth(i).locator("summary").press("Enter", timeout=5000)
+                first, second = [items.nth(i).locator(".mergeEvidence") for i in range(2)]
+                search = first.get_by_role("searchbox")
+                search.fill("SHA-256")
+                self.assertIn(label, first.inner_text())
+                self.assertNotIn("Case row ID", first.inner_text())
+                self.assertIn("Case row ID", second.inner_text())
+                search.fill("")
+                if kind == "PowerShell transcripts":
+                    self.assertIn("Local clock and frame", first.inner_text())
+                    self.assertIn("Time basis", first.inner_text())
+                self.assertTrue(first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_finding_clock_and_keyboard(self):
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 680})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            self.navigate(page, "findings")
+            clock = page.locator(".findingMeta time")
+            clock.wait_for()
+            self.assertEqual(clock.text_content(), self.record_time)
+            self.assertTrue(clock.evaluate("e => e.scrollWidth <= e.clientWidth"))
+            page.press("[data-edit]", "Enter")
+            page.wait_for_selector("#findingText:focus")
+            page.press("#saveFinding", "Enter")
+            page.wait_for_selector("#openNote:focus")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("[data-edit]:focus")
+            page.press("[data-remove]", "Enter")
+            page.wait_for_selector("#keepFinding:focus")
+            page.press("#deleteFinding", "Enter")
+            page.wait_for_selector("#openNote:focus")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#findingCount:focus")
+            self.assertTrue(page.locator("#findingList .empty").is_visible())
+
+    def test_finding_paste_preserves_unicode_and_survives_failed_save(self):
+        with closing(self.browser.new_page(viewport={"width": 1080, "height": 510})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            page.evaluate("document.body.style.zoom=2")
+            self.navigate(page, "findings")
+            page.press("[data-edit]", "Enter")
+            page.wait_for_selector("#findingText:focus")
+            field = page.locator("#findingText")
+            note = chr(0x20000) * (notebook.MAX_NOTE - len(self.title)) + self.title
+            field.press("Control+a")
+            page.keyboard.insert_text(note + "x")
+            self.assertEqual(field.input_value(), note + "x")
+            self.assertEqual(field.get_attribute("aria-invalid"), "true")
+            self.assertTrue(page.is_disabled("#saveFinding"))
+
+            def visible(selector):
+                return page.locator(selector).evaluate("""e=>{
+                    const r=e.getBoundingClientRect();
+                    return e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+                }""")
+
+            self.assertTrue(visible("#noteMessage"))
+            self.assertTrue(visible("#noteLength"))
+            field.press("Backspace")
+            self.assertEqual(field.input_value(), note)
+            page.route(self.url + "findings", lambda r: r.fulfill(
+                status=409, content_type="application/json", body='{"error":"Try again"}'), times=1)
+            page.press("#saveFinding", "Enter")
+            page.wait_for_selector("#noteMessage:text-is('Try again')")
+            page.wait_for_selector("#saveFinding:focus")
+            self.assertTrue(visible("#noteMessage"))
+            self.assertTrue(visible("#saveFinding"))
+            self.assertEqual(field.input_value(), note)
+            page.keyboard.press("Enter")
+            page.wait_for_selector("#openNote:focus")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("[data-edit]:focus")
+            self.assertEqual(page.locator(".findingNote").text_content(), note)
+
+    def test_origin_verification_and_keyboard_return(self):
+        with closing(manager.readonly(self.case_file)) as db:
+            stream, start, raw, sha = db.execute("""
+                SELECT z.id, d.time, d.details, s.sha256 FROM events d
+                JOIN sources s ON d.source_id=s.id JOIN events z ON d.name=z.name
+                JOIN sources other ON z.source_id=other.id WHERE s.kind=? AND other.kind=?
+            """, (case.BROWSER, case.ZONE)).fetchone()
+        data = json.loads(raw)
+        with closing(self.browser.new_page(viewport={"width": 390, "height": 750})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url + "#record=" + str(stream))
+            page.press("[data-origin-compare]", "Enter")
+            choice = page.locator("[data-origin-index]").first
+            choice.wait_for()
+            self.assertIn(start, choice.text_content())
+            self.assertIn(data["End time (UTC)"], choice.text_content())
+            self.assertIn(data["Download state"], choice.text_content())
+            source = page.locator(".originOutput .reviewSource").first
+            source.locator("summary").press("Enter")
+            for value in (sha, data["History sidecar SHA-256"], data["History view SHA-256"]):
+                self.assertIn(value, source.inner_text())
+            choice.press("Enter")
+            page.wait_for_selector("[data-origin-back]:focus")
+            visit = page.locator("button[data-visit]").last
+            visit.press("Enter")
+            page.wait_for_selector("[data-visit-back]:focus")
+            page.press("[data-visit-back]", "Enter")
+            page.wait_for_selector("button[data-visit]:focus")
+            self.assertTrue(visit.evaluate("e => e === document.activeElement"))
+            page.press("[data-origin-back]", "Enter")
+            page.wait_for_selector("[data-origin-index]:focus")
+            self.assertTrue(source.locator("dl").is_visible())
+
+    def test_comparison_focus_on_missing_input_and_results(self):
+        with closing(self.browser.new_page(viewport={"width": 390, "height": 750})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            self.navigate(page, "connections")
+            page.wait_for_selector("#pairPath")
+            page.press("#pairRun", "Enter")
+            page.wait_for_selector("#pairPath:focus")
+            page.fill("#pairPath", str(self.other))
+            page.press("#pairRun", "Enter")
+            page.wait_for_selector("#pairSummary:focus", timeout=5000)
+            self.assertTrue(page.locator("#pairExports").is_visible())
+            self.assertTrue(page.locator("#comparison").evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
+
+    def test_pid_warning_and_literal_image_at_narrow_width(self):
+        from strata import sample_evtx
+
+        root = self.case_file.parent
+        folder = root / "process"
+        folder.mkdir()
+        image = "C:\\資料   " + "x" * 127 + "\\review.exe"
+        start = (("NewProcessId", "0x20"), ("NewProcessName", image))
+        end = (("ProcessId", "0x20"), ("ProcessName", image))
+        rows = [(i, code, fields, f"2026-01-03T10:00:0{i}.0000000Z")
+                for i, (code, fields) in enumerate(((4688, start), (4689, end), (4688, start)), 1)]
+        (folder / "Security.evtx").write_bytes(sample_evtx.generate(rows))
+        index = root / "process.sqlite"
+        case.build(folder, index)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.base + self.app.register(index) + "#record=1")
+            page.press("#pidPivot", "Enter")
+            page.wait_for_selector(".pidChosen")
+            self.assertIn("Possible PID reuse", page.locator("#pidNotices").inner_text())
+            self.assertEqual(page.locator(".pidIdentity strong bdi").all_inner_texts(), [image] * 3)
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_review_pagers_keep_keyboard_focus_visible(self):
+        from strata import clock, hosts, log_coverage, pids, programs, sessions
+
+        views = (("clock", "clock", clock), ("hosts", "host", hosts), ("coverage", "log", log_coverage),
+                 ("processes", "pid", pids), ("programs", "program", programs), ("sessions", "session", sessions))
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 410})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            for tab, key, module in views:
+                with self.subTest(view=tab), patch.object(module, "PAGE_SIZE", 1):
+                    self.navigate(page, tab)
+                    if key == "pid":
+                        page.press("#comparePid", "Enter")
+                        page.fill("#pidComputer", "demo.invalid")
+                        page.fill("#pidNumber", "3280")
+                        page.press("#pidSearch", "Enter")
+                    elif key == "log":
+                        page.locator(".logOpen[aria-label*='Security.evtx']").first.press("Enter")
+                    for move, ready in (("Next", "Prev"), ("Prev", "Next")):
+                        # Buttons exist before the first fetch. A hidden pager
+                        # cannot accept keyboard focus even when enabled.
+                        page.press(f"#{key}{move}:visible:enabled", "Enter")
+                        page.wait_for_selector(f"#{key}{ready}:enabled")
+                        self.assertTrue(page.locator(f"#{key}Status").evaluate("""e=>{
+                            const r=e.getBoundingClientRect();
+                            return e===document.activeElement && e.contains(document.elementFromPoint(
+                                r.left+r.width/2, r.top+r.height/2));
+                        }"""))
+
+    def test_chart_bounds_keyboard_and_focus_during_reload(self):
+        with closing(self.browser.new_page(viewport={"width": 390, "height": 640})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            self.navigate(page, "timeline")
+            for selector, value in zip(("#start", "#end"), self.bounds):
+                page.fill(selector, value[:19].removesuffix(":00"))
+            page.press("#filters button[type=submit]", "Enter")
+            bars = page.locator(".chartPlot button:enabled")
+            bars.first.wait_for()
+            self.assertGreater(bars.count(), 1)
+            self.assertEqual(page.locator(".chartAxis span").all_text_contents(),
+                             [t[:19].replace("T", " ") for t in self.bounds])
+            bars.first.press("End")
+            self.assertEqual(bars.last.get_attribute("tabindex"), "0")
+            label = bars.last.get_attribute("aria-label")
+            page.keyboard.press("Enter")
+            page.wait_for_selector("#chartBack:focus")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".chartPlot button:focus")
+            self.assertTrue(bars.last.evaluate("e=>e===document.activeElement"))
+            self.assertEqual(page.locator("#chartNote").text_content(), label)
+
+            def move_focus(route):
+                page.focus("#match")
+                route.fallback()
+
+            page.route("**/histogram?**", move_focus, times=1)
+            page.keyboard.press("Enter")
+            page.wait_for_selector("#chartBack")
+            self.assertTrue(page.locator("#match").evaluate("e=>e===document.activeElement"))
+
+    def test_timeline_context_and_paging_focus(self):
+        from strata import timeline
+
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 480})) as page, patch.object(timeline, "PAGE_SIZE", 1):
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url + "#record=" + str(self.record))
+            page.press("#record[open] #context", "Enter")
+            page.wait_for_selector("#more:enabled")
+            self.assertTrue(page.locator("#start").evaluate("e=>e===document.activeElement"))
+            self.assertIn("start=", page.get_attribute("#json", "href"))
+            self.assertIn("end=", page.get_attribute("#csv", "href"))
+            for move, label in (("more", "2–2"), ("prev", "1–1")):
+                page.press("#" + move, "Enter")
+                page.locator("#matches").filter(has_text=label).wait_for()
+                self.assertTrue(page.locator("#matches").evaluate("""e=>{
+                    const b=e.getBoundingClientRect();
+                    return document.activeElement===e && e.contains(document.elementFromPoint(
+                        b.left+b.width/2,b.top+b.height/2));
+                }"""))
+
+    def test_transcript_clock_choices_and_offline_validation(self):
+        from strata import transcripts
+        from tests.test_transcript_zones import ZONE
+
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+
+            def inspect():
+                page.goto(self.base)
+                page.click("#libNew")
+                page.click("#folder")
+                page.click("#typePath")
+                page.fill("#sourcePath", str(self.case_file.parent / "inputs"))
+                page.press("#sourcePath", "Enter")
+                page.wait_for_selector("#transcriptPanel")
+                self.assertEqual(page.input_value("#transcriptMode"), "")
+                self.assertTrue(page.is_enabled("#create"))
+                page.select_option("#transcriptMode", "zone")
+
+            inspect()
+            field = page.locator("#transcriptZone")
+            self.assertTrue(field.evaluate("(e,name)=>Array.from(e.list.options).some(o=>o.value===name)", ZONE))
+            for typo in ("  ", ZONE.lower()):
+                field.fill(typo)
+                self.assertEqual(field.get_attribute("aria-invalid"), "true")
+                self.assertTrue(page.is_disabled("#create"))
+                self.assertIn("exact", page.inner_text("#transcriptStatus"))
+            field.fill(ZONE)
+            self.assertTrue(page.is_enabled("#create"))
+            self.assertTrue(page.locator("#transcriptPanel").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+            page.select_option("#transcriptMode", "offset")
+            self.assertTrue(field.is_disabled())
+            self.assertEqual(field.input_value(), "")
+            page.fill("#transcriptOffset", "+05:45")
+            self.assertTrue(page.is_enabled("#create"))
+            with patch.object(transcripts, "zone_names", return_value=[]):
+                inspect()
+                self.assertIn("unavailable", page.inner_text("#transcriptStatus"))
+                self.assertTrue(page.is_disabled("#create"))
+                page.select_option("#transcriptMode", "")
+                self.assertTrue(page.is_enabled("#create"))
+
+    def test_registry_paging_and_key_clock(self):
+        from strata import timeline
+
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 480})) as page, patch.object(timeline, "PAGE_SIZE", 1):
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            self.navigate(page, "registry")
+            page.press("#regNext:visible:enabled", "Enter")
+            page.wait_for_selector("#regBack:enabled")
+            self.assertTrue(page.locator("#regCount").evaluate("""e=>{
+                const b=e.getBoundingClientRect();
+                return document.activeElement===e && e.contains(document.elementFromPoint(
+                    b.left+b.width/2,b.top+b.height/2));
+            }"""))
+            clock = page.locator("#regRows .regTime")
+            self.assertIn(clock.get_attribute("title"), clock.inner_text())
+            self.assertTrue(clock.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_task_paging_respects_focus_changes_while_loading(self):
+        from strata import tasks
+
+        with closing(self.browser.new_page(viewport={"width": 390, "height": 640})) as page, patch.object(tasks, "PAGE_SIZE", 1):
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            self.navigate(page, "tasks")
+            page.wait_for_selector("#taskNext:enabled")
+
+            def move_focus(route):
+                page.focus("#taskSearch")
+                route.fallback()
+
+            page.route("**/tasks?**offset=1", move_focus, times=1)
+            page.press("#taskNext", "Enter")
+            page.wait_for_selector("#taskPrev:enabled")
+            self.assertTrue(page.locator("#taskSearch").evaluate("e=>e===document.activeElement"))
+            page.press("#taskPrev", "Enter")
+            page.wait_for_selector("#taskPrev:disabled")
+            page.wait_for_selector("#taskRows [data-group]:focus")
+            page.keyboard.press("Enter")
+            page.wait_for_selector("#taskRows [data-record]")
+            page.press("#taskBack", "Enter")
+            page.wait_for_selector("#taskRows [data-group]:focus")
+
+    def test_clock_citations_are_keyboard_accessible_and_wrap(self):
+        from strata import clock
+
+        with closing(manager.readonly(self.case_file)) as db:
+            event = clock.page(db, {})["records"][0]
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 740})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            self.navigate(page, "clock")
+            source = page.locator("#clockRows .eventCitation").first
+            source.locator("summary").press("Space")
+            self.assertTrue(source.evaluate("e=>e.open && e.querySelector('summary')===document.activeElement"))
+            for key in ("provider", "channel", "computer", "locator", "sha256", "time", "previous_raw", "current_raw"):
+                self.assertIn(event[key], source.inner_text())
+            self.assertTrue(page.locator("#clockView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+            self.assertTrue(source.locator("code").evaluate_all("xs=>xs.every(e=>e.scrollWidth<=e.clientWidth+1)"))
+
+    def test_boot_source_and_filter_keyboard(self):
+        from strata import boots
+
+        with closing(manager.readonly(self.case_file)) as db:
+            event = boots.page(db, {"scope": "stop"})["records"][0]
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 740})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url + "#record=" + str(event["id"]))
+            page.press("#bootPivot:visible", "Enter")
+            page.wait_for_selector("#bootFocus:focus")
+            with patch.object(boots, "PAGE_SIZE", 1):
+                page.set_viewport_size({"width": 320, "height": 410})
+                page.press('[data-boot-scope="all"]', "Enter")
+                page.wait_for_selector("#bootNext:enabled")
+                page.press("#bootNext", "Enter")
+                page.wait_for_selector("#bootPrev:enabled")
+                self.assertTrue(page.locator("#bootStatus").evaluate("""e=>{
+                    const r=e.getBoundingClientRect();
+                    return e===document.activeElement && e.contains(document.elementFromPoint(
+                        r.left+r.width/2, r.top+r.height/2));
+                }"""))
+            page.press('[data-boot-scope="service"]', "Enter")
+            page.wait_for_selector('#bootJSON[href*="scope=service"]')
+            selected = page.locator('[data-boot-record="selected"]')
+            source = selected.locator("..")
+            source.locator("summary").press("Space")
+            for key in ("computer", "locator", "sha256", "time"):
+                self.assertIn(event[key], source.inner_text())
+            self.assertTrue(page.locator("#bootView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+            selected.press("Enter")
+            page.wait_for_selector("#record[open]")
+            page.keyboard.press("Escape")
+            self.assertTrue(selected.evaluate("e=>e===document.activeElement"))
+            page.press("#bootClearAnchor", "Enter")
+            page.wait_for_selector("#bootComputer:focus")
+
+    def test_session_to_pid_preserves_source_fields_and_keyboard_return(self):
+        from strata import sessions
+
+        with closing(manager.readonly(self.case_file)) as db:
+            groups = sessions.page(db, {})["records"]
+            index, group = next((i, g) for i, g in enumerate(groups) if g["processes"])
+            rows = sessions.page(db, {"group": group["id"]})["records"]
+            pos, event = next((i, r) for i, r in enumerate(rows) if r["kind"] == "process")
+        with closing(self.browser.new_page(viewport={"width": 390, "height": 750})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            self.navigate(page, "sessions")
+            item = page.locator(".sessionGroup").nth(index)
+            self.assertEqual(item.locator("bdi").first.evaluate("e=>getComputedStyle(e).whiteSpace"), "break-spaces")
+            item.press("Enter")
+            page.press("#sessionBack", "Enter")
+            page.wait_for_selector(".sessionGroup:focus")
+            self.assertTrue(item.evaluate("e=>e===document.activeElement"))
+            item.press("Enter")
+            source = page.locator(".sessionSource").nth(pos)
+            for panel in ("#sessionView", "#pidView"):
+                source.locator("summary").press("Space")
+                for value in ("Case row", event["computer"], event["locator"], event["sha256"]):
+                    self.assertIn(value, source.inner_text())
+                self.assertTrue(page.locator(panel).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                if panel == "#sessionView":
+                    source.locator("[data-session-record]").press("Enter")
+                    page.press("#pidPivot:visible", "Enter")
+                    source = page.locator(".pidChosen .pidSource")
+
+    def test_transfer_clock_coverage_and_filename_lead_at_narrow_width(self):
+        with closing(manager.readonly(self.case_file)) as db:
+            row, = db.execute("SELECT id FROM events WHERE action='Upload completed'").fetchone()
+            source, = [s for s in case.summary(db)["sources"] if s["kind"] == "Cloud transfers"]
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            self.navigate(page, "coverage")
+            page.locator("#families summary").filter(has_text="Cloud transfers").press("Enter")
+            card = page.locator(".clockSource").filter(has_text=source["sha256"])
+            self.assertIn("Inferred UTC 2", card.inner_text())
+            self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+            self.navigate(page, "relationships")
+            page.fill("#relID", str(row))
+            page.press("#relID", "Enter")
+            page.press("#relFocus .reviewSource summary", "Enter")
+            ref = page.locator("#relFocus .reviewSource")
+            for label in ("Client filename only", "Year evidence 2", "Client callback", source["sha256"]):
+                self.assertIn(label, ref.inner_text())
+            self.assertTrue(ref.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+            page.press("#relKeys button", "Enter")
+            page.wait_for_selector("#relStatus:focus")
+            page.locator("#relRows [data-follow]").first.press("Enter")
+            page.wait_for_selector("#relLink")
+            self.assertIn("lead only", page.locator("#relLink").inner_text())
+            for selector in ("#relLink bdi", "#relKeys bdi", "#relFocus>div:nth-child(2) bdi"):
+                label = page.locator(selector).first
+                label.evaluate("e=>e.textContent='A   B'")
+                self.assertEqual(label.inner_text(), "A   B")
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_replayed_service_citation_at_narrow_width(self):
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            self.navigate(page, "indicators")
+            page.fill("#iocText", "service,ExampleService")
+            page.press("#iocForm [type=submit]", "Enter")
+            source = page.locator(".iocSample .reviewSource").filter(has_text="Main hive SHA-256")
+            summary = source.locator("summary")
+            summary.press("Enter")
+            self.assertTrue(summary.evaluate("e=>e.matches(':focus-visible')"))
+            for value in ("Replayed", "Fields differ", "Automatic", "Configuration only", "SYSTEM.LOG1"):
+                self.assertIn(value, source.inner_text())
+            hashes = source.locator("dt").filter(has_text="SHA-256")
+            self.assertEqual(hashes.count(), 3)
+            digests = hashes.evaluate_all("labels=>labels.map(e=>e.nextElementSibling.innerText)")
+            self.assertEqual(len(set(digests)), 3)
+            for digest in digests:
+                self.assertRegex(digest, "^[0-9a-f]{64}$")
+            self.assertTrue(source.evaluate("""e=>[e,...e.querySelectorAll('dd,dt')].every(
+                node=>node.scrollWidth<=node.clientWidth+1) && document.documentElement.scrollWidth<=innerWidth+1"""))
+            self.navigate(page, "programs")
+            page.locator("#programRows button[data-item]").filter(has_text="example.exe").first.press("Enter")
+            program = page.locator(".programObservation .reviewSource").filter(has_text="Main hive SHA-256")
+            program.locator("summary").press("Enter")
+            self.assertIn("ExampleService", program.inner_text())
+            for digest in digests:
+                self.assertIn(digest, program.inner_text())
+
+    def test_relationship_startup_warning_and_focus_at_narrow_width(self):
+        from tests.test_boot_paths import HOST, process
+        from tests.test_connections import event, write_case
+        marker = event("Security-Auditing", 4608, 8)
+        rows = {1: process(1), 2: process(2), 3: process(9), 4: marker, 5: dict(marker, time=None)}
+        path = write_case(self.case_file.parent / "links.sqlite", HOST, rows)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.base + self.app.register(path))
+            self.navigate(page, "relationships")
+            page.fill("#relID", "1")
+            page.press("#relID", "Enter")
+            page.locator("#relKeys button").filter(has_text="Process GUID").press("Enter")
+            status = page.locator("#relStatus:focus")
+            status.wait_for(timeout=5000)
+            self.assertIn("excluded 1 process GUID match ", status.inner_text())
+            self.assertIn("undated startup", status.inner_text())
+            self.assertTrue(status.evaluate("""e=>{
+                const r=e.getBoundingClientRect();
+                return r.top>=0 && r.bottom<=innerHeight && e.scrollWidth<=e.clientWidth+1;
+            }"""))
+            page.press('#relRows [data-follow="2"]', "Enter")
+            page.wait_for_selector("#relFocus:focus")
+            self.assertIn("undated startup", page.locator("#relLink").inner_text())
+
+    def test_connection_summary_preserves_account_spacing_and_wraps(self):
+        from tests.test_connections import CLIENT, SERVER, winrm, write_case
+
+        client, server = winrm()
+        name = "Review  " + "字" * 50
+        server[41]["data"]["TargetUserName"] = name
+        account = server[42]["data"]["User"] = "LAB\\" + name
+        root = self.case_file.parent
+        url = self.base + self.app.register(write_case(root / "client.sqlite", CLIENT, client))
+        peer = write_case(root / "server.sqlite", SERVER, server)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 620})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(url)
+            self.navigate(page, "connections")
+            page.fill("#pairPath", str(peer))
+            page.press("#pairRun", "Enter")
+            title = page.locator(".pairRow summary")
+            self.assertEqual(title.locator("bdi").inner_text(), account)
+            title.press("Enter")
+            self.assertIn(account, page.locator(".pairSides").inner_text())
+            self.assertTrue(page.locator("#comparison").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_rdp_summary_keeps_utc_separate_from_account_support(self):
+        from tests.test_connections import ACCOUNT, CLIENT, SERVER, rdp, write_case
+
+        client, server = rdp()
+        domain, user = ACCOUNT.split("\\")
+        server[22]["data"].update(EventXML_User=user, EventXML_DomainName=domain)
+        root = self.case_file.parent
+        url = self.base + self.app.register(write_case(root / "client.sqlite", CLIENT, client))
+        peer = write_case(root / "server.sqlite", SERVER, server)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 600})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(url)
+            self.navigate(page, "connections")
+            page.fill("#pairPath", str(peer))
+            page.press("#pairRun", "Enter")
+            page.wait_for_selector("#pairSummary:focus")
+            page.fill("#pairSearch", ACCOUNT)
+            row = page.locator(".pairRow summary")
+            self.assertEqual(row.locator("bdi").inner_text(), ACCOUNT)
+            self.assertIn("1149 · Domain conflict", row.inner_text())
+            self.assertEqual(row.locator("time").text_content(), client[12]["time"])
+            self.assertTrue(row.evaluate("""e=>[e,...e.children].every(n=>n.scrollWidth<=n.clientWidth+1)"""))
+
+    def test_competing_sessions_keyboard_and_pagination(self):
+        from tests.test_connections import CLIENT, SERVER, winrm, write_case
+        client, server = winrm()
+        server[88] = dict(server[43], time=client[32]["time"])
+        client.update({i: client[32] for i in range(100, 125)})
+        root = self.case_file.parent
+        url = self.base + self.app.register(write_case(root / "client.sqlite", CLIENT, client))
+        peer = write_case(root / "server.sqlite", SERVER, server)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 750})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(url)
+            self.navigate(page, "connections")
+            page.fill("#pairPath", str(peer), timeout=5000)
+            page.press("#pairRun", "Enter")
+            page.press("#pairMoreGaps", "Enter", timeout=5000)
+            last = page.locator(".pairGap").last
+            self.assertEqual(page.locator(".pairGap").count(), 26)
+            self.assertTrue(last.locator("strong:focus").is_visible())
+            conflict = last.locator(".pairConflict").filter(has_text="after the shell")
+            self.assertIn("26 competing client events", conflict.inner_text())
+            conflict.locator("summary").press("Space")
+            conflict.locator(".pairToggle").first.press("Enter", timeout=3000)
+            self.assertIn("Locator", conflict.locator(".pairSourceDetails").first.inner_text())
+            self.assertEqual(conflict.locator('[data-side="server"]').count(), 3)
+            self.assertTrue(page.locator("#comparison").evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
+
+    def test_combined_status_stays_visible_without_taking_focus_back(self):
+        from strata import timeline
+
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 410})) as page, patch.object(timeline, "PAGE_SIZE", 1):
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            self.navigate(page, "combined")
+            page.fill("#combinedPath", str(self.other))
+            page.press("#combinedAdd", "Enter")
+            page.press("#combinedRun:enabled", "Enter")
+            status = page.locator("#combinedStatus")
+
+            def check_focus():
+                self.assertTrue(status.evaluate("""e=>{
+                    const b=e.getBoundingClientRect();
+                    return document.activeElement===e && e.contains(document.elementFromPoint(
+                        b.left+b.width/2,b.top+b.height/2));
+                }"""))
+
+            page.wait_for_selector("#combinedNext:visible:enabled")
+            check_focus()
+            page.press("#combinedNext", "Enter")
+            page.wait_for_selector("#combinedPrev:visible:enabled")
+            check_focus()
+
+            def move_focus(route):
+                page.focus("#combinedControls > summary")
+                route.fallback()
+
+            page.route("**/combined?**", move_focus, times=1)
+            page.press("#combinedPrev", "Enter")
+            page.wait_for_selector("#combinedPrev:visible:disabled")
+            self.assertTrue(page.locator("#combinedControls > summary").evaluate("e=>document.activeElement===e"))
+            page.keyboard.press("Enter")
+            page.fill("#combinedForm input[name=q]", "absent" * 12)
+            page.press("#combinedRun", "Enter")
+            status.filter(has_text="No records").wait_for()
+            check_focus()
+            self.assertTrue(page.locator("#combinedExports").is_hidden())
+
+    def test_undated_filters_and_keyboard(self):
+        with closing(self.browser.new_page(viewport={"width": 1100, "height": 740})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            for tab, form, more, run, export in (
+                    ("timeline", "#filters", "#eventFilters", "#filters [type=submit]", "#json"),
+                    ("combined", "#combinedForm", "#combinedMore", "#combinedRun", "#combinedJson")):
+                self.navigate(page, tab)
+                if tab == "combined":
+                    page.fill("#combinedPath", str(self.other))
+                    page.click("#combinedAdd")
+                page.press(more + " summary", "Enter")
+                control = page.locator(form + " [name=time_scope] + .ftChoice")
+                control.press("Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                self.assertTrue(control.evaluate("e => e === document.activeElement"))
+                for width in (1100, 390, 320):
+                    page.set_viewport_size({"width": width, "height": 740})
+                    self.assertTrue(page.locator(form).evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
+                page.click(run)
+                link = page.locator(export + '[href*="time_scope=undated"]')
+                link.wait_for()
+                self.assertTrue(link.is_visible())
+
+    def test_declared_task_uri_remains_distinct_at_narrow_width(self):
+        from tests.test_task_import import BASE, definition
+
+        root = self.case_file.parent
+        folder = root / "scheduled"
+        task_dir = folder / BASE
+        task_dir.mkdir(parents=True)
+        name = "Review   K"
+        uri = "\\Review   K "
+        (task_dir / name).write_bytes(definition(uri, r"C:\Tools\review.exe"))
+        index = root / "scheduled.sqlite"
+        case.build(folder, index)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.base + self.app.register(index))
+            self.navigate(page, "tasks")
+            page.press("#taskRows [data-group]", "Enter")
+            warning = page.locator(".taskEntry .taskNotice")
+            self.assertEqual(warning.locator("bdi").inner_text(), uri)
+            self.assertIn("ends in a space", warning.inner_text())
+            self.assertEqual(page.locator("#taskName").inner_text(), "\\" + name)
+            self.assertIn("File path and URI differ", page.locator("#taskCaution").inner_text())
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_task_instance_counts_and_keyboard_return_at_narrow_width(self):
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            self.navigate(page, "tasks")
+            page.locator("#taskRows [data-group]").filter(has_text="Daily report").first.press("Enter", timeout=5000)
+            button = page.locator(".taskEntry").filter(has_text="Task started").locator("[data-follow]").first
+            button.press("Enter", timeout=5000)
+            panel = page.locator("#taskInstanceReview")
+            panel.wait_for(timeout=5000)
+            self.assertEqual(panel.locator("dd").all_inner_texts(), ["1", "1", "0", "0", "0", "0", "0", "0"])
+            self.assertEqual(page.locator("#taskRows .taskEntry").count(), 3)
+            self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+            page.press("#taskClear:focus", "Enter", timeout=3000)
+            page.wait_for_selector("#taskRows [data-follow]:focus", timeout=3000)
+            self.assertTrue(button.evaluate("e=>e===document.activeElement"))
+            self.assertTrue(panel.is_hidden())
+
+    def test_task_queue_roles_and_collision_are_readable_at_narrow_width(self):
+        from strata import sample_evtx
+        from tests.test_task_activity import GUID, NAME, QUEUED
+        from tests.test_session_evtx import LOGGED
+
+        root = self.case_file.parent
+        folder = root / "events"
+        folder.mkdir()
+        fields = [("TaskName", NAME), ("RunningTaskInstanceId", GUID)]
+        rows = [(1, 324, fields + [("QueuedTaskInstanceId", QUEUED.lower())], LOGGED),
+                (2, 324, fields + [("QueuedTaskInstanceId", GUID.strip("{}"))], LOGGED)]
+        (folder / "Microsoft-Windows-TaskScheduler%4Operational.evtx").write_bytes(
+            sample_evtx.generate(rows, scheduler=True))
+        path = root / "queue.sqlite"
+        case.build(folder, path)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.base + self.app.register(path))
+            self.navigate(page, "tasks")
+            page.press("#taskRows [data-group]", "Enter")
+            row = page.locator(".taskEntry").filter(has_text="Record 1")
+            row.wait_for()
+            self.assertEqual(row.locator(".taskReference bdi").all_inner_texts(), [QUEUED.lower(), GUID])
+            conflict = page.locator(".taskEntry").filter(has_text="Record 2")
+            self.assertEqual(conflict.locator(".taskFollow").count(), 1)
+            conflict.locator(".taskFollow").press("Enter")
+            panel = page.locator("#taskInstanceReview")
+            panel.wait_for()
+            self.assertIn("same ID", panel.inner_text())
+            self.assertEqual(panel.locator("dd").all_inner_texts(), ["0", "0", "0", "0", "0", "1", "2", "0"])
+            self.assertTrue(page.locator("#taskView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_task_process_verification_and_keyboard_return(self):
+        with closing(manager.readonly(self.case_file)) as db:
+            anchor, = db.execute("SELECT id FROM events WHERE action='Task process created'").fetchone()
+            pid, sha = db.execute("""
+                SELECT json_extract(details,'$.NewProcessId'),sha256 FROM events e
+                JOIN sources s ON e.source_id=s.id WHERE action='Process created'
+                AND json_extract(details,'$.NewProcessId') IS NOT NULL
+                AND json_extract(details,'$.NewProcessName')=(
+                    SELECT json_extract(details,'$.Path') FROM events WHERE id=?)""", (anchor,)).fetchone()
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 700})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url + "#record=" + str(anchor))
+            panel = page.locator("#processComparison")
+            candidate = panel.locator("[data-candidate]").first
+            source = panel.locator("[data-candidate] + .reviewSource").first
+            source.locator("summary").press("Enter")
+            for value in (pid, sha, "NewProcessId"):
+                self.assertIn(value, source.inner_text())
+            self.assertTrue(panel.evaluate("e => e.scrollWidth <= e.clientWidth"))
+            candidate.press("Enter")
+            page.press("#processComparison > button:focus", "Enter")
+            page.wait_for_selector("#processComparison [data-candidate]:focus")
+            self.assertTrue(candidate.evaluate("e => e === document.activeElement"))
+
+    def test_program_observations_and_counts(self):
+        with closing(manager.readonly(self.case_file)) as db:
+            name, when, locator, digest = db.execute(
+                """SELECT p.name, p.time, e.locator, s.sha256 FROM program_index p
+                   JOIN events e ON p.id=e.id JOIN sources s ON e.source_id=s.id
+                   WHERE p.source='Security' AND p.time IS NOT NULL LIMIT 1""").fetchone()
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 750})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            self.navigate(page, "programs")
+            button = page.locator("#programRows button[data-item]").filter(has_text=name).first
+            button.wait_for()
+            button.locator(".programTotal").evaluate("e => e.firstChild.textContent = (2**46).toLocaleString()")
+            title = button.locator(":scope > span").first
+            self.assertGreater(title.bounding_box()["width"], 200)
+            button.press("Enter")
+            observation = page.locator(".programObservation").filter(has_text=locator).first
+            self.assertEqual(observation.locator("time").text_content(), when)
+            observation.locator("summary").press("Enter")
+            self.assertIn(digest, observation.inner_text())
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+            page.press("#programBack", "Enter")
+            page.wait_for_selector("button[data-item]:focus")
+
+    def test_library_counts_and_toolbar_fit_beside_sidebar(self):
+        from strata import library
+
+        cards = library.browser_inventory(self.case_file.parent, self.app.recent())
+        total = 2**53 + 1
+        cards[0].update(serial="F" * 96, records=str(total))
+        cards[0]["kinds"][0].update(n=str(total), issues=str(total))
+        with closing(self.browser.new_page()) as page, patch.object(library, "browser_inventory", return_value=cards):
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.base)
+            page.wait_for_selector("#caseGrid [data-inspect]")
+            count = page.locator("#caseGrid .libRow:not(.libLabels) span:nth-child(3)").first
+            self.assertEqual(count.text_content(), f"{total:,}")
+            self.assertIn(f"{total:,}", page.locator(".libScroll").text_content())
+            for width, zoom in ((320, 1), (390, 1), (1100, 1), (1120, 2), (1440, 1)):
+                with self.subTest(width=width, zoom=zoom):
+                    page.set_viewport_size({"width": width, "height": 780})
+                    page.evaluate("z=>document.body.style.zoom=z", zoom)
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                    self.assertTrue(page.locator("#quit").evaluate("e=>e.getBoundingClientRect().right<=innerWidth+1"))
+                    self.assertTrue(count.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    self.assertTrue(page.locator(".libScroll").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_coverage_json_remains_available_when_filters_match_no_events(self):
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.url)
+            self.navigate(page, "coverage")
+            opener = page.locator(".logOpen[aria-label*='Security.evtx']").first
+            opener.press("Enter")
+            page.wait_for_selector("#logCSV:visible")
+            page.fill("#logCode", "0")
+            page.wait_for_selector("#logJSON[href*='event_id=0']:visible")
+            self.assertTrue(page.locator("#logCSV").is_hidden())
+            with page.expect_download() as report:
+                page.press("#logJSON", "Enter")
+            data = json.loads(report.value.path().read_bytes())
+            self.assertEqual(data["filters"]["event_id"], "0")
+            self.assertEqual(data["records"], [])
+            self.assertEqual(data["source"]["sha256"], page.locator("#logSource code").text_content())
+            self.assertTrue(page.locator("#logExplorer").evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
+            page.press("#logFilter button[type=reset]", "Enter")
+            page.wait_for_selector("#logCSV:visible")
+            page.press("#logBack", "Enter")
+            self.assertTrue(opener.evaluate("e => document.activeElement === e"))
+
+    def test_inventory_ranges(self):
+        with closing(self.browser.new_page(viewport={"width": 390, "height": 750})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.base)
+            row = page.locator("#caseInspector tbody tr").filter(has_text="USN Journal")
+            row.wait_for()
+            self.assertEqual(row.locator(".libTime").all_text_contents(), list(self.bounds))
+            page.goto(self.url)
+            self.navigate(page, "coverage")
+            family = page.locator("#families > details > summary").filter(has_text="USN Journal")
+            family.wait_for()
+            self.assertEqual(family.locator("time").all_text_contents(), list(self.bounds))
+            for width in (390, 720, 1100):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": 750})
+                    self.assertTrue(family.locator(".total").is_visible())
+                    self.assertTrue(family.evaluate("e => e.scrollWidth <= e.clientWidth"))
+                    lines = family.locator(".badge").evaluate("""e => {
+                        const range = document.createRange();
+                        range.selectNodeContents(e);
+                        return range.getClientRects().length;
+                    }""")
+                    self.assertEqual(lines, 1)
+
+    def test_failed_logon_details_separate_the_requester_at_narrow_width(self):
+        from tests.test_session_evtx import binary
+
+        root = self.case_file.parent
+        folder = root / "events"
+        folder.mkdir()
+        fields = [("SubjectUserName", "Operator"), ("SubjectLogonId", "0X000A"), ("Status", "0xc000006d")]
+        (folder / "Security.evtx").write_bytes(binary(4625, fields).getvalue())
+        path = root / "logons.sqlite"
+        case.build(folder, path)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.base + self.app.register(path))
+            self.navigate(page, "timeline")
+            event = page.locator("#results .event")
+            event.wait_for()
+            self.assertIn("Target account unavailable", event.inner_text())
+            self.assertIn("Status 0xc000006d", event.inner_text())
+            self.assertNotIn("Operator", event.inner_text())
+            event.press("Enter")
+            page.wait_for_selector("#record[open]")
+            text = page.locator("#content").text_content()
+            for label in ("Failure details", "Requesting subject", "Operator", "0X000A", "attempt failed"):
+                self.assertIn(label, text)
+            self.assertTrue(page.locator("#content").evaluate("e=>e.scrollWidth<=e.clientWidth"))
+            page.keyboard.press("Escape")
+            self.assertTrue(event.evaluate("e=>e===document.activeElement"))
+
+    def test_unusable_defender_clock_is_visible_in_timeline_and_leads(self):
+        from strata import sample_evtx
+        from tests.test_defender import CHANNEL, PROVIDER, STAMP, TOKEN
+
+        root = self.case_file.parent
+        folder = root / "events"
+        folder.mkdir()
+        invalid = STAMP.replace("-12T", "-30T")
+        entries = [(1, 1116, [("Detection ID", TOKEN), ("Detection Time", invalid)], STAMP)]
+        (folder / "Defender.evtx").write_bytes(sample_evtx.generate(entries, provider=PROVIDER, channel=CHANNEL))
+        path = root / "clock.sqlite"
+        case.build(folder, path)
+        with closing(self.browser.new_page(viewport={"width": 320, "height": 548})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(5000)
+            page.goto(self.base + self.app.register(path))
+            self.navigate(page, "timeline")
+            event = page.locator("#results .event")
+            event.wait_for()
+            self.assertIn("Unusable Defender", event.inner_text())
+            event.press("Enter")
+            page.wait_for_selector("#record[open]")
+            self.assertIn(invalid, page.locator("#content").inner_text())
+            page.keyboard.press("Escape")
+            self.assertTrue(event.evaluate("e=>e===document.activeElement"))
+            self.navigate(page, "leads")
+            warning = page.locator(".leadEvidence .leadClockWarning")
+            warning.wait_for()
+            self.assertIn("Detection Time", warning.inner_text())
+            self.assertIn(invalid, page.locator(".leadEvidence").inner_text())
+            self.assertTrue(warning.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_keyboard_focus_keeps_lead_citation_below_sticky_headings(self):
+        with closing(self.browser.new_page()) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            self.navigate(page, "leads")
+            sample = page.locator(".leadItem details[open]").first
+            sample.wait_for(timeout=8000)
+            row = sample.locator(".leadEvidence").first
+            for width in (320, 1180):
+                page.set_viewport_size({"width": width, "height": 500})
+                height = row.evaluate("e=>Math.ceil(e.getBoundingClientRect().height)")
+                # Give the row just enough space below the workbench bar
+                # and, in the wider layout, the sticky results heading.
+                for viewport in (height + (64 if width == 320 else 102), max(180, height - 30)):
+                    page.set_viewport_size({"width": width, "height": viewport})
+                    sample.locator("summary").focus()
+                    page.keyboard.press("Tab")
+                    page.wait_for_function("""()=> {
+                        const row=document.querySelector(".leadEvidence:focus");
+                        if(!row) return false;
+                        const rect=row.getBoundingClientRect();
+                        const bar=document.querySelector(".ftTop").getBoundingClientRect();
+                        const strip=document.querySelector(".leadMain .leadStrip");
+                        const top=getComputedStyle(strip).position==="sticky" ?
+                            strip.getBoundingClientRect().bottom : bar.bottom;
+                        return rect.top>=top-1 && rect.top<innerHeight &&
+                            (rect.height>innerHeight-top || rect.bottom<=innerHeight+1);
+                    }""", timeout=2500)
+                    self.assertTrue(row.evaluate("e=>e===document.activeElement"))
+
+    def test_lead_group_jump_keeps_keyboard_focus_visible(self):
+        with closing(self.browser.new_page(viewport={"width": 390, "height": 610})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.goto(self.url)
+            self.navigate(page, "leads")
+            group = page.locator("#leadGroups button").first
+            group.wait_for(timeout=8000)
+            group.evaluate("b=>b.scrollIntoView({block:'end'})")
+            group.press("Enter")
+            heading = page.locator("#leadCount:focus")
+            heading.wait_for(timeout=3000)
+            self.assertTrue(heading.evaluate("""e=>{
+                const r=e.getBoundingClientRect();
+                return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }"""))
+
+    def test_workbench(self):
+        for width in (320, 390, 1100, 1440):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 750})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.goto(self.url)
+                page.locator("#case strong").wait_for()
+                page.focus("#caseTitle")
+                page.keyboard.press("Enter")
+                name = page.locator("#fullCaseName")
+                name.wait_for()
+                self.assertEqual(name.text_content(), self.title)
+                self.assertTrue(name.evaluate("e => e.scrollWidth <= e.clientWidth"))
+                page.keyboard.press("Escape")
+                self.assertTrue(page.locator("#caseTitle").evaluate("e => document.activeElement === e"))
+
+                self.navigate(page, "timeline")
+                row = page.locator("#results .event").first
+                row.wait_for()
+                target = "資料   " + "x" * 200
+                row.locator(".event-path").evaluate("(e,t) => e.textContent = t", target)
+                self.assertEqual(row.locator(".event-path").inner_text(), target)
+                self.assertTrue(page.locator("#filters .apply").evaluate("e => e.scrollWidth <= e.clientWidth"))
+                self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                if width <= 390:
+                    time = row.locator("time").bounding_box()
+                    action = row.locator(".action").bounding_box()
+                    self.assertLessEqual(time["y"] + time["height"], action["y"] + 1)
+                    self.assertGreater(action["width"], width * .7)
+
+                self.navigate(page, "leads")
+                citation = page.locator(".leadEvidence small").first
+                citation.wait_for()
+                self.assertTrue(citation.evaluate("e => e.scrollWidth <= e.clientWidth"))
+
+                self.navigate(page, "combined")
+                page.locator("#combinedControls").wait_for()
+                states = page.evaluate("""() => {
+                    const outer = document.querySelector('#combinedControls');
+                    const inner = document.querySelector('#combinedMore');
+                    const sign = e => getComputedStyle(e.querySelector(':scope > summary'), '::after').content;
+                    return [[false,false],[false,true],[true,true],[true,false]].map(([a,b]) => {
+                        outer.open = a;
+                        inner.open = b;
+                        return [sign(outer), sign(inner)];
+                    });
+                }""")
+                plus, minus = '"+"', '"−"'
+                self.assertEqual(states, [[plus, plus], [plus, minus], [minus, minus], [minus, plus]])
+
+
+if __name__ == "__main__":
+    unittest.main()

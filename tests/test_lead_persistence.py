@@ -75,6 +75,71 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn(REPORT, new[1])
         self.assertIn("Studio\\Elle", new[1])
 
+    def test_task_lead_rejects_conflicting_registration_and_start_channels(self):
+        self.event(AUDIT, 4698, 1, TaskName=REPORT, Channel="System")
+        reg = self.event(SCHEDULER, 106, 2, TaskName=REPORT, Channel=SCHEDULER + "/Operational")
+        self.event(SCHEDULER, 100, 3, TaskName=REPORT, Channel="Security")
+        action = self.event(SCHEDULER, 200, 4, TaskName=REPORT)
+        lead, = self.run_detector()
+        self.assertEqual(lead[2], [reg, action])
+        self.assertIn("0 task starts", lead[1])
+
+    def test_equivalent_instance_spellings_cannot_move_an_action_to_an_update(self):
+        from uuid import UUID
+
+        guid = str(UUID(int=255))
+        self.event(SCHEDULER, 100, 1, TaskName=REPORT, InstanceId="{" + guid.upper() + "}")
+        changed = self.event(SCHEDULER, 140, 2, TaskName=REPORT)
+        self.event(SCHEDULER, 200, 3, TaskName=REPORT, TaskInstanceId=guid)
+        lead, = self.run_detector()
+        self.assertEqual(lead[2], [changed])
+        self.assertIn("0 action starts", lead[1])
+
+    def test_actions_cannot_move_an_instance_across_updates_or_trim_task_names(self):
+        from uuid import UUID
+
+        guid = str(UUID(int=255))
+        self.event(SCHEDULER, 200, 1, TaskName=REPORT, TaskInstanceId=guid)
+        change = self.event(SCHEDULER, 140, 2, TaskName=REPORT)
+        self.event(SCHEDULER, 200, 3, TaskName=REPORT, TaskInstanceId=guid)
+        start = self.event(SCHEDULER, 100, 4, TaskName=REPORT, InstanceId="{" + guid.upper() + "}")
+        self.event(SCHEDULER, 200, 5, TaskName=REPORT, TaskInstanceId=guid)
+        self.event(SCHEDULER, 200, 6, TaskName=REPORT + " ")
+        other = self.event(SCHEDULER, 200, 7, TaskName=REPORT, TaskInstanceId=str(UUID(int=256)))
+        lead, = self.run_detector()
+        self.assertEqual(lead[2], [change, start, other])
+        self.assertIn("1 task start and 1 action start", lead[1])
+
+    def test_prior_instance_roles_limit_actions_without_counting_requests_as_starts(self):
+        from uuid import UUID
+
+        running, queued, ignored, trigger, finished, other = [str(UUID(int=n)) for n in range(1, 7)]
+        self.event(SCHEDULER, 324, 1, TaskName=REPORT, RunningTaskInstanceId=running, QueuedTaskInstanceId=queued)
+        self.event(SCHEDULER, 322, None, TaskName=REPORT, TaskInstanceId=ignored)
+        self.event(SCHEDULER, 107, 2, TaskName=REPORT, InstanceId=trigger)
+        self.event(SCHEDULER, 201, 1, TaskName=REPORT, TaskInstanceId=finished)
+        self.event(SCHEDULER, 107, 1, TaskName=REPORT, TaskInstanceId=other)  # Wrong role.
+        self.event(SCHEDULER, 102, 1, TaskName=REPORT, InstanceId=other, InstanceId_1=ignored)
+        change = self.event(SCHEDULER, 140, 2, TaskName=REPORT)
+        self.event(SCHEDULER, 325, 3, TaskName=REPORT, QueuedTaskInstanceId=other)
+        for instance in (running, queued, ignored, trigger, finished):
+            self.event(SCHEDULER, 200, 4, TaskName=REPORT, TaskInstanceId=instance, ActionName=ENGINE)
+        action = self.event(SCHEDULER, 200, 5, TaskName=REPORT, TaskInstanceId=other)
+        lead, = self.run_detector()
+        self.assertEqual(lead[2], [change, action])
+        self.assertIn("0 task starts and 1 action start", lead[1])
+        self.assertNotIn(ENGINE, lead[1])
+
+    def test_placeholder_instance_does_not_suppress_later_activity(self):
+        from uuid import UUID
+
+        empty = str(UUID(int=0))
+        self.event(SCHEDULER, 100, 1, TaskName=REPORT, InstanceId=empty)
+        change = self.event(SCHEDULER, 140, 2, TaskName=REPORT)
+        action = self.event(SCHEDULER, 200, 3, TaskName=REPORT, TaskInstanceId=empty)
+        lead, = self.run_detector()
+        self.assertEqual(lead[2], [change, action])
+
     def test_tied_changes_and_undated_boundaries_prevent_association(self):
         self.event(SCHEDULER, 106, 1, TaskName=REPORT)
         self.event(SCHEDULER, 140, 1, TaskName=REPORT)
@@ -135,6 +200,19 @@ class PersistenceTests(unittest.TestCase):
         for text in ("Ink", "LocalSystem", ENGINE, "services.exe"):
             self.assertIn(text, summary)
 
+    def test_padded_service_identifiers_do_not_create_fault_or_account_claims(self):
+        install = self.event(SCM, 7045, 10, ServiceName="Ink", AccountName="LocalSystem ",
+                             **{"Service executable": ENGINE})
+        self.event(SCM, 7000, 11, ServiceName=" Ink", ServiceErrorCode="32")
+        (_, summary, ids), = self.run_detector()
+        self.assertEqual(ids, [install])
+        self.assertNotIn("LocalSystem", summary)
+
+    def test_trimming_a_legacy_service_path_cannot_create_a_process_link(self):
+        self.event(SCM, 7045, 10, ServiceName="Ink", **{"Service executable": " " + ENGINE})
+        self.event(AUDIT, 4688, 11, ParentProcessName=PARENT, NewProcessName=ENGINE)
+        self.assertFalse(self.run_detector())
+
     def test_ambiguous_service_processes_stay_unlinked(self):
         installs = [self.event(AUDIT, 4697, i, ServiceName=f"Ink {i}", ServiceAccount="Studio\\Agent",
                                **{"Service executable": ENGINE}) for i in (1, 2, 70)]
@@ -143,6 +221,29 @@ class PersistenceTests(unittest.TestCase):
         rows = self.run_detector()
         self.assertEqual([row[2] for row in rows], [[i] for i in installs])
         self.assertTrue(all("Studio\\Agent" in row[1] for row in rows))
+
+    def test_an_unnamed_installation_can_compete_for_a_child_but_not_a_fault(self):
+        install = self.event(SCM, 7045, 1, ServiceName="Ink", **{"Service executable": ENGINE})
+        unknown = self.event(AUDIT, 4697, 2, **{"Service executable": ENGINE})
+        self.event(SYSMON, 1, 3, ParentImage=PARENT, Image=ENGINE)
+        self.event(SCM, 7000, 4, ServiceName="Ink ")
+        fault = self.event(SCM, 7000, 5, ServiceName="Ink")
+        named, unnamed = self.run_detector()
+        self.assertEqual(named[2], [install, fault])
+        self.assertEqual(unnamed[2], [unknown])
+        self.assertIn("name is unavailable", unnamed[1])
+
+    def test_undated_image_competes_across_names_and_preserves_startup_caution(self):
+        self.event(AUDIT, 4697, None, ServiceName="Ink", **{"Service executable": ENGINE})
+        install = self.event(SCM, 7045, 5, ServiceName="Ink 2", **{"Service executable": ENGINE})
+        self.event(SYSMON, 1, 6, ParentImage=PARENT, Image=ENGINE)
+        self.event("microsoft-windows-kernel-general", 12, None, Channel="System", **{"Record ID": 1})
+        output = []
+        detect(self.db, lambda *row: output.append(row), lambda: None)
+        dated, = [row for row in output if row[4][0] == install]
+        self.assertEqual(dated[4], [install])
+        self.assertIn("undated startup", dated[3])
+        self.assertIn("undated installation", dated[3])
 
     def test_scm_faults_require_one_nearby_install_on_the_same_host_and_name(self):
         install = self.event(SCM, 7045, 10, ServiceName="Ink", **{"Service executable": ENGINE})
@@ -158,6 +259,28 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("transaction timeout (25000 ms)", summary)
         self.assertIn("start failure (code %%42)", summary)
         self.assertNotIn("services.exe child", summary)
+
+    def test_service_faults_retain_distinct_reasons_and_bound_the_sample(self):
+        install = self.event(SCM, 7045, 0, ServiceName="Ink", **{"Service executable": ENGINE})
+        first = self.event(SCM, 7000, 0, ServiceName="Ink", ServiceErrorCode="%%42")
+        changed = self.event(SCM, 7000, 1, ServiceName="Ink", ServiceErrorCode="0x5")
+        tied = self.event(SCM, 7000, 1, ServiceName="Ink", ServiceErrorCode="%%42")
+        for n in range(12):
+            self.event(SCM, 7000, n + 2, ServiceName="Ink", ServiceErrorCode="%%42")
+        earlier = self.event(SCM, 7009, 12, ServiceName="Ink", ServiceTimeoutMs=25000)
+        later = self.event(SCM, 7009, 12, ServiceName="Ink", ServiceTimeoutMs=30000)
+        last = self.event(SCM, 7000, 29, ServiceName="Ink", ServiceErrorCode="%%3")
+        child = self.event(SYSMON, 1, 30, ParentImage=PARENT, Image=ENGINE)
+        self.event(SCM, 7000, 31, ServiceName="Ink", ServiceErrorCode="%%1")
+        output = []
+        detect(self.db, lambda *row: output.append(row), lambda: None)
+        (_, _, summary, limit, ids), = output
+        self.assertEqual(len(ids), 12)
+        self.assertTrue({install, child, first, changed, tied, earlier, later, last}.issubset(ids))
+        self.assertIn("10 of 18 matching fault records", limit)
+        for value in ("%%42", "0x5", "25000 ms", "30000 ms", "%%3", "same logged time"):
+            self.assertIn(value, summary)
+        self.assertNotIn("%%1", summary)
 
     def test_system_interpreter_without_command_arguments(self):
         install = self.event(SCM, 7045, 5, ServiceName="Ink", **{"Service executable": "%COMSPEC% private cmd.exe"})
@@ -183,10 +306,65 @@ class PersistenceTests(unittest.TestCase):
         loose = [row[2] for row in rows if row[0] == "defender-action"]
         self.assertEqual(loose, [[other_host], [other_id], [conflict]])
 
+    def test_invalid_detection_clocks_cannot_be_treated_as_missing(self):
+        stamp = "2026-01-05T00:00:00.0000001Z"
+        expected = []
+        for i, (extra, compatible) in enumerate((
+            ({"Detection Time": stamp[:-1]+"00Z"}, True),
+            ({"Detection Time": stamp[:-2]+"200Z"}, False),
+            ({"Detection Time": "2026-02-30T00:00:00Z"}, False),
+            ({"Detection Time status": "Invalid"}, False),
+            ({"Defender fields omitted": "Detection Time"}, False),
+            ({}, True),
+        )):
+            fields = {"Detection ID": f"alert-{i}"}
+            start = self.event(DEFENDER, 1116, 1, **fields, **{"Detection Time": stamp})
+            action = self.event(DEFENDER, 1117, 2, **fields, **extra)
+            expected.extend([[start, action]] if compatible else [[start], [action]])
+        self.assertCountEqual([ids for _, _, ids in self.run_detector()], expected)
+
+    def test_resource_start_can_veto_an_otherwise_matching_alert(self):
+        fields = {"Detection ID": "alert-123", "Resource process ID": 1, "Path": ENGINE}
+        detection = self.event(DEFENDER, 1116, 1, **fields, **{"Resource process start (raw)": "1"})
+        action = self.event(DEFENDER, 1117, 2, **fields, **{"Resource process start (raw)": "2"})
+        self.assertEqual([row[2] for row in self.run_detector()], [[detection], [action]])
+
+    def test_repeated_action_records_cannot_hide_late_errors(self):
+        fields = {"Detection ID": "alert-123"}
+        detection = self.event(DEFENDER, 1116, 1, **fields)
+        for i in range(2, 16):
+            self.event(DEFENDER, 1117, i, **fields, **{"Error Code": "0"})
+        nonzero = self.event(DEFENDER, 1117, 16, **fields, **{"Error Code": "0x1"})
+        failure = self.event(DEFENDER, 1119, 17, **fields)
+        lead, = self.run_detector()
+        self.assertEqual(len(lead[2]), 12)
+        self.assertEqual(lead[2][0], detection)
+        self.assertEqual(lead[2][-2:], [nonzero, failure])
+        self.assertIn("error", lead[1])
+        self.assertIn("0x1", lead[1])
+
     def test_missing_detection_id_never_joins_by_filename(self):
         alert = self.event(DEFENDER, 1006, 1, Path=ENGINE)
         action = self.event(DEFENDER, 1007, 2, Path=ENGINE)
         self.assertEqual([row[2] for row in self.run_detector()], [[alert], [action]])
+
+    def test_unusable_computers_keep_direct_citations_without_related_records(self):
+        registration = self.event(SCHEDULER, 106, 1, computer="?", TaskName=REPORT)
+        self.event(SCHEDULER, 100, 2, computer="?", TaskName=REPORT)
+        self.event(SCHEDULER, 200, 3, computer="?", TaskName=REPORT)
+        self.event(SCHEDULER, 141, 4, computer="?", TaskName=REPORT)
+        install = self.event(SCM, 7045, 5, computer="unknown", ServiceName="Ink", **{"Service executable": ENGINE})
+        self.event(SYSMON, 1, 6, computer="UNKNOWN", ParentImage=PARENT, Image=ENGINE)
+        self.event(SCM, 7000, 7, computer="unknown", ServiceName="Ink")
+        fields = {"Computer": "pc..lan", "Detection ID": "shared"}
+        detection = self.event(DEFENDER, 1116, 8, **fields)
+        action = self.event(DEFENDER, 1117, 9, **fields)
+        rows = []
+        detect(self.db, lambda rule, title, summary, limit, ids: rows.append((summary, limit, ids)), lambda: None)
+        self.assertEqual([ids for _, _, ids in rows], [[registration], [install], [detection], [action]])
+        self.assertNotIn("Later records", rows[0][0])
+        for _, limit, _ in rows:
+            self.assertIn("computer name", limit)
 
     def test_rejects_unsupported_or_incomplete_events_and_routine_entries(self):
         self.event(SCHEDULER, 106, 1, TaskName=r"\Microsoft\Windows\Scheduled Maintenance")
