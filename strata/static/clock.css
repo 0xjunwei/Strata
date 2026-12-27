@@ -43,8 +43,11 @@
 .clockSource strong{color:var(--ink);font-size:13.5px}
 .clockRecord,.clockMatches button{color:var(--green);font-weight:560}
 .clockGrid:hover .clockRecord,.clockMatches button{text-decoration:underline;text-underline-offset:3px}
-.clockMatches{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:14px;padding:0 14px 12px;color:#50687d;font-size:12.5px}
-.clockMatches button{padding:4px 0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.clockMatches{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:14px;padding:0 14px 4px;color:#50687d;font-size:12.5px}
+.clockMatches button{min-height:32px;padding:4px 0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+#clockView .eventCitation{margin:0 14px 12px}
+#clockView :is(summary,button){scroll-margin-block:5rem}
+#clockView :is(summary,button):focus-visible{outline:2px solid #164f88;outline-offset:2px}
 @container (min-width:816px){.clockMatches .clockPivot{margin-left:auto}}
 .clockEmpty{padding:16px 0;margin:0;border-top:1px solid var(--line);color:#405970}
 @container (max-width:815px){
@@ -61,8 +64,8 @@
   .clockLogged{display:grid;align-items:baseline;grid-template-columns:58px minmax(0,1fr)}
   .clockLogged small{display:inline}
   .clockLogged time span{display:inline-block}
-  .clockMatches{padding:0 4px 14px;align-items:flex-start}
-  .clockMatches button{min-height:32px}
+  .clockMatches{padding:0 4px 4px;align-items:flex-start}
+  #clockView .eventCitation{margin-inline:4px}
 }
 @container (max-width:520px){
   #clockFilters{grid-template-columns:repeat(2,minmax(0,1fr));padding:13px;gap:9px 12px}

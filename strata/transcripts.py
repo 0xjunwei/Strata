@@ -11,7 +11,7 @@ from functools import lru_cache
 from importlib import resources
 from struct import error as StructError
 
-from .firewall import validate_offset
+from .firewall import utc_second, validate_offset
 
 
 KIND = "PowerShell transcripts"
@@ -84,11 +84,16 @@ def _executable(raw):
             return None
     else:
         return None
-    # Unquoted text could be a host with a positional argument ending in
-    # .exe. Keep ordinary Program Files directories, but do not use a spaced
-    # basename or a preceding explicit non-EXE application as a candidate.
-    if not quoted and (" " in parts[-1] or re.search(r"\.(?:com|bat|cmd|dll|ps1|vbs) ", path, re.IGNORECASE)):
-        return None
+    # An extensionless host may be followed by a relative argument such as
+    # subdir\\tool.exe. Whitespace anywhere in the unquoted path is therefore
+    # ambiguous, except within a conventional drive-root Program Files name.
+    if not quoted:
+        components = parts
+        if (path[1:2] == ":"
+                and parts[0].casefold() in ("program files", "program files (x86)")):
+            components = parts[1:]
+        if any(re.search(r"\s", part) for part in components):
+            return None
     if any(not part or len(part) > 255 or part.strip() != part or part.endswith(".")
            or re.search(r'[:*?"<>|]|(?:^| )[-/]', part) for part in parts):
         return None
@@ -161,19 +166,38 @@ def _lines(stream, check):
         offset += keep
 
 
+_RULE_ERRORS = (ImportError, OSError, ValueError, EOFError, AttributeError, StructError)
+
+
+def _zone_index():
+    import tzdata
+    root = resources.files(tzdata)
+    keys = root.joinpath("zones").read_text(encoding="ascii").splitlines()
+    if not keys or any(not re.fullmatch(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*", key) for key in keys):
+        raise ValueError("Invalid timezone index")
+    return root, keys, tzdata.IANA_VERSION
+
+
+def zone_names():
+    """Offer only packaged names. Missing rules must not block other import modes."""
+    try:
+        from zoneinfo import ZoneInfo  # Check the runtime as well as the data package.
+        return sorted(_zone_index()[1])
+    except _RULE_ERRORS:
+        return []
+
+
 @lru_cache(maxsize=16)
 def _rules(name):
     # Only open keys listed in the pinned wheel. In particular, never accept a
     # path or use a machine-specific TZPATH, localtime file or system fallback.
     try:
         from zoneinfo import ZoneInfo
-        import tzdata
-        root = resources.files(tzdata)
-        keys = root.joinpath("zones").read_text(encoding="ascii").splitlines()
+        root, keys, version = _zone_index()
         if name in keys:
             with root.joinpath("zoneinfo", *name.split("/")).open("rb") as stream:
-                return ZoneInfo.from_file(stream, key=name), tzdata.IANA_VERSION
-    except (ImportError, OSError, ValueError, EOFError, AttributeError, StructError) as error:
+                return ZoneInfo.from_file(stream, key=name), version
+    except _RULE_ERRORS as error:
         raise ValueError("Transcript timezone data unavailable. Restore the packaged tzdata or "
                          "leave the clock unset to import undated markers.") from error
     raise ValueError("Unknown transcript zone. Use an exact IANA name such as America/New_York.")
@@ -213,19 +237,20 @@ def _clock(raw, minutes, utc_offset, rules):
     try:
         if minutes is not None:
             fields["Local time status"] = "Fixed offset"
-            return (local - timedelta(minutes=minutes)).isoformat() + ".0000000Z", fields
+            return utc_second(local - timedelta(minutes=minutes)), fields
         candidates = _candidates(local, zone)
+        if len(candidates) == 1:
+            instant, fields["UTC offset"] = candidates.popitem()
+            fields["Local time status"] = "Unique"
+            return utc_second(instant), fields
     except OverflowError:
-        # A valid marker near the limits of datetime can fall outside the UTC range.
+        # The UTC instant must fit both datetime and the combined timeline.
         fields["Local time status"] = "Outside UTC range"
         return None, fields
-    if len(candidates) == 1:
-        instant, fields["UTC offset"] = candidates.popitem()
-        fields["Local time status"] = "Unique"
-        return instant, fields
     fields["Local time status"] = "Ambiguous" if candidates else "Skipped"
     if candidates:
-        fields["UTC candidates"] = [{"UTC": key, "UTC offset": candidates[key]} for key in sorted(candidates)]
+        fields["UTC candidates"] = [{"UTC": key.isoformat() + ".0000000Z", "UTC offset": candidates[key]}
+                                    for key in sorted(candidates)]
     return None, fields
 
 
@@ -237,25 +262,57 @@ def _candidates(local, zone):
         aware = local.replace(tzinfo=zone, fold=fold)
         utc = aware.astimezone(timezone.utc)
         if utc.astimezone(zone).replace(tzinfo=None) == local:
-            candidates[utc.replace(tzinfo=None).isoformat() + ".0000000Z"] = _offset(aware.utcoffset())
+            candidates[utc.replace(tzinfo=None)] = _offset(aware.utcoffset())
     return candidates
+
+
+def _boundary_hint(raw, encoding):
+    # Only a hint to stop attribution. Never accept a normalized title as
+    # evidence. Limit decoding even when an output line follows a border.
+    prefix = raw[:256].decode(encoding, errors="replace").lstrip("\ufeff \t")
+    return re.match(r"(?:Windows\s+)?PowerShell\s+transcript\s+(?:start|end)",
+                    prefix, re.ASCII | re.IGNORECASE)
 
 
 def read(stream, emit, warn, *, check=lambda: None, utc_offset=None, zone=None):
     """Scan for bounded, delimited metadata blocks. Body text stays opaque."""
     minutes, rules = validate_clock(utc_offset, zone)
-    session = frame = None
+    session = frame = previous_border = pending_boundary = None
+    titles = None
     emitted = 0
     for line, offset, raw, encoding, bom in _lines(stream, check):
-        if raw is not None and raw.removeprefix(bom) == _FRAME.encode(encoding):
-            if frame is None:
-                frame = (line, offset + (len(bom) if raw.startswith(bom) else 0), [])
+        if titles is None:  # The file encoding is fixed by its initial BOM.
+            titles = {title.encode(encoding): label.encode(encoding)
+                      for group, label in ((_STARTS, "Start time:"), (_ENDS, "End time:"))
+                      for title in group}
+        # A truncated marker may have consumed the next header's opening
+        # border. Recover session boundaries only, never unframed commands.
+        if previous_border and raw and _boundary_hint(raw, encoding):
+            warn(f"Line {previous_border[0]} · byte offset {previous_border[1]}: shared transcript frame border")
+            frame = previous_border
+        previous_border = None
+        # A damaged opening border can leave a title and matching time
+        # label outside a frame. Stop attributing later markers to the old
+        # header, but never import the unframed text as a new observation.
+        if pending_boundary:
+            first, start, label = pending_boundary
+            pending_boundary = None
+            if raw and raw.startswith(label):
+                warn(f"Line {first} · byte offset {start}: unframed transcript boundary. "
+                     "Session association cleared.")
+                session = frame = None
+                continue
+        unmarked = raw.removeprefix(bom) if raw is not None else None
+        if session and (frame is None or frame[2]) and unmarked in titles:
+            pending_boundary = (line, offset, titles[unmarked])
+        if unmarked == _FRAME.encode(encoding):
+            border = (line, offset + (len(bom) if raw.startswith(bom) else 0), [])
+            if frame is None or not frame[2]:
+                frame = border
                 continue
             first, start, fields = frame
             frame = None
-            if not fields:
-                frame = (line, offset, [])
-                continue
+            previous_border = border
             locator = f"Line {first} · byte offset {start}"
             title = fields[0]
             is_start = title in _STARTS
@@ -333,19 +390,23 @@ def read(stream, emit, warn, *, check=lambda: None, utc_offset=None, zone=None):
         elif frame is not None:
             first, start, fields = frame
             if raw is None or len(fields) >= _MAX_FIELDS:
+                if not fields or fields[0] in _ENDS:
+                    session = None
                 warn(f"Line {first} · byte offset {start}: oversized transcript frame")
                 frame = None
                 continue
-            if not fields and not any(raw.startswith(tag.encode(encoding)) for tag in (*_STARTS, *_ENDS, _COMMAND)):
+            if not fields and raw not in titles and not raw.startswith(_COMMAND.encode(encoding)):
+                if _boundary_hint(raw, encoding):
+                    warn(f"Line {first} · byte offset {start}: malformed transcript boundary")
+                    session = None
                 frame = None
                 continue
             try:
                 field = raw.decode(encoding)
             except UnicodeDecodeError:
+                if fields and fields[0] in _ENDS:
+                    session = None
                 warn(f"Line {first} · byte offset {start}: invalid transcript encoding")
-                frame = None
-                continue
-            if not fields and field not in (*_STARTS, *_ENDS) and not field.startswith(_COMMAND):
                 frame = None
                 continue
             if not fields and field in _STARTS and session:

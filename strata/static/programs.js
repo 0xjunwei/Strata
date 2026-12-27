@@ -27,7 +27,7 @@
         '<button type="button" id="programClearDates">Clear dates</button></div>'+
         '<p>A time range excludes undated observations. Both endpoints include the full second.</p></details>'+
     '</form>'+
-    '<div class="programStats"><strong role="status" id="programStatus"></strong>'+
+    '<div class="programStats"><strong role="status" id="programStatus" tabindex="-1"></strong>'+
       '<button id="programCoverageToggle" type="button" hidden aria-expanded="false" aria-controls="programCoverage"></button></div>'+
     '<div id="programCoverage" hidden></div>'+
     '<p role="alert" id="programError"></p>'+
@@ -46,10 +46,7 @@
   const count=n=>Number.isSafeInteger(n) ? num(n) : "—";
   const amount=(n,label)=>count(n)+" "+label+(n===1?"":"s");
   const pathText=value=>esc(value).replace(/[\\/]/g,"$&<wbr>");
-  function when(t) {
-    const value=t?String(t).replace("T"," ").replace(/Z$/,"").replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,""):"Undated";
-    return '<time title="'+esc(t||"Undated")+'">'+esc(value).replace(" "," <span>")+(value.includes(" ")?"</span>":"")+'</time>';
-  }
+  const when=t=>'<time>'+reviewTime(t)+'</time>';
   function coverageInfo(result){
     const items=result.coverage;
     if(!items?.length || !toggle.hidden) return;
@@ -63,7 +60,10 @@
       items.map(c=>'<tr><th scope="row">'+field(c.source)+'</th><td>'+field(c.category)+'</td><td>'+field(c.kind)+'</td>'+
         '<td>'+count(c.inputs)+'</td><td>'+count(c.issues)+'</td><td>'+count(c.partial)+'</td><td>'+count(c.n)+'</td></tr>').join("")+
       '</tbody></table></div>'+
-      (result.omitted?'<p>'+amount(result.omitted,"record")+' omitted because no usable program field was present. This includes task definitions with only COM handlers.</p>':'')+
+      (result.channel_conflicts?'<p class="programWarning">'+amount(result.channel_conflicts,"record")+
+        ' omitted because the log channel conflicts with the process provider. Check the original records in Case timeline.</p>':'')+
+      (result.omitted>result.channel_conflicts?'<p>'+amount(result.omitted-result.channel_conflicts,"record")+
+        ' omitted without a usable program field. This includes task definitions with only COM handlers.</p>':'')+
       '<p>Inventory and configuration alone cannot establish execution. Prefetch observations use the program name. Open the record to check for a candidate path.</p>'+
       '<p>Path counts distinguish exact spellings. Drive letters and device paths can refer to the same file. Multiple service or task targets can share a case row ID.</p>';
   }
@@ -91,14 +91,17 @@
     const hive=r.artifact_path && (r.source==="UserAssist" ||
       (r.source==="Startup" && /ntuser\.dat$/i.test(r.artifact_path)))?
       '<span>Profile hive</span><small><bdi>'+pathText(r.artifact_path)+'</bdi></small>':"";
-    return '<button type="button" class="programLine" data-observation="'+i+'">'+
+    const event={"Case record":r.id,"Time (UTC)":r.time,Computer:r.host,PID:r.pid,...r.event};
+    const citation=reviewSource({observed:r.program,event,source:r.artifact_path,locator:r.locator,sha256:r.sha256,
+      kind:r.source==="Services"?"Registry services":undefined,service:r.service});
+    return '<article class="programObservation"><button type="button" class="programLine" data-observation="'+i+'">'+
       '<span><strong>'+field(r.source)+'</strong>'+when(r.time)+'</span>'+
       '<span><bdi class="programPath">'+pathText(r.program)+'</bdi><small>'+field(r.target_role || r.location_type)+
         (r.view?" · "+field(r.view):"")+'</small>'+
         (r.sha1?'<small>Amcache SHA-1 · '+field(r.sha1)+'</small>':'')+'</span>'+
       '<span>'+identity+(host && identity?'<small>'+host+'</small>':host||hive||(!identity?"—":""))+'</span>'+
       '<span><strong>'+field(r.category)+'</strong><small>'+field(r.meaning)+'</small></span>'+
-      '<span class="programArrow" aria-hidden="true">›</span></button>';
+      '<span class="programArrow" aria-hidden="true">›</span></button>'+citation+'</article>';
   }
   function render(result,args){
     const {total,offset,page_size:size}=result;
@@ -128,6 +131,7 @@
       pageRows.map(focus?observation:program).join("");
     const endAt=offset+pageRows.length;
     $("programRange").textContent=count(offset+1)+"–"+count(endAt)+" of "+count(total);
+    if(total>size) status.textContent+=" · Page "+count(Math.floor(offset/size)+1)+" of "+count(Math.ceil(total/size));
     $("programPrev").disabled=offset===0;
     $("programNext").disabled=endAt>=total;
     $("programPages").hidden=total<=size;
@@ -251,8 +255,7 @@
   $("programReset").onclick=()=>reset();
   function move(step){
     if(!data) return;
-    search(data.offset+step*data.page_size);
-    status.scrollIntoView({block:"start"});
+    focusReviewPage(status,search(data.offset+step*data.page_size));
   }
   $("programPrev").onclick=()=>move(-1);
   $("programNext").onclick=()=>move(1);

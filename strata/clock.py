@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from .review import distinct_fields, json_rows
 from . import __version__, case, evtx, timeline
-from .log_coverage import computer_key, valid_computer
+from .log_coverage import correlation_computer_key, valid_computer
 
 
 SECURITY = "microsoft-windows-security-auditing"
@@ -23,13 +23,16 @@ LIMITATION = ("Each row is a recorded event. Two logs can report one change. A m
               "identical old and new UTC values support comparison. They cannot establish intent, "
               "the correct wall time or the offset between hosts. Timeline timestamps are unchanged.")
 _FIELDS = ("id", "computer", "time", "previous", "current", "delta_seconds", "direction",
-           "provider", "event_id", "record_id", "source_id", "source", "sha256", "peer_count")
+           "provider", "event_id", "record_id", "source_id", "source", "sha256", "peer_count",
+           "channel", "locator", "computer_usable", "indexed_time", "system_time_raw",
+           "creation_filetime", "creation_status", "previous_field", "previous_raw", "current_raw")
 # The predicate also selects the partial index on new cases. Do not scan the whole
 # timeline to answer a question about the small set of clock records.
 _QUERY = """SELECT e.id, e.source_id, e.time,
                    CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END,
                    CASE WHEN length(CAST(s.path AS BLOB))<=16384 THEN s.path END,
-                   CASE WHEN length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END
+                   CASE WHEN length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END,
+                   CASE WHEN length(CAST(e.locator AS BLOB))<=16384 THEN e.locator END
             FROM events e JOIN sources s ON s.id=e.source_id
             WHERE e.action='System time change recorded' AND s.kind=? ORDER BY e.id LIMIT ?"""
 
@@ -55,7 +58,16 @@ def _minimum(value):
     return int(whole or "0") * TICKS + int(part.ljust(7, "0"))
 
 
-def _row(key, sid, when, raw, path, sha):
+def _reading(data, key):
+    value = data.get(key)
+    stamp = evtx.clock_time(value)
+    literal = data.get("Recorded " + key)
+    if stamp and evtx.clock_time(literal) == stamp:
+        return stamp, literal
+    return stamp, value if evtx.clock_literal(value) else None
+
+
+def _row(key, sid, when, raw, path, sha, locator):
     if not isinstance(raw, str) or not isinstance(path, str) or not path or not (0 < key <= 2**53-1 and 0 < sid <= 2**53-1):
         raise ValueError
     data = json.loads(raw, object_pairs_hook=distinct_fields)
@@ -78,13 +90,17 @@ def _row(key, sid, when, raw, path, sha):
     host = data.get("Computer")
     if not valid_computer(host):
         host = ""
-    previous, current = evtx.clock_time(data.get(old)), evtx.clock_time(data.get("NewTime"))
+    previous, previous_raw = _reading(data, old)
+    current, current_raw = _reading(data, "NewTime")
     delta = _ticks(current) - _ticks(previous) if previous and current else None
     direction = ("unknown" if delta is None else "backward" if delta < 0
                  else "forward" if delta > 0 else "unchanged")
     if not isinstance(sha, str) or not re.fullmatch(r"[A-Fa-f0-9]{64}", sha):
         sha = None
-    return dict(id=key, computer=host, time=evtx.clock_time(when), previous=previous, current=current,
+    return dict(id=key, computer=host, time=evtx.logged_utc(when), previous=previous, current=current,
+                channel=channel, locator=locator if isinstance(locator, str) else None,
+                indexed_time=when if evtx.clock_literal(when) else None, **evtx.clock_citation(data),
+                previous_field=old, previous_raw=previous_raw, current_raw=current_raw,
                 delta_seconds=_format(delta), direction=direction, provider=provider, event_id=code,
                 record_id=str(rec), source_id=sid, source=path, sha256=sha, peer_count=0, peers=[]), delta
 
@@ -157,13 +173,16 @@ def _selection(db, args):
     # link only the opposite provider, never a second copy of the same log.
     pairs = defaultdict(list)
     for row, delta in rows:
-        if delta is not None and row["computer"]:
-            pairs[computer_key(row["computer"]), row["previous"], row["current"], row["event_id"]].append(row)
-    for row, delta in rows:
-        other = 1 if row["event_id"] == 4616 else 4616
-        peers = pairs.get((computer_key(row["computer"]), row["previous"], row["current"], other), ())
-        row["peer_count"] = len(peers)
-        row["peers"] = [{k: p[k] for k in ("id", "source_id", "record_id")} for p in peers[:MAX_PEERS]]
+        key = correlation_computer_key(row["computer"], exact=True)
+        row["computer_usable"] = bool(key)
+        if delta is not None and key:
+            pairs[key, row["previous"], row["current"], row["event_id"]].append(row)
+    for (key, previous, current, code), group in pairs.items():
+        other = 1 if code == 4616 else 4616
+        peers = pairs.get((key, previous, current, other), ())
+        for row in group:
+            row["peer_count"] = len(peers)
+            row["peers"] = [{k: p[k] for k in ("id", "source_id", "record_id")} for p in peers[:MAX_PEERS]]
 
     def sort_key(pair):
         r, change = pair
@@ -174,6 +193,8 @@ def _selection(db, args):
     totals = Counter(r["direction"] for r in matches)
     counts = {k: totals[k] for k in DIRECTIONS}
     counts["paired"] = sum(bool(r["peer_count"]) for r in matches)
+    if any(not r["computer_usable"] for r in matches):
+        notices.append("Events with missing or unusable computer names are excluded from cross-log matching.")
     if matches and not all(r["sha256"] for r in matches):
         notices.append("Some source hashes are missing or invalid. Verify the evidence separately.")
     data = dict(total=len(matches), counts=counts, notices=notices, limitation=LIMITATION,

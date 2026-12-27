@@ -4,11 +4,16 @@
 .ftShell .ftRail .ftGroup{color:#53657a}
 .ftCase .subject .icon svg{width:20px;height:24px}
 .ftShell :focus-visible{scroll-margin-top:calc(var(--bar) + 15px)}
+.ftShell :is(#clockStatus,#hostStatus,#logStatus,#sessionStatus,#pidStatus,#programStatus,#regCount,#taskStatus,#matches,#combinedStatus):focus-visible{outline:2px solid #164f88;outline-offset:3px}
 .ftShell .branchNode,.ftShell .treeHead{scroll-margin-top:calc(var(--bar) + 14px)}
 .ftShell #activityScale{color:var(--muted);font-size:12px}
 .ftLibrary .browse{display:inline-flex;align-items:center;line-height:1}
 .ftShell .ftBrand{min-height:var(--bar)}
-.ftShell .ftTop{height:var(--bar)}
+.ftShell .ftTop{height:var(--bar);container:toolbar / inline-size}
+@container toolbar (max-width:430px){
+ .ftShell .ftTop .ftLocal span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .ftLibrary .ftTop #quit svg{display:none}
+}
 .ftShell .ftRail{box-shadow:inset -1px 0 var(--line)}
 .ftRailFoot{flex:none;padding:18px 12px 7px 22px;margin-top:10px;font-size:11px;line-height:1.4;color:#4b6179;text-wrap:balance}
 .ftCase .ftRailFoot{margin-top:auto}
@@ -24,13 +29,14 @@
 .ftLibrary .libraryBar input#libSearch{border:0;background:transparent;height:28px;width:min(420px,100%);padding:0;font:inherit}
 #libCount{font-size:12px;color:var(--muted)}
 #libRefresh{padding:4px 5px;color:#435767}
-#caseGrid{overflow:auto;max-height:35vh}
-.libRow{display:grid;align-items:center;grid-template-columns:minmax(180px,1.4fr) minmax(100px,1fr) minmax(80px,.6fr) minmax(85px,.55fr) 76px;min-width:590px;font-size:13px;cursor:pointer}
+#libraryPane{container:library / inline-size}
+#caseGrid{overflow:auto;max-height:35vh;scroll-padding-top:42px}
+.libRow{display:grid;align-items:center;grid-template-columns:minmax(180px,1.4fr) minmax(100px,1fr) minmax(150px,.7fr) minmax(105px,.55fr) 76px;min-width:0;font-size:13px;cursor:pointer}
 .libRow+.libRow{border-top:1px solid var(--line)}
 .libRow>*{padding:15px 14px;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;text-align:left}
 .libRow button{font-weight:570;justify-content:flex-start;height:100%}
 .libRow button bdi{overflow:hidden;text-overflow:ellipsis}
-.libRow span:nth-child(3),.libRow span:nth-child(4){text-align:right}
+.libRow span:nth-child(3),.libRow span:nth-child(4){text-align:right;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .libRow .uiIcon,.libRow .openRow{color:var(--accent)}
 .libRow .openRow{font-size:12px}
 .libRow:hover{background:#f3f6f9}
@@ -44,15 +50,26 @@
 .inspectorHead h3{margin:0 0 5px;font-size:17px;overflow-wrap:anywhere;font-weight:620}
 .inspectorHead bdi{font:12px var(--mono);display:block;color:#576b7c;overflow-wrap:anywhere}
 .libMeta{color:#556674;font-size:12px;margin:10px 0 13px}
+.libMeta span{max-width:100%;overflow-wrap:anywhere}
 .libMeta span+span{padding-left:9px;border-left:1px solid #c2cdd7}
 .libScroll{overflow:auto}
 #caseInspector table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}
 #caseInspector th,#caseInspector td{font-weight:420;text-align:left;padding:11px 14px;color:#344b5e}
 #caseInspector tbody th{color:var(--ink);font-weight:540}
-#caseInspector td{font:11.5px var(--mono)}
+@container library (min-width:746px){
+ #caseInspector :is(thead,tbody) th{white-space:normal;text-wrap:balance;min-width:10ch;overflow-wrap:anywhere}
+ #caseInspector td{white-space:normal}
+ #caseInspector td:is(:nth-child(3),:nth-child(5)){min-width:19ch}
+}
+@container library (min-width:746px) and (max-width:1000px){
+ .ftShell #caseInspector :is(th,td){padding-inline:7px}
+ .ftShell #caseInspector tr>*:nth-child(4){width:16%}
+}
+#caseInspector td{font:12px/1.5 var(--mono)}
+#caseInspector .libTime{white-space:normal;overflow-wrap:anywhere}
 #caseInspector tr>*:nth-child(2),#caseInspector tr>*:last-child{text-align:right}
 #caseInspector tr>*:nth-child(4){width:33%}
-#caseInspector td.libWarn{font-weight:600;color:#a45a15}
+#caseInspector .libWarn{font-weight:600;color:#a45a15}
 #caseInspector tr{border-bottom:1px solid #e6ebef}
 #caseInspector tbody tr:last-child{border:0}
 #caseInspector tbody tr:hover{background:#f1f6fb}
@@ -99,13 +116,22 @@
 .chartPlot button i{display:block;flex:1;background:var(--accent)}
 .chartPlot button:hover i,.chartPlot button:focus-visible i{background:#c66815}
 .chartPlot button:disabled{cursor:default}
+.chartPlot button:focus-visible,#chartBack:focus-visible{outline:2px solid #164f88;outline-offset:1px;z-index:1}
+#chartBack{min-height:32px;padding:4px 8px}
 #chartNote{font-variant-numeric:tabular-nums}
-@media(min-width:1070px){
-  .ftCase #filters{grid-template-columns:minmax(206px,1.2fr) minmax(206px,1.12fr) minmax(112px,1fr) minmax(max-content,1fr)}
-  .ftCase #pairForm{grid-template-columns:minmax(105px,.8fr) 18px minmax(220px,1.6fr) 95px auto;gap:13px}
-  .ftCase .pairArrow{display:block}
-  .ftCase .pairTarget,.ftCase .pairClient{grid-column:auto}
-  .ftCase .pairClient strong{padding-top:8px}
+/* Measure the space left after the rail, page padding and text zoom. */
+.ftCase #chronology .filters{container:timelineFilters / inline-size}
+.ftCase #filters .apply{display:flex;flex-wrap:wrap;min-width:0}
+.ftCase #eventFilters{min-width:0}
+.ftCase #eventFilters div{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+@container timelineFilters (width < 510px){
+  .ftCase #filters{grid-template-columns:minmax(0,1fr)}
+}
+@container timelineFilters (510px <= width < 930px){
+  .ftCase #filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container timelineFilters (width >= 930px){
+  .ftCase #filters{grid-template-columns:minmax(225px,1.2fr) minmax(225px,1.12fr) repeat(2,minmax(0,1fr))}
 }
 /* Workbench */
 .ftShell #inventory>.panel{margin:0 0 20px;padding:20px 22px;border:none;background:#f5f7fa}
@@ -252,8 +278,6 @@
  .ftShell .layout{display:block}
  .ftShell #files{max-height:152px}
  .ftShell .ftTop h1{font-size:13px}
- .ftShell #inventory summary{grid-template-columns:minmax(0,1fr) 80px 14px}
- .ftShell #inventory .total{display:none}
  .ftShell #inventory .provenance summary{grid-template-columns:minmax(0,1fr) auto 12px}
  .ftShell .libMeta{gap:6px}
  .ftShell #libraryPane .libraryHead h2{font-size:21px}
@@ -262,10 +286,16 @@
  .ftShell .chartTop{flex-wrap:wrap}
  .ftShell .treeResults{max-height:240px}
 }
+@container library (max-width:680px){
+ .ftLibrary #caseGrid{scroll-padding-top:0}
+ .ftLibrary #caseGrid .libRow{grid-template-columns:minmax(0,1fr) 68px}
+ .ftLibrary .libLabels,.ftLibrary .libRow>*:nth-child(2),.ftLibrary .libRow>*:nth-child(4){display:none}
+ .ftLibrary #caseGrid .libRow>*{padding:9px 6px;font-size:12px;gap:4px}
+ .ftLibrary #caseGrid .libRow>span:nth-child(3){grid-column:1;text-align:left;padding:0 6px 9px 28px;color:#42566a}
+ .ftLibrary #caseGrid .libRow>span:nth-child(3)::before{content:"Records · "}
+ .ftLibrary .libRow .openRow{grid-column:2;grid-row:1/3}
+}
 @media(max-width:670px){
- .ftLibrary #caseGrid .libRow{grid-template-columns:minmax(0,1fr) 83px 62px;min-width:0}
- .ftLibrary .libRow>*:nth-child(2),.ftLibrary .libRow>*:nth-child(4){display:none}
- .ftLibrary #caseGrid .libRow>*{padding-inline:6px;font-size:12px;gap:4px}
  .ftShell #caseInspector tr>th:first-child{position:sticky;left:0;box-shadow:1px 0 var(--line)}
  .ftShell #caseInspector tbody th{background:white}
  .ftShell #caseInspector tbody tr:hover th{background:#f1f6fb}
@@ -292,9 +322,12 @@
 .fieldFilter [role=status]{flex:none;font-size:12px;color:var(--muted)}
 .ftShell .fieldFilter input{background:#f3f6f9;padding:10px 13px;font-size:14px;border:1px solid transparent}
 .recordGroup{margin:23px 24px 10px;scroll-margin-top:68px}
-.transcriptSource .warning{margin:10px 0 0}
-.transcriptSource ul.warning{padding-inline-start:20px;line-height:1.55}
-.transcriptSource li+li{margin-top:6px}
+.clockSource .warning{margin:10px 0 0}
+.clockSource ul.warning{padding-inline-start:20px;line-height:1.55}
+.clockSource .warning li+li{margin-top:6px}
+.clockSource .clockBasis{margin:12px 0 4px;color:#304a63;line-height:1.55}
+.clockSource .clockCounts{display:flex;flex-wrap:wrap;gap:4px 18px;padding:0;margin:0;list-style:none;color:#203c58;line-height:1.6}
+.clockSource .clockCounts strong{font-variant-numeric:tabular-nums}
 .recordGroup:last-child{margin-bottom:24px}
 .recordGroup h3{color:#203c58;font-size:15px;letter-spacing:-.2px;margin:0 0 7px}
 .ftShell #relInspect .recordGroup dl,.ftShell #record .recordGroup dl{display:block;margin:0}
@@ -303,16 +336,40 @@
 .ftShell :is(#relInspect,#record) .recordGroup :is(dt,dd){padding:9px 0;margin:0;border:0;font-size:13px;line-height:1.6}
 .recordGroup dt{color:#465e76;font-weight:540}
 .recordGroup dd{font-family:var(--mono);font-variant-ligatures:none;color:#132d46;white-space:pre-wrap}
-[data-look=bench] .event time{font:13px var(--mono);width:66px;color:#304a63}
+[data-look=bench] .event time{font:13px/1.5 var(--mono);width:8ch;color:#304a63;white-space:nowrap}
+[data-look=bench] .event time small{font:12px/1.45 var(--mono);margin:0;color:#455f78}
+.ftCase #explorer{container:explorer / inline-size}
+.ftCase :is(#results,#detail){container:observations / inline-size}
+@container explorer (max-width:720px){
+  .ftCase #explorer .layout{display:block}
+  .ftCase #explorer aside{position:static;margin-bottom:16px}
+  .ftCase #explorer #files{max-height:152px;min-height:0}
+}
+@container observations (max-width:610px){
+  .ftCase :is(#detail,#results) .event{
+    display:grid;grid-template-columns:10px auto minmax(0,1fr);gap:0 8px;padding:8px 10px
+  }
+  .ftCase .event .track{grid-area:1/1}
+  .ftCase .event time{grid-area:1/2;width:auto;font-size:12px}
+  .ftCase .event time small{display:inline}
+  .ftCase .event .tag{grid-area:1/3;justify-self:end;min-width:0;width:auto}
+  .ftCase .event .action{display:flex;grid-area:2/2/3/-1;padding-block:5px 0;gap:3px}
+  .ftCase .event .arrow{display:none}
+  .ftCase .tabs{height:auto;min-height:42px;flex-wrap:wrap;gap:0 12px}
+  .ftCase .tabs button{height:auto;min-height:38px}
+  .ftCase .tabs .utc{display:none}
+}
 [data-look=bench] .event .action strong{font-size:14px}
 [data-look=bench] .event .logon-kind{font-size:13px;line-height:1.5;font-weight:520;color:#315d87;overflow-wrap:anywhere}
 [data-look=bench] .event .action small{font-size:13px;line-height:1.55}
 [data-look=bench] .event .event-path{font:12.75px/1.55 var(--mono);color:#314e68;font-variant-ligatures:none}
 [data-look=bench] .event .path-state,[data-look=bench] .event .tag{font-size:12px}
 [data-look=bench] .event .tag{overflow-wrap:anywhere}
-[data-look=bench] .file small{font-size:12px}
+[data-look=bench] .file small{display:block;font-size:12px}
 [data-look=bench] .file strong{font-size:13.5px}
-[data-look=bench] .file small,[data-look=bench] .file strong{white-space:normal;overflow-wrap:anywhere}
+/* Preserve literal spacing when comparing identifiers across views. */
+[data-look=bench] .file :is(small,strong),.subject :is(h2,p),.event-path,
+#relationshipReview bdi{white-space:break-spaces;overflow-wrap:anywhere;user-select:text}
 [data-look=bench] #inventory :is(#logWindows,#families){background:white;padding:8px 0}
 [data-look=bench] #inventory #logWindows th{background:#f5f7fa}
 [data-look=bench] #inventory #logWindows table{font-variant-numeric:tabular-nums}
@@ -331,8 +388,19 @@
  .ftShell :is(#relDetail,#content) .fieldFilter{margin-inline:18px}
 }
 
+#families{container:families / inline-size}
+#families>details>summary{line-height:1.5;overflow-wrap:anywhere}
+#families>details>summary .total{display:block;font-variant-numeric:tabular-nums}
+@container families (max-width:650px){
+ .ftShell #inventory #families>details>summary{grid-template-columns:minmax(0,1fr) auto 14px;row-gap:7px}
+ #families>details>summary>span:first-child{grid-column:1/3}
+ #families>details>summary::after{grid-column:3;grid-row:1/3}
+}
+
 /* Keep all labels with their values when a coverage table cannot fit. */
-@media(max-width:745px){
+#logWindows,#caseInspector{container:coverage / inline-size}
+#logWindows td:nth-child(2){white-space:normal;font-variant-numeric:tabular-nums}
+@container coverage (max-width:745px){
  .ftShell :is(#logWindows,#caseInspector) :is(table,tbody,tr){display:block;width:100%}
  .ftShell :is(#logWindows,#caseInspector) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  .ftShell :is(#logWindows,#caseInspector) tbody tr{border-block:1px solid var(--line);padding:12px 0}
@@ -351,3 +419,12 @@
  .ftShell #caseInspector td:nth-child(5)::before{content:"Last seen · UTC"}
  .ftShell #caseInspector td:nth-child(6)::before{content:"Issues"}
 }
+
+/* Expand citations without making identifiers part of the record button. */
+.reviewSource{min-width:0;font-size:13px;line-height:1.5;margin:7px 0 10px}
+.reviewSource summary{padding:7px 6px;color:#154f81;font-weight:560;cursor:pointer}
+.reviewSource summary:focus-visible{outline:2px solid #164f88;outline-offset:-2px}
+.reviewSource dl{background:#f5f7fa;padding:12px;margin:0;border-radius:6px}
+.reviewSource dt{color:#485e73;font-size:12px;font-weight:550}
+.reviewSource dd{margin:1px 0 0;color:#243e57;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.reviewSource dd+dt{margin-top:9px}

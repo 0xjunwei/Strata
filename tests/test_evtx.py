@@ -108,6 +108,24 @@ class EventLogTests(unittest.TestCase):
         self.assertIsNone(compact("Other", 4624))
         self.assertIsNone(compact("Microsoft-Windows-Sysmon", 4624))
 
+    def test_operational_activity_is_metadata_only(self):
+        for provider, code, fields, kept in (
+            ("Microsoft-Windows-PowerShell", 4105, [("ScriptBlockId", "id"), ("RunspaceId", "run")], "RunspaceId"),
+            ("PowerShellCore", 4106, [("ScriptBlockId", "id")], "ScriptBlockId"),
+            ("Microsoft-Windows-Sysmon", 19, [("Name", "Watcher")], "Name"),
+            ("Microsoft-Windows-Sysmon", 21, [("Filter", '__EventFilter.Name="Watcher"')], "Filter"),
+            ("Microsoft-Windows-Bits-Client", 60, [("BytesTransferred", "400")], "BytesTransferred"),
+        ):
+            with self.subTest(code=code):
+                blocked = [(k, "excluded") for k in ("ScriptBlockText", "Destination", "CommandLine",
+                                                       "Query", "Payload", "RemoteName")]
+                raw = sample_evtx.generate([(1, code, fields+blocked, "2026-03-12T08:09:10.1234567Z")],
+                                           provider=provider, channel=provider+"/Operational")
+                rows = []
+                evtx.read(io.BytesIO(raw), lambda **r: rows.append(r), self.fail, command_lines=True)
+                self.assertIn(kept, rows[0]["meta"])
+                self.assertNotIn("excluded", str(rows))
+
     def test_targeted_security_records(self):
         for event_id, category in ((4625, "Logon"), (4648, "Logon"), (4697, "Service"),
                                    (4698, "Task"), (5140, "Share"), (5145, "Share")):

@@ -19,7 +19,7 @@
       '<button id="clockReset" type="reset">Reset</button></form>'+
     '<p id="clockMinHint">Minimum size applies in both directions. Leave it blank to include events with unknown times.</p>'+
     '<div id="clockNotices" hidden></div><p role="alert" id="clockError"></p>'+
-    '<div class="clockStats" role="status"><strong id="clockStatus"></strong><span id="clockCounts"></span></div>'+
+    '<div class="clockStats" role="status"><strong id="clockStatus" tabindex="-1"></strong><span id="clockCounts"></span></div>'+
     '<div id="clockRows"></div><div id="clockPager" class="pager" hidden>'+
       '<button id="clockPrev">Previous</button><span id="clockRange"></span><button id="clockNext">Next</button></div>'+
     '<p id="clockLimit"></p><p class="clockFoot">Timeline links include both whole seconds across the case. Exports include all matching events across pages.</p>';
@@ -47,7 +47,7 @@
       '<button type="button" data-clock-peer="'+i+'" data-row="'+index+'">'+
       other+' · Record '+esc(peer.record_id)+' · Source '+esc(peer.source_id)+' ›</button>');
     const extra=row.peer_count-buttons.length;
-    return '<div class="clockMatches"><span>Same computer and times</span>'+buttons.join("")+
+    return '<div class="clockMatches"><span>Matching computer name and times</span>'+buttons.join("")+
       (extra>0?'<span>and '+num(extra)+' more</span>':"")+pivot+'</div>';
   }
   function observation(row,index){
@@ -66,7 +66,11 @@
         '<strong><bdi>'+esc(row.computer||"Computer unavailable")+'</bdi></strong>'+
         '<span title="'+esc(row.provider)+'">'+eventName(row.event_id)+' · Source '+esc(row.source_id)+'</span>'+
         '<span class="clockRecord">Record '+esc(row.record_id)+' ›</span></span>'+
-      '</button>'+matches(row,index)+'</div>';
+      '</button>'+matches(row,index)+
+      eventCitation(row,"Clocks and source · Record "+row.record_id,[
+        ["Matching",row.computer_usable?null:"Computer unavailable or unusable for matching"],
+        ["Stored "+row.previous_field,row.previous_raw||"Unavailable"],["Stored NewTime",row.current_raw||"Unavailable"],
+        ["Previous UTC",row.previous||"Unavailable"],["New UTC",row.current||"Unavailable"]])+'</div>';
   }
   function render(data,args){
     const {total,offset,limit,counts}=data;
@@ -162,8 +166,7 @@
   host.oninput=minimum.oninput=()=>{invalidate();timer=setTimeout(()=>load(),300);};
   function move(step){
     if(!response) return;
-    load(response.offset+step*response.limit);
-    status.scrollIntoView({block:"start"});
+    focusReviewPage(status,load(response.offset+step*response.limit));
   }
   $("clockNext").onclick=()=>move(1);
   $("clockPrev").onclick=()=>move(-1);

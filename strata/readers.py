@@ -16,6 +16,7 @@ EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
 LINK = bytes.fromhex("4c0000000114020000000000c000000000000046")
 RECENT = r"Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs"
 LIMIT = 32 * 1024 * 1024
+AMBIGUOUS_BIN_PAIR = object()
 
 
 def utc(ticks):
@@ -25,7 +26,7 @@ def utc(ticks):
 
 
 def _filetime(ticks, details, warn, locator, field=None):
-    """Isolate an unrepresentable FILETIME from the enclosing NTFS record."""
+    """Isolate an unrepresentable FILETIME from the enclosing record."""
     # The MFT reader exposes signed LONGLONGs. Preserve all 64 bits and
     # never turn a sentinel such as all ones into a date before 1601.
     ticks &= (1 << 64) - 1
@@ -206,6 +207,9 @@ def recycle(f, emit, warn, partner=None):
         raise ValueError("Truncated $I path")
     path = data[start:end].decode("utf-16-le").split("\0")[0]
     locator = f"$I v{version} · offset 16"
+    if partner is AMBIGUOUS_BIN_PAIR:
+        warn(f"{locator}: multiple matching $I or $R entries in this folder. No unique pairing.")
+        partner = "Ambiguous · no pairing assigned"
     meta = {"Original size": size, "Paired $R in folder": partner or "Not collected"}
     time = _filetime(ticks, meta, warn, locator)
     emit(path, "Sent to Recycle Bin", locator, meta, time=time)
@@ -247,6 +251,11 @@ def recent(f, emit, warn):
         return
     for key in chain([root], root.subkeys()):
         path = RECENT if key is root else RECENT + "\\" + key.name
+        # The key clock is shared. A datetime conversion drops the seventh
+        # digit and can hide a change between main and replayed hive views.
+        ticks = key.cell.LastWriteTime & ((1 << 64) - 1)
+        clock = {"Key last write FILETIME": str(ticks)}
+        clock["Key last write (shared)"] = _filetime(ticks, clock, warn, path, "Key last write")
         for value in key.values():
             if value.name.isdecimal() and value.type == 3:
                 if value.size > 1024 * 1024:
@@ -266,4 +275,4 @@ def recent(f, emit, warn):
                     warn(f"Invalid RecentDocs target in {path} / {value.name}")
                     continue
                 emit(target, "RecentDocs reference", path + " / " + value.name,
-                     {"Key last write (shared)": key.timestamp.isoformat()})
+                     clock.copy())

@@ -1,9 +1,12 @@
 """SRUM Network Data Usage from the main Windows ESE database."""
 from datetime import datetime, timezone
+import json
 import ntpath
 import re
 
 from dissect.esedb.tools.sru import SRU
+
+from .review import unique_metadata
 
 LIMIT = 512 * 1024**2
 ACTION = "Network usage interval"
@@ -16,6 +19,34 @@ def _number(value):
     return int(value)
 
 
+def review_text(raw):
+    """Preserve ambiguous indexed text without letting a JSON decoder pick a winner."""
+    if isinstance(raw, str) and unique_metadata(raw) is not None:
+        return raw
+    fields = {"SRUM metadata status": "Invalid or duplicate fields. Verify the original interval."}
+    if isinstance(raw, str):
+        fields["Indexed metadata (raw)"] = raw
+    return json.dumps(fields)
+
+
+def user_sid(value):
+    """SRUM identifies an account by the recorded SID only."""
+    if isinstance(value, str) and len(value) <= 256 and re.fullmatch(r"[Ss]-[0-9]+(?:-[0-9]+){2,18}", value):
+        return value
+
+
+def citation(fields):
+    """Keep unsigned counters and row identifiers exact in browser and report citations."""
+    result = {}
+    for key in ("Bytes sent", "Bytes received", "AutoIncId"):
+        value = fields.get(key)
+        if type(value) is int and 0 <= value < 1 << 64:
+            result[key] = str(value)
+    if sid := user_sid(fields.get("UserID")):
+        result["UserID"] = sid
+    return result
+
+
 def _row(entry):
     identifier = _number(entry.AutoIncId)
     app = entry.AppId
@@ -24,8 +55,7 @@ def _row(entry):
         raise ValueError
     meta = {"Bytes sent": _number(entry.BytesSent), "Bytes received": _number(entry.BytesRecvd),
             "AutoIncId": identifier, "Table": "Network Data Usage"}
-    sid = entry.UserId
-    if isinstance(sid, str) and re.fullmatch(r"S-\d+(?:-\d+){2,18}", sid):
+    if sid := user_sid(entry.UserId):
         meta["UserID"] = sid
     stamp = entry.TimeStamp
     if not isinstance(stamp, datetime) or stamp.utcoffset() is None:

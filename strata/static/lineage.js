@@ -13,17 +13,28 @@ const openProcess = (() => {
       <button type="submit">Search</button><button type="button" id="treeReset">Reset</button>
     </form>
     <p role="status" id="treeStatus"></p><div id="treeContent"></div>
-    <p class="note">Links use a unique process GUID on the same computer. Check the source records for clock differences, log gaps and PID reuse. A network record alone cannot establish a transfer.</p>`;
+    <p class="note">Links are leads based on a unique process GUID on the same computer. Check the source records for clock differences, log gaps and PID reuse. A network record alone cannot establish a transfer.</p>`;
 
   $("comparePid").onclick=()=>window.openPidHistory();
-  const when=p=>esc(stamp(p.time));
+  const when=p=>esc(p.time || "Undated");
+  function payloadClock(row){
+    const fields=[row.event_time_raw?"Sysmon UtcTime · "+row.event_time_raw:"",row.event_time_status];
+    return fields.some(Boolean)?'<small class="treeClock">'+esc(fields.filter(Boolean).join(" · "))+'</small>':"";
+  }
+  function imageReview(warning,role,path){
+    if(!warning) return "";
+    const value=path?'<bdi class="event-path">'+esc(path)+'</bdi>':"";
+    return '<small class="treeImageWarning"><strong>'+role+'</strong> · '+esc(warning)+value+'</small>';
+  }
   const title=p=>esc(p.name || "Image unavailable");
   const pid=p=>"PID "+esc(p.pid || "unknown");
   const hint=s=>'<div class="treeHint">'+esc(s)+'</div>';
   const branch=p=>`<button type="button" data-focus="${p.id}" class="branchNode">
     <strong><bdi>${title(p)}</bdi></strong><span>${pid(p)}</span>
-    <span class="treeTime">${when(p)}</span><span aria-hidden="true">›</span></button>`;
-  const endpoint=(ip,port)=>esc((ip.includes(":")?"["+ip+"]":ip||"Unknown")+(port?":"+port:""));
+    <span class="treeTime">${when(p)}</span><span aria-hidden="true">›</span>
+    ${imageReview(p.parent_image_warning,"Reported parent image",p.parent_image)}
+    ${payloadClock(p)}${p.lifetime_warning?'<small class="treeClock">'+esc(p.lifetime_warning)+'</small>':""}</button>`;
+  const endpoint=(ip,port)=>esc(networkEndpoint(ip,port));
 
   function pager(key,total){
     const at=state[key], size=state.page_size;
@@ -44,13 +55,21 @@ const openProcess = (() => {
       ${pager("offset",state.total)}</div>`;
   }
 
+  const conflictLink=id=>id?`<button class="treeConflict" data-record="${id}">Inspect conflicting record #${id} ›</button>`:"";
+
   function network(rows){
     return rows.map(n=>`<button class="treeConnection" data-record="${n.id}">
       <span class="treeTime">${when(n)}</span><span>
-        <strong>${esc(n.protocol || "Network")} · ${endpoint(n.source_ip,n.source_port)} → ${endpoint(n.destination_ip,n.destination_port)}</strong>
+        <strong>${networkDirection(n.initiated)} · ${esc(n.protocol || "Network")} · ${endpoint(n.source_ip,n.source_port)} → ${endpoint(n.destination_ip,n.destination_port)}</strong>
         <small>${n.destination_host?esc(n.destination_host)+" · ":""}${title(n)} · ${pid(n)} · Record ${esc(n.record_id||"unknown")}</small>
+        <small>Computer · <bdi>${esc(n.computer)}</bdi> · Case row ${esc(n.id)}</small>
+        ${payloadClock(n)}
+        ${imageReview(n.image_warning,"Network event image",n.image)}
+        ${n.omitted?"<small>Omitted · "+esc(n.omitted)+"</small>":""}
+        ${n.lifetime_warning?"<small>"+esc(n.lifetime_warning)+"</small>":""}
         ${n.reason?"<small>Unlinked · "+esc(n.reason)+"</small>":""}
-      </span><span aria-hidden="true">›</span></button>`).join("");
+      </span><span aria-hidden="true">›</span></button>
+      ${conflictLink(n.conflict_id)}`).join("");
   }
 
   function detail(){
@@ -64,15 +83,21 @@ const openProcess = (() => {
           <button type="button" data-record="${p.id}">Open event 1 · Record ${esc(p.record_id || "unknown")} ›</button>
         </div>
         <div class="treeFacts">
-          <strong>${pid(p)} · ${when(p)}${p.time?" UTC":""}</strong>
+          <strong>${pid(p)} · ${when(p)}</strong>
+          <span>Computer · <bdi>${esc(p.computer)}</bdi> · Case row ${esc(p.id)}</span>
           <span>${esc(p.user || "Account unavailable")}</span>
+          ${payloadClock(p)}
           <bdi class="event-path">${esc(p.image||"Image unavailable")}</bdi>
           <span class="event-path">GUID · ${esc(p.guid||"Unavailable")}</span>
         </div>
-        ${Number(p.pid)>0 && Number(p.pid)<=4294967295?'<button class="pidLink" id="treeComparePid">Compare PID '+esc(p.pid)+' across logs ›</button>':""}
-        ${p.identity_warning?hint("Process identity · "+p.identity_warning):""}
+        ${state.host_usable && Number(p.pid)>0 && Number(p.pid)<=4294967295?'<button class="pidLink" id="treeComparePid">Compare PID '+esc(p.pid)+' across logs ›</button>':""}
+        ${state.host_usable && p.identity_warning?hint("Process identity · "+p.identity_warning):""}
+        ${conflictLink(p.identity_conflict_id)}
         <h3>Ancestor chain · ${num(state.ancestors.length)}</h3>
         ${state.gap?hint(state.gap+(reported.length?" · Reported parent "+reported.join(" · "):"")):""}
+        ${conflictLink(earliest.parent_conflict_id)}
+        ${p.lifetime_warning?hint("Parent link · "+p.lifetime_warning):""}
+        ${imageReview(p.parent_image_warning,"Reported parent image",p.parent_image)}
         <div class="treeChain">
           ${state.ancestors.map(branch).join("")}
           <div class="treeFocus"><strong>${title(p)}</strong><span>${pid(p)}</span><span>Selected</span></div>
@@ -93,20 +118,21 @@ const openProcess = (() => {
     $("treeHost").replaceChildren(...state.hosts.map(host=>new Option(host,host,false,host===state.host)));
     $("treeHost").disabled=state.hosts.length<2;
     const unlinked=state.unlinked_count?`<details class="panel" id="treeUnlinked" ${unlinkedOpen?"open":""}>
-      <summary>Unlinked network records on this computer · ${num(state.unlinked_count)}</summary>
-      <p class="treeNone">These records are separate from the process search. Select a row to inspect its source.</p>
+      <summary>Unlinked network records ${state.host_usable?"on this computer":"under this label"} · ${num(state.unlinked_count)}</summary>
+      <p class="treeNone">Select a row to inspect its source. Compare recorded UTC times with process creation, termination and PID reuse. Clock changes can affect the order.</p>
       ${network(state.unlinked)}${pager("unlinked_offset",state.unlinked_count)}</details>`:"";
     $("treeContent").innerHTML=state.warnings.map(hint).join("")+(state.host?
       `<div class="treeNumbers"><strong>${esc(state.host)}</strong>
-        <span>${num(state.process_count)} process creations</span><span>${num(state.gap_count)} unresolved parents</span>
+        <span>Logged UTC</span><span>${num(state.process_count)} process creations</span><span>${num(state.gap_count)} unresolved parents</span>
         <span>${num(state.connection_count-state.unlinked_count)} of ${num(state.connection_count)} network records linked</span></div>
       <div class="treeLayout">${results()}${detail()}</div>${unlinked}`:
       '<div class="panel empty"><strong>No usable Sysmon process or connection records</strong>'+
-      '<p>Check Evidence coverage for Windows events. This view uses Sysmon event IDs 1 and 3 with a recorded computer name.</p></div>');
+      '<p>Check Evidence coverage for Windows events. This view uses Sysmon event IDs 1 and 3 with a recorded computer name and checks event 5 for conflicting termination times.</p></div>');
   }
 
   async function load(args,anchor){
     const ticket=++request;
+    const origin=document.activeElement;
     const unlinkedOpen=$("treeUnlinked")?.open && args.host===state?.host;
     const status=$("treeStatus");
     status.textContent="Checking Sysmon records…";
@@ -117,6 +143,7 @@ const openProcess = (() => {
       state=data;
       query={...args,host:state.host};
       status.textContent="";
+      const moveFocus=document.activeElement===origin && $("treeContent").contains(origin);
       render(unlinkedOpen);
       if(anchor && !root.hidden){
         const active=root.querySelector(".treePick[aria-pressed=true]");
@@ -124,7 +151,13 @@ const openProcess = (() => {
         if(active && list && active.offsetTop+active.offsetHeight>list.clientHeight){
           list.scrollTop=active.offsetTop-list.clientHeight/2;
         }
-        root.querySelector(anchor)?.scrollIntoView({block:"nearest"});
+        const destination=root.querySelector(anchor);
+        if(moveFocus && destination){
+          const control=destination.querySelector("button") || destination;
+          if(control.tabIndex<0) control.tabIndex=-1;
+          control.focus({preventScroll:true});
+        }
+        destination?.scrollIntoView({block:"nearest"});
       }
     } catch {
       if(ticket!==request) return;

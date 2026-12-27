@@ -32,6 +32,13 @@ def validate_offset(text):
     raise ValueError("Use a UTC offset from -14:00 to +14:00, or leave it unspecified.")
 
 
+def utc_second(instant):
+    """Format a converted wall clock within the Windows timeline range."""
+    if instant.year < 1601:
+        raise OverflowError
+    return instant.isoformat(timespec="seconds") + ".0000000Z"
+
+
 def _decimal(text, maximum=0xffffffff):
     if not text.isascii() or not text.isdecimal() or len(text) > 10 or int(text) > maximum:
         raise ValueError
@@ -75,10 +82,14 @@ def _parse(raw, start, offset, minutes):
     if len(fields) == 18 and fields[17] != "-":
         details["PID"] = _decimal(fields[17])
     time = None
+    details.update({"Recorded precision": "second", "Local time status": "Undated"})
     if minutes is not None:
-        time = (local - timedelta(minutes=minutes)).isoformat(timespec="seconds") + ".0000000Z"
         details.update({"Time basis": "Firewall wall time with analyst-supplied fixed offset",
-                        "UTC offset": offset})
+                        "UTC offset": offset, "Local time status": "Fixed offset"})
+        try:
+            time = utc_second(local - timedelta(minutes=minutes))
+        except OverflowError:
+            details["Local time status"] = "Outside UTC range"
     path = f"{fields[3]} {_endpoint(src, sport)} → {_endpoint(dst, dport)}"
     return path, details, time
 
@@ -121,7 +132,10 @@ def read(f, emit, warn, *, check=lambda: None, utc_offset=None):
             except (ValueError, OverflowError):
                 malformed += 1
                 continue
-            emit(path, _ACTIONS[marker], f"Firewall text · byte offset {start}", details, time=time)
+            locator = f"Firewall text · byte offset {start}"
+            if details["Local time status"] == "Outside UTC range":
+                warn(f"{locator}: time outside the supported UTC range. Record kept undated.")
+            emit(path, _ACTIONS[marker], locator, details, time=time)
             found += 1
         consumed += len(block)
         tail = data[-LIMIT-1:]

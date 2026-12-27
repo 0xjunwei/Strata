@@ -15,14 +15,14 @@
     '<option value="indexed">Indexed</option></select></label>'+
     '<label>Order by<select id="logOrder"><option value="omitted">Most omitted</option><option value="count">Most records</option>'+
     '<option value="id">Event ID</option></select></label><button type="reset">Reset</button></form>'+
-    '<p id="logStatus" role="status"></p><div id="logResults"></div>'+
+    '<p id="logStatus" tabindex="-1" role="status"></p><div id="logResults"></div>'+
     '<div class="pager" id="logPager" hidden><button id="logPrev">Previous</button><span id="logRange"></span><button id="logNext">Next</button></div>'+
     '<p id="logLimits">Counts cover the entire log. Use the timeline for time filters. Exports include all matching event IDs across pages.</p>';
   const source=$("logSource"), form=$("logFilter"), subset=$("logSubset"), order=$("logOrder");
   const results=$("logResults"), status=$("logStatus"), pager=$("logPager"), downloads=$("logExports");
   let sid, version=0, timer, result, selected;
   const count=n=>n==null?"—":num(n);
-  const when=t=>t?'<time title="'+esc(t)+'">'+esc(stamp(t))+'</time>':"—";
+  const when=t=>t?'<time>'+reviewTime(t)+'</time>':"—";
   function row(r,i){
     const record=r.sample_record_id?'<small>Sample record '+esc(r.sample_record_id)+'</small>':"";
     const code=r.indexed?'<button data-open="'+i+'" aria-label="Open '+esc(r.provider)+' event '+esc(r.event_id)+' in timeline">'+esc(r.event_id)+' ›</button>':esc(r.event_id);
@@ -42,7 +42,12 @@
     const notices=[];
     if(legacy) notices.push("Only indexed event IDs are available. Reimport the original log into a new case for decoded counts by ID.");
     if(s.unclassified) notices.push(num(s.unclassified)+" records are outside the breakdown. Provider or ID metadata was invalid or the grouping limit was reached.");
-    if(s.issues) notices.push("Check the "+num(s.issues)+" source warning"+(s.issues===1?"":"s")+" under Source and verification.");
+    if(s.issues){
+      const count=num(s.issues)+" source warning"+(s.issues===1?"":"s");
+      notices.push(count+". "+(s.warnings.length<s.issues?
+        "Source and verification shows "+num(s.warnings.length)+" retained messages.":
+        "See Source and verification for details."));
+    }
     $("logNotice").hidden=!notices.length;
     $("logNotice").textContent=notices.join(" ");
     subset.querySelector('[value="omitted"]').disabled=legacy;
@@ -59,7 +64,10 @@
     $("logRange").textContent=num(offset+1)+"–"+num(Math.min(total,offset+size))+" of "+num(total);
     $("logCSV").href="log-coverage.csv?"+new URLSearchParams(params);
     $("logJSON").href="log-coverage.json?"+new URLSearchParams(params);
-    downloads.hidden=!total;
+    // An unreadable source can have warnings but no event ID rows.
+    // JSON still carries the source, filters and coverage limitations.
+    $("logCSV").hidden=!total;
+    downloads.hidden=false;
   }
   function invalidate(){
     clearTimeout(timer);
@@ -127,8 +135,7 @@
   };
   function move(step){
     if(!result) return;
-    load(result.offset+step*result.page_size);
-    status.scrollIntoView({block:"start"});
+    focusReviewPage(status,load(result.offset+step*result.page_size));
   }
   $("logPrev").onclick=()=>move(-1);
   $("logNext").onclick=()=>move(1);

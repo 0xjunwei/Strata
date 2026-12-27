@@ -22,6 +22,7 @@ def check(ok, message):
 
 def _transcript_zone(root):
     # Exercise the actual installed resources, including the frozen Mac engine.
+    check("America/New_York" in case.transcripts.zone_names(), "offline transcript timezone list")
     source = root / "clock"
     source.mkdir()
     frame = "*" * 22
@@ -57,7 +58,9 @@ def run():
         recovery = next(s["registry"] for s in info["sources"] if s["kind"] == case.SERVICES)
         check(recovery["state"] == "replayed" and recovery["applied"] == 1
               and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")
-        check({s["kind"] for s in info["sources"]} == set(case.READERS) - {case.SRUM, case.firewall.KIND} and all(s["n"] and not s["issues"] for s in info["sources"]),
+        required = set(case.READERS) - {case.SRUM, case.firewall.KIND, *case.EXTRA}
+        check({s["kind"] for s in info["sources"] if s["n"]} == required
+              and all(not s["issues"] and (s["n"] or s["kind"] in case.EXTRA) for s in info["sources"]),
               "artifact parser coverage")
         history = {s["kind"]: s["history"] for s in info["sources"] if s["kind"] in (case.BROWSER, case.VISITS)}
         check(history[case.BROWSER]["state"] == "wal" and history[case.BROWSER]["comparison"]["changed"] == 1

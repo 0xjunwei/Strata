@@ -2,8 +2,9 @@
 from dataclasses import dataclass
 import re
 
-from . import case, indicator_fields, observables, paths
+from . import case, evtx, indicator_fields, observables, paths
 from .lineage import _guid
+from .log_coverage import correlation_computer_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,9 +22,12 @@ class Key:
 # Presentation order also determines the order of choices on a source row.
 _TYPES = {
     "ntfs": ("NTFS reference", "The entry and sequence belong to one volume and may have several names or hard links."),
-    "process": ("Process GUID", "Check the Sysmon field role because an event may refer to a parent or target process."),
+    "process": ("Process GUID", "Check the Sysmon field role because an event may refer to a parent or target process. "
+                "A recorded startup at or between the logged times blocks this link. "
+                "Check creation, exit and PID reuse in Processes before inferring a shared lifetime."),
     "session": ("Logon ID", "A logon ID can recur after a reboot. STRATA excludes matches across indexed "
-                "startup markers on this computer. Missing times or logs can conceal a restart. "
+                "startup markers or beyond a recorded Security 4634 session end on this computer. "
+                "Tied timestamps cannot establish order. Missing times or logs can hide reuse. "
                 "Check Boot activity and account roles before inferring a shared session."),
     "activity": ("Activity ID", "One correlation ID may span several operations on the recorded computer."),
     "sha256": ("SHA-256", "Check the hash scope because a browser may report the digest of a partial download."),
@@ -62,15 +66,6 @@ _PROCESS = ("ProcessGuid", "ParentProcessGuid", "SourceProcessGuid", "TargetProc
 _LOGON = ("LogonId", "SubjectLogonId", "TargetLogonId", "TargetLinkedLogonId")
 
 
-def _computer(value):
-    if not isinstance(value, str) or len(value) > 255 or not value.isprintable():
-        return ""
-    host = value.strip().removesuffix(".").casefold()
-    if host in ("-", "unknown") or not re.fullmatch(r"[\w-]+(?:\.[\w-]+)*", host):
-        return ""
-    return host
-
-
 def _logon(value):
     if type(value) is int:
         number = value
@@ -84,8 +79,9 @@ def _logon(value):
 def _identifiers(kinds, details):
     provider = details.get("Provider")
     if "process" in kinds and isinstance(provider, str) and provider.casefold() == "microsoft-windows-sysmon":
+        roles = evtx.sysmon_roles(details)
         for field in _PROCESS:
-            value = details.get(field)
+            value = (roles if roles is not None else details).get(field)
             if (guid := _guid(value)) and value.isprintable():
                 yield "process", guid, value, field
     if "activity" in kinds:
@@ -93,7 +89,15 @@ def _identifiers(kinds, details):
         if (guid := _guid(value)) and value.isprintable():
             yield "activity", guid, value, "Correlation_ActivityID"
     if "session" in kinds:
-        for field in _LOGON:
+        fields = _LOGON
+        if (isinstance(provider, str) and provider.lower() == evtx.FAILED_LOGON[0]
+                and str(details.get("Event ID")) == "4625"):
+            # Older indexes may retain unsupported target IDs on failures.
+            if (not evtx.security_channel(details) or "SubjectLogonId" in evtx.omitted_logon_fields(details)
+                    or evtx._field_names(details).get("subjectlogonid") != "SubjectLogonId"):
+                return
+            fields = ("SubjectLogonId",)
+        for field in fields:
             value = details.get(field)
             if logon := _logon(value):
                 yield "session", logon, str(value), field
@@ -111,7 +115,7 @@ def _hive_scope(row):
 def _observations(row, source, details, kinds):
     scope = ""
     if source == case.EVENTS and not kinds.isdisjoint(_SCOPED):
-        scope = _computer(details.get("Computer"))
+        scope = correlation_computer_key(details.get("Computer"))
         if scope:
             for kind, canonical, value, field in _identifiers(kinds, details):
                 yield kind, canonical, scope, value, field
@@ -180,6 +184,17 @@ def caution(kind, *sources, fields=()):
         note += " Zone.Identifier is editable, undated metadata. Verify the transfer and any network activity separately."
     if any(source in indicator_fields.LINK_SOURCES for source in sources):
         note += " " + indicator_fields.LINK_CAUTION
+    if case.MEMORY in sources:
+        note += " Check the capture, host and process lifetime."
+        if "Module name" in fields or "Module path" in fields:
+            note += " " + indicator_fields.MODULE_CAUTION
+        if kind in ("ip", "tcp"):
+            note += " Local and foreign endpoints alone cannot establish traffic direction or completion."
+    if case.firewall.KIND in sources:
+        note += (" Verify the firewall line's clock and direction. A matching endpoint or PID "
+                 "does not prove a shared process or completed connection.")
+    if case.transfers.KIND in sources:
+        note += " " + indicator_fields.TRANSFER_CAUTION
     if case.TRANSCRIPTS in sources:
         note += " " + indicator_fields.TRANSCRIPT_CAUTION
     if any(field.startswith(("Old exclusion (", "New exclusion (")) for field in fields):

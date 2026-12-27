@@ -72,6 +72,17 @@ class ClockEventTests(unittest.TestCase):
         self.check_record(SECURITY, "Security", 4616, fields, **fields, OldTime=CURRENT,
                           TargetUserName="private", ProcessID="212", Reason="3")
 
+    def test_provider_clock_literals_survive_projection_without_free_text(self):
+        padded = CURRENT[:-1] + "00Z"
+        whole = PREVIOUS[:19] + "Z"
+        fields = {"PreviousTime": evtx.clock_time(whole), "NewTime": CURRENT,
+                  "Recorded PreviousTime": whole, "Recorded NewTime": padded}
+        self.check_record(SECURITY, "Security", 4616, fields, PreviousTime=whole, NewTime=padded,
+                          **{"Recorded NewTime": "private"})
+        record, = evtx.events(stream(KERNEL, "System", 1, [("NewTime", CURRENT),
+                                ("Recorded NewTime", padded)]), self.fail)
+        self.assertEqual(record["data"], {"NewTime": CURRENT})
+
     def test_kernel_pairs_with_and_without_optional_fields(self):
         fields = dict(OldTime=PREVIOUS, NewTime=CURRENT)
         self.check_record(KERNEL, "System", 1, fields, **fields)

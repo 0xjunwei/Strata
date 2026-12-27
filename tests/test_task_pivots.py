@@ -42,7 +42,8 @@ def build(path):
         sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)", (case.EVENTS, "demo.evtx")).lastrowid
         for number, host in enumerate(("PC1", "PC2", "-"), 1):
             event = evtx.compact(dict(provider="Microsoft-Windows-TaskScheduler", event_id=200,
-                                      channel="Example", record_id=number, computer=host,
+                                      channel="Microsoft-Windows-TaskScheduler/Operational",
+                                      record_id=number, computer=host,
                                       time="2026-04-12T12:11:30.0000000Z",
                                       data={"TaskName": NAME.upper(), "ActionName": IMAGE,
                                             "TaskInstanceId": GUID}))
@@ -94,6 +95,19 @@ class TaskPivotsTests(unittest.TestCase):
         for event in (other, unknown):
             with self.assertRaises(ValueError):
                 self.review((0, first["id"], None), (0, event["id"], index)).read()
+
+    def test_two_missing_computer_names_cannot_link_events_or_bypass_follow(self):
+        first, _, unknown = self.events
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE events SET details=json_remove(details, '$.Computer') WHERE id=?", (first["id"],))
+        review = self.review((0, unknown["id"], None))
+        index, key = next((i, k) for i, k in enumerate(review.read()[1]) if k.kind == "task")
+        result = relationships._scan(review, key, 0, progress=lambda *_: None, stopped=lambda: False)
+        page = relationships._page(review, result, {"role": "TaskName"})
+        self.assertEqual((page["missing_host"], page["other_host"], page["total"]), (2, 0, 0))
+        self.assertEqual(page["all"], 3)  # XML and TaskCache comparisons remain available.
+        with self.assertRaisesRegex(ValueError, "scope"):
+            self.review((0, unknown["id"], None), (0, first["id"], index)).read()
 
     def test_task_guid_and_key_stay_local_to_the_hive(self):
         self.assertEqual(self.hits(self.tree, "task_guid"), {self.entry["id"]})

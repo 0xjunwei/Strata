@@ -1,22 +1,25 @@
 """Check one Scheduler 129 against nearby process creation records in this case."""
 import json
 import re
+from bisect import insort
 from datetime import datetime, timedelta
 
-from . import case, evtx
+from . import boots, case, clock, evtx, pid_events
+from .log_coverage import computer_key, correlation_computer_key
+from .observables import windows_key
+from .review import distinct_fields
 
 
 WINDOW = 3
-TICKS = 10_000_000
+TICKS = clock.TICKS
 MAX_ROWS = 50_000
 MAX_BYTES = 16 * 1024 * 1024
 MAX_RESULTS = 50
-SCHEDULER = "microsoft-windows-taskscheduler"
-PROCESSES = {
-    ("microsoft-windows-sysmon", "1"): ("ProcessId", "Image"),
-    ("microsoft-windows-security-auditing", "4688"): ("NewProcessId", "NewProcessName"),
-}
+STARTUPS = {action: (provider, code, channel)
+            for (provider, code), (channel, kind, action) in evtx.BOOT_EVENTS.items() if kind == "start"}
+ACTIONS = ("Process created", "Process terminated", "Process exited", *STARTUPS)
 LIMITATION = ("Candidates share a computer name and child PID within ±3 seconds. "
+              "Check for startup, process exit or a different Sysmon process using that PID. "
               "Paths are compared as recorded, ignoring case. PID reuse, duplicate logs and clock "
               "differences can mislead. A matching path does not establish task attribution. "
               "Missing records do not rule out execution.")
@@ -24,64 +27,84 @@ LIMITATION = ("Candidates share a computer name and child PID within ±3 seconds
 # Bound the time-index walk itself, even if the window holds mostly unrelated
 # filesystem events. Keep an extra sentinel row to detect an incomplete scan.
 _NEAR = """SELECT id FROM events WHERE time>=? AND time<? ORDER BY time,id LIMIT ?"""
-_FIELDS = """e.id,CASE WHEN length(CAST(e.time AS BLOB))<=28 THEN e.time END,
+_FIELDS = """e.id,CASE WHEN length(CAST(e.time AS BLOB))<=35 THEN e.time END,
              CASE WHEN length(CAST(e.details AS BLOB))<=131072 THEN e.details END,
-             substr(s.path,1,4097),substr(s.sha256,1,65),substr(e.locator,1,1025)"""
-
-
-def _pid(value, *, decimal=False):
-    if not decimal and isinstance(value, str) and re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}", value):
-        value = int(value, 16)
-    if evtx.scheduler_pid(value) is not None:
-        return int(value)
+             substr(s.path,1,4097),substr(s.sha256,1,65),substr(e.locator,1,1025),e.action"""
 
 
 def _utc(stamp):
-    # Use an integer epoch throughout so neither boundary loses its last tick.
-    if not isinstance(stamp, str) or not re.fullmatch(
-            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?Z", stamp):
+    # Use the same UTC rules as PID history, including older explicit UTC
+    # offsets. Keep the case's original spelling on the returned citation.
+    canonical = boots.logged_utc(stamp)
+    if not canonical:
         raise ValueError
-    moment = datetime.fromisoformat(stamp)
-    seventh = int(stamp[26]) if len(stamp) == 28 else 0
-    ticks = ((moment - evtx.EPOCH) // timedelta(microseconds=1)) * 10 + seventh
-    return moment, ticks
+    return datetime.fromisoformat(canonical), clock._ticks(canonical)
 
 
 def _record(row, *, task=False):
-    key, stamp, raw, source, sha, locator = row
+    key, stamp, raw, source, sha, locator, action = row
     if (not 0 < key < 2**53 or not isinstance(raw, str) or
             not isinstance(source, str) or not 0 < len(source) <= 4096 or
             sha is not None and (not isinstance(sha, str) or len(sha) > 64) or
             locator is not None and (not isinstance(locator, str) or len(locator) > 1024)):
         raise ValueError
-    data = json.loads(raw)
-    if not isinstance(data, dict):
-        raise ValueError
-    host, provider = data.get("Computer"), data.get("Provider")
-    if (not isinstance(provider, str) or not isinstance(host, str) or not 0 < len(host) <= 255
-            or host == "-" or not host.isprintable() or re.search(r"\s", host)):
-        raise ValueError
-    code = str(data.get("Event ID"))
-    if task:
-        channel = data.get("Channel")
-        if (provider.casefold() != SCHEDULER or code != "129" or data.get("Category") != "Task"
-                or not isinstance(channel, str) or channel.casefold() != SCHEDULER + "/operational"):
-            raise ValueError
-        pid_field, image_field = "ProcessID", "Path"
-    else:
-        fields = PROCESSES.get((provider.casefold(), code))
-        if not fields or data.get("Category") != "Process":
-            raise ValueError
-        pid_field, image_field = fields
-    pid = _pid(data.get(pid_field), decimal=task)
-    if not pid:
+    data = json.loads(raw, object_pairs_hook=distinct_fields)
+    if not isinstance(data, dict) or not correlation_computer_key(data.get("Computer"), exact=True):
         raise ValueError
     moment, ticks = _utc(stamp)
-    image = evtx._image_name(data.get(image_field))
-    if image and not image.isprintable():
-        image = None
-    return dict(id=key, provider=provider, event_id=int(code), computer=host, pid=pid,
-                time=stamp, image=image, source=source, sha256=sha, locator=locator), moment, ticks
+    pid_raw = pid_field = guid_raw = ""
+    event_time = None
+    if action in STARTUPS:
+        provider, code, channel = STARTUPS[action]
+        if (task or data.get("Category") != "Boot" or data.get("Event ID") != code
+                or str(data.get("Provider")).lower() != provider or str(data.get("Channel")).lower() != channel):
+            raise ValueError
+        kind, pid, image, guid = "startup", None, None, ""
+    else:
+        process = pid_events.project(action, data)
+        if not process or (process["kind"] == "task") != task:
+            raise ValueError
+        kind, pid = process["kind"], process["pid"]
+        image, guid = process["image"] or None, process["guid"]
+        pid_raw, pid_field = process["pid_raw"], process["field"]
+        if guid:
+            guid_raw = data["ProcessGuid"]
+            event_time = process["event_time"] or None
+    return dict(id=key, provider=data["Provider"], event_id=data["Event ID"], computer=data["Computer"],
+                channel=data["Channel"], pid_raw=pid_raw, pid_field=pid_field, guid_raw=guid_raw,
+                pid=pid, time=stamp, image=image, source=source, sha256=sha, locator=locator,
+                kind=kind, guid=guid, event_time=event_time, **evtx.clock_citation(data)), moment, ticks
+
+
+def _conflict(item, markers):
+    """Separate lifetime conflicts and unresolved ties. No marker proves a match."""
+    tie = None
+    first, last = sorted((0, item["delta_ticks"]))
+    for delta, marker in markers:
+        kind = marker["kind"]
+        # A GUID-specific exit can contradict the creation itself even if
+        # it falls outside the two endpoints. The scan already limits both
+        # records to the same host, child PID and logged search window.
+        if kind == "exit" and item["guid"] and item["guid"] == marker["guid"]:
+            if delta < item["delta_ticks"]:
+                return "Logged UTC · exit for this process GUID predates creation", marker
+            if item["event_time"] and marker["event_time"] and marker["event_time"] < item["event_time"]:
+                return "Sysmon UtcTime · exit for this process GUID predates creation", marker
+        if not first <= delta <= last:
+            continue
+        if kind == "startup":
+            return "Startup at or between the records", marker
+        if kind == "exit":
+            if first < delta < last:
+                return "Process exit between the records", marker
+            tie = "Process exit at the same logged time. Order unresolved.", marker
+        # Security and Sysmon can describe the same start at different
+        # times. Only distinct, nonzero Sysmon GUIDs demonstrate reuse.
+        if kind == "start" and item["guid"] and marker["guid"] and item["guid"] != marker["guid"]:
+            if first < delta < last:
+                return "Different Sysmon process GUID for the same PID", marker
+            tie = "Different Sysmon process GUID at the same logged time. Order unresolved.", marker
+    return tie
 
 
 def _path_status(left, right):
@@ -91,7 +114,8 @@ def _path_status(left, right):
         if (not re.match(r"(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+\\|\\Device\\[^\\]+\\)", image, re.I)
                 or any(part in (".", "..") for part in image.split("\\"))):
             return "unresolved"
-    return "match" if left.casefold() == right.casefold() else "mismatch"
+    # Expanding a character into multiple letters can conflate distinct paths.
+    return "match" if windows_key(left) == windows_key(right) else "mismatch"
 
 
 def page(db, args):
@@ -118,10 +142,10 @@ def page(db, args):
         notices.append(f"Only the first {MAX_ROWS:,} timeline rows in the search window were checked.")
     query = f"""SELECT {_FIELDS} FROM ({_NEAR}) t
                 CROSS JOIN events e ON e.id=t.id CROSS JOIN sources s ON s.id=e.source_id
-                WHERE s.kind=? AND e.action='Process created'"""
-    matches = []
-    size = skipped = 0
-    for row in db.execute(query, (*bounds, MAX_ROWS, case.EVENTS)):
+                WHERE s.kind=? AND e.action IN ({','.join('?' for _ in ACTIONS)})"""
+    nearby, markers = [], []
+    size = skipped = starts = 0
+    for row in db.execute(query, (*bounds, MAX_ROWS, case.EVENTS, *ACTIONS)):
         if isinstance(row[2], str):
             size += len(row[2].encode("utf-8"))
         if size > MAX_BYTES:
@@ -133,19 +157,34 @@ def page(db, args):
             skipped += 1
             continue
         delta = ticks - start
-        if (abs(delta) > WINDOW * TICKS or item["pid"] != anchor["pid"]
-                or item["computer"].casefold() != anchor["computer"].casefold()):
+        if (abs(delta) > WINDOW * TICKS or computer_key(item["computer"]) != computer_key(anchor["computer"])
+                or item["kind"] != "startup" and item["pid"] != anchor["pid"]):
             continue
+        # Finish checking the bounded window even after filling the result
+        # list. A later record can contradict an earlier candidate.
+        if item["kind"] != "start" or item["guid"]:
+            markers.append((delta, item))
+        if item["kind"] != "start":
+            continue
+        starts += 1
+        # Keep the nearest rows, not the earliest rows in the index walk.
+        # The case row ID breaks display ties only, never lifetime ties.
+        insort(nearby, (abs(delta), delta, item["id"], item))
+        if len(nearby) > MAX_RESULTS:
+            nearby.pop()
+    if starts > MAX_RESULTS:
+        notices.append(f"Showing the nearest {MAX_RESULTS} of {starts:,} creations checked by logged time.")
+    matches, conflicts = [], []
+    for _, delta, _, item in nearby:
         seconds, fraction = divmod(abs(delta), TICKS)
         item.update(delta_ticks=delta, delta_seconds=f"{'-' if delta < 0 else '+'}{seconds}.{fraction:07d}",
                     path_status=_path_status(anchor["image"], item["image"]))
-        matches.append(item)
-        if len(matches) > MAX_RESULTS:
-            notices.append(f"More than {MAX_RESULTS} candidates. Only the first {MAX_RESULTS} are shown.")
-            matches.pop()
-            break
+        if conflict := _conflict(item, markers):
+            reason, marker = conflict
+            conflicts.append(dict(record=item, reason=reason, boundary=marker))
+        else:
+            matches.append(item)
     if skipped:
-        notices.append(f"Skipped {skipped} incomplete or invalid process records in the search window.")
-    matches.sort(key=lambda item: (abs(item["delta_ticks"]), item["delta_ticks"], item["id"]))
-    return dict(anchor=anchor, candidates=matches, window_seconds=WINDOW, truncated=bool(notices),
+        notices.append(f"Skipped {skipped} incomplete or invalid comparison records in the search window.")
+    return dict(anchor=anchor, candidates=matches, conflicts=conflicts, window_seconds=WINDOW, truncated=bool(notices),
                 notice=" ".join(notices), limitation=LIMITATION)

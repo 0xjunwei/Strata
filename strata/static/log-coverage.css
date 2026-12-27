@@ -32,7 +32,8 @@
 #logResults tr>:is(:first-child,:nth-child(2),:last-child){text-align:left}
 #logResults tbody tr:hover{background:#f7f9fc}
 #logResults tr>:nth-child(2){overflow-wrap:anywhere;min-width:145px;width:42%}
-#logResults tr>:last-child{white-space:nowrap}
+#logResults tr>:last-child{white-space:normal}
+#logResults td time{display:inline-block;width:auto;max-width:100%;overflow-wrap:anywhere;color:inherit}
 #logResults :is(td,th) small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
 #logResults button{padding:0}
 @container (max-width:760px){
@@ -44,7 +45,7 @@
   #logResults tbody tr>th{grid-column:1/-1}
   #logResults tbody :is(td:nth-child(2),td:last-child){grid-column:1/-1}
   #logResults td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px;font-weight:450}
-  #logResults td time{white-space:nowrap;font-size:13px}
+  #logResults td[data-label]{overflow-wrap:anywhere}
   #logResults button{font-size:15px!important}
 }
 @container (max-width:440px){#logFilter{gap:10px;padding:12px}#logFilter button[type=reset]{justify-self:start;min-height:25px;padding:4px 0}}

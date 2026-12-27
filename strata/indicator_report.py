@@ -1,16 +1,15 @@
 """Printable IOC sweep. Only generated ordinal numbers become fragment links."""
-from .report import _STYLE, _text, history_citation, source_hash_label, zone_citation
+from .report import _STYLE, _text, citation_fields, source_hash_label
 
 
 _CSS = """
 main{max-width:1080px;padding:36px clamp(18px,4vw,56px)}
-a{color:#12634e;text-underline-offset:.2em}
-a:focus-visible,:target{outline:2px solid #218466;outline-offset:4px}
+a{color:var(--link);text-underline-offset:.2em}
 .metrics,.cases{display:flex;flex-wrap:wrap;gap:14px;margin:18px 0}
-.metrics{padding:14px 0;border-block:1px solid #bdcec6}
-.metrics div{flex:1 1 130px;color:#4c615b;font-size:.9em}
-.metrics strong{display:block;color:#175f4b;font-size:1.8em}
-.cases section{min-width:0;flex:1 1 270px;padding:16px;background:#f2f7f5}
+.metrics{padding:14px 0;border-block:1px solid var(--border)}
+.metrics div{flex:1 1 130px;color:var(--slate);font-size:.9em}
+.metrics strong{display:block;color:var(--navy);font-size:1.8em}
+.cases section{min-width:0;flex:1 1 270px;padding:16px;background:var(--panel)}
 .cases p,.cases ul,.cases h3{margin-bottom:0}
 .cases ul{color:#78430d;margin-top:8px}
 table{table-layout:fixed;font-size:.94em}
@@ -19,16 +18,16 @@ th:first-child{width:48%}
 tbody th{font-weight:400}
 td strong,td small,th bdi,.marker{display:block}
 td strong{font-size:1.12em}
-td small,.marker{color:#52665f}
+td small,.marker{color:var(--slate)}
 .marker{font-size:.83em;margin-bottom:4px;font-weight:600}
 article h2{margin:0 0 12px;font-size:1.22em}
 article h3{font-size:1.05em;margin:18px 0 8px}
 article h4{margin:12px 0 6px}
 .sample{break-inside:avoid}
-.sample h4{background:#f2f7f5;padding:9px 10px}
+.sample h4{background:var(--panel);padding:9px 10px}
 .sample dl div{padding:4px 0}
 .span{font-size:.93em;margin-bottom:4px}
-.count{font-variant-numeric:tabular-nums;color:#175f4b}
+.count{font-variant-numeric:tabular-nums;color:var(--navy)}
 code{font:.94em/1.45 ui-monospace,Consolas,monospace}
 @media screen and (max-width:640px){
  main{margin:0;padding:18px 12px}
@@ -39,7 +38,7 @@ code{font:.94em/1.45 ui-monospace,Consolas,monospace}
  main{padding:0;max-width:none}
  a{color:inherit;text-decoration:none}:target{outline:none}
  .metrics div,.cases section{flex:1}.cases section{padding:0}
- .sample h4{padding:4pt 0;border-bottom:1pt solid #638b7e}
+ .sample h4{padding:4pt 0;border-bottom:1pt solid #7392ad}
  .sample dl div{padding:2pt 0}th,td{padding:5pt}
  .back{display:none}
 }
@@ -83,9 +82,10 @@ def _sample(number, sample):
         ("Matched field", sample["field"]),
         ("Observed value", sample["observed"]),
         ("Name", sample["name"]),
-        ("Path", sample["path"]),
-        ("Case row ID", sample["id"]),
     ]
+    if sample["kind"] != "Cloud transfers":
+        fields.append(("Path", sample["path"]))
+    fields.append(("Case row ID", sample["id"]))
     if sample.get("record") is not None or sample["kind"] == "Windows events":
         fields.append(("EVTX EventRecordID", sample.get("record")))
     fields.extend([
@@ -93,8 +93,7 @@ def _sample(number, sample):
         (source_hash_label(sample["kind"]), sample["sha256"] or "Unavailable"),
         ("Record locator", sample["locator"]),
     ])
-    fields.extend(history_citation(sample["kind"], sample.get("history")).items())
-    fields.extend(zone_citation(sample["kind"], sample.get("zone")).items())
+    fields.extend(citation_fields(sample))
     rows = "".join(f"<div><dt>{key}</dt><dd>{_value(value)}</dd></div>" for key, value in fields)
     return (f'<section class="sample"><h4>Sample {number} · {_value(sample["kind"])}</h4>'
             f"<dl>{rows}</dl></section>")
@@ -107,6 +106,8 @@ def _detail(number, case, row, limit):
     sources = " · ".join(f"{_value(kind)} ({count:,})" for kind, count in row["by_source"].items())
     fields = " · ".join(f"{_value(k)} ({n:,})" for k, n in row.get("by_field", {}).items())
     roles = f'<p class="span">First matching field per record · {fields}</p>' if fields else ""
+    if row.get("sample_limited"):
+        roles += '<p class="span">Large examples reached the text limit. The count includes every match.</p>'
     samples = row["samples"][:limit]
     records = "".join(_sample(i, sample) for i, sample in enumerate(samples, 1))
     times = (f'First (UTC) {_value(row["first"])} · Last (UTC) {_value(row["last"])}'

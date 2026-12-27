@@ -1,0 +1,414 @@
+"""Bounded cross-case review. Match typed values, never assume a shared host or lifetime."""
+import csv
+import io
+import json
+import re
+import sqlite3
+from collections import Counter
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
+from .manager import readonly
+
+LIMIT = 2000
+MAX_BYTES = 12 * 1024**2
+FILE_TYPES = ("filename", "path", "sha256")
+STAGES = ("Download", "Write", "Rename", "Process start", "Network", "Client transfer", "Defender", "Deletion", "Recycle Bin", "Content available")
+LIMITS = ("Matches are observations. Compare each host, source and clock. A shared path, account, "
+          "address or PID cannot establish identity, execution or transfer. Counts can include copies. "
+          "An absent stage means no matching record in this selection. Verify coverage independently.")
+DETAILS = set("""Provider|Channel|Event ID|Record ID|Computer|User|User SID|User name|Image|ParentImage|Process|
+ProcessId|ProcessGuid|ParentProcessGuid|ParentProcessId|NewProcessId|NewProcessName|TargetFilename|
+File SHA-256|Hashes|File reference|Parent reference|Reason mask|USN|State|Status|DestinationIp|DestinationPort|
+SourceIp|SourcePort|Initiated|Protocol|Direction|Action Name|Threat Name|Detection ID|Path|PID|PPID|
+CSV method|Exit evidence|Tree depth|Offset|Offset (V)|Offset (P)|Lifetime warning|Time basis|Capture SHA-256|
+Volatility version|Plugin|Plugin version|Module path|Module name|Object name|Object type|Handle|Granted access|
+Service|Service type|Display name|Tag|Protection|Start VPN|End VPN|Context|Local address|Local port|Foreign address|
+Foreign port|Recorded creation|Recorded exit|Recorded load|Created (UTC)|Exited (UTC)|Loaded (UTC)|UtcTime|
+Event creation SystemTime|Event creation FILETIME|Event creation status|Local time status|IANA zone|UTC offset|
+LogonType|TargetUserName|TargetUserSid|TargetDomainName|SubjectUserName|SubjectUserSid|SubjectDomainName|
+SubjectLogonId|TargetLogonId|MemberName|MemberSid|ObjectDN|ObjectGUID|AttributeLDAPDisplayName|OperationType|
+ServiceName|IpAddress|IpPort|ShareName|RelativeTargetName|TicketEncryptionType|TicketOptions|QueryName|
+QueryResults|QueryStatus|SubStatus|AuthenticationPackageName|WorkstationName|PrivilegeList""".replace("\n", "").split("|"))
+
+
+for code in directory.EVENTS:
+    DETAILS.update(directory.roles(code))
+DETAILS.update(("Packet SHA-256", "Interface", "Wire bytes", "Captured bytes", "IP bytes", "VLAN", "TCP flags",
+                "Transport payload bytes", "Flow", "Direction", "Recorded ticks", "Ticks per second", "Interface offset (s)",
+                "Time status", "DNS ID", "Question type", "DNS role", "Response code", "Answer count", "Decode warning",
+                "SMB2 command", "SMB2 role", "Message ID", "SMB2 status", "Transfer state", "Evidence", "Client",
+                "Bytes sent", "Bytes received", "Size field", "Local time", "Local time status"))
+DETAILS.update(("JobId", "BytesTransferred", "BytesTotal", "FilesTransferred", "FilesTotal", "TransferType",
+                "ErrorCode", "ResultCode"))
+DETAILS.update(("ScriptBlockId", "RunspaceId", "HostId", "MessageNumber", "MessageTotal",
+                "EventNamespace", "Operation", "Name", "Type", "Consumer", "Filter", "Execution_ProcessID"))
+DETAILS.update(("Recorded timestamp", "Visit ID", "From visit", "Visit type", "Place ID",
+                "Activity ID bytes", "Activity type", "Recorded end", "End (UTC)", "End status",
+                "Property", "BITS identifier", "Blob SHA-256", "Blob bytes", "Table"))
+DETAILS.update(("Paired $R in folder", "Paired $R NTFS reference", "Paired $R SHA-256", "Paired $R bytes", "Paired size matches", "Original size"))
+DETAILS.update(("Item index", "Item type", "Registry key", "Key last write (UTC)", "Device", "Instance",
+                "File modified FILETIME", "File modified (UTC)", "Item name", "Drive", "Bus", "Context",
+                "LSN", "Previous LSN", "Transaction", "Client", "Redo", "Undo", "Target attribute",
+                "Store ID", "Volume ID", "Volume bytes", "Hash scope", "FILETIME"))
+DETAILS.update(("Directory fields omitted", "Logon fields omitted", "LogonGuid", "TargetLogonGuid"))
+DIRECTORY_MODES = ("directory", "directory-changes", "directory-auth")
+
+
+def _directory(mode, key, data):
+    if (str(data.get("Provider")).lower() != directory.PROVIDER or not evtx.security_channel(data)
+            or type(data.get("Event ID")) is not int):
+        return {}
+    code = data["Event ID"]
+    family = directory.family(code)
+    if not family or (mode == "directory-changes" and code not in directory.AUDIT):
+        return {}
+    if mode == "directory-auth" and code not in directory.AUTH:
+        return {}
+    if not key:
+        return {"Security audit": family}
+    matches = {}
+    for role in ("Computer", "MemberName", "MemberSid", "TargetUserName", "TargetSid", "SubjectUserName",
+                 "SubjectUserSid", "TargetUserSid", "ObjectDN", "ObjectGUID", "OldObjectDN", "NewObjectDN",
+                 "OldTargetUserName", "NewTargetUserName", "ObjectName", "ServiceName", "IpAddress"):
+        value = data.get(role)
+        if isinstance(value, str) and value not in ("", "-") and observables.windows_key(value) == key:
+            label = "Group" if code in directory.GROUP and role == "TargetUserName" else role
+            matches[label] = value
+    for _, value, role in indicator_fields._accounts(data):
+        if observables.windows_key(value) == key:
+            matches[role] = value
+    return matches
+
+
+def _stages(kind, action, data, roles):
+    if kind == "USN Journal":
+        return [stage for text, stage in (("File created", "Write"), ("Data overwritten", "Write"),
+                ("Rename ·", "Rename"), ("File deleted", "Deletion")) if text in action]
+    if kind == case.BROWSER or (kind == case.artifact_databases.FIREFOX and "Firefox destination" in roles):
+        return ["Download"]
+    if kind == "Recycle Bin":
+        return ["Recycle Bin", "Content available"] if data.get("Paired $R SHA-256") else ["Recycle Bin"]
+    if kind == case.transfers.KIND and case.transfers.client_action(data) == action:
+        return ["Client transfer"]
+    if kind == case.MEMORY and action == "Memory network endpoint" and "Owner" in roles:
+        return ["Network"]
+    if kind != case.EVENTS:
+        return []
+    provider, code = str(data.get("Provider")).lower(), str(data.get("Event ID"))
+    if provider == "microsoft-windows-sysmon" and evtx.sysmon_channel(data):
+        if "TargetFilename" in roles:
+            return {"11": ["Write"], "23": ["Deletion"], "26": ["Deletion"]}.get(code, [])
+        if "Image" in roles or "Hashes" in roles:
+            return {"1": ["Process start"], "3": ["Network"]}.get(code, [])
+    if (provider == "microsoft-windows-security-auditing" and code == "4688"
+            and evtx.security_channel(data) and "NewProcessName" in roles):
+        return ["Process start"]
+    if provider == defender.PROVIDER and "Path" in roles and code != "5007":
+        return ["Defender"]
+    return []
+
+
+def _match(mode, key, row, data):
+    _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == "artifacts":
+        if kind == case.EVENTS:
+            if data.get("Category") not in ("WMI", "PowerShell", "BITS"):
+                return {}
+        elif kind not in case.EXTRA and kind != "Recycle Bin":
+            return {}
+        elif kind == case.packets.KIND:
+            return {}
+        if not key:
+            return {"Observation": action}
+        return {role: field for role, field in (("Path", path), ("Name", name), ("Source", row[10]),
+                ("Computer", data.get("Computer")), ("Registry key", data.get("Registry key")))
+                if isinstance(field, str) and observables.windows_key(field) == key}
+    if mode in ("network", "transfers"):
+        if kind == case.artifact_databases.BITS:
+            return {} if key else {"Observation": action}
+        if kind == case.EVENTS:
+            provider = str(data.get("Provider")).lower()
+            number = data.get("Event ID")
+            if (provider == evtx.BITS_CLIENT and number in evtx.BITS_EVENTS
+                    and str(data.get("Channel")).lower() == evtx.BITS_CLIENT + "/operational"):
+                return {} if key else {"Observation": action}
+            if (provider == "microsoft-windows-sysmon" and evtx.sysmon_channel(data)
+                    and number in (3, 22)):
+                pass
+            elif provider == directory.PROVIDER and evtx.security_channel(data) and number in (5140, 5145):
+                pass
+            else:
+                return {}
+        elif kind == case.MEMORY:
+            if action != "Memory network endpoint":
+                return {}
+        elif kind not in (case.packets.KIND, case.firewall.KIND, case.transfers.KIND, case.SRUM):
+            return {}
+        if mode == "transfers" and kind not in (case.transfers.KIND, case.SRUM):
+            return {}
+        if not key:
+            return {"Observation": action}
+        mode, key = key
+    if mode in DIRECTORY_MODES:
+        return _directory(mode, key, data) if kind == case.EVENTS else {}
+    if mode.startswith("memory"):
+        if kind != case.MEMORY or (key is not None and data.get("PID") != key):
+            return {}
+        if mode == "memory-process" and action != "Memory process observed":
+            return {}
+        if mode == "memory-region" and action != "Memory region flagged":
+            return {}
+        return {"Observation": action}
+    matches = {}
+    for field_type, value, role in indicator_fields.fields(
+            frozenset([mode]), kind, name, path, historical, status, data, entity=entity, action=action):
+        try:
+            if field_type == mode and observables.key(mode, value) == key:
+                matches[role] = value
+        except ValueError:
+            continue
+    return matches
+
+
+def _record(index, row, data, roles, mode):
+    eid, kind, _, path, action, time, locator, _, historical, status, source, sha256, entity = row
+    if time is not None and evtx.clock_time(time) != time:
+        raise ValueError("Noncanonical case time. Check the original record before combining cases.")
+    details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
+    if kind in (case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
+        for citation in report.source_citations(kind, data).values():
+            for label, field in citation.items():
+                details[label] = json.dumps(field, ensure_ascii=False) if isinstance(field, (list, dict)) else str(field)
+    if kind == case.EVENTS:
+        details.update({k: v for k, v in evtx.clock_citation(data).items() if v})
+    if kind == case.artifact_databases.ACTIVITY and isinstance(data.get("Windows application IDs"), list):
+        details["Windows application IDs"] = json.dumps(data["Windows application IDs"], ensure_ascii=False)
+    if kind == case.packets.KIND and isinstance(data.get("DNS addresses"), list):
+        details["DNS addresses"] = ", ".join(map(str, data["DNS addresses"][:32]))
+    if kind == case.MEMORY:
+        details.update(case.memory.clock_citation(data))
+    stages = list(dict.fromkeys(_stages(kind, action, data, roles))) if mode in FILE_TYPES else []
+    if mode in DIRECTORY_MODES:
+        stages = [directory.family(data["Event ID"])]
+        if data["Event ID"] in directory.GROUP:
+            details["Target role"] = "Group. The member and actor are separate roles."
+    return dict(case_index=index, id=eid, time=time, action=action, kind=kind, path=path,
+                historical_path=historical, path_status=status, host=details.get("Machine" if kind == case.TRANSCRIPTS else "Computer"),
+                reference=entity if kind in ("MFT", "USN Journal") else None,
+                stages=stages, matches=roles, details=details, source=source, sha256=sha256, locator=locator)
+
+
+def _related(db, refs):
+    # Follow an NTFS segment AND sequence only inside this volume's case.
+    if not refs:
+        return
+    history = case._has_paths(db)
+    columns = "h.path,h.status" if history else "NULL,NULL"
+    join = "LEFT JOIN historical h ON h.event_id=e.id" if history else ""
+    slots = ",".join("?" for _ in refs)
+    yield from db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,e.details,
+        {columns},s.path,s.sha256,e.entity FROM events e JOIN sources s ON s.id=e.source_id {join}
+        WHERE e.entity IN ({slots}) AND s.kind IN ('MFT','USN Journal')""", tuple(refs))
+
+
+def _annotate_tree(record, stack):
+    """Cite the parent's CSV row only when the exported tree supports the edge."""
+    data = record["details"]
+    if data.get("CSV method") != "pstree":
+        return
+    depth = data.get("Tree depth")
+    if not depth or not depth.isdecimal() or len(depth) > 4:
+        stack.clear()
+        return
+    depth = int(depth)
+    if depth == 0 or stack.get("source") != record["source"]:
+        stack.clear()
+        stack["source"] = record["source"]
+    parent = stack.get(depth-1)
+    if depth:
+        if (parent and parent["details"].get("PID") == data.get("PPID") and
+                data.get("PPID") != data.get("PID") and parent["time"] and record["time"] and
+                parent["time"] < record["time"] and
+                not parent["details"].get("Lifetime warning") and not parent["details"].get("Exit time status") and
+                record["time"] < parent["details"].get("Exited (UTC)", "Z")):
+            data["Tree parent case row"] = str(parent["id"])
+            data["Tree parent image"] = parent["path"]
+        else:
+            data["Tree caution"] = "Missing or conflicting parent in the exported tree"
+    for level in range(depth, stack.get("last", -1) + 1):
+        stack.pop(level, None)
+    stack["last"] = depth
+    stack[depth] = record
+
+
+def _process_views(records):
+    # Only compare methods generated together from the same hashed capture.
+    # Keep standalone exports distinct. A scan-only record can be stale.
+    groups = {}
+    for r in records:
+        d = r["details"]
+        if (r["action"] == "Memory process observed" and d.get("Capture SHA-256") and
+                r["time"] and d.get("PID") and d.get("Process") and not d.get("Lifetime warning")):
+            key = (r["case_index"], d["Capture SHA-256"], d["PID"], r["time"], d["Process"])
+            groups.setdefault(key, []).append(r)
+    for group in groups.values():
+        methods = Counter(r["details"].get("CSV method") for r in group)
+        for r in group:
+            r["details"]["Matching observations"] = ", ".join(
+                f"{k} × {n}" for k, n in methods.items() if k)
+
+
+def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None, stopped=lambda: False):
+    if not 1 <= len(paths) <= combined.MAX_CASES:
+        raise ValueError("Select one to eight distinct cases.")
+    if not isinstance(value, str) or len(value) > 4096:
+        raise ValueError("Invalid investigation value.")
+    if mode in ("network", "transfers"):
+        key = None
+        if value:
+            try:
+                key = ("ip", observables.key("ip", value))
+            except ValueError:
+                key = ("filename", observables.key("filename", value))
+    elif mode == "artifacts" or mode in DIRECTORY_MODES:
+        key = observables.windows_key(value)
+    elif mode in ("memory", "memory-process", "memory-region"):
+        if value and (not re.fullmatch("[0-9]{1,10}", value) or int(value) >= 2**32):
+            raise ValueError("Use a decimal PID or leave it empty.")
+        key = int(value) if value else None
+    elif mode in observables.KINDS:
+        key = observables.key(mode, value)
+    else:
+        raise ValueError("Choose a supported investigation type.")
+    for bound in (start, end):
+        if not isinstance(bound, str) or (bound and not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", bound)):
+            raise ValueError("Use a UTC date and time to whole seconds.")
+    first = timeline._second(start) + ".0000000Z" if start else None
+    last = timeline._second(end) + ".9999999Z" if end else None
+    if first and last and last < first:
+        raise ValueError("The end precedes the start.")
+    paths = [Path(path).absolute() for path in paths]
+    stamps = combined._stamps(paths)
+    cases, results = [], []
+    size = 0
+    for index, path in enumerate(paths):
+        seen, matched, refs = 0, set(), set()
+        tree = {}
+        with closing(readonly(path)) as db:
+            db.set_progress_handler(lambda: int(stopped()), 5000)
+            db.execute("BEGIN")
+            title, = db.execute("SELECT title FROM info").fetchone()
+            inputs = dict(db.execute("SELECT kind,count(*) FROM sources GROUP BY kind"))
+            issues, = db.execute("SELECT coalesce(sum(issues),0) FROM sources").fetchone()
+            trusted_trees = {label for label, in db.execute(
+                "SELECT path FROM sources WHERE kind=? GROUP BY path HAVING count(*)=1 AND max(issues)=0",
+                (case.MEMORY,))}
+            stats = dict(title=title, inputs=inputs, warnings=issues, hosts=Counter(), stages=Counter(),
+                         direct=0, related=0, undated=0, ambiguous=0)
+            if case._has_paths(db):
+                provenance = db.execute("SELECT image FROM provenance").fetchone()
+                if provenance and (image := review.unique_metadata(provenance[0])):
+                    stats["shadow"] = image.get("shadow")
+            cases.append(stats)
+
+            def consume(rows, related=False):
+                nonlocal seen, size
+                for row in rows:
+                    if seen % 512 == 0:
+                        if stopped():
+                            raise jobs.Cancelled
+                        progress(index+1, "Reviewing source fields", seen)
+                    seen += 1
+                    if row[0] in matched:
+                        continue
+                    if first or last:
+                        when = row[5]
+                        if not when or (first and when < first) or (last and when > last):
+                            continue
+                    data = review.unique_metadata(row[7])
+                    if data is None:
+                        stats["ambiguous"] += 1
+                        continue
+                    roles = {"Same case NTFS reference": row[-1]} if related else _match(mode, key, row, data)
+                    if not roles:
+                        continue
+                    record = _record(index, row, data, roles, mode)
+                    if stats.get("shadow"):
+                        record["details"]["Shadow store"] = stats["shadow"]["id"]
+                        record["details"]["Shadow creation FILETIME"] = stats["shadow"]["filetime"]
+                    if mode in ("memory", "memory-process") and key is None and not (
+                            first or last) and record["source"] in trusted_trees:
+                        _annotate_tree(record, tree)
+                    size += len(json.dumps(record))
+                    if len(results) >= LIMIT or size > MAX_BYTES:
+                        raise ValueError("Over 2,000 rows or 12 MiB. Narrow the selection or use the timeline.")
+                    if record["reference"] and re.fullmatch(r"ntfs:[0-9]+:[1-9][0-9]*", row[-1]):
+                        refs.add(row[-1])
+                        if len(refs) > 256:
+                            raise ValueError("Over 256 NTFS references. Choose a more specific path.")
+                    matched.add(row[0])
+                    results.append(record)
+                    stats["related" if related else "direct"] += 1
+                    stats["undated"] += int(record["time"] is None)
+                    stats["stages"].update(record["stages"])
+                    if isinstance(record["host"], str) and record["host"]:
+                        stats["hosts"][record["host"]] += 1
+
+            try:
+                for _, sql, params in indicators._queries(db, {(mode, key)}):
+                    consume(db.execute(sql, params))
+                consume(_related(db, refs), True)
+            except sqlite3.OperationalError:
+                if stopped():
+                    raise jobs.Cancelled from None
+                raise
+    if stopped():
+        raise jobs.Cancelled
+    if stamps != combined._stamps(paths):
+        raise ValueError("A selected case changed during review. Run the investigation again.")
+    results.sort(key=lambda r: (r["time"] is None, r["time"], r["case_index"], r["id"]))
+    _process_views(results)
+    stages, limits = [], LIMITS
+    if mode in FILE_TYPES:
+        stages = list(STAGES)
+    if mode in DIRECTORY_MODES:
+        stages = ["Authentication", "Privileges", "Accounts", "Groups", "Directory objects"]
+        limits += (" Compare the recorded computer and domain on each row. Account events can be local. "
+                   "A ticket request alone cannot establish a session. Verify audit outcomes in the original log.")
+    flows = {}
+    for r in results:
+        d = r["details"]
+        if r["kind"] != case.packets.KIND or "Flow" not in d:
+            continue
+        key = r["case_index"], r["source"], r["sha256"], d["Flow"]
+        a = f'{d["SourceIp"]} · {d["SourcePort"]}'
+        b = f'{d["DestinationIp"]} · {d["DestinationPort"]}'
+        forward = d["Direction"] == "A to B"
+        flow = flows.setdefault(key, dict(case_index=r["case_index"], source=r["source"], sha256=r["sha256"],
+                                          flow=d["Flow"], protocol=d["Protocol"], first=r["time"], a=a if forward else b,
+                                          b=b if forward else a, ab=0, ba=0, packets=0))
+        flow["ab" if forward else "ba"] += int(d["Transport payload bytes"])
+        flow["packets"] += 1
+        flow["last"] = r["time"]
+    if flows:
+        limits += (" Flow counts cover matched packets only. A is the first observed endpoint. Transport payload "
+                   "counts include retransmissions. A tuple cannot identify a process or prove receipt.")
+    return dict(version=__version__, start=first, end=last, flows=list(flows.values()), generated=datetime.now(timezone.utc).isoformat(), mode=mode, value=value,
+                cases=cases, records=results, stages=stages, limits=limits)
+
+
+def export_csv(report):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    columns = list(report["records"][0]) if report["records"] else []
+    writer.writerow(["case_title", "mode", "value", "start", "end", "limits", *columns])
+    for r in report["records"]:
+        values = [report["cases"][r["case_index"]]["title"], report["mode"], report["value"],
+                  report["start"], report["end"], report["limits"]]
+        values.extend(json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v for v in r.values())
+        writer.writerow(timeline._spreadsheet(v) for v in values)
+    return output.getvalue().encode("utf-8-sig")

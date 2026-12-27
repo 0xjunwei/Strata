@@ -6,7 +6,8 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, evtx, indicator_fields, zone
+from . import __version__, case, evtx, indicator_fields, review, srum, zone
+from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
@@ -26,7 +27,7 @@ ACTIONS = {
     "zone": (zone.ACTION,),
     "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
                "BAM activity", "DAM activity"),
-    "network": ("Network usage interval", "Network connection recorded"),
+    "network": (srum.ACTION, evtx.SYSMON[3][1]),
     "firewall": ("Firewall allow", "Firewall drop"),
     "transfer": ("Upload started", "Upload completed", "Upload finished", "Upload failed", "Upload cancelled",
                  "Download started", "Download completed", "Download failed", "Download cancelled"),
@@ -55,7 +56,9 @@ FIELDS = ("id", "time", "kind", "action", "name", "path", "entity", "historical_
 
 def _second(value):
     dt = datetime.fromisoformat(value)
-    if dt.tzinfo or dt.microsecond:
+    # fromisoformat truncates after microseconds. Check the original
+    # fraction so a nonzero seventh FILETIME digit cannot widen a filter.
+    if dt.tzinfo or dt.microsecond or re.search(r"[.,][0-9]*[1-9]", value):
         raise ValueError("Use UTC to whole seconds.")
     return dt.isoformat(timespec="seconds")
 
@@ -91,20 +94,24 @@ def _fold_provider(raw):
 
 
 def _log_match(raw, source, key, needle, path, action):
-    try:
-        fields = json.loads(raw)
-    except (TypeError, ValueError, RecursionError):
+    if source == case.SRUM:
+        # Reporting intervals carry a SID but no endpoint or account name.
+        if key != "principal" or action != srum.ACTION:
+            return 0
+        fields = review.unique_metadata(raw)
+        sid = srum.user_sid(fields.get("UserID")) if fields else None
+        return int(bool(sid) and sid.lower() == needle)
+    fields = review.unique_metadata(raw)
+    if fields is None:
         return 0
-    if not isinstance(fields, dict):
-        return 0
-    if source in indicator_fields.LINK_SOURCES:
+    if source in indicator_fields.LINK_SOURCES or source == case.packets.KIND:
         # Keep literal IP mentions consistent with the indicator sweep.
         # Arguments, working directories and display text aren't endpoints.
         if key != "ip":
             return 0
         hosts = indicator_fields.fields({"ip"}, source, "", path, None, None, fields, action=action)
         return int(any(_address(value) == needle for _, value, _ in hosts))
-    if source in (case.ZONE, case.VISITS, case.BROWSER):
+    if source in (case.ZONE, case.VISITS, case.BROWSER, case.artifact_databases.FIREFOX):
         # A URL host is a mention. Do not treat its query string, userinfo,
         # redirect text or port as an address, a principal or a connection.
         if key != "ip":
@@ -112,11 +119,20 @@ def _log_match(raw, source, key, needle, path, action):
         hosts = indicator_fields.url_hosts({"ip"}, fields, zone=source == case.ZONE)
         return int(any(_address(value) == needle for _, value, _ in hosts))
     if key == "principal":
+        if source == case.EVENTS and (fields.get("Category") == "Defender" or evtx.sysmon_role_event(fields)):
+            accounts = indicator_fields.fields({"account"}, source, "", path, None, None, fields, action=action)
+            for _, value, _ in accounts:
+                if value != value.strip():
+                    continue
+                name = windows_key(value)
+                if needle in (name, name.split("\\")[-1], name.split("@")[0]):
+                    return 1
+            return 0
         for field in (("User", "RunAs user") if source == case.TRANSCRIPTS else USER_FIELDS):
             name = fields.get(field)
             if not isinstance(name, str) or not name:
                 continue
-            name = name.casefold()
+            name = windows_key(name)
             # Volatility sessions may report DOMAIN/user. Preserve the
             # observation's spelling and normalize only during comparison.
             if field == "User name":
@@ -125,7 +141,7 @@ def _log_match(raw, source, key, needle, path, action):
                                  "AccountName": "AccountDomain"}.get(field, "DomainName"))
             if needle in (name, name.split("\\")[-1], name.split("@")[0]):
                 return 1
-            if isinstance(domain, str) and domain and needle == domain.casefold()+"\\"+name:
+            if isinstance(domain, str) and domain and needle == windows_key(domain)+"\\"+name:
                 return 1
     else:
         for field in ADDRESS_FIELDS:
@@ -186,18 +202,32 @@ def _filter(db, args, *, times_only=False):
     join = " LEFT JOIN historical h ON h.event_id=e.id" if has_paths else ""
     columns = ("h.path AS historical_path, h.status AS path_status, h.explanation AS path_explanation"
                if has_paths else "NULL AS historical_path, NULL AS path_status, NULL AS path_explanation")
+    if "time_scope" in args:
+        scope = args["time_scope"]
+        if scope not in ("dated", "undated"):
+            raise ValueError("Choose dated or undated records.")
+        if scope == "undated" and (args.get("start") or args.get("end")):
+            raise ValueError("Clear both UTC bounds to review undated records.")
+        # Test the indexed instant only. A local clock or a list of UTC
+        # candidates in the details cannot put the record into UTC order.
+        clauses.append("(e.time IS NULL)=1" if scope == "undated" else "e.time IS NOT NULL")
+        conditions["time_scope"] = scope
     reg_order = _registry(db, args, clauses, params, conditions)
     activity_source = _ACTIVITY_SOURCES.get(args.get("activity"))
+    network = args.get("activity") == "network"
+    if network:
+        clauses.append("((s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?) OR s.kind=?)")
+        params.extend((case.SRUM, srum.ACTION, case.EVENTS, evtx.SYSMON[3][1], case.packets.KIND))
     if activity_source:
         clauses.append("s.kind=?")
         params.append(activity_source)
     if "pid" in args:
         from . import timeline_pid
         pid = timeline_pid.number(args["pid"])
-        db.create_function("recorded_pid", 3, timeline_pid.recorded, deterministic=True)
+        db.create_function("matches_pid", 4, timeline_pid.matches, deterministic=True)
         clauses.append("s.kind IN (" + ",".join("?" for _ in timeline_pid.KINDS) + ")")
         params.extend(timeline_pid.KINDS)
-        clauses.append("recorded_pid(s.kind,e.action,e.details)=?")
+        clauses.append("matches_pid(s.kind,e.action,e.details,?)")
         params.append(pid)
         conditions["pid"] = str(pid)
     if any(args.get(key) for key in EVENT_FILTERS):
@@ -206,7 +236,8 @@ def _filter(db, args, *, times_only=False):
     elif args.get("principal") or args.get("ip"):
         kinds = [case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML, case.TRANSCRIPTS]
         if args.get("ip") and not args.get("principal"):
-            kinds.extend((case.firewall.KIND, case.ZONE, case.VISITS, case.BROWSER, *indicator_fields.LINK_SOURCES))
+            kinds.extend((case.firewall.KIND, case.ZONE, case.VISITS, case.BROWSER, case.artifact_databases.FIREFOX,
+                          case.packets.KIND, *indicator_fields.LINK_SOURCES))
         clauses.append("s.kind IN (" + ",".join("?" for _ in kinds) + ")")
         params.extend(kinds)
     if args.get("principal") or args.get("ip"):
@@ -311,7 +342,7 @@ def _filter(db, args, *, times_only=False):
                                             AND json_extract(e.details,'$."Event ID"') IN ({marks})"""))
             params.extend(int(code) for code in codes)
         elif key in ("principal", "ip"):
-            value = _address(value.strip()) if key == "ip" else value.strip().casefold().replace("/", "\\")
+            value = _address(value.strip()) if key == "ip" else windows_key(value.strip()).replace("/", "\\")
             clauses.append(_event_test("log_match(e.details,s.kind,?,?,e.path,e.action)=1"))
             params.extend([key, value])
         elif key == "detail":
@@ -330,7 +361,7 @@ def _filter(db, args, *, times_only=False):
             clauses.append("h.status=?" if has_paths else "0")
             if has_paths:
                 params.append(value)
-        elif key == "activity" and value not in ("zone", "shortcut"):
+        elif key == "activity" and value not in ("zone", "shortcut", "network"):
             if value not in ACTIONS:
                 raise ValueError("Unknown activity")
             reasons = ACTIONS[value]
@@ -378,9 +409,9 @@ def _filter(db, args, *, times_only=False):
         raise ValueError("End precedes start.")
     # Keep restricted event searches on by_source. A chronological scan here
     # can otherwise deserialize millions of unrelated MFT and USN rows.
-    narrow = (activity_source or zone_only or links_only or conditions.get("kind") not in (None, "MFT", "USN Journal")
+    narrow = (activity_source or network or zone_only or links_only or conditions.get("kind") not in (None, "MFT", "USN Journal")
               or SOURCE_FILTERS.intersection(conditions))
-    if times_only and not activity_source and not zone_only and not links_only and not (SOURCE_FILTERS | {"kind"}).intersection(conditions):
+    if times_only and not narrow and "kind" not in conditions:
         # Timestamp-only queries don't need per-row lookups in the source table.
         sql = " FROM events e" + join
     elif narrow and not {"file", "reference", "start", "end"}.intersection(conditions):
@@ -406,7 +437,7 @@ def page(db, args):
         total = db.execute("SELECT COALESCE(sum(n), 0) FROM source_totals").fetchone()[0]
     else:
         total = db.execute("SELECT count(*)" + tables, params).fetchone()[0]
-    records = case.rows(db, select + " LIMIT ? OFFSET ?", (*params, PAGE_SIZE, offset))
+    records = case.event_rows(db, select + " LIMIT ? OFFSET ?", (*params, PAGE_SIZE, offset))
     return {"total": total, "offset": offset, "page_size": PAGE_SIZE, "records": records}
 
 
@@ -466,7 +497,7 @@ class _TimeBins:
 def histogram(db, args):
     """Count all matching observations in closed, whole-second UTC intervals."""
     _, tables, params, filters = _filter(db, args, times_only=True)
-    if filters.keys() - {"start", "end"}:
+    if filters.keys() - {"start", "end", "time_scope"}:
         # Apply the exact timeline predicates once. No second pass over details,
         # GROUP BY sort or temporary table containing millions of timestamps.
         db.create_aggregate("time_bins", 1, _TimeBins)
@@ -475,8 +506,11 @@ def histogram(db, args):
 
     # For all events or a simple date range, stay on the covering indexes.
     # Separate MIN and MAX queries are single index seeks on by_time.
-    undated = 0 if filters else db.execute(
-        "SELECT count(*) FROM events WHERE (time IS NULL)=1").fetchone()[0]
+    undated = 0
+    if not filters or filters.get("time_scope") == "undated":
+        undated = db.execute("SELECT count(*) FROM events WHERE (time IS NULL)=1").fetchone()[0]
+        if filters:
+            return _distribution([], undated)
     scope = tables + (" AND " if filters else " WHERE ") + "e.time IS NOT NULL"
     first = db.execute("SELECT min(e.time)" + scope, params).fetchone()[0]
     if first is None:
@@ -500,10 +534,21 @@ def _spreadsheet(value):
     return value
 
 
+def review_rows(rows):
+    """Keep streamed results in FIELDS order, with the same checks as case.event_rows."""
+    kind = FIELDS.index("kind")
+    details = FIELDS.index("details")
+    for row in rows:
+        if row[kind] == case.SRUM:
+            row = list(row)
+            row[details] = srum.review_text(row[details])
+        yield row
+
+
 def export(db, args, fmt):
     """Return a bounded-memory iterator of UTF-8 bytes. Pagination never limits exports."""
     select, _, params, conditions = _filter(db, args)
-    rows = db.execute(select, params)
+    rows = review_rows(db.execute(select, params))
     if fmt == "csv":
         return _csv(rows)
     if fmt != "json":

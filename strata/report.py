@@ -1,25 +1,28 @@
 """Print-ready findings for offline review. All case content is inert text."""
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from html import escape
 
 
 _LIMITS = {
     "BAM/DAM": "SID-associated activity can reflect process start or exit. A package identifier cannot establish a file path.",
     "Task definitions": "The task file describes configuration at collection. A separate event is needed to establish a start.",
+    "Registry services": "Configuration only. The key last write can reflect any change to the key. "
+                         "Verify the host separately. This snapshot cannot establish installation, a start or a logon.",
     "Registry TaskCache": "Name and ID mappings can differ. Verify the hive view and logs before interpreting missing keys.",
     "Amcache": "Inventory supports recorded file presence. The key time cannot date a launch. Large-file hashes may cover only a prefix.",
     "SRUM network usage": "Intervals aggregate traffic. They cannot identify the files or prove receipt. ESE logs were not replayed.",
     "UserAssist": "Explorer activity in a profile. Check for corroborating process creation records.",
     "Prefetch": "Limited execution slots. A referenced path requires corroboration. A Prefetch hash is not a file digest.",
     "PCA launches": "Compatibility assistant path and time. Corroborate user context independently.",
-    "Memory observations": "Selected Volatility CSV fields. Check capture times, process context and PID reuse.",
+    "Memory observations": "Selected Volatility CSV fields. Verify capture time, host and PID reuse. "
+                           "An endpoint alone cannot establish direction or completion.",
     "Windows events": "Selected Windows logs and event IDs only. Corroborate the host, session, account and logon type before attributing an action.",
     "USN Journal": "A record can combine several reasons. A close flag alone cannot establish user activity.",
     "MFT": "A file record is a snapshot. Its timestamps cannot establish when a deletion occurred.",
-    "Recycle Bin": "The recorded time refers to movement into the bin. Permanent deletion may occur later.",
-    "Firewall records": "Confirm wall time and the recorded offset. Multiple copies of a row may survive in memory. Corroborate endpoints and PID independently.",
+    "Recycle Bin": "The recorded time refers to movement into the bin. Permanent deletion may occur later. A $R name match alone cannot verify file contents.",
+    "Firewall records": "Verify the wall time and any supplied offset. Copies of a firewall line may recur. A PID or endpoint match alone cannot establish ownership or a completed connection.",
     "PowerShell transcripts": "A recorded header or time marker cannot prove who ran a command. Check the original wall time and any supplied offset or zone. Command bodies and output are omitted.",
     "Cloud transfers": "A client completion entry describes the recorded transfer. Confirm the date basis, file contents and recipient independently.",
     "Shortcuts": "Times belong to the recorded target. A tracker match alone cannot prove movement or execution.",
@@ -35,7 +38,295 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
+    if kind == "Registry services":
+        return "Main hive SHA-256"
     return "Zone.Identifier stream SHA-256" if kind == "Zone.Identifier" else "Source SHA-256"
+
+
+def transcript_clock(kind, details):
+    """Copy only stored clock provenance. Never reinterpret an older case."""
+    if kind != "PowerShell transcripts" or not isinstance(details, dict):
+        return {}
+    from . import transcripts
+
+    fields = {}
+    machine = details.get("Machine")
+    if isinstance(machine, str) and transcripts._machine(machine):
+        fields["Machine"] = machine
+    pid = details.get("PID")
+    if type(pid) is int and 0 < pid <= 0xffffffff:
+        fields["PID"] = pid
+        fields["PID role"] = "Transcript host as reported in the header. A PID alone cannot identify the command writer."
+    if details.get("Encoding") in ("utf-8", "utf-16-le", "utf-16-be"):
+        fields["Encoding"] = details["Encoding"]
+    for key in ("Recorded time", "Recorded precision", "Local time status", "Time basis",
+                "IANA zone", "Timezone database", "UTC offset"):
+        value = details.get(key)
+        if isinstance(value, str) and 0 < len(value) <= 128:
+            fields[key] = value
+    for key in ("Session offset", "Byte offset", "Line"):
+        value = details.get(key)
+        if type(value) is int and 0 <= value < 2**64:
+            fields[key] = value
+    candidates = details.get("UTC candidates")
+    if isinstance(candidates, list) and len(candidates) == 2 and all(
+            isinstance(item, dict) and all(isinstance(item.get(k), str) and 0 < len(item[k]) <= 32
+                                           for k in ("UTC", "UTC offset")) for item in candidates):
+        fields["UTC candidates"] = [{"UTC": c["UTC"], "UTC offset": c["UTC offset"]} for c in candidates]
+    return fields
+
+
+def transcript_fields(record):
+    clock = transcript_clock(record["kind"], record.get("clock"))
+    candidates = clock.pop("UTC candidates", [])
+    yield from clock.items()
+    for i, item in enumerate(candidates, 1):
+        yield f"UTC candidate {i}", f"{item['UTC']} (offset {item['UTC offset']})"
+
+
+def transfer_citation(kind, details):
+    """Carry the client state and supporting clock references, never SDK payloads."""
+    if kind != "Cloud transfers" or not isinstance(details, dict):
+        return {}
+    from .transfers import client_action
+
+    if not client_action(details):
+        return {}
+    fields = {}
+    for key in ("Client", "Name scope", "Direction", "Transfer state", "Evidence", "Client callback",
+                "Recorded time", "Time precision", "Time status", "Time basis"):
+        value = details.get(key)
+        if isinstance(value, str) and 0 < len(value) <= 256:
+            fields[key] = value
+    year = details.get("Inferred year")
+    if type(year) is int and 1 <= year <= 9999:
+        fields["Inferred year"] = year
+    refs = details.get("Year evidence")
+    if (isinstance(refs, list) and 1 <= len(refs) <= 2
+            and all(isinstance(ref, str) and 0 < len(ref) <= 256 for ref in refs)):
+        fields["Year evidence"] = refs
+    return fields
+
+
+def firewall_citation(kind, details):
+    """Retain the observed line and its clock, without inferring socket ownership."""
+    if kind != "Firewall records" or not isinstance(details, dict):
+        return {}
+    fields = {}
+    for key in ("Recorded time", "Recorded precision", "Time basis", "UTC offset", "Local time status"):
+        value = details.get(key)
+        if isinstance(value, str) and 0 < len(value) <= 128:
+            fields[key] = value
+    if details.get("Direction") in ("SEND", "RECEIVE", "FORWARD"):
+        fields["Direction"] = details["Direction"]
+    for key, bits in (("PID", 32), ("Byte offset", 64), ("Record bytes", 32)):
+        value = details.get(key)
+        if type(value) is int and 0 <= value < 2**bits:
+            fields[key] = value
+    digest = details.get("Record SHA-256")
+    if isinstance(digest, str) and re.fullmatch("[0-9a-fA-F]{64}", digest):
+        fields["Record SHA-256"] = digest
+    return fields
+
+
+_EVENT_CLOCK = {
+    "system_time_raw": "Recorded SystemTime",
+    "creation_filetime": "Creation FILETIME",
+    "creation_status": "Event creation status",
+    "event_time_raw": "Recorded Sysmon UtcTime",
+    "event_time_status": "Sysmon clock status",
+}
+_EVENT_FIELDS = ("Computer", "Provider", "Channel", "Event ID", *_EVENT_CLOCK.values())
+
+
+def event_citation(kind, details):
+    """Keep recorded event context without copying arbitrary event payloads."""
+    if kind != "Windows events" or not isinstance(details, dict):
+        return {}
+    from .evtx import SERVICE_EVENTS, clock_citation, process_citation, service_citation, sysmon_channel, sysmon_roles
+
+    fields = {}
+    for key in ("Computer", "Provider", "Channel"):
+        value = details.get(key)
+        if isinstance(value, str) and 0 < len(value) <= 512 and value.isprintable():
+            fields[key] = value
+    code = details.get("Event ID")
+    if type(code) is int and 0 <= code <= 0xffffffff:
+        fields["Event ID"] = code
+    provider = fields.get("Provider", "").lower()
+    if type(code) is int and (provider, code) in SERVICE_EVENTS:
+        channel = "security" if code == 4697 else "system"
+        if details.get("Channel") is not None and fields.get("Channel", "").lower() != channel:
+            fields["Service interpretation"] = "Unexpected channel. Verify the original service record."
+        else:
+            fields.update(service_citation(code, details))
+            if code in (4697, 7045):
+                role = ("Subject fields describe the installing account. ServiceAccount" if code == 4697
+                        else "AccountName")
+                fields["Service interpretation"] = (role + " identifies the configured service account. "
+                                                    "Installation alone cannot establish a logon or service start.")
+            elif code == 7036:
+                fields["Service interpretation"] = "The display name alone cannot establish a service key or process."
+            elif code == 7040:
+                fields["Service interpretation"] = "A change in start type cannot establish that the service ran."
+    if details.get("Category") == "Task":
+        from .tasks import scheduler_citation
+
+        fields.update(scheduler_citation(details))
+    if details.get("Category") in ("Logon", "RDP"):
+        from .lead_access import access_citation
+
+        fields.update(access_citation(details))
+    if provider == "microsoft-windows-windows defender":
+        from . import defender, evtx
+
+        fields.update(defender.citation(details, evtx._field_names(details)))
+    if code == 3 and provider == "microsoft-windows-sysmon":
+        fields.update(process_citation(details))
+    if (roles := sysmon_roles(details)) is not None:
+        if sysmon_channel(details):
+            fields.update(roles)
+            fields["Process interpretation"] = (
+                "Check the process lifetime and corroborate the reported change independently." if code == 25 else
+                "Compare both process roles separately. A PID can be reused. An image or access mask alone "
+                "cannot establish intent or a read of process memory.")
+        else:
+            fields["Process interpretation"] = "Unexpected channel. Verify the original Sysmon record."
+    clocks = clock_citation(details)
+    for key, label in _EVENT_CLOCK.items():
+        if clocks.get(key) is not None:
+            fields[label] = clocks[key]
+    return fields
+
+
+def memory_citation(kind, details):
+    if kind != "Memory observations" or not isinstance(details, dict):
+        return {}
+    from .memory import citation
+
+    return citation(details)
+
+
+def service_configuration(kind, details):
+    """Cite an undated SYSTEM snapshot without projecting command lines or arbitrary values."""
+    if kind != "Registry services" or not isinstance(details, dict):
+        return {}
+    from .registry_services import ACCOUNT, START, TYPES
+
+    fields = {}
+    name = details.get("Service name")
+    if (isinstance(name, str) and 0 < len(name) <= 256 and name.isprintable()
+            and name not in (".", "..") and not re.search(r'[\\/:*?"<>|]', name)):
+        fields["Service name"] = name
+    account = details.get("Account")
+    if isinstance(account, str) and ACCOUNT.fullmatch(account):
+        fields["Account"] = account
+    for key in ("Start value", "Type value"):
+        value = details.get(key)
+        if type(value) is int and 0 <= value <= 0xffffffff:
+            fields[key] = value
+    if details.get("Start mode") in (*START.values(), "Unknown", "Not recorded"):
+        fields["Start mode"] = details["Start mode"]
+    label = details.get("Service type")
+    if (isinstance(label, str) and len(label) <= 256
+            and all(part in (*TYPES.values(), "Unknown flags", "Unknown", "Not recorded")
+                    for part in label.split(" + "))):
+        fields["Service type"] = label
+    for key, pattern in (
+        ("Control set", r"ControlSet[0-9]{3}"),
+        ("Key last write (UTC)", r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{7}Z"),
+        ("Key last write FILETIME", r"[0-9]{1,20}"),
+        ("Key last write FILETIME status", "Outside supported UTC range"),
+    ):
+        value = details.get(key)
+        if isinstance(value, str) and re.fullmatch(pattern, value):
+            fields[key] = value
+
+    view = details.get("Registry view")
+    if view in (None, "No replay recorded"):
+        fields["Registry view"] = "No replay recorded"
+    elif view in ("Replayed", "Partial replay"):
+        fields["Registry view"] = view
+        if details.get("Hive comparison") in ("Fields differ", "Key timestamp differs", "Replay only"):
+            fields["Hive comparison"] = details["Hive comparison"]
+        note = details.get("Registry recovery note")
+        if isinstance(note, str) and re.fullmatch(
+                r"The logs begin [0-9,]{1,13} sequences? after the main hive counter\. "
+                r"Earlier changes may already be in the hive\. Compare with a main-only import\.", note):
+            fields["Registry recovery note"] = note
+        digest = details.get("Recovered hive SHA-256")
+        if isinstance(digest, str) and re.fullmatch("[0-9A-Fa-f]{64}", digest):
+            fields["Recovered hive SHA-256"] = digest
+        logs = details.get("Applied Registry logs")
+        if isinstance(logs, list) and 1 <= len(logs) <= 2 and all(_service_log(log) for log in logs):
+            fields["Applied Registry logs"] = [
+                {k: log[k] for k in ("name", "first", "last", "entries", "sha256")} for log in logs]
+        if "Recovered hive SHA-256" not in fields or "Applied Registry logs" not in fields:
+            fields["Replay warning"] = "Incomplete replay references. Verify the original hive and transaction logs."
+    else:
+        fields["Registry view"] = "Unrecognized. Verify the hive and transaction logs."
+    fields["Interpretation"] = _LIMITS[kind]
+    return fields
+
+
+def _service_log(log):
+    return (isinstance(log, dict) and isinstance(log.get("name"), str)
+            and re.fullmatch(r"system\.log[12]?", log["name"], re.I | re.ASCII)
+            and isinstance(log.get("sha256"), str) and re.fullmatch("[0-9A-Fa-f]{64}", log["sha256"])
+            and all(type(log.get(k)) is int and 0 <= log[k] <= 0xffffffff for k in ("first", "last", "entries"))
+            and log["entries"] > 0)
+
+
+def source_citations(kind, details):
+    """Select the same bounded references for relationship paths and indicator samples."""
+    citations = {}
+    for name, select in (("event", event_citation), ("history", history_citation), ("clock", transcript_clock),
+                         ("firewall", firewall_citation), ("memory", memory_citation), ("zone", zone_citation),
+                         ("transfer", transfer_citation), ("service", service_configuration)):
+        if fields := select(kind, details):
+            citations[name] = fields
+    return citations
+
+
+def citation_fields(record):
+    kind = record["kind"]
+    event = record.get("event")
+    if kind == "Windows events" and isinstance(event, dict):
+        from .defender import CITATION_FIELDS as defender_fields
+        from .evtx import NETWORK_ENDPOINT_FIELDS, PROCESS_ROLE_FIELDS, SERVICE_CITATION_FIELDS
+        from .lead_access import ACCESS_FIELDS
+        from .tasks import CITATION_FIELDS as task_fields
+
+        labels = (*_EVENT_FIELDS, "Image", "ProcessId", "ProcessGuid", *NETWORK_ENDPOINT_FIELDS,
+                  "Network fields omitted", *SERVICE_CITATION_FIELDS, "Service fields omitted",
+                  "Service interpretation", *defender_fields, *ACCESS_FIELDS, *task_fields, *PROCESS_ROLE_FIELDS)
+        for label in dict.fromkeys(labels):
+            if label in event:
+                yield label, event[label]
+    if service := service_configuration(kind, record.get("service")):
+        for label, value in service.items():
+            if label == "Applied Registry logs":
+                for log in value:
+                    yield "Transaction log", log["name"]
+                    yield "Sequence range", f"{log['first']} – {log['last']} · {log['entries']} applied"
+                    yield "Log SHA-256", log["sha256"]
+            else:
+                yield label, value
+    yield from history_citation(kind, record.get("history")).items()
+    yield from transcript_fields(record)
+    if memory := memory_citation(kind, record.get("memory")):
+        yield from memory.items()
+        yield "Interpretation", _LIMITS[kind]
+    if transfer := transfer_citation(kind, record.get("transfer")):
+        references = transfer.pop("Year evidence", [])
+        yield from transfer.items()
+        for index, reference in enumerate(references, 1):
+            yield f"Year evidence {index}", reference
+        yield "Interpretation", _LIMITS[kind]
+    if firewall := firewall_citation(kind, record.get("firewall")):
+        yield from firewall.items()
+        yield "Interpretation", _LIMITS[kind]
+    yield from zone_citation(kind, record.get("zone")).items()
 
 
 def zone_citation(kind, details):
@@ -53,10 +344,20 @@ def zone_citation(kind, details):
     if storage in ("Resident", "Nonresident", "Export"):
         citation["Stream storage"] = storage
     if storage in ("Resident", "Nonresident"):
+        limit = "Oversized field omitted. Inspect the full source record."
+        if details.get("Citation limit") == limit:
+            citation["Citation limit"] = limit
+        limitation = details.get("Path limitation")
+        if limitation in ("Several MFT names. Showing the first name only.", "No complete snapshot path."):
+            citation["Path limitation"] = limitation
         for field in ("NTFS reference", "Target path", "MFT source"):
             value = details.get(field)
             if isinstance(value, str) and value:
-                citation[field] = value if len(value) <= 768 else value[:767] + "…"
+                # Partial identifiers are unsafe to copy into a second search.
+                if len(value) <= 32767:
+                    citation[field] = value
+                else:
+                    citation["Citation limit"] = limit
         for field in ("MFT SHA-256", "Attribute list SHA-256"):
             digest = details.get(field)
             if isinstance(digest, str) and re.fullmatch(r"[a-fA-F0-9]{64}", digest):
@@ -146,7 +447,15 @@ def _finding(number, entry):
     if citation:
         facts.extend(citation.items())
         details = {k: v for k, v in details.items() if k not in citation or v != citation[k]}
-    metadata = "<h4>Parser details</h4>" + _fields(details.items()) if details else ""
+    metadata = ""
+    clock = transcript_clock(record["kind"], details)
+    if clock:
+        metadata = "<h4>Local clock and frame</h4>" + _fields(
+            transcript_fields({"kind": record["kind"], "clock": clock}))
+        # Retain any other stored fields, including unfamiliar legacy forms.
+        details = {k: v for k, v in details.items() if k not in clock or v != clock[k]}
+    if details:
+        metadata += "<h4>Parser details</h4>" + _fields(details.items())
     limit = _LIMITS.get(record["kind"])
     if citation:
         limit += " Check the main file and sidecar hashes. Verify the locator in the reconstructed History view."
@@ -176,6 +485,27 @@ def _image(image):
     return "<h2>Disk image</h2>" + _fields(fields) + warnings + "".join(parts)
 
 
+def _clock_totals(kind, inputs):
+    """Only show a family breakdown when it accounts for every stored row."""
+    from .case import CLOCK_FIELDS
+
+    field = CLOCK_FIELDS.get(kind)
+    if not field:
+        return ""
+    totals = Counter()
+    for source in inputs:
+        if not source["n"]:
+            continue
+        clock = source.get(field)
+        counts = clock.get("counts") if isinstance(clock, dict) else None
+        if not isinstance(counts, dict) or any(type(n) is not int or n <= 0 for n in counts.values()):
+            return ""
+        if sum(counts.values()) != source["n"]:
+            return ""
+        totals.update(counts)
+    return "".join(f"<small>{_text(label)} {n:,}</small>" for label, n in sorted(totals.items()))
+
+
 def _coverage(case):
     groups = defaultdict(list, {kind: [] for kind in case["kinds"]})
     for source in case["sources"]:
@@ -190,7 +520,14 @@ def _coverage(case):
             bounds = _text(first) if first == last else f"{_text(first)} – {_text(last)}"
         else:
             bounds = "Undated" if records else "No records" if inputs else "No input"
-        rows.append(f'<tr><th scope="row">{_text(kind)}<small>{bounds}</small></th><td>{len(inputs):,}</td>'
+        # A range in a legacy index cannot tell us how many records are dated.
+        split = ""
+        if records and all(type(s.get("undated")) is int and 0 <= s["undated"] <= s["n"]
+                           for s in inputs if s["n"]):
+            undated = sum(s["undated"] for s in inputs if s["n"])
+            split = f"<small>{records - undated:,} dated · {undated:,} undated</small>"
+        split += _clock_totals(kind, inputs)
+        rows.append(f'<tr><th scope="row">{_text(kind)}<small>{bounds}</small>{split}</th><td>{len(inputs):,}</td>'
                     f'<td>{records:,}</td><td>{issues:,}</td></tr>')
         for source in inputs:
             if not source["issues"]:
@@ -217,35 +554,37 @@ An empty result cannot establish absence of activity.</p>
 
 
 _STYLE = """
+:root{--navy:#183855;--slate:#405770;--link:#134f83;--accent:#286cac;--border:#c6d4e3;--panel:#f5f8fb}
 *{box-sizing:border-box}
-body{margin:0;background:#f1f5f3;color:#192c28;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-main{max-width:930px;margin:32px auto;background:white;padding:40px 5%;border-top:5px solid #14634e;overflow-wrap:anywhere}
+a:focus-visible,summary:focus-visible,:target{outline:2px solid var(--accent);outline-offset:4px}
+body{margin:0;background:#edf1f6;color:#1b3048;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:930px;margin:32px auto;background:white;padding:40px 5%;border-top:5px solid var(--navy);overflow-wrap:anywhere}
 header,footer{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
-header{color:#14634e;border-bottom:1px solid #bdcec6;padding-bottom:16px}
+header{color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:16px}
 header strong{font-size:22px;letter-spacing:-.04em}
 h1,h2,h3,h4,p,dl,ul{margin:0 0 .7em}
 h1,h2,h3,h4,.label{break-after:avoid;line-height:1.25}
 h1{font-size:2.1em;margin:24px 0 .3em;letter-spacing:-.025em}
 h2{font-size:1.45em;margin:32px 0 14px}
 h3{font-size:1.25em;margin-top:8px}
-h4,.label{font-weight:700;text-transform:uppercase;letter-spacing:.095em;font-size:.78em;color:#17634e}
-article{border-top:2px solid #377260;padding:20px 0}
-aside,.warning{border-left:3px solid #218466;background:#f0f7f4;padding:14px 18px;margin:14px 0 20px}
+h4,.label{font-weight:700;text-transform:uppercase;letter-spacing:.095em;font-size:.78em;color:var(--link)}
+article{border-top:2px solid var(--navy);padding:20px 0}
+aside,.warning{border-left:3px solid var(--accent);background:#eef5fc;padding:14px 18px;margin:14px 0 20px}
 .note,bdi{white-space:pre-wrap}
-small,dt,.limit,footer{color:#4c615b;font-size:.9em}
+small,dt,.limit,footer{color:var(--slate);font-size:.9em}
 dl{margin-bottom:16px}
-dl div{display:grid;grid-template-columns:minmax(0,27%) 1fr;gap:16px;padding:6px 0;border-bottom:1px solid #dce5e0}
+dl div{display:grid;grid-template-columns:minmax(0,27%) 1fr;gap:16px;padding:6px 0;border-bottom:1px solid #d7e1ec}
 dd{margin:0;min-width:0;font:.9em/1.5 ui-monospace,Consolas,monospace}
 .limit{margin:0 0 20px}
 .warning,.demo{color:#78430d;border-color:#bb781e;background:#fff7e7}
 .demo{text-align:center;padding:7px;border:1px solid;font-size:.88em;text-transform:uppercase;letter-spacing:.13em;font-weight:bold}
 ul{padding-left:18px;margin:6px 0 0}
 table{border-collapse:collapse;width:100%;margin:16px 0 22px;font-variant-numeric:tabular-nums}
-td,th{text-align:right;padding:7px 5px;border-bottom:1px solid #dce5e0}
+td,th{text-align:right;padding:7px 5px;border-bottom:1px solid #d7e1ec}
 th:first-child{text-align:left}
 th small{display:block;font-weight:400;font-variant-numeric:tabular-nums}
-thead th{color:#49625a;font-weight:500;border-bottom:1px solid #87a39a}
-footer{padding-top:16px;border-top:1px solid #bdcec6;margin-top:28px}
+thead th{color:var(--slate);font-weight:500;border-bottom:1px solid #94a9bf}
+footer{padding-top:16px;border-top:1px solid var(--border);margin-top:28px}
 @media screen and (max-width:620px){
  main{margin:0;padding:22px 16px}body{font-size:14px}dl div{display:block}dt{margin-bottom:3px}
  th,td{font-size:.9em;padding:5px 2px}

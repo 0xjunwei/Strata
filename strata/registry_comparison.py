@@ -3,7 +3,8 @@ import json
 from .readers import target_name
 
 PENDING = "Hive has pending transactions. LOG files were not replayed"
-KEY_TIMES = {"Key last write (UTC)", "Key last write (shared)"}
+KEY_TIMES = {"Key last write (UTC)", "Key last write (shared)", "Key last write FILETIME",
+             "Key last write FILETIME status"}
 MAX_RECORDS = 25000
 MAX_BYTES = 16 * 1024 * 1024
 MAX_EXAMPLES = 20

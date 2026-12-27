@@ -14,7 +14,7 @@
     '<p>Start with a row below or choose <strong>Explore links</strong> in any case record. Select a field to find other records that share its value.</p>'+
     '<div class="relBox"><div class="relTitle">Beginning of case timeline · UTC</div><div id="relSeeds"></div></div></div>'+
     '<div id="relView" hidden><div id="relTrail" aria-label="Selected records in review order"></div>'+
-    '<div id="relFocus"></div><div id="relLink"></div>'+
+    '<div id="relFocus" role="group" tabindex="-1"></div><div id="relLink"></div>'+
     '<div class="relGrid"><div class="relBox relSide"><div class="relTitle">Fields on this record <span id="relCount"></span></div>'+
     '<div id="relKeys"></div></div>'+
     '<div class="relBox relResults"><div class="relTitle"><span>Related records</span><button class="relText" id="relAdd">Compare another case</button></div>'+
@@ -23,7 +23,7 @@
     '<input id="relPath" hidden placeholder="Path to a STRATA .sqlite case" aria-label="Case B path" spellcheck="false">'+
     '<button id="relAttach" class="relBtn">Attach</button></form>'+
     '<div id="relTargets"></div><div id="relWhy"></div>'+
-    '<div id="relRun"><p id="relStatus" role="status"></p><button class="relBtn" id="relStop" hidden>Cancel</button></div>'+
+    '<div id="relRun"><p id="relStatus" role="status" tabindex="-1"></p><button class="relBtn" id="relStop" hidden>Cancel</button></div>'+
     '<div id="relMatches" hidden><div id="relFilters" class="relBar"><label>Artifact<select id="relKind"></select></label>'+
     '<label>Matching field<select id="relRole"></select></label></div><div id="relRows"></div>'+
     '<div id="relPages"><button class="relBtn" id="relPrev">Previous</button><span id="relRange"></span>'+
@@ -59,10 +59,10 @@
   }
   function row(r,seed=false){
     const visit=seed?button("open",r.id,"Explore →"):button("follow",r.id,"Follow →");
-    return '<div class="relRow"><div><time title="'+esc(r.time)+'">'+esc(stamp(r.time))+'</time>'+
+    return '<div class="relRow"><div><time title="'+esc(r.time)+'">'+reviewTime(r.time)+'</time>'+
       '<small>'+esc(r.kind)+'</small></div><div>'+
       button("inspect",r.id,esc(r.action)+' · #'+esc(r.id))+
-      '<small><bdi>'+esc(r.name || r.path)+'</bdi></small>'+
+      '<small><bdi>'+esc(r.name || r.path)+'</bdi></small>'+wallClockSummary(r)+
       (seed?"":'<small class="relRoles">'+esc(r.fields.join(", "))+'</small>')+'</div>'+
       (seed || review.records.length<24?visit:"")+'</div>';
   }
@@ -97,7 +97,8 @@
     $("relTrail").scrollLeft=$("relTrail").scrollWidth;
     $("relFocus").innerHTML='<div><bdi>'+esc(caseName(last.case))+'</bdi> &nbsp;·&nbsp; '+esc(last.kind)+' &nbsp;·&nbsp; '+
       esc(last.time || "Undated")+'</div><div><strong>'+esc(last.action)+'</strong> &nbsp; <bdi>'+
-      esc(last.name || last.path)+'</bdi> &nbsp; '+button("focus",last.id,"Inspect #"+last.id)+'</div>';
+      esc(last.name || last.path)+'</bdi> &nbsp; '+button("focus",last.id,"Inspect #"+last.id)+'</div>'+wallClockSummary(last)+reviewSource(last);
+    $("relFocus").setAttribute("aria-label","Selected record "+last.id+" · "+last.action);
     const edge=out.links[n-2];
     $("relLink").hidden=!edge;
     if(edge) $("relLink").innerHTML='<b>Linked by '+esc(edge.label)+'</b> &nbsp; <bdi>'+esc(edge.value)+'</bdi>'+(edge.to_value===edge.value?'':' → <bdi>'+esc(edge.to_value)+'</bdi>')+' · '+
@@ -112,7 +113,10 @@
     $("relWhy").replaceChildren();
     $("relStatus").textContent=n===24?"Path limit reached. Export or return to an earlier step.":
       "Choose a field to search the index. Shared values alone cannot establish causation or a file transfer.";
-    if(!panel.hidden) window.scrollTo(0,0);
+    if(!panel.hidden){
+      window.scrollTo(0,0);
+      $("relFocus").focus({preventScroll:true});
+    }
   }
   async function open(id){
     if(!Number.isSafeInteger(id) || id<1) throw Error("Enter a valid case row ID.");
@@ -133,7 +137,10 @@
     page("relationships");
     if(!review) run(start);
   };
-  $("relReset").onclick=()=>run(start);
+  $("relReset").onclick=()=>run(async()=>{
+    await start();
+    if(!panel.hidden && document.activeElement===document.body) $("relID").focus();
+  });
   $("relForm").onsubmit=e=>{e.preventDefault();run(()=>open(Number($("relID").value)));};
   $("relTimeline").onclick=()=>$("timeline").click();
 
@@ -181,16 +188,35 @@
       filters("relRole","All roles",r.roles);
     }
     $("relMatches").hidden=false;
+    const process=review.keys[field].kind==="process";
     $("relFilters").hidden=Object.keys(r.kinds).length<2 && Object.keys(r.roles).length<2;
     $("relStatus").textContent=num(r.total)+(r.all!==r.total?" of "+num(r.all):"")+
       (target===focus().case?" other":"")+" matching "+(r.total===1?"record":"records")+
-      (r.first?" · "+stamp(r.first)+(r.last!==r.first?" – "+stamp(r.last):"")+" UTC":"")+
+      (r.first?" · "+r.first+(r.last!==r.first?" – "+r.last:"")+" UTC":"")+
       (r.undated?" · "+num(r.undated)+" undated":"")+
-      (r.boot_anchor_undated?" · The selected record lacks a valid time. Startup boundaries could not be checked.":"")+
+      (r.missing_host?" · Name matches excluded for missing or invalid computer names · "+num(r.missing_host):"")+
+      (r.other_host?" · Name matches excluded on other computers · "+num(r.other_host):"")+
+      (r.boot_anchor_undated?" · The selected record lacks a valid time. "+
+        (process?"Startup times":"Startup and session end times")+" could not be checked.":"")+
       (r.boot_excluded?" · Startup markers excluded "+num(r.boot_excluded)+
-        (r.boot_excluded===1?" logon ID match":" logon ID matches")+" across all field roles.":"")+
+        (process?" process GUID":" logon ID")+(r.boot_excluded===1?" match":" matches")+" across all field roles.":"")+
+      (r.end_excluded?" · Security 4634 session ends excluded "+num(r.end_excluded)+
+        (r.end_excluded===1?" logon ID match":" logon ID matches")+" across all field roles.":"")+
+      (r.undated_ends?" · Undated session ends for this logon ID · "+num(r.undated_ends)+
+        ". The full session interval cannot be checked.":"")+
       (r.issues?" · "+num(r.issues)+" import issues in this index. Check Evidence coverage.":"");
-    const empty=r.all?"No matches with those filters.":r.boot_excluded?
+    for(const message of [r.undated_startup,r.logon_warning]){
+      if(!message) continue;
+      const warning=document.createElement("strong");
+      warning.className="relWarning";
+      warning.textContent=message;
+      $("relStatus").append(warning);
+    }
+    const empty=r.all?"No matches with those filters.":r.missing_host || r.other_host?
+      "No eligible name matches. Use Indicators to review the individual records across computers.":
+      r.end_excluded?
+      "No matches remain within the checked session boundaries. Compare account names or inspect the logs.":
+      r.boot_excluded?
       "All other matches cross a recorded startup. Check Boot activity and compare the original records.":
       "No other indexed rows share this value in the permitted fields and scope. Verify source coverage before ruling out activity.";
     $("relRows").innerHTML=r.rows.map(item=>row(item)).join("") || '<p>'+empty+'</p>';
@@ -199,9 +225,13 @@
     $("relRange").textContent=num(offset+1)+"–"+num(end)+" of "+num(r.total);
     $("relPrev").disabled=!offset;
     $("relNext").disabled=end>=r.total;
-    if(!first && !panel.hidden) $("relRun").scrollIntoView({block:"start"});
+    if(!panel.hidden && !first && !$("relFilters").contains(document.activeElement)){
+      $("relStatus").focus({preventScroll:true});
+      $("relRun").scrollIntoView({block:"start"});
+    }
   }
   async function search(index,side){
+    const trigger=document.activeElement;
     field=index;
     const key=review.keys[field];
     target=key.portable?side:focus().case;
@@ -230,6 +260,11 @@
       if(state.status==="cancelled"){$("relStatus").textContent="Cancelled. Choose a field to search again.";return;}
       if(state.status!=="complete") throw Error(state.error || "Search failed.");
       await matches(0,true);
+      if(!panel.hidden && (document.activeElement===trigger ||
+         (!trigger.isConnected && document.activeElement===document.body))){
+        $("relStatus").focus({preventScroll:true});
+        $("relRun").scrollIntoView({block:"nearest"});
+      }
     }catch(error){
       $("relStatus").textContent="Search incomplete.";
       throw error;

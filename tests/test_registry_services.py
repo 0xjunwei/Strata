@@ -9,7 +9,7 @@ from strata import sample_registry
 from strata.sample import stamp
 
 
-def system_hive(current=(2,), *, selected=True, with_select=True):
+def system_hive(current=(2,), *, selected=True, with_select=True, account=r"NT AUTHORITY\LocalService"):
     keys = {r"ControlSet001\Services\Inactive": {"ImagePath": r"C:\ignored.exe", "Start": 4}}
     if with_select:
         # A case-insensitive duplicate is ambiguous even if the two integers agree.
@@ -17,7 +17,7 @@ def system_hive(current=(2,), *, selected=True, with_select=True):
     if selected:
         keys.update({
             r"ControlSet002\Services\Demo": {
-                "Start": 2, "Type": 32, "ObjectName": r"NT AUTHORITY\LocalService",
+                "Start": 2, "Type": 32, "ObjectName": account,
                 "ImagePath": r'"C:\Program Files\Demo\host.exe" --excluded',
                 "Description": "excluded", "Password": "excluded",
             },
@@ -42,6 +42,12 @@ class RegistryServicesTests(unittest.TestCase):
         self.assertEqual(before, stream.getvalue())
         self.assertNotIn("excluded", json.dumps([events, warnings]))
         return events, warnings
+
+    def test_configured_account_preserves_recorded_whitespace(self):
+        for account in (" Operator", "Operator "):
+            events, warnings = self.parse(account=account)
+            self.assertEqual(events[0][3]["Account"], account)
+            self.assertFalse(warnings)
 
     def test_selected_set_only_and_no_event_time(self):
         events, warnings = self.parse()

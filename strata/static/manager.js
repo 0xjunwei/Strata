@@ -71,6 +71,14 @@ function clearMemory(){
   message("createError");
   buttons();
 }
+function resetMemoryAttachment(){
+  $("attachMemory").checked=false;
+  $("runVol").checked=$("runVol").disabled=$("attachMemory").disabled=false;
+  hidden("memoryOptions");
+  $("memoryPath").value="";
+  // Invalidate pending folder picks and inspections as well as visible rows.
+  clearMemory();
+}
 async function inspectMemory(){
   clearMemory();
   const current=memoryRevision, directory=$("memoryPath").value.trim();
@@ -93,7 +101,12 @@ async function inspectMemory(){
   }
   buttons();
 }
+$("runVol").onchange=()=>{
+  $("attachMemory").disabled=$("runVol").checked;
+  buttons();
+};
 $("attachMemory").onchange=()=>{
+  $("runVol").disabled=$("attachMemory").checked;
   hidden("memoryOptions",!$("attachMemory").checked);
   $("memoryPath").value="";
   clearMemory();
@@ -140,8 +153,17 @@ function transcriptControl(){
   const mode=$("transcriptMode"), zone=$("transcriptZone"), offset=$("transcriptOffset");
   const fixed=offsetControl("transcript","transcriptStatus");
   function checkZone(){
-    const blank=!zone.disabled && !zone.value.trim();
-    zone.setCustomValidity(blank?"Enter the source time zone.":"");
+    const name=zone.value.trim();
+    const names=inspected?.transcript_zones || [];
+    let error="";
+    if(!zone.disabled){
+      if(!names.length) error="Timezone data unavailable. Restore the packaged rules or choose another time setting.";
+      else if(!names.includes(name)) error="Enter an exact, case-sensitive IANA name such as America/New_York.";
+      const status=error || "Rules apply to each marker. Repeated and skipped times stay undated.";
+      if($("transcriptStatus").textContent!==status) $("transcriptStatus").textContent=status;
+    }
+    zone.setCustomValidity(error);
+    zone.setAttribute("aria-invalid",String(!!error && (!!zone.value || !names.length)));
     buttons();
     message("createError");
   }
@@ -150,10 +172,13 @@ function transcriptControl(){
     offset.disabled=offset.hidden=mode.value!=="offset";
     zone.disabled=zone.hidden=mode.value!=="zone";
     zone.value="";
-    $("transcriptStatus").textContent=mode.value==="zone"?
-      "Use the source’s IANA name. Rules apply to each marker. Repeated and skipped times stay undated.":
-      mode.value==="offset"?"Use one signed offset for all markers. Check for clock changes.":
-      "Keep the original local times without assigning UTC.";
+    if(!zone.disabled){
+      $("transcriptZones").replaceChildren(...(inspected?.transcript_zones || []).map(name=>new Option(name,name)));
+    }else{
+      $("transcriptStatus").textContent=mode.value==="offset"?
+        "Use one signed offset for all markers. Check for clock changes.":
+        "Keep the original local times without assigning UTC.";
+    }
     checkZone();
   }
   mode.onchange=select;
@@ -169,22 +194,22 @@ const transcript=transcriptControl();
 function clearSelection(){
   inspected=null;
   firewall.reset(false);
+  $("runVol").checked=false;
   transcript.reset(false);
   $("volumes").replaceChildren();
+  showStores(null);
   hidden("registryPanel");
   hidden("commandPanel");
   hidden("historyPanel");
   resetRecovery();
-  hidden("memoryPanel");hidden("memoryOptions");
-  $("attachMemory").checked=false;
-  $("memoryPath").value="";
-  clearMemory();
+  hidden("memoryPanel");
+  resetMemoryAttachment();
   ++revision;
   ["checking","volumes","sourceError","createError"].forEach(id=>hidden(id));
   $("sourceName").textContent=kind==="image"?"Choose a disk image":
     kind==="memory"?"Choose a memory capture or firewall log":"Choose a folder";
   $("sourceHint").textContent=kind==="image"?"E01, raw (.dd, .img, .raw), VMDK or ZIP":
-    kind==="memory"?".vmem, .mem, .raw, .bin, .dmp or pfirewall.log":"Extracted evidence from one NTFS volume";
+    kind==="memory"?".vmem, .mem, .raw, .bin, .dmp or pfirewall.log":"Extracted artifacts or packet captures";
   $("chooseText").textContent="Browse…";
   $("choose").removeAttribute("title");
   buttons();
@@ -194,8 +219,8 @@ function evidenceType(value,reset=false){
   kind=value;
   for(const id of ["disk","folder","memory"]) $(id).setAttribute("aria-pressed",String((id==="disk"?"image":id)===kind));
   $("driveGlyph").setAttribute("href",kind==="folder"?"#folderIcon":kind==="memory"?"#memoryIcon":"#diskIcon");
-  $("hint").textContent=kind==="folder"?"Choose artifacts from a single volume.":
-    kind==="memory"?"STRATA scans only for Windows Firewall text records in the file. Add Volatility CSVs for process and socket details.":
+  $("hint").textContent=kind==="folder"?"Choose artifacts from one volume or a folder of pcap or pcapng captures.":
+    kind==="memory"?"Scan for Windows Firewall text. For RAM, optionally run Volatility 3 offline or attach CSVs.":
     "For split images, choose the first E01 or the VMDK descriptor.";
   $("sourcePath").value="";
   clearSelection();
@@ -214,6 +239,23 @@ function buttons(){
   $("inspect").disabled=!$("sourcePath").value.trim();
   $("filename").textContent=title?"Creates "+title+".sqlite":"Evidence is opened read-only.";
 }
+function showStores(volume){
+  const field=$("shadowStore");
+  const stores=volume?.stores || [];
+  field.replaceChildren(new Option("Current volume",""), ...stores.map(s=>
+    new Option((s.created || "Undated")+" · "+s.id,s.id)));
+  $("shadowLabel").textContent="";
+  hidden("shadowPanel",!stores.length);
+}
+$("shadowStore").onchange=()=>{
+  resetMemoryAttachment();
+  const id=$("shadowStore").value;
+  $("shadowLabel").textContent=id?"Selected store · "+id:"Current volume";
+  hidden("memoryPanel",!!id);
+  $("commandLines").checked=false;
+  transcript.reset(true);
+  buttons();
+};
 function showVolumes(data) {
   const target=$("volumes");
   const status=document.createElement("div");
@@ -227,6 +269,9 @@ function showVolumes(data) {
     (data.registry_logs?" · "+data.registry_logs+" adjacent Registry log"+(data.registry_logs===1?"":"s"):" found"));
   target.replaceChildren(status);
   const notes = [...(data.warnings || [])];
+  if(data.volumes.length>1){
+    notes.push("Switching volumes clears the transcript time setting, command-line opt-in and memory CSV selections.");
+  }
   if (data.member) notes.unshift("ZIP member · "+data.member+" · STRATA verifies the disk during import without extracting a copy.");
   for (const text of notes) {
     const note=document.createElement("p");
@@ -241,6 +286,12 @@ function showVolumes(data) {
     radio.type="radio"; radio.name="volume"; radio.value=v.number;
     radio.checked=data.volumes.length===1;
     radio.onchange=()=>{
+      if(!radio.checked) return;
+      showStores(v);
+      $("commandLines").checked=false;
+      resetMemoryAttachment();
+      hidden("commandPanel",false);
+      hidden("memoryPanel",false);
       transcript.reset(true);
       buttons();
     };
@@ -277,14 +328,16 @@ async function inspectSource(path) {
       $("name").value=autoName;
     }
     showVolumes(result);
+    showStores(result.volumes.length===1?result.volumes[0]:null);
     $("historyCount").textContent=historyCount(result);
     const capture=kind==="memory";
     firewall.reset(capture);
-    transcript.reset(kind==="folder" || kind==="image" && result.volumes.length===1);
+    const needsVolume=kind==="image" && result.volumes.length!==1;
+    transcript.reset(!capture && !needsVolume);
     hidden("historyPanel",capture || kind==="folder" && !result.history_mains);
     hidden("registryPanel",capture);
-    hidden("commandPanel",capture);
-    hidden("memoryPanel",kind==="folder");
+    hidden("commandPanel",capture || needsVolume);
+    hidden("memoryPanel",kind==="folder" || needsVolume);
     hidden("manual");
   } catch(error) {
     if(current===revision) message("sourceError",error.message);
@@ -415,7 +468,9 @@ $("newCase").onsubmit=async e=>{
       registry_replay:$("registryReplay").checked,
       history_mode:historyMode()
     };
+    if(kind==="image" && $("shadowStore").value) options.shadow=$("shadowStore").value;
     if(kind!=="memory") Object.assign(options,transcript.options());
+    else if($("runVol").checked) options.volatility=true;
     const result=await api("create",{key:inspected.key,volume,title:$("name").value.trim(),
                                     directory:$("destination").value.trim(),...options,...memory});
     $("cancel").disabled=false;

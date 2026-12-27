@@ -114,6 +114,30 @@ class DownloadTests(unittest.TestCase):
         self.assertNotIn("URL [1]", self.events[1][2])
         self.assertEqual(len(self.warnings), 3)
 
+    def test_duplicate_position_has_no_winner_even_with_invalid_data(self):
+        for index, value in ((1, "other"), (1, None), (1.0, "other")):
+            for reverse in (False, True):
+                with self.subTest(index=index, value=value, reverse=reverse):
+                    rows = [(1, "first"), (index, value), (2, "last")]
+                    if reverse:
+                        rows.reverse()
+                    with closing(sqlite3.connect(":memory:")) as db:
+                        db.execute("CREATE TABLE downloads_url_chains(id, chain_index, url)")
+                        db.executemany("INSERT INTO downloads_url_chains VALUES(1,?,?)", rows)
+                        warnings = []
+                        (_, data), = downloads._chains(db, warnings.append, lambda: None)
+                    self.assertEqual(data, {"URL [2]": "last",
+                                            "Redirect chain status": downloads.CHAIN_AMBIGUOUS})
+                    self.assertEqual(len(warnings), 1)
+
+    def test_reversed_clocks_do_not_replace_browser_state_or_start(self):
+        _, _, details = downloads._record(dict(id=1, full_path="file", start_time=2,
+                                                end_time=1, state=2), True, {}, self.warnings.append)
+        self.assertEqual(details["Download state"], downloads.STATES[2])
+        self.assertEqual(details["Download time status"], downloads.REVERSED_TIMES)
+        self.assertLess(details["End time (UTC)"], details["Start time (UTC)"])
+        self.assertEqual(len(self.warnings), 1)
+
     def test_wal_is_not_replayed_or_touched(self):
         self.fixture("""
             CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path);

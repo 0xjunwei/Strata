@@ -40,6 +40,24 @@ class MemoryClockTests(unittest.TestCase):
         self.assertIn("CSV row 3", warnings[1])
         self.assertIn("exit", warnings[1].lower())
 
+    def test_exit_before_creation_requires_two_resolved_clocks(self):
+        start = b"2025-11-02T05:00:00.0100002+05:45"
+        header = b"PID,PPID,ImageFileName,CreateTime,ExitTime\r\n"
+        for end, conflict in ((b"2025-11-01T23:15:00.0100001Z", True),
+                              (b"2025-11-01T23:15:00.0100002Z", False),
+                              (b"2025-11-01T23:15:00.0100003Z", False),
+                              (b"2025-11-01T23:15:00.0100001", False),
+                              (b"2025-11-01T23:15:00.01000019Z", False)):
+            with self.subTest(exit=end):
+                rows, warnings = self.parse(header + b"8,7,b.exe," + start + b"," + end + b"\r\n")
+                (locator, meta, moment), = rows
+                self.assertEqual(moment, "2025-11-01T23:15:00.0100002Z")
+                self.assertEqual(meta["Recorded exit"], end.decode())
+                self.assertEqual("Lifetime warning" in meta, conflict)
+                if conflict:
+                    self.assertEqual(warnings, [locator + " · " + meta["Lifetime warning"]])
+                    self.assertIn("Exit precedes creation", warnings[0])
+
     def test_retain_precision_without_rounding(self):
         rows, issues = self.parse(
             b"PID,Process,Base,Size,Name,Path,LoadTime\n"

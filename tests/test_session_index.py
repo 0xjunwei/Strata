@@ -78,6 +78,37 @@ class SessionIndexTests(unittest.TestCase):
         self.assertIsNone(other["boot_id"])
         self.assertEqual(self.page(anchor=3)["total"], 0)
 
+    def test_undated_startup_marks_only_affected_multi_record_groups_for_review(self):
+        for n, host in enumerate(("NODE", "NODE.lab")):
+            self.add(2*n+1, 4624, 10, host, TargetLogonId=14)
+            self.add(2*n+2, 4634, 12, host, TargetLogonId=14)
+        self.add(5, 4608, None, "node")
+        self.add(6, 4624, 11, TargetLogonId=15)
+        sessions.build_index(self.db)
+        group, = self.page(scope="review")["records"]
+        self.assertIn("undated startup", " ".join(group["problems"]))
+        self.assertEqual((group["start_id"], group["end_id"]), (1, 2))
+        self.assertEqual(self.page(scope="ended")["records"][0]["computer"], "NODE.lab")
+        self.assertEqual(self.page(scope="no_end")["records"][0]["first_id"], 6)
+        self.assertEqual(self.export("json", scope="review"), [group])
+        for row in self.export("csv", group=group["id"]):
+            self.assertIn("undated startup", row["group_problems"])
+            self.assertEqual(row["group_state"], "review")
+
+    def test_legacy_session_startup_check_uses_read_only_source(self):
+        self.add(1, 4624, 10, TargetLogonId=14)
+        self.add(2, 4634, 12, TargetLogonId=14)
+        self.add(3, 12, None)
+        with patch("strata.boots._Starts.has_undated", return_value=False):
+            sessions.build_index(self.db)
+        self.db.execute("ALTER TABLE session_coverage RENAME COLUMN startup_policy TO legacy")
+        self.db.execute("PRAGMA query_only=ON")
+        group, = self.page(anchor=1)["records"]
+        self.assertEqual(group["state"], "review")
+        self.assertEqual(self.export("json", scope="review"), [group])
+        self.assertIn("undated startup", self.export("csv", scope="review")[0]["problems"])
+        self.assertEqual(self.db.execute("SELECT state FROM session_groups").fetchone(), ("ended",))
+
     def test_tied_startup_records_partition_without_inventing_a_unique_citation(self):
         self.add(1, 4624, 10, TargetLogonId="14")
         self.add(2, 12, 11)
@@ -112,6 +143,116 @@ class SessionIndexTests(unittest.TestCase):
         orphan, = self.page(scope="no_start")["records"]
         self.assertIsNone(orphan["start"])
         self.assertEqual((orphan["ends"], orphan["end"]), (1, stamp(16)))
+
+    def test_identity_omissions_follow_the_recorded_role(self):
+        self.add(1, 4624, 1, TargetLogonId=1, TargetUserName="Ari")
+        self.add(2, 4672, 2, SubjectLogonId=1, SubjectUserSid="S-1-5-18", SubjectUserSid_1="S-1-5-19")
+        self.add(3, 4647, 3, TargetLogonId=1, TargetDomainName="LAB", TargetDomainName_1="OTHER")
+        self.add(4, 4624, 4, TargetLogonId=2, TargetUserName="Ari", ElevatedToken="Yes", ElevatedToken_1="No")
+        self.add(5, 4647, 5, TargetLogonId=2, TargetUserName="Ari", SubjectUserName="Jay", SubjectUserName_1="Robin")
+        sessions.build_index(self.db)
+        review, = self.page(scope="review")["records"]
+        self.assertFalse(review["account"])
+        self.assertIsNone(review["end"])
+        observations = self.export("csv", group=review["id"])
+        self.assertEqual([r["omitted_logon_fields"] for r in observations], ["", "SubjectUserSid", "TargetDomainName"])
+        self.assertTrue(all(r["account_warning"] for r in observations[1:]))
+        other, = self.page(scope="no_end")["records"]
+        self.assertEqual(other["account"], "Ari")
+        observations = self.export("json", group=other["id"])
+        self.assertFalse(any(r["account_warning"] for r in observations))
+        self.assertEqual(observations[0]["omitted_logon_fields"], "ElevatedToken")
+
+    def test_station_domains_must_agree_before_resolving_an_account(self):
+        for index, code in enumerate((4778, 4779)):
+            key = 3 * index + 1
+            luid = str(index + 1)
+            self.add(key, 4624, 1, TargetLogonId=luid, TargetUserName="Ari", TargetDomainName="LAB")
+            self.add(key + 1, code, 2, LogonID=luid, AccountName=("Ari@LAB" if index else r"LAB\Ari"),
+                     AccountDomain="OTHER")
+            self.add(key + 2, 4634, 3, TargetLogonId=luid)
+        self.add(7, 4778, 4, LogonID="3", AccountName=r"LAB\Ari", AccountDomain="lab")
+        self.add(8, 4779, 5, LogonID="3", AccountName=r"LAB\Ari")
+        sessions.build_index(self.db)
+        groups = self.page(scope="review")["records"]
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(self.page(q="other")["records"], groups)
+        self.assertEqual(self.page(scope="ended")["total"], 0)
+        for item in groups:
+            self.assertFalse(item["account"])
+            self.assertIn("separate domain", " ".join(item["problems"]))
+            detail = self.page(group=item["id"])["records"][1]
+            self.assertIn(detail["account_name"], ("Ari@LAB", r"LAB\Ari"))
+            self.assertEqual(detail["account_domain"], "OTHER")
+            self.assertIn("separate domain", detail["account_warning"])
+            self.assertEqual(detail, self.export("json", group=item["id"])[1])
+            row = self.export("csv", group=item["id"])[1]
+            for field in ("account_domain", "account_name", "account_warning", "locator", "sha256"):
+                self.assertEqual(row[field], detail[field])
+        valid, = self.page(scope="no_start")["records"]
+        self.assertEqual(valid["account"], r"LAB\Ari")
+
+    def test_duplicate_station_account_cannot_be_filled_from_logon(self):
+        self.add(1, 4624, 1, TargetLogonId=3, TargetUserName="Ari")
+        self.add(2, 4779, 2, LogonID=3, AccountName="Ari", AccountName_1="OTHER")
+        self.add(3, 4634, 3, TargetLogonId=3)
+        sessions.build_index(self.db)
+        group, = self.page(scope="review")["records"]
+        self.assertFalse(group["account"])
+        row = self.export("csv", group=group["id"])[1]
+        self.assertEqual(row["omitted_logon_fields"], "AccountName")
+        self.assertFalse(row["account_name"])
+        self.assertIn("ambiguous", row["account_warning"])
+        self.assertEqual(self.page(q="OTHER")["total"], 0)
+
+    def test_station_account_padding_preserves_the_source_and_requires_review(self):
+        for i, (code, name, domain) in enumerate(((4778, " Ari", "LAB"), (4779, "Ari", "LAB "),
+                                                  (4778, "Ari  Lee", "LAB"))):
+            key = 3 * i + 1
+            self.add(key, 4624, 1, TargetLogonId=key, TargetUserName=name.strip(), TargetDomainName="LAB")
+            self.add(key + 1, code, 2, LogonID=key, AccountName=name, AccountDomain=domain)
+            self.add(key + 2, 4634, 3, TargetLogonId=key)
+        sessions.build_index(self.db)
+        clean, = self.page(scope="ended")["records"]
+        self.assertEqual(clean["account"], r"LAB\Ari  Lee")
+        self.assertEqual(self.page(scope="review")["total"], 2)
+        for anchor, field, value in ((2, "account_name", " Ari"), (5, "account_domain", "LAB ")):
+            group, = self.page(anchor=anchor)["records"]
+            self.assertEqual(group["state"], "review")
+            self.assertFalse(group["account"])
+            detail = self.page(group=group["id"])["records"][1]
+            self.assertEqual(detail[field], value)
+            self.assertFalse(detail["account"])
+            self.assertIn("whitespace", detail["account_warning"])
+            self.assertEqual(self.export("json", group=group["id"])[1], detail)
+            self.assertEqual(self.export("csv", group=group["id"])[1][field], value)
+
+    def test_station_padding_rechecked_without_rewriting_previous_account_policy(self):
+        self.add(1, 4624, 1, TargetLogonId=3, TargetUserName="Ari")
+        self.add(2, 4778, 2, LogonID=3, AccountName="Ari", AccountDomain="LAB ")
+        self.add(3, 4634, 3, TargetLogonId=3)
+        with patch.object(sessions, "_account_warning", return_value=""):
+            sessions.build_index(self.db)
+        self.db.execute("UPDATE session_coverage SET account_policy=1")
+        self.db.execute("PRAGMA query_only=ON")
+        group, = self.page(anchor=2)["records"]
+        self.assertEqual(group["state"], "review")
+        self.assertEqual(self.export("json", group=group["id"])[1]["account_domain"], "LAB ")
+        self.assertEqual(self.db.execute("SELECT state FROM session_groups").fetchone(), ("ended",))
+
+    def test_station_domain_rechecked_in_memory_for_older_index(self):
+        self.add(1, 4624, 1, TargetLogonId=3, TargetUserName="Ari")
+        self.add(2, 4778, 2, LogonID=3, AccountName=r"LAB\Ari", AccountDomain="OTHER")
+        self.add(3, 4634, 3, TargetLogonId=3)
+        with patch.object(sessions, "_account_warning", return_value=""):
+            sessions.build_index(self.db)
+        self.db.execute("ALTER TABLE session_coverage RENAME COLUMN account_policy TO legacy")
+        self.db.execute("PRAGMA query_only=ON")
+        group, = self.page(anchor=2)["records"]
+        self.assertEqual(group["state"], "review")
+        self.assertEqual(self.export("json", q="OTHER"), [group])
+        self.assertEqual(self.export("csv", group=group["id"])[1]["group_state"], "review")
+        self.assertEqual(self.db.execute("SELECT state FROM session_groups").fetchone(), ("ended",))
 
     def test_process_creator_and_target_have_distinct_citations_for_one_event(self):
         self.add(1, 4608, 10)
@@ -154,6 +295,53 @@ class SessionIndexTests(unittest.TestCase):
         self.assertEqual(self.page(anchor=3)["records"], [flagged["0xa"]])
         self.assertEqual(self.page(anchor=5)["records"], [flagged["0x14"]])
         self.assertEqual(self.page(scope="no_end")["total"], 1)
+
+    def test_unusable_host_is_searchable_without_a_shared_session(self):
+        for i, host in enumerate(("@node", "UNKNOWN", "pc..example")):
+            self.add(3*i+1, 4608, 1, host)
+            self.add(3*i+2, 4624, 2, host, TargetLogonId=13)
+            self.add(3*i+3, 4634, 3, host.lower(), TargetLogonId=13)
+        sessions.build_index(self.db)
+        page = self.page(scope="review")
+        self.assertEqual(page["coverage"]["unplaced"], 6)
+        self.assertEqual(page["counts"]["ended"], 0)
+        self.assertEqual(page["total"], 6)
+        for group in page["records"]:
+            self.assertEqual(group["observations"], 1)
+            self.assertIsNone(group["boot_id"])
+            self.assertIn("computer name", " ".join(group["problems"]))
+            self.assertNotIn("startup marker", " ".join(group["problems"]))
+        exported = self.export("csv", computer="@node")
+        self.assertEqual([r["computer"] for r in exported], ["'@node", "'@node"])
+        self.assertEqual(self.export("json", q="unknown"), self.page(computer="UNKNOWN")["records"])
+
+    def test_legacy_placeholder_group_rechecked_without_writing(self):
+        self.add(1, 4624, 1, "unknown", TargetLogonId=13)
+        self.add(2, 4634, 2, "UNKNOWN", TargetLogonId=13)
+        self.add(3, 4624, 1, TargetLogonId=13)
+        self.add(4, 4634, 2, TargetLogonId=13)
+        # Reproduce the old literal-name lookup at all three grouping steps.
+        # Only the fixture builder uses the legacy behavior.
+        def legacy_key(host, *, exact=False):
+            return sessions.computer_key(host)
+
+        with (patch("strata.boots.correlation_computer_key", legacy_key),
+              patch("strata.sessions.correlation_computer_key", legacy_key),
+              patch("strata.session_groups.correlation_computer_key", legacy_key)):
+            sessions.build_index(self.db)
+        self.db.execute("ALTER TABLE session_coverage RENAME COLUMN host_policy TO legacy")
+        self.db.execute("PRAGMA query_only=ON")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM session_groups WHERE state='ended'").fetchone(), (2,))
+        page = self.page()
+        self.assertEqual((page["counts"]["ended"], page["counts"]["review"]), (1, 2))
+        self.assertEqual(page["records"], self.export("json"))
+        for key in (1, 2):
+            item, = self.page(anchor=key)["records"]
+            detail, = self.page(group=item["id"])["records"]
+            self.assertEqual(detail["id"], key)
+            self.assertEqual(self.export("json", group=item["id"]), [detail])
+            self.assertEqual(self.export("csv", group=item["id"])[0]["group_state"], "review")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM session_groups").fetchone(), (2,))
 
     def test_unknown_host_missing_time_and_startup_ties_are_isolated(self):
         self.add(1, 4608, 10)
@@ -263,19 +451,19 @@ class SessionIndexTests(unittest.TestCase):
 
     def test_literal_search_and_full_paginated_group_and_detail_exports(self):
         self.db.execute("UPDATE sources SET path='  +Security.evtx' WHERE id=1")
-        self.add(1, 4608, 1, "@node")
+        self.add(1, 4608, 1, "-node")
         size = 125
         # Tied timestamps exercise the secondary sort key of each view.
         for i in range(size):
-            self.add(i + 2, 4624, 2, "@node", TargetLogonId=100 + i, TargetUserName=f"TEST_{i}")
-            self.add(i + 2 + size, 4672, 3, "@node", SubjectLogonId=100)
+            self.add(i + 2, 4624, 2, "-node", TargetLogonId=100 + i, TargetUserName=f"TEST_{i}")
+            self.add(i + 2 + size, 4672, 3, "-node", SubjectLogonId=100)
         sessions.build_index(self.db)
         self.assertEqual(self.page(q="%")["total"], 0)
         self.assertEqual(self.page(q="t_12")["total"], 6)
         self.assertEqual(self.page(q="T_")["total"], size)
         self.assertEqual(self.page(q="T_0")["total"], 1)
         group, = self.page(anchor=2)["records"]
-        for filters, count, key, raw in (({"computer": "@node"}, size, "computer", "@node"),
+        for filters, count, key, raw in (({"computer": "-node"}, size, "computer", "-node"),
                                          ({"group": group["id"]}, size + 1, "source", "  +Security.evtx")):
             with self.subTest(filters=filters):
                 first = self.page(**filters)

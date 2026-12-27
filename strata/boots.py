@@ -8,7 +8,7 @@ import json
 import re
 
 from . import __version__, case, clock, evtx, timeline
-from .log_coverage import computer_key, valid_computer
+from .log_coverage import computer_key, correlation_computer_key, valid_computer
 from .review import distinct_fields, json_rows
 
 PAGE_SIZE = 40
@@ -18,26 +18,30 @@ SCOPES = ("start", "stop", "request", "unexpected", "service")
 LIMITATION = ("Counts are events. One boot can produce several records. Shutdown initiation does not "
               "prove completion. A service change or request alone cannot establish a reboot. "
               "Check clock changes, gaps and computer names before linking activity.")
+_CITATION = ("locator", "indexed_time", "system_time_raw", "creation_filetime", "creation_status",
+             "event_time_raw", "event_time_status")
 _FIELDS = ("id", "time", "computer", "kind", "action", "reported_time", "boot_mode", "bugcheck",
-           "provider", "channel", "event_id", "record_id", "source_id", "source", "sha256")
+           "provider", "channel", "event_id", "record_id", "source_id", "source", "sha256",
+           "computer_usable", *_CITATION)
+_ANCHOR_FIELDS = ("id", "time", "record_id", "source", "sha256", "source_id", "computer", "computer_usable",
+                  "provider", "channel", "event_id", "reported_time", "coincident", *_CITATION)
 _COLUMNS = """SELECT e.id, e.source_id, e.time,
                      CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END,
                      CASE WHEN length(CAST(s.path AS BLOB))<=16384 THEN s.path END,
-                     CASE WHEN length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END, e.action
+                     CASE WHEN length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END, e.action,
+                     CASE WHEN length(CAST(e.locator AS BLOB))<=16384 THEN e.locator END
               FROM events e JOIN sources s ON s.id=e.source_id WHERE s.kind=? AND """
 _QUERY = _COLUMNS + case.BOOT_PREDICATE + " ORDER BY e.id LIMIT ?"
 _ANCHOR = _COLUMNS + "e.id=?"
 
 
-def logged_utc(value):
-    """Use canonical UTC for comparisons, including older explicit UTC offsets."""
-    if isinstance(value, str) and value.endswith("+00:00"):
-        value = value[:-6] + "Z"
-    return evtx.clock_time(value)
+logged_utc = evtx.logged_utc
+UNDATED_STARTUP = ("An undated startup on this computer could fall between the records. "
+                   "Check Boot activity before linking them.")
 
 
 def _parse(values, *, anchor=False):
-    key, sid, when, raw, path, sha, label = values
+    key, sid, when, raw, path, sha, label, locator = values
     if (any(type(n) is not int or not 0 < n < 2**53 for n in (key, sid))
             or not isinstance(raw, str) or not isinstance(path, str) or not path
             or not isinstance(label, str) or not label or len(label) > 256):
@@ -56,13 +60,15 @@ def _parse(values, *, anchor=False):
     host = data.get("Computer")
     row = dict(id=key, source_id=sid, time=logged_utc(when), computer=host if valid_computer(host) else "",
                provider=provider, channel=channel, event_id=code, record_id=str(rec), source=path,
-               sha256=sha, action=label)
-    if anchor:
-        if not row["time"] or not row["computer"]:
-            raise ValueError
-        return row
+               sha256=sha, action=label, locator=locator if isinstance(locator, str) else None,
+               computer_usable=bool(correlation_computer_key(host, exact=True)),
+               indexed_time=when if evtx.clock_literal(when) else None, **evtx.clock_citation(data))
+    if anchor and (not row["time"] or not row["computer"]):
+        raise ValueError
     spec = evtx.BOOT_EVENTS.get((provider.lower(), code))
     if not spec or data.get("Category") != "Boot" or spec[0] != channel.lower() or spec[2] != label:
+        if anchor:
+            return row
         raise ValueError
     fields = evtx._boot_fields(code, data)
     return dict(row, kind=spec[1], reported_time=fields.get("StartTime") or fields.get("StopTime"),
@@ -101,17 +107,16 @@ def _ticks(value):
     return clock._ticks(stamp) if stamp else None
 
 
-def _host(host):
-    # Match the existing local session key scope. Never strip a DNS domain.
-    return host.casefold().rstrip(".") if valid_computer(host) else ""
-
-
 class _Starts:
     """A conservative veto on a candidate link. Equal segments cannot prove a session."""
-    def __init__(self, groups, key):
+    def __init__(self, groups, key, undated):
         self._key = key
+        self._undated = undated
         self._times = {host: sorted(values) for host, values in groups.items()}
         self._ids = {host: [groups[host][t] for t in times] for host, times in self._times.items()}
+
+    def has_undated(self, host):
+        return self._key(host) in self._undated
 
     def preceding_id(self, host, segment):
         """A unique preceding recorded marker, never an inferred boot number."""
@@ -120,35 +125,52 @@ class _Starts:
         return self._ids[self._key(host)][segment - 1]
 
     def segment(self, host, when):
-        times = self._times.get(self._key(host), ())
+        name = self._key(host)
+        if not name:
+            return None
+        times = self._times.get(name, ())
         value = _ticks(when)
         if value is None:
             return None
         index = bisect_left(times, value)
         return None if index < len(times) and times[index] == value else index
 
-    def separates(self, host, a, b):
-        times = self._times.get(self._key(host))
+    def first_between(self, host, a, b):
+        """Return a crossing time and the row ID if unique. Ties count as crossings."""
+        name = self._key(host)
+        times = self._times.get(name)
         if not times:
-            return False
+            return None
         first, last = _ticks(a), _ticks(b)
         if first is None or last is None:
-            return False
+            return None
         i = bisect_left(times, min(first, last))
-        return i < len(times) and times[i] <= max(first, last)
+        if i < len(times) and times[i] <= max(first, last):
+            return times[i], self._ids[name][i]
+        return None
+
+    def separates(self, host, a, b):
+        return self.first_between(host, a, b) is not None
 
 
 def boundaries(db, check=None, *, exact=False):
-    """Only direct startup events limit automatic reuse of a local logon ID."""
-    key = computer_key if exact else _host
+    """Keep undated startup evidence separate from dated correlation boundaries."""
+    def key(host):
+        return correlation_computer_key(host, exact=exact)
+
     groups = defaultdict(dict)
+    undated = set()
     if check:
         check()
     for row in _read(db, check=check):
-        if row["kind"] == "start" and row["time"] and (host := key(row["computer"])):
-            stamp = clock._ticks(row["time"])
-            groups[host][stamp] = None if stamp in groups[host] else row["id"]
-    return _Starts(groups, key)
+        if row["kind"] != "start" or not (host := key(row["computer"])):
+            continue
+        if not row["time"]:
+            undated.add(host)
+            continue
+        stamp = clock._ticks(row["time"])
+        groups[host][stamp] = None if stamp in groups[host] else row["id"]
+    return _Starts(groups, key, undated)
 
 
 def _coverage(db, notices):
@@ -187,6 +209,9 @@ def _integer(value, minimum, maximum, label):
 def _context(anchor, rows, notices):
     # These are observations in logged-time order. Do not create a synthetic
     # boot ID, infer completion from a shutdown, or resolve ties by row order.
+    if not anchor["computer_usable"]:
+        anchor.update(before=None, after=None, coincident=None)
+        return
     direct = [r for r in rows if r["event_id"] in (12, 13, 4608) and r["time"] and r["id"] != anchor["id"]]
     before = [r for r in direct if r["time"] < anchor["time"]]
     after = [r for r in direct if r["time"] > anchor["time"]]
@@ -225,8 +250,11 @@ def _selection(db, args):
     records = _read(db, notices=notices) if sources else ()
     rows = [r for r in records if not lookup or computer_key(r["computer"]) == lookup]
     rows.sort(key=lambda r: (r["time"] is None, r["time"], r["id"]))
-    if any(not r["computer"] or not r["time"] for r in rows):
-        notices.append("Some events lack a usable time or computer and cannot establish startup context.")
+    if (lookup and not correlation_computer_key(computer, exact=True)) or any(not r["computer_usable"] for r in rows):
+        notices.append("Missing or unusable computer names cannot establish startup context. "
+                       "Records with the same label may come from different computers.")
+    if any(not r["time"] for r in rows):
+        notices.append("Undated records cannot establish startup context.")
     if any(not r["sha256"] for r in rows) or (anchor and not anchor["sha256"]):
         notices.append("One or more source hashes are missing or invalid. Verify the original logs.")
     if any(r["event_id"] in (12, 13) and not r["reported_time"] for r in rows):
@@ -266,11 +294,12 @@ def export(db, args, fmt):
 def _csv(data, rows):
     buf = io.StringIO(newline="")
     writer = csv.writer(buf)
-    writer.writerow((*_FIELDS, "scope", "anchor_id", "anchor_time", "anchor_record_id",
-                     "anchor_source", "anchor_sha256", "limitation", "notices"))
+    writer.writerow((*_FIELDS, "scope", *("anchor_" + k for k in _ANCHOR_FIELDS),
+                     "before_id", "after_id", "limitation", "notices"))
     yield buf.getvalue().encode("utf-8-sig")
     anchor = data["anchor"] or {}
-    suffix = [data["scope"], *(anchor.get(k) for k in ("id", "time", "record_id", "source", "sha256")),
+    suffix = [data["scope"], *(anchor.get(k) for k in _ANCHOR_FIELDS),
+              *((anchor.get(side) or {}).get("id") for side in ("before", "after")),
               data["limitation"], " ".join(data["notices"])]
     for row in rows:
         buf.seek(0)

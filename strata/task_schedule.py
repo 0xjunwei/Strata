@@ -41,11 +41,13 @@ def _boundary_order(result, role):
     return value[:19], value[20:].ljust(7, "0")
 
 
-def _seconds(text, tag):
+def _period_parts(text, tag):
+    """Compare whole seconds and fractional ticks without rounding either field."""
     match = _PERIOD.fullmatch(text)
     if not match or text == "P" or text.endswith("T"):
         raise ValueError
-    years, months, days, hours, minutes, seconds, fraction = (int(v or 0) for v in match.groups())
+    years, months, days, hours, minutes, seconds = (int(v or 0) for v in match.groups()[:6])
+    fraction = int((match[7] or "").ljust(7, "0"))
     if years or months:
         if tag == "Interval":
             raise ValueError
@@ -55,7 +57,7 @@ def _seconds(text, tag):
         raise ValueError
     if tag == "Interval" and (total > 31 * 86400 or total == 31 * 86400 and fraction):
         raise ValueError
-    return None if fraction else total
+    return total, fraction
 
 
 def _mixed(node):
@@ -142,13 +144,14 @@ def parse(node, number, kind, warn):
         if raw is None:
             return
         try:
-            seconds = _seconds(raw, tag)
+            parts = _period_parts(raw, tag)
         except ValueError:
             issue(f"Invalid or unsupported {tag} omitted.")
             return
         result[key] = raw
-        if seconds is not None:
-            result[key + "_seconds"] = seconds
+        if parts is not None and not parts[1]:
+            result[key + "_seconds"] = parts[0]
+        return parts
 
     if kind in ("Unknown", "WnfStateChangeTrigger"):
         flag("Custom trigger fields are not interpreted.")
@@ -185,14 +188,14 @@ def parse(node, number, kind, warn):
             extension = any(c.tag not in ("Interval", "Duration", "StopAtDurationEnd") for c in repeat)
             if extension:
                 flag("Additional repetition fields are not interpreted.")
-            period(repeat, "Interval", "interval")
-            period(repeat, "Duration", "duration")
+            interval = period(repeat, "Interval", "interval")
+            duration = period(repeat, "Duration", "duration")
             boolean(repeat, "StopAtDurationEnd", "stop_at_end")
             if repeat.find("Interval") is None:
                 issue("Repetition has no interval.")
             if not extension and "interval" in result and repeat.find("Duration") is None:
                 result["duration_omitted"] = True
-            if result.get("duration_seconds", 0) and result["duration_seconds"] < result.get("interval_seconds", 0):
+            if duration is not None and interval is not None and duration < interval:
                 flag("The recorded duration is shorter than the interval.")
     if kind in _TIMED:
         period(node, "RandomDelay", "random_delay")

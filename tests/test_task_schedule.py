@@ -124,6 +124,18 @@ class TaskScheduleTests(unittest.TestCase):
                 self.assertNotIn("interval", entry)
                 self.assertNotIn("duration_omitted", entry)
 
+    def test_duration_comparison_uses_all_seven_fractional_digits(self):
+        for duration, shorter in (("PT60.1S", True), ("PT60.1000001S", False), ("PT60.11S", False),
+                                  ("P1M", False)):
+            with self.subTest(duration=duration):
+                (entry,), warnings = self.parse(f"""<BootTrigger><Repetition>
+                    <Interval>PT1M0.1000001S</Interval><Duration>{duration}</Duration>
+                    </Repetition></BootTrigger>""")
+                self.assertFalse(warnings)
+                self.assertEqual(entry["duration"], duration)
+                self.assertNotIn("interval_seconds", entry)
+                self.assertEqual(any("shorter than" in note for note in entry.get("notes", [])), shorter)
+
     def test_invalid_repetition_does_not_imply_indefinite(self):
         (malformed, repeated, omitted), issues = self.parse("""
           <BootTrigger><Repetition><Interval>PT1H</Interval><Duration>PT10S</Duration>

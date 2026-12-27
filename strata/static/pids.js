@@ -13,7 +13,7 @@
       '<label>Process ID<input id="pidNumber" type="text" placeholder="Decimal or 0x hex" spellcheck="false" '+
       'autocapitalize="none" required aria-describedby="pidError"></label>'+
       '<button id="pidSearch" type="submit">Compare</button><button type="reset" id="pidReset">Reset</button></form>'+
-    '<div id="pidAnchor" hidden><strong>Comparing with a selected event</strong>'+
+    '<div id="pidAnchor" hidden><strong>Selected event</strong>'+
       '<button id="pidSelected">Open selected record ›</button><button id="pidClearAnchor">Clear selection</button></div>'+
     '<p id="pidError" role="alert"></p>'+
     '<div id="pidGuide"><h2>Compare a PID across Windows logs</h2>'+
@@ -46,14 +46,21 @@
     // Permit wraps at Windows channel separators without editing the copied filename.
     return esc(text).replace(/%4/g,"%4<wbr>");
   }
+  function sourceField(label,value){
+    return value?'<strong>'+esc(label)+'</strong><bdi>'+esc(value)+'</bdi>':"";
+  }
   function source(row,index){
     const file=row.source.split(/[\\/]/).pop();
     return '<div class="pidSource"><button data-pid-record="'+index+'">Record '+esc(row.record_id)+' ›</button>'+
       (row.boot_id!=null?'<button data-pid-boot="'+index+'">Earlier startup ›</button>':
         '<span class="pidMissing">Earlier startup unknown</span>')+
       '<details><summary>Source '+esc(row.source_id)+' · <bdi>'+pathLabel(file)+'</bdi></summary>'+
-      '<bdi>'+pathLabel(row.source)+'</bdi><strong>Channel</strong><bdi>'+esc(row.channel)+'</bdi>'+
-      '<strong>Computer</strong><bdi>'+esc(row.computer)+'</bdi>'+
+      '<bdi>'+pathLabel(row.source)+'</bdi>'+
+      sourceField("Case row",row.id)+sourceField("Record locator",row.locator||"Unavailable")+
+      sourceField("Channel",row.channel)+sourceField("Computer",row.computer)+
+      sourceField("Recorded SystemTime",row.system_time_raw)+
+      sourceField("Creation FILETIME",row.creation_filetime)+
+      sourceField("Recorded Sysmon UtcTime",row.event_time_raw)+
       '<strong>SHA-256</strong><code>'+esc(row.sha256||"Unavailable")+'</code></details></div>';
   }
   function observation(row,index){
@@ -61,7 +68,10 @@
       '<div class="pidDifference"><small>From selected event</small><code>'+esc(row.delta_seconds)+' s</code></div>':"";
     return '<div class="pidGrid pidRow'+(row.selected?" pidChosen":"")+'">'+
       '<div class="pidLogged"><small>Logged · UTC</small>'+timestamp(row.time)+
-        (row.event_time?'<div class="pidEventTime"><small>Sysmon UtcTime</small>'+timestamp(row.event_time)+'</div>':"")+difference+'</div>'+
+        (row.creation_status?'<div class="pidClockWarning">'+esc(row.creation_status)+'</div>':"")+
+        (row.event_time?'<div class="pidEventTime"><small>Sysmon UtcTime</small>'+timestamp(row.event_time)+'</div>':"")+
+        (row.event_time_status?'<div class="pidClockWarning">'+esc(row.event_time_status)+'</div>':"")+
+        difference+'</div>'+
       '<div class="pidActivity"><strong>'+esc(row.action)+'</strong><span>Event '+esc(row.event_id)+' · '+esc(row.provider)+'</span>'+
         '<div>'+esc(row.role)+'</div><div>'+esc(row.field)+' <code>'+esc(row.pid_raw)+'</code></div></div>'+
       '<div class="pidIdentity">'+(row.image?'<strong><bdi>'+esc(row.image)+'</bdi></strong>':'<span class="pidMissing">Image unavailable</span>')+
@@ -165,9 +175,7 @@
   }
   function move(step){
     if(!data) return;
-    load(data.offset+step*data.limit);
-    status.focus({preventScroll:true});
-    status.scrollIntoView({block:"start"});
+    focusReviewPage(status,load(data.offset+step*data.limit));
   }
   rows.onclick=event=>{
     const button=event.target.closest("button");

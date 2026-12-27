@@ -8,6 +8,15 @@ from strata import srum
 
 
 class SrumTests(unittest.TestCase):
+    def test_citation_preserves_integer_precision_and_rejects_other_fields(self):
+        maximum = 2**64 - 1
+        fields = {"Bytes sent": maximum, "Bytes received": False, "AutoIncId": maximum,
+                  "UserID": "S-1-5-18", "Other": "ignored"}
+        self.assertEqual(srum.citation(fields), {"Bytes sent": str(maximum), "AutoIncId": str(maximum),
+                                                "UserID": fields["UserID"]})
+        fields.update({"Bytes sent": -1, "AutoIncId": 2**64, "UserID": "invalid"})
+        self.assertEqual(srum.citation(fields), {})
+
     @patch("strata.srum.SRU")
     def test_interval_and_mapping(self, reader):
         class EseInt(int):

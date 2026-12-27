@@ -86,6 +86,19 @@ class ZoneCase(unittest.TestCase):
     def ids(self, **args):
         return [r["id"] for r in timeline.page(self.db, args)["records"]]
 
+    def test_source_citations_preserve_paths_and_warn_about_incomplete_names(self):
+        path = ("\\資料" * 320) + TARGET
+        context = report.zone_citation(case.ZONE, {**META, "Target path": path})
+        self.assertEqual(context["Target path"], path)
+        self.assertGreaterEqual(indicators._sample_size({"zone": context}), len(path))
+        limitation = "Several MFT names. Showing the first name only."
+        fields = report.zone_citation(case.ZONE, {**META, "Target path": None, "Path limitation": limitation})
+        self.assertEqual(fields["Path limitation"], limitation)
+        self.assertNotIn("Target path", fields)
+        oversized = report.zone_citation(case.ZONE, {**META, "Target path": path * 40})
+        self.assertNotIn("Target path", oversized)
+        self.assertIn("Citation limit", dict(report.citation_fields({"kind": case.ZONE, "zone": oversized})))
+
     def test_zone_filters_match_parsed_numbers_only_including_zero(self):
         self.assertEqual(self.ids(activity="zone"), [1, 2, 3, 4, 5])
         self.assertEqual(self.ids(zone_id="3", reference="19:8"), [1])

@@ -1,5 +1,5 @@
 /* Cross-case chronology. Prefix every control to keep case filters independent. */
-#combinedView {font-size:13px;line-height:1.5}
+#combinedView {container-type:inline-size;font-size:13px;line-height:1.5}
 #combinedView .heading {flex-wrap:wrap}
 #combinedView p {font-size:12.5px;color:var(--muted)}
 #combinedView button {padding:7px 12px;min-height:36px;font-size:13px;font-weight:540;color:var(--accent)}
@@ -38,8 +38,7 @@
 .mergeRun p {flex:1 1 300px}
 .mergeBar {justify-content:space-between}
 .mergeBar:not(:has(#combinedStatus:empty)) {margin:16px 0 4px}
-#combinedStatus {font-size:14px;font-weight:560;overflow-wrap:anywhere}
-#combinedStatus:focus {outline:0}
+#combinedStatus {font-size:14px;font-weight:560;overflow-wrap:anywhere;scroll-margin-top:calc(var(--bar) + 16px)}
 #combinedNotice {margin-bottom:17px}
 #combinedRows h2 {margin:12px 0 0;padding:8px 13px;background:var(--soft);font-weight:590;letter-spacing:normal;font-size:13px;color:#364e64;border-radius:6px}
 #combinedRows details {border-bottom:1px solid var(--line);scroll-margin-top:calc(var(--bar) + 12px)}
@@ -62,9 +61,13 @@
 .mergeCitation small {margin-top:4px;font-family:var(--mono)}
 .mergeEvidence {padding:4px 16px 18px;overflow-wrap:anywhere}
 .mergeEvidence button {margin-left:-10px}
-.mergeEvidence dl {margin:10px 0 0;display:grid;grid-template-columns:165px 1fr;gap:6px 14px}
-.mergeEvidence dt {color:#44576a}
-.mergeEvidence dd {margin:0;min-width:0}
+.mergeEvidence .notice {margin:7px 0 12px}
+.mergeEvidence .fieldFilter {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+.mergeEvidence .fieldFilter input {flex:1 1 220px;min-width:0;max-width:32rem}
+.mergeEvidence .recordGroup {margin:18px 0 0}
+.mergeEvidence .recordGroup dl {display:block;margin:0}
+.mergeEvidence .recordGroup dl>div {padding:7px 4px}
+.mergeEvidence .recordGroup :is(dt,dd) {margin:0;min-width:0}
 @media (max-width:1460px){
   #combinedForm>.mergeFields {grid-template-columns:repeat(3,minmax(0,1fr))}
 }
@@ -72,26 +75,67 @@
   .mergeFields {grid-template-columns:repeat(3,minmax(0,1fr))}
   #combinedRows summary {gap:10px;padding-inline:13px;grid-template-columns:132px minmax(95px,.8fr) minmax(0,2fr) 95px 10px}
 }
-@media (max-width:760px){
+@container (max-width:720px){
   #combinedForm .mergeFields {grid-template-columns:repeat(2,minmax(0,1fr))}
   #combinedRows summary {grid-template-columns:132px minmax(0,1fr) 12px;gap:7px 9px}
   #combinedRows summary::after {grid-area:1/3}
   #combinedRows .mergeCase {grid-area:1/2}
   .mergeAction,.mergeCitation {grid-column:1/-1}
   .mergeCitation small {display:inline;margin-left:8px}
-  .mergeEvidence dl {grid-template-columns:110px 1fr}
   #combinedSummary {display:block;margin:0;grid-area:2/1/3/-1}
   #combinedControls summary::after {grid-row:1}
   #combinedControls summary {gap:5px}
 }
-@media (max-width:520px){
+@container (max-width:480px){
   #combinedRows .mergeCase {grid-area:2/1/3/-1}
   #combinedForm>.mergeFields {grid-template-columns:1fr 1fr;gap:10px}
   #combinedForm>.mergeFields label:nth-child(n+5),.mergePick label,#combinedView #combinedPath {grid-column:1/-1;flex-basis:100%}
   #combinedView .mergeRun p {flex-basis:100%}
-  .mergeEvidence dl {display:block}
-  .mergeEvidence dt {margin-top:14px;margin-bottom:4px}
+  .mergeEvidence .recordGroup dl>div {grid-template-columns:minmax(0,1fr);gap:3px;padding:9px 0}
   #combinedView :is(input,select,.ftChoice) {padding-inline:7px}
   #combinedView .mergeRun {margin-bottom:10px}
   #combinedView .mergePick button {padding-block:4px}
+}
+
+/* Investigation controls share the case picker but have independent results. */
+#investigation {margin:14px 0;overflow-wrap:anywhere}
+#investigation>details {border:1px solid var(--line);border-radius:9px;background:#f5f8fb;padding:0 14px}
+#investigation summary {display:flex;justify-content:space-between;gap:10px;line-height:1.5}
+#investigation form,#tracePager,.traceStages,.traceTop {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#investigation form {align-items:end;margin:12px 0}
+#investigation form details {min-width:0;max-width:100%}
+#investigation form details[open] {flex-basis:100%;display:grid;gap:6px}
+#investigation form details[open] summary {display:flex}
+#investigation form details summary {padding:9px 2px}
+#investigation label {flex:1 1 215px}
+#investigation label+label {flex:2 1 270px}
+#investigation button {border:1px solid var(--field);background:white;min-height:38px}
+#investigation #traceRun {color:white;background:#234b71}
+#investigation #traceRun:hover:enabled {background:#153853}
+#investigation :focus-visible {outline:3px solid #326a9e;outline-offset:2px}
+#traceStatus {font-weight:550;color:#294a68}
+#traceReport .exports {margin-block:10px;flex-wrap:wrap}
+#traceCoverage {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
+#traceFlows article {padding-block:12px;border-block-start:1px solid var(--line);overflow-wrap:anywhere}
+#traceFlows>div {max-height:48vh;overflow:auto}
+#traceCoverage section,#traceRows article {min-width:0;border-radius:7px;padding:14px;border:1px solid var(--line);background:white}
+#traceCoverage summary {padding-bottom:2px}
+#traceCoverage .warning {color:#913914}
+.traceStages {gap:5px}
+.traceStages span {padding:3px 6px;border-radius:4px;font-size:12px;color:#496077;background:#eff2f6}
+.traceStages .observed {color:#163f66;background:#dfedf9;font-weight:600}
+#tracePager {margin:14px 0;justify-content:space-between}
+#traceRows {display:grid;gap:10px;margin:14px 0;grid-template-columns:minmax(0,1fr)}
+#traceRows article {border-inline-start:3px solid #5c80a5}
+#traceRows p {margin:6px 0}
+#traceRows time {font:12.5px var(--mono);color:#34536e}
+#traceRows bdi,#traceCoverage bdi {white-space:pre-wrap;overflow-wrap:anywhere}
+#traceRows .traceTarget {font:13px/1.55 var(--mono);color:#203e5a}
+#traceRows summary {justify-content:start}
+@container (max-width:480px) {
+  #investigation>details {padding-inline:9px}
+  #traceCoverage section,#traceRows article {padding:10px}
+  #traceRows time {flex-basis:100%}
+  #traceRows .reviewSource dl {display:block}
+  #traceRows .reviewSource dd {margin:3px 0 10px}
 }

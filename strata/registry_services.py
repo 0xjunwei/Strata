@@ -4,7 +4,7 @@ import struct
 
 from dissect.regf.regf import REG_DWORD, REG_EXPAND_SZ, REG_SZ, Error, RegistryKeyNotFoundError
 
-from .registry_common import open_hive, program, timestamp
+from .registry_common import key_time_fields, open_hive, program
 
 
 START = {0: "Boot", 1: "System", 2: "Automatic", 3: "Manual", 4: "Disabled"}
@@ -46,8 +46,8 @@ def _values(key, wanted, check):
                 data = value.data
                 if len(data) != value.size:
                     raise ValueError
-                text = data.decode("utf-16-le").rstrip("\0").strip()
-                if text and text.isprintable():
+                text = data.decode("utf-16-le").rstrip("\0")
+                if text.strip() and text.isprintable():
                     result[name] = text
             elif value.size:
                 invalid = True
@@ -89,8 +89,7 @@ def _service(key, control, check, warn):
         if flags & ~sum(TYPES):
             labels.append("Unknown flags")
         meta["Service type"] = " + ".join(labels) or "Unknown"
-    if modified := timestamp(key):
-        meta["Key last write (UTC)"] = modified
+    meta.update(key_time_fields(key, location, warn))
     if ACCOUNT.fullmatch(values.get("objectname", "")):
         meta["Account"] = values["objectname"]
     if image := program(values.get("imagepath", "")):

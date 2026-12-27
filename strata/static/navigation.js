@@ -24,7 +24,14 @@ async function browserContext(anchor, origin, details, originContext){
     const back=document.createElement("button");
     back.type="button";
     back.textContent=origin.kind==="Browser downloads"?"← Back to download":"← Back to first visit";
-    back.onclick=()=>show(origin,null,null,originContext);
+    back.dataset.visitBack="";
+    back.onclick=()=>{
+      show(origin,null,null,originContext);
+      // Keep a keyboard target while the original comparison reloads.
+      const heading=$("content").querySelector(".visitHead h3");
+      heading.tabIndex=-1;
+      heading.focus();
+    };
     panel.firstElementChild.append(back);
   }
   const output=panel.querySelector(".visitOutput");
@@ -47,11 +54,10 @@ async function browserContext(anchor, origin, details, originContext){
       const url=String(r.url);
       const shortened=url.length>180?url.slice(0,179)+"…":url;
       const label=r.title || "Untitled page";
-      const time=r.time?r.time.slice(0,19).replace("T"," ")+" UTC":"Undated";
       const tag=current?"div":"button";
       const attr=current?' aria-current="true"':' type="button" data-visit="'+i+'"';
       return '<li><'+tag+' class="visitStep"'+attr+'>'+
-        '<span class="visitWhen"><time>'+esc(time)+'</time><span>'+esc(role)+'</span>'+
+        '<span class="visitWhen"><time>'+reviewTime(r.time)+'</time><span>'+esc(role)+'</span>'+
         (interval?'<strong>'+esc(interval)+'</strong>':'')+'</span>'+
         '<span class="visitPage"><bdi>'+esc(label)+'</bdi><bdi class="visitURL">'+esc(shortened)+'</bdi>'+
         '<span>Visit '+esc(r.visit_id)+(meta?' · '+esc(meta):'')+'</span></span>'+
@@ -62,13 +68,22 @@ async function browserContext(anchor, origin, details, originContext){
     output.innerHTML=warnings+(rows?'<ol>'+rows+'</ol>':
       '<p>'+(trail?"No verified visit trail.":data.warnings.length?"No verified matches to show.":"No exact URL matches among indexed visits.")+'</p>')+
       '<p class="visitSource"><bdi>'+esc(data.source)+'</bdi></p>';
+    if(!origin && document.activeElement===panel.querySelector("h3")){
+      const index=data.records.findIndex(r=>r.id===originContext.visitReturn);
+      output.querySelector('[data-visit="'+index+'"]')?.focus();
+    }
     output.onclick=async event=>{
       const target=event.target.closest("button[data-visit]");
       if(!target || target.disabled) return;
       target.disabled=true;
       try{
         const next=await api("record",{id:data.records[Number(target.dataset.visit)].id});
-        if(panel.isConnected && $("record").open) show(next,null,origin||anchor,originContext);
+        if(panel.isConnected && $("record").open){
+          // A deeper trail still returns to the first visit or download.
+          const context=origin?originContext:{...originContext,visitReturn:next.id};
+          show(next,null,origin||anchor,context);
+          $("content").querySelector("[data-visit-back]")?.focus();
+        }
       }catch{
         target.disabled=false;
         target.insertAdjacentHTML("afterend",'<p class="visitWarning">Could not open this record.</p>');
@@ -172,12 +187,15 @@ function downloadOrigin(anchor,details,context){
   const target=zone?"browser downloads":"zone streams";
   const panel=document.createElement("section");
   panel.className="originContext";
-  const tag=zone?"Zone "+details.ZoneId+" · "+details.Zone:"Browser download";
+  const tag=zone?"Zone "+details.ZoneId+" · "+details.Zone:
+    "Browser download · "+(details["Download state"] || "State unavailable");
+  const cautions=zone?[]:[details["Redirect chain status"],details["Download time status"]].filter(Boolean);
   const path=zone?details["Target path"] || anchor.name:anchor.path;
   panel.innerHTML='<div class="originTop"><h3>Download origin</h3>'+
     '<button type="button" data-origin-compare aria-expanded="false">Compare '+target+' ›</button></div>'+
     '<div class="originAnchor"><bdi>'+esc(path)+'</bdi> · '+esc(tag)+'</div>'+
-    '<div class="originOutput" role="status"></div>';
+    cautions.map(message=>'<p class="originWarning">'+esc(message)+'</p>').join("")+
+    '<div class="originOutput"></div>';
   $("content").querySelector(".notice").after(panel);
   const output=panel.querySelector(".originOutput");
   const compare=panel.querySelector("[data-origin-compare]");
@@ -186,7 +204,15 @@ function downloadOrigin(anchor,details,context){
     back.type="button";
     back.dataset.originBack="";
     back.textContent=zone?"← Back to download":"← Back to zone stream";
-    back.onclick=()=>show(context.parent,null,null,{results:context.previous});
+    back.onclick=()=>{
+      show(context.parent,null,null,{results:context.previous});
+      const target=$("content").querySelector('[data-origin-index="'+context.index+'"]');
+      if(target){
+        if(context.expanded) target.parentElement.querySelector("details").open=true;
+        target.focus();
+        target.scrollIntoView({block:"center"});
+      }
+    };
     compare.before(back);
   }
   if(zone) relatedRecords(anchor,panel,context);
@@ -194,23 +220,27 @@ function downloadOrigin(anchor,details,context){
     if(data.kind!==anchor.kind || data.target_kind!==other) throw new Error();
     const warnings=data.warnings.map(w=>'<p class="originWarning">'+esc(w)+'</p>').join("");
     const rows=data.records.map((r,i)=>{
-      const state=zone?[r.state,r.view].filter(Boolean).join(" · "):"Zone "+r.zone_id+" · "+r.zone;
-      const time=zone && r.time?stamp(r.time)+" UTC":"Undated";
+      const state=zone?["Browser state · "+(r.state || "Unavailable"),r.view].filter(Boolean).join(" · "):
+        "Zone "+r.zone_id+" · "+r.zone;
+      const times=zone?'<span>Start · '+reviewTime(r.time)+'</span>'+
+        (r.end_time?'<span>End · '+reviewTime(r.end_time)+'</span>':""):"<span>Undated stream</span>";
       const role=r.local_reference?'<span class="originReference">Local path reference</span>':
         r.weak?'<span class="originWarning">Weak lead</span>':"";
-      const differences=r.differences.map(d=>'<span class="originWarning">'+esc(d)+'</span>').join("");
+      const differences=[r.redirect_status,r.time_status,...r.differences].filter(Boolean)
+        .map(d=>'<span class="originWarning">'+esc(d)+'</span>').join("");
       return '<li><button type="button" data-origin-index="'+i+'">'+
-        '<span class="originIdentity"><bdi>'+esc(zone?r.path:r.name)+'</bdi><span>'+esc(state)+'</span>'+
-        '<span>'+esc(time)+'</span><span>Case row '+esc(r.id)+'</span></span>'+
+        '<span class="originIdentity"><bdi>'+esc(r.name)+'</bdi><span>'+esc(state)+'</span>'+
+        times+'<span>Case row '+esc(r.id)+'</span></span>'+
         '<span class="originEvidence">'+role+'<strong>'+r.reasons.map(reason=>'<bdi>'+esc(reason)+'</bdi>').join(" · ")+'</strong>'+
-        differences+'<span><bdi>'+esc(r.source)+'</bdi> · <bdi>'+esc(r.locator)+'</bdi></span></span>'+
-        '<span class="visitArrow" aria-hidden="true">›</span></button></li>';
+        differences+'<span><bdi>'+esc(r.locator)+'</bdi></span></span>'+
+        '<span class="visitArrow" aria-hidden="true">›</span></button>'+
+        reviewSource({...r,observed:r.path})+'</li>';
     }).join("");
     const count=(data.total>data.records.length?num(data.records.length)+" of ":"")+num(data.total)+
       (data.total===1?" candidate":" candidates")+" · "+num(data.scanned)+" examined"+
       (data.skipped?" · "+num(data.skipped)+" skipped":"");
     const local=data.records.some(r=>r.local_reference);
-    output.innerHTML='<p>'+count+'</p>'+warnings+(rows?'<ol>'+rows+'</ol>'+
+    output.innerHTML='<p role="status">'+count+'</p>'+warnings+(rows?'<ol>'+rows+'</ol>'+
       '<p>Snapshot paths omit the drive letter. '+(local?"Local ReferrerUrl matches require the exact drive path. ":"")+
       'Matching fields alone cannot establish file identity.</p>':
       data.scanned>data.skipped?'<p>No candidates among the '+target+' examined. Check Evidence coverage for gaps.</p>':"");
@@ -219,15 +249,20 @@ function downloadOrigin(anchor,details,context){
       if(!button || button.disabled) return;
       button.disabled=true;
       try{
-        const next=await api("record",{id:data.records[Number(button.dataset.originIndex)].id});
-        if(panel.isConnected && $("record").open) show(next,null,null,{parent:anchor,previous:data});
+        const index=Number(button.dataset.originIndex);
+        const expanded=button.parentElement.querySelector("details").open;
+        const next=await api("record",{id:data.records[index].id});
+        if(panel.isConnected && $("record").open){
+          show(next,null,null,{parent:anchor,previous:data,index,expanded});
+          $("content").querySelector("[data-origin-back]")?.focus();
+        }
       }catch{
         button.disabled=false;
         button.insertAdjacentHTML("afterend",'<p class="originWarning">Could not open this record.</p>');
       }
     };
     context.results=data;
-    compare.disabled=false;
+    compare.removeAttribute("aria-disabled");
     compare.textContent="Hide comparison";
     compare.setAttribute("aria-expanded","true");
     compare.onclick=()=>{
@@ -243,13 +278,14 @@ function downloadOrigin(anchor,details,context){
     return;
   }
   compare.onclick=async ()=>{
-    compare.disabled=true;
+    if(compare.hasAttribute("aria-disabled")) return;
+    compare.setAttribute("aria-disabled","true");
     output.textContent="Checking "+target+" in this case…";
     try{
       const data=await api("origins",{record:anchor.id});
       if(panel.isConnected && $("record").open) render(data);
     }catch{
-      compare.disabled=false;
+      compare.removeAttribute("aria-disabled");
       output.textContent="Comparison unavailable. Check the source and record details below.";
     }
   };

@@ -107,12 +107,18 @@ async function timelinePage(offset=0){
       return;
     }
   }
+  if(filters.time_scope==="undated" && (filters.start || filters.end)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline("Clear both UTC bounds to review undated records.");
+    return;
+  }
   if(filters.start && filters.end && Date.parse(filters.start+"Z")>Date.parse(filters.end+"Z")){
     filterChanged();
     warnTimeline("Choose an end time at or after the start.");
     return;
   }
-  const dated=filters.start || filters.end;
+  const dated=filters.start || filters.end || filters.time_scope==="dated";
   $("exportNote").textContent="";
   warnTimeline("");
   try {
@@ -121,12 +127,15 @@ async function timelinePage(offset=0){
     timelineResult={...result,filters:{...filters,offset}};
     const {records,total,page_size:size}=result;
     activity.draw(filters,total,request);
-    if(filters.pid) warnTimeline("PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.");
-    $("matches").textContent=num(total)+" matching record"+(total===1?"":"s");
+    if(filters.pid) warnTimeline("PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. Sysmon 8 and 10 can match either source or target PID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.");
+    const range=num(offset+1)+"–"+num(offset+records.length);
+    $("matches").textContent=num(total)+" matching record"+(total===1?"":"s")+
+      (total>size?" · Showing "+range:"")+
+      (filters.time_scope==="undated"?" · Undated only":filters.time_scope==="dated"?" · Dated only":"");
     $("results").innerHTML=records.length?eventHTML(records,true):
       '<p class="empty">No matching records. Try a different window or remove a filter.</p>';
     $("pager").hidden=total<=size;
-    $("pageCount").textContent=num(offset+1)+"–"+num(offset+records.length)+" of "+num(total);
+    $("pageCount").textContent=range+" of "+num(total);
     $("prev").disabled=offset<=0;
     $("more").disabled=offset+size>=total;
     $("exports").hidden=!total;
@@ -134,10 +143,9 @@ async function timelinePage(offset=0){
       (total?"Exports include all matches across pages.":"")+
       (total && !$("zoneFilter").hidden?" Exports may include sensitive URLs.":"")+
       (total && !$("linkHint").hidden?" Link details may include private paths and arguments.":"")+
-      (total && (filters.activity==="visit" || filters.kind==="Browser visits")?" Includes full URLs and titles.":"");
+      (total?browserExportWarning(filters):"");
     const params=new URLSearchParams(filters);
     for(const fmt of ["csv","json"]) $(fmt).href="timeline."+fmt+"?"+params;
-    if(offset) $("matches").scrollIntoView({block:"center"});
   } catch {
     if(request!==timelineRequest) return;
     $("matches").textContent="";
@@ -246,6 +254,7 @@ function focusTimelinePid(pid){
   $("filters").elements.pid.value=String(pid);
   $("eventFilters").open=true;
   timelinePage();
+  $("filters").elements.pid.focus({preventScroll:true});
   $("filters").elements.pid.scrollIntoView({block:"center"});
 }
 function focusComputer(name){
@@ -299,7 +308,9 @@ function focusFile(f){
   clearFilters();
   scopeId=f.id;
   $("reference").disabled=true;
-  $("scopeName").textContent=f.name+" · "+ident(f.entity);
+  const label=document.createElement("bdi");
+  label.textContent=fileGroupPath(f)||f.name;
+  $("scopeName").replaceChildren(label," · "+ident(f.entity));
   $("scope").hidden=false;
   timelinePage();
 }
@@ -309,11 +320,8 @@ function openWindow(start,end){
   $("start").value=start;
   $("end").value=end;
   timelinePage();
-}
-function eventContext(event){
-  $("record").close();
-  const t=Date.parse(event.time.slice(0,19)+"Z");
-  openWindow(new Date(t-300000).toISOString().slice(0,19),new Date(t+300000).toISOString().slice(0,19));
+  $("start").focus({preventScroll:true});
+  $("start").scrollIntoView({block:"center"});
 }
 async function pivotFile(event){
   const [file]=await api("file",{id:event.id});
@@ -342,8 +350,13 @@ $("removeScope").onclick=()=>{scopeId=null;$("reference").disabled=false;$("scop
 $("viewWindow").onclick=()=>{
   if($("from").reportValidity() && $("to").reportValidity()) openWindow($("from").value,$("to").value);
 };
-$("prev").onclick=()=>timelinePage(Math.max(0,timelineResult.offset-timelineResult.page_size));
-$("more").onclick=()=>timelinePage(timelineResult.offset+timelineResult.page_size);
+function moveTimelinePage(step){
+  if(!timelineResult) return;
+  const offset=Math.max(0,timelineResult.offset+step*timelineResult.page_size);
+  focusReviewPage($("matches"),timelinePage(offset));
+}
+$("prev").onclick=()=>moveTimelinePage(-1);
+$("more").onclick=()=>moveTimelinePage(1);
 $("results").onclick=e=>{
   const item=e.target.closest("button[data-record]");
   if(item && timelineResult) show(timelineResult.records[Number(item.dataset.record)]);

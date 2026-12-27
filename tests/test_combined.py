@@ -53,6 +53,79 @@ class CombinedTests(unittest.TestCase):
     def export(self, fmt, result, **args):
         return b"".join(combined.export(self.paths, args, self.book, fmt, result["fingerprint"]))
 
+    def test_investigation_follows_renames_only_within_case_and_sequence(self):
+        from strata import investigation
+
+        self.add(0, [None])
+        self.add(0, [None], "other")
+        self.add(0, [None], "reused")
+        self.add(1, [None], "other")
+        with closing(sqlite3.connect(self.paths[0])) as db:
+            db.execute("UPDATE events SET entity='ntfs:5:4' WHERE id=3")
+            db.execute("UPDATE events SET action='Rename · old name' WHERE id=2")
+            db.commit()
+        before = [p.read_bytes() for p in self.paths]
+        report = investigation.scan(self.paths, "filename", "DATA.txt")
+        first, second = report["cases"]
+        self.assertEqual((first["direct"], first["related"], first["undated"]), (1, 1, 2))
+        self.assertEqual(first["stages"], {"Write": 1, "Rename": 1})
+        self.assertEqual(second["related"], 0)
+        csv_rows = list(csv.DictReader(io.StringIO(investigation.export_csv(report).decode("utf-8-sig"))))
+        self.assertEqual([r["path"] for r in csv_rows], ["data.txt", "other"])
+        self.assertEqual([p.read_bytes() for p in self.paths], before)
+        with self.assertRaises(ValueError):
+            investigation.scan(self.paths * 2, "filename", "data.txt")
+
+    def test_investigation_process_roles(self):
+        from strata import investigation
+
+        for i, field in enumerate(("Image", "ParentImage")):
+            self.add(i, [None], details={field: "a.exe", "Event ID": 1, "Provider": "Microsoft-Windows-Sysmon"})
+            with closing(sqlite3.connect(self.paths[i])) as db:
+                db.execute("UPDATE sources SET kind=?", (case.EVENTS,))
+                db.commit()
+        report = investigation.scan(self.paths, "filename", "a.exe")
+        self.assertEqual([r["stages"] for r in report["records"]], [["Process start"], []])
+        self.assertEqual([r["case_index"] for r in report["records"]], [0, 1])
+
+    def test_srum_user_sid_and_ambiguous_details_across_views(self):
+        from strata import srum
+
+        sid = "S-1-5-18"
+        details = {"UserID": sid, "Bytes sent": 2**64-1, "Bytes received": 0}
+        stamp = "2031-02-03T13:14:15.9999999Z"
+        raw = '{"UserID":"S-1-5-19",' + json.dumps(details)[1:]
+        for i, path in enumerate(self.paths):
+            self.add(i, [stamp] * 4, details=details)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("UPDATE sources SET kind=?", (case.SRUM,))
+                db.execute("UPDATE events SET action=?", (srum.ACTION,))
+                db.execute("UPDATE events SET details=? WHERE id=2", (raw,))
+                other = {"UserID": "Domain\\" + sid, "User": sid, "IpAddress": "::1"}
+                db.execute("UPDATE events SET details=? WHERE id=3", (json.dumps(other),))
+                db.execute("UPDATE events SET action=? WHERE id=4", ("Other " + srum.ACTION,))
+                db.commit()
+                args = {"principal": sid.lower(), "activity": "network"}
+                self.assertEqual(timeline.histogram(db, args)["dated"], 1)
+                self.assertEqual(timeline.histogram(db, {"activity": "network"})["dated"], 3)
+                self.assertEqual(timeline.page(db, {"ip": other["IpAddress"]})["total"], 0)
+                row, = timeline.page(db, args)["records"]
+                self.assertEqual(json.loads(row["details"]), details)
+                record, = notebook.records(db, [2])
+                self.assertNotIn("UserID", record["details"])
+                self.assertEqual(record["details"]["Indexed metadata (raw)"], raw)
+            self.notes.save(path, 2, "Check the source")
+        self.assertEqual([r["id"] for r in self.rows(**args)], [1, 1])
+        review = self.review(scope="findings")
+        rows = json.loads(self.export("json", review, scope="findings"))["records"]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row["details"], record["details"])
+            self.assertIn("duplicate", row["details"]["SRUM metadata status"])
+        data = self.export("csv", review, scope="findings").decode("utf-8-sig")
+        self.assertEqual([json.loads(r["details"]) for r in csv.DictReader(io.StringIO(data))],
+                         [record["details"]] * 2)
+
     def test_exact_ticks_local_ids_and_undated_ties(self):
         base = "2031-02-03T13:14:15"
         earlier, later = base + ".9999998Z", base + ".9999999Z"

@@ -29,6 +29,20 @@ def computer_key(value):
     return value.lower() if value.isascii() else value.translate(_ASCII_LOWER)
 
 
+def local_computer_key(value):
+    """Session and connection scopes also accept one final DNS root dot."""
+    key = computer_key(value)
+    return "" if key.endswith("..") or key == "-." else key.removesuffix(".")
+
+
+def correlation_computer_key(value, *, exact=False):
+    """Require a usable event computer for a join without altering coverage."""
+    host = local_computer_key(value)
+    if host == "unknown" or not re.fullmatch(r"[\w-]+(?:\.[\w-]+)*", host):
+        return ""
+    return computer_key(value) if exact else host
+
+
 class Tally:
     """Bound provider/ID pairs and recorded computers independently for each source."""
 
@@ -220,8 +234,15 @@ def export(db, args, fmt):
     out = io.StringIO(newline="")
     writer = csv.writer(out)
     src = data["source"]
-    writer.writerow(("source_id", "source", "sha256", "mode", "issues", "unclassified", *FIELDS))
+    writer.writerow(("source_id", "source", "sha256", "mode", "issues", "unclassified", *FIELDS, "warnings"))
+    # Bound the messages repeated on each row. Older sources outside the
+    # importer's limits can still be inspected and exported as JSON.
+    messages = src["warnings"]
+    if (not isinstance(messages, list) or len(messages) > case.MAX_WARNINGS
+            or any(not isinstance(w, str) or len(w) > case.MAX_WARNING_LENGTH for w in messages)):
+        raise ValueError("Unexpected source warnings. Export log coverage as JSON.")
+    warnings = json.dumps(messages, ensure_ascii=False)
     header = (src["id"], src["path"], src["sha256"], data["mode"], src["issues"], src["unclassified"])
     for r in matches:
-        writer.writerow(timeline._spreadsheet(v) for v in (*header, *(r[k] for k in FIELDS)))
+        writer.writerow(timeline._spreadsheet(v) for v in (*header, *(r[k] for k in FIELDS), warnings))
     return (out.getvalue().encode("utf-8-sig"),)

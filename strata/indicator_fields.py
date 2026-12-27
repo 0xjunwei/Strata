@@ -8,7 +8,7 @@ import re
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from . import case, defender, evtx, observables, paths, task_xml, transcripts
+from . import case, defender, directory, evtx, observables, paths, srum, task_xml, transcripts
 from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
@@ -17,6 +17,10 @@ LINK_SOURCES = ("Shortcuts", "Jump Lists")
 LINK_CAUTION = ("Shortcuts and Jump Lists can retain older names or move between hosts. "
                 "An icon location identifies a display resource. "
                 "Check host identity, network access and execution independently.")
+MODULE_CAUTION = ("A loader entry identifies a module observation. Verify the process lifetime separately. "
+                  "A path alone cannot establish execution or access to a remote share.")
+TRANSFER_CAUTION = ("A client filename is a lead only. Check the recorded direction, state and clock. "
+                    "A matching name cannot establish a local path, identical contents or transfer completion.")
 TRANSCRIPT_HOST = "Host executable (transcript header)"
 TRANSCRIPT_CAUTION = ("The transcript header records session metadata. Confirm the host, account and "
                       "execution independently. A header alone cannot establish which commands ran.")
@@ -50,9 +54,27 @@ def _text(d, field):
     return ""
 
 
+def defender_accounts(data):
+    """Keep payload identities distinct from the event header SID."""
+    fields = defender.account_fields(data, evtx._field_names(data))
+    for role in ("Detection User", "Remediation User", "User", "SID", "Security_UserID"):
+        if not (value := _text(fields, role)) or value != value.strip():
+            continue
+        yield "account", value, role
+        domain = _text(fields, "Domain")
+        if role == "User" and domain and "\\" not in value and "@" not in value and not _SID.fullmatch(value):
+            yield "account", domain + "\\" + value, "Domain + User"
+
+
+_GROUP_IDS = frozenset(map(str, directory.GROUP))
+
+
 def _accounts(d):
+    if d.get("Category") == "Defender":
+        yield from defender_accounts(d)
+        return
     # In a group membership change, TargetUserName and TargetSid describe the group.
-    group = d.get("Event ID") in (4728, 4732, 4756, "4728", "4732", "4756")
+    group = str(d.get("Event ID")) in _GROUP_IDS
     for field, partner in _USERS:
         value = _text(d, field)
         if not value or (group and field == "TargetUserName"):
@@ -63,7 +85,7 @@ def _accounts(d):
             yield "account", domain + "\\" + value, partner + " + " + field
     for field in ("UserID", "Security_UserID", "SubjectUserSid", "TargetUserSid", "TargetSid", "MemberSid"):
         value = _text(d, field)
-        if _SID.fullmatch(value) and not (group and field == "TargetSid"):
+        if _SID.fullmatch(value) and not (group and field in ("TargetSid", "TargetUserSid")):
             yield "account", value, field
 
 
@@ -167,7 +189,7 @@ def volume_path(path, name):
     if not isinstance(path, str) or not path.startswith("\\") or len(path) > 32767:
         return None
     parts = path[1:].split("\\")
-    if parts[-1].casefold() != name.casefold() or any(p in ("", ".", "..") for p in parts):
+    if observables.windows_key(parts[-1]) != observables.windows_key(name) or any(p in ("", ".", "..") for p in parts):
         return None
     if "/" not in path and ":" not in path and path == path.rstrip():
         return path
@@ -200,6 +222,26 @@ def _file(kinds, value, field):
     yield from _path(kinds, value, field)
 
 
+def _module_fields(kinds, details):
+    """Keep the loader's name and path separate from its host process."""
+    name = _text(details, "Module name")
+    if "filename" in kinds and observables.windows_component(name, 255):
+        yield "filename", name, "Module name"
+    path = _text(details, "Module path")
+    if not path or not path.isprintable() or path != path.strip() or not ntpath.basename(path):
+        return
+    try:
+        observables.key("path", path)
+    except ValueError:
+        return
+    # A UNC share alone has no module basename. No drive mappings or
+    # environment variables are resolved on the review computer.
+    if path.startswith("\\\\") and not observables.NT_DRIVE.match(path):
+        if len(path.split("\\")) < 5 or not _link_path(path):
+            return
+    yield from _file(kinds, path, "Module path")
+
+
 def _link_path(value):
     """Check literal drive/UNC components before exposing a host or filename."""
     unc = value.startswith("\\\\")
@@ -210,7 +252,7 @@ def _link_path(value):
     parts = value[2 if unc else 3:].removesuffix("\\").split("\\")
     if unc and not observables.link_share("\\\\" + "\\".join(parts[:2])):
         return False
-    return all(observables.link_component(part, 255) for part in parts)
+    return all(observables.windows_component(part, 255) for part in parts)
 
 
 def _link_target(kinds, name, path):
@@ -224,7 +266,7 @@ def _link_target(kinds, name, path):
             return
     elif ":" in literal or literal.startswith("::{"):
         return
-    if ("filename" in kinds and observables.link_component(name, 255)
+    if ("filename" in kinds and observables.windows_component(name, 255)
             and ntpath.basename(literal.rstrip("\\")) == name):
         yield "filename", name, "Name"
     yield from _path(kinds, path, "Path")
@@ -366,6 +408,12 @@ def _exclusions(kinds, d, action):
 
 
 def _event(kinds, d, action):
+    if (roles := evtx.sysmon_roles(d)) is not None:
+        # A paired process event has no single Image or User. Older
+        # indexes can contain unrelated fields with those names.
+        if not evtx.sysmon_channel(d):
+            return
+        d = {**roles, "Computer": d.get("Computer")}
     category = d.get("Category")
     if "account" in kinds:
         yield from _accounts(d)
@@ -425,10 +473,12 @@ def _event(kinds, d, action):
             value = _text(d, field)
             if not value or (field == "Process Name" and value == "Unknown"):
                 continue
+            if field == "Service executable":
+                # Require an already separated executable, including in older indexes.
+                if evtx._service_program(value, True) != value or re.search(r"\.exe\s", value, re.I):
+                    continue
             if category == "Defender" and field == "Path":
-                # Mirrors evtx._selected for older rows with a tagged resource.
-                value = value.partition(";")[0].removeprefix("file:_").removeprefix("containerfile:_")
-                if not DRIVE.match(value):
+                if not (value := defender.resource_path(d)):
                     continue
             yield from _file(kinds, value, field)
         if _text(d, "ShareLocalPath"):
@@ -437,6 +487,11 @@ def _event(kinds, d, action):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None):
     """Read only fields with known semantics in each source's parser."""
+    if source_kind == case.transfers.KIND:
+        if ("filename" in kinds and name == path and observables.windows_component(name, 255)
+                and action and case.transfers.client_action(details) == action):
+            yield "filename", name, "Client filename"
+        return
     if source_kind == case.TRANSCRIPTS:
         if action == "Transcript started":
             yield from _transcript(kinds, details)
@@ -462,10 +517,23 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
         # The event display name may be a user, task, share or generated label.
         yield from _event(kinds, details, action)
         return
+    if source_kind == case.packets.KIND:
+        yield from _addresses(kinds, details, _ADDRESSES)
+        if "domain" in kinds and _text(details, "QueryName"):
+            yield "domain", details["QueryName"], "DNS question"
+        if "ip" in kinds and isinstance(details.get("DNS addresses"), list):
+            for addr in details["DNS addresses"][:32]:
+                if isinstance(addr, str) and _ip(addr):
+                    yield "ip", addr, "DNS answer"
+        return
     if source_kind == case.firewall.KIND:
         yield from _addresses(kinds, details, _ADDRESSES)
         return
     if source_kind == case.MEMORY:
+        if action == "Memory service observed" and "service" in kinds and _text(details, "Service"):
+            yield "service", details["Service"], "Service"
+        if action == "Memory module observed" and not kinds.isdisjoint(("filename", "path", "ip", "domain")):
+            yield from _module_fields(kinds, details)
         yield from _addresses(kinds, details, _MEMORY_ADDRESSES)
         user = _text(details, "User name")
         if "account" in kinds and user:
@@ -478,7 +546,21 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
                 if _text(details, field):
                     yield "filename", details[field], field
         return
-    if source_kind == case.VISITS:
+    if source_kind == "Recycle Bin" and "sha256" in kinds and _text(details, "Paired $R SHA-256"):
+        yield "sha256", details["Paired $R SHA-256"], "Paired $R SHA-256"
+    if source_kind == case.device_history.SYSTEM and action == "Shimcache path recorded":
+        yield from _file(kinds, path, "Shimcache path")
+        return
+    if source_kind == case.device_history.BAGS and "filename" in kinds and _text(details, "Item name"):
+        yield "filename", details["Item name"], "Shell item"
+        return
+    if source_kind == case.artifact_databases.SEARCH:
+        yield from _file(kinds, path, "Indexed path")
+        return
+    if source_kind == case.artifact_databases.FIREFOX and action == "Firefox download destination":
+        yield from _file(kinds, path, "Firefox destination")
+        return
+    if source_kind in (case.VISITS, case.artifact_databases.FIREFOX):
         if "ip" in kinds or "domain" in kinds:
             yield from url_hosts(kinds, details)
         return
@@ -524,5 +606,6 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
             yield from url_hosts(kinds, details)
     elif source_kind == case.PREFETCH and _text(details, "Candidate executable path"):
         yield from _path(kinds, details["Candidate executable path"], "Candidate executable path")
-    elif source_kind == case.SRUM and "account" in kinds and _SID.fullmatch(_text(details, "UserID")):
-        yield "account", details["UserID"], "UserID"
+    elif source_kind == case.SRUM and "account" in kinds and action in (None, srum.ACTION):
+        if sid := srum.user_sid(details.get("UserID")):
+            yield "account", sid, "UserID"

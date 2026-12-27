@@ -106,6 +106,19 @@ class AutomaticLinksTests(unittest.TestCase):
                 self.assertEqual(meta["DestList path"], "c:/reports/SCHEDULE.xlsx")
                 self.assertEqual(meta["DestList last modified"], TIME)
 
+    def test_unicode_lookalikes_do_not_transfer_the_index_timestamp(self):
+        for left, right in (("K", "K"), ("İ", "i\u0307")):
+            with self.subTest(left=left):
+                path = PATH.replace("Reports", left)
+                other = PATH.replace("Reports", right)
+                dest = stream(4, entry(number=10, path=other))
+                rows, warnings = self.parse({"A": sample.link(path), "DestList": dest})
+                self.assertFalse(warnings)
+                link, index = rows
+                self.assertEqual((link[0], link[3]["DestList path match"], link[4]), (path, "Different", None))
+                self.assertNotIn("Time source", link[3])
+                self.assertEqual((index[0], index[1], index[4]), (other, "DestList reference", TIME))
+
     def test_different_paths_do_not_transfer_the_timestamp(self):
         other = r"C:\Elsewhere\Schedule.xlsx"
         rows, _ = self.parse({"a": sample.link(PATH), "DestList": stream(4, entry(number=10, path=other))})

@@ -66,6 +66,10 @@ class ManagerTests(unittest.TestCase):
                                              "title": f"Capture {n}", "firewall_offset": offset})
             self.assertEqual(self.result()["state"], "done")
             with closing(readonly(Path(job["path"]))) as db:
+                source, = case.summary(db)["sources"]
+                clock = source["firewall_clock"]
+                self.assertEqual(clock["counts"], {"Fixed offset" if offset else "Undated": 1})
+                self.assertEqual(clock["basis"].get("UTC offset"), offset)
                 row, = query(db, "timeline", {"activity": "firewall", "ip": "198.51.100.2"})["records"]
                 self.assertEqual(row["sha256"], hashlib.sha256(raw).hexdigest())
                 self.assertEqual(row["time"], "2026-06-20T02:10:13.0000000Z" if offset else None)

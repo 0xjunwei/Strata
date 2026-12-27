@@ -62,7 +62,7 @@
 #regRows .regRow bdi{overflow-wrap:anywhere;white-space:pre-wrap}
 #regRows .regRow>span:first-child small,.regTime{font-family:var(--mono);font-variant-ligatures:none}
 #regRows .regRow>span:first-child small.regExtra{font:inherit;color:#526e89;font-size:12.5px}
-.regTime{color:#39536d;font-size:12.5px}
+.regTime{color:#39536d;font-size:12.5px;overflow-wrap:anywhere}
 .regTime>span{display:none}
 .regArrow{color:#536e89;font-size:19px;line-height:1}
 #regPages{justify-content:center;gap:16px;margin-block:22px}

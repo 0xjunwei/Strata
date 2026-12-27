@@ -4,6 +4,16 @@
   const tab=$("leads"), panel=$("leadReview"), pageSize=12;
   let started=false, running=false, stopping=false, report=null, filter=-1, offset=0;
   let selected=[], pending=0;
+  const coverageColumns=["Provider","ID","Activity","Records","Undated","First · UTC","Last · UTC"];
+  function coverageRow(r){
+    const values=[text(r.provider),esc(r.code),text(r.action),num(r.count),num(r.undated),
+      r.first?when(r.first):"—",r.last?when(r.last):"—"];
+    return '<tr role="row">'+values.map((value,index)=>{
+      if(index===0) return '<th scope="row" role="rowheader">'+value+'</th>';
+      const label=index===2?"":'<span aria-hidden="true">'+coverageColumns[index]+'</span>';
+      return '<td role="cell">'+label+value+'</td>';
+    }).join("")+'</tr>';
+  }
   panel.innerHTML=
     '<div class="heading"><h1>Leads</h1><div class="exports" id="leadExports" hidden>'+
       '<a id="leadHtml" download="STRATA-leads.html">HTML report</a>'+
@@ -15,13 +25,15 @@
     '<div id="leadResults" hidden>'+
       '<details id="leadWarnings" hidden><summary></summary><ul></ul></details>'+
       '<details id="leadTelemetry"><summary>Event coverage · selected providers and IDs</summary>'+
-        '<p>Case-wide observations in UTC. Zero rows can reflect collection, retention or parser limits. The first and last timestamps do not establish continuous coverage.</p>'+
-        '<div><table><thead><tr><th>Provider</th><th>ID</th><th>Activity</th><th>Records</th><th>First · UTC</th><th>Last · UTC</th></tr></thead><tbody></tbody></table></div></details>'+
+        '<p>Logged times are UTC. Undated records count toward the total. Zero rows can reflect collection, retention or parser limits. The first and last timestamps do not establish continuous coverage.</p>'+
+        '<div tabindex="0" role="region" aria-label="Event coverage by provider and event ID"><table role="table" aria-label="Event coverage"><thead role="rowgroup"><tr role="row">'+
+          coverageColumns.map(label=>'<th role="columnheader" scope="col">'+label+'</th>').join("")+
+          '</tr></thead><tbody role="rowgroup"></table></div></details>'+
       '<div class="leadLayout">'+
         '<div class="leadSide"><div class="leadStrip"><h2 id="leadGroupTitle">Groups</h2><span>Found</span></div>'+
           '<div id="leadGroups" role="group" aria-labelledby="leadGroupTitle"></div></div>'+
         '<div class="leadMain"><div class="leadStrip">'+
-          '<h2 id="leadCount" aria-live="polite" aria-atomic="true"></h2>'+
+          '<h2 id="leadCount" tabindex="-1" aria-live="polite" aria-atomic="true"></h2>'+
           '<div id="leadPages" hidden><button type="button" id="leadPrev">Previous</button>'+
             '<button type="button" id="leadNext">Next</button></div></div>'+
           '<p id="leadCap" hidden></p><div id="leadList"></div></div>'+
@@ -29,15 +41,33 @@
   tab.hidden=false;
   const run=$("leadRun"), groups=$("leadGroups"), list=$("leadList");
   const status=text=>{$("leadStatus").textContent=text;};
-  const when=t=>esc(stamp(String(t||"")));
+  const when=t=>t?esc(t).replace("T","T<wbr>"):"Undated";
   const text=value=>'<bdi>'+esc(value)+'</bdi>';
 
   function evidence(r){
     const where=[r.kind, r.locator || (r.record ? "Record "+r.record : ""), r.source].filter(Boolean);
+    const context=[r.computer,r.provider,r.channel].filter(Boolean);
+    const clocks=[r.indexed_time && "Indexed time "+r.indexed_time,
+      r.system_time_raw && "SystemTime "+r.system_time_raw,
+      r.detection_time_raw && "Defender Detection Time "+r.detection_time_raw,
+      r.creation_filetime && "FILETIME "+r.creation_filetime,
+      r.event_time_raw && "Sysmon UtcTime "+r.event_time_raw].filter(Boolean);
+    const warnings=[r.indexed_time_status,r.creation_status,r.event_time_status,
+      r.omitted_process_fields && "Sysmon fields omitted · "+r.omitted_process_fields].filter(Boolean);
+    const roles=Object.entries({...r.rdp_fields,...r.task_fields,...r.service_fields,
+      ...r.process_roles,...r.logon_fields,...r.defender_fields,...r.srum_fields}).map(([key,value])=>
+      '<small class="leadRole'+(key==="Detection Time status"?" leadClockWarning":"")+'">'+
+      text(key)+' · '+text(value)+'</small>').join("");
     const target=r.path || r.name;
     return '<button type="button" class="leadEvidence" data-record="'+esc(r.id)+'" title="Open source record">'+
       '<time>'+when(r.time)+'</time><span><strong>'+text(r.action)+'</strong>'+
-      (target ? ' · '+text(target) : '')+'<small title="'+esc(where.join(" · "))+'">'+where.map(text).join(" · ")+'</small></span>'+
+      (target ? ' · '+text(target) : '')+
+      (context.length?'<small class="leadContext">'+context.map(text).join(" · ")+'</small>':"")+
+      (clocks.length?'<small>'+clocks.map(text).join(" · ")+'</small>':"")+
+      roles+
+      (warnings.length?'<small class="leadClockWarning">'+warnings.map(text).join(" · ")+'</small>':"")+
+      '<small>'+where.map(text).join(" · ")+'</small>'+
+      (r.sha256?'<small class="leadHash">Source SHA-256 · '+text(r.sha256)+'</small>':"")+'</span>'+
       '<span aria-hidden="true">›</span></button>';
   }
   function item(lead,i){
@@ -79,9 +109,7 @@
     groups.innerHTML=[{name:"All leads",count:result.total},...result.groups].map((g,i)=>
       '<button type="button" data-group="'+(i-1)+'" aria-controls="leadList">'+text(g.name)+
       '<span>'+(g.skipped?"Skipped":esc(num(g.count)))+'</span></button>').join("");
-    $("leadTelemetry").querySelector("tbody").innerHTML=result.telemetry.map(r=>
-      '<tr><th scope="row">'+text(r.provider)+'</th><td>'+esc(r.code)+'</td><td>'+text(r.action)+'</td>'+
-      '<td>'+num(r.count)+'</td><td>'+(r.first?when(r.first):"—")+'</td><td>'+(r.last?when(r.last):"—")+'</td></tr>').join("");
+    $("leadTelemetry").querySelector("tbody").innerHTML=result.telemetry.map(coverageRow).join("");
     const warnings=$("leadWarnings");
     warnings.hidden=!result.warnings.length;
     warnings.open=result.warnings.length<=2;
@@ -99,7 +127,7 @@
   async function post(action,job){
     const response=await fetch("leads",{method:"POST",
       headers:{"Content-Type":"application/json","X-STRATA":"1"},body:JSON.stringify({action,job})});
-    const data=await response.json();
+    const data=parseEvidenceJSON(await response.text());
     if(!response.ok || data.status==="error") throw Error(data.error || "The scan could not finish.");
     return data;
   }
@@ -149,8 +177,15 @@
     const button=e.target.closest("button");
     if(!button) return;
     choose(Number(button.dataset.group));
-    const top=list.parentElement.getBoundingClientRect().top;
-    if(top<0 || top>window.innerHeight-60) list.parentElement.scrollIntoView({block:"start"});
+    const main=list.parentElement;
+    const top=main.getBoundingClientRect().top;
+    if(top<0 || top>window.innerHeight-60){
+      // Stacked groups scroll away when the selection reveals its results.
+      if(getComputedStyle(main.parentElement).display==="block"){
+        $("leadCount").focus({preventScroll:true});
+      }
+      main.scrollIntoView({block:"start"});
+    }
   };
   groups.onkeydown=e=>{
     if(e.altKey || e.ctrlKey || e.metaKey) return;
@@ -169,6 +204,23 @@
   }
   $("leadPrev").onclick=()=>move(-pageSize);
   $("leadNext").onclick=()=>move(pageSize);
+  // Native focus scrolling can center a long citation behind the sticky
+  // headings. Keep its timestamp visible and fit the hash when space permits.
+  list.addEventListener("focusin",event=>{
+    const row=event.target;
+    if(!row.matches(".leadEvidence:focus-visible")) return;
+    requestAnimationFrame(()=>{
+      if(row!==document.activeElement || !row.isConnected || panel.hidden) return;
+      const strip=panel.querySelector(".leadMain .leadStrip");
+      const top=Math.max(document.querySelector(".ftTop")?.getBoundingClientRect().bottom || 0,
+        getComputedStyle(strip).position==="sticky" ? strip.getBoundingClientRect().bottom : 0);
+      const rect=row.getBoundingClientRect(), bottom=document.documentElement.clientHeight;
+      const spare=bottom-top-rect.height;
+      const margin=spare<0 ? 6 : Math.min(6,spare/2);
+      if(spare<0 || rect.top<top+margin) window.scrollBy(0,rect.top-top-margin);
+      else if(rect.bottom>bottom-margin) window.scrollBy(0,rect.bottom-bottom+margin);
+    });
+  });
   list.onclick=async e=>{
     const button=e.target.closest("button[data-record]");
     if(!button || button.hasAttribute("aria-busy")) return;

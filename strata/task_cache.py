@@ -6,7 +6,7 @@ import re
 
 from dissect.regf.c_regf import REG_BINARY, REG_DWORD, REG_SZ
 
-from .registry_common import open_hive, timestamp
+from .registry_common import key_time_fields, open_hive
 from .registry_startup import _BAD_CELL, _entries, _open, _string
 
 
@@ -91,8 +91,7 @@ def _values(key, location, fields, warn, check):
 def _details(key, location, warn):
     details = {"Registry key": location}
     try:
-        if written := timestamp(key):
-            details["Key last write (UTC)"] = written
+        details.update(key_time_fields(key, location, warn))
     except _BAD_CELL:
         warn(f"Unreadable Registry timestamp at {location}")
     return details

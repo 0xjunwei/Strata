@@ -21,8 +21,8 @@ def binary(ticks=TICKS):
 
 
 class BamTests(unittest.TestCase):
-    def parse(self, keys, check=lambda: None):
-        data = sample_registry.hive(keys, timestamp=stamp("13:14:15"))
+    def parse(self, keys, check=lambda: None, *, timestamp=stamp("13:14:15")):
+        data = sample_registry.hive(keys, timestamp=timestamp)
         source = io.BytesIO(data)
         records, warnings = [], []
 
@@ -31,6 +31,16 @@ class BamTests(unittest.TestCase):
         bam.read(source, emit, warnings.append, check=check)
         self.assertEqual(source.getvalue(), data)
         return records, warnings
+
+    def test_invalid_shared_clock_does_not_suppress_or_replace_activity(self):
+        keys = {"Select": {"Current": 2}, KEY: {PATH: binary()}}
+        records, warnings = self.parse(keys, timestamp=2**64 - 1)
+        self.assertTrue(any(KEY in warning and "outside" in warning for warning in warnings))
+        (*_, meta, activity), = records
+        self.assertIsNone(meta["Key last write (UTC)"])
+        self.assertEqual(meta["Key last write FILETIME"], str(2**64 - 1))
+        self.assertEqual(meta["Activity FILETIME"], str(TICKS))
+        self.assertEqual(activity, "2026-03-12T10:23:45.0000007Z")
 
     def test_both_managers_and_both_layouts(self):
         for service in ("bam", "DAM"):

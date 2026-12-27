@@ -19,9 +19,10 @@ from .manager import readonly
 
 
 MAX_CASES = 8
-FILTERS = frozenset(("q", "detail", "kind", "activity", "start", "end", "event_id",
+FILTERS = frozenset(("q", "detail", "kind", "activity", "time_scope", "start", "end", "event_id",
                      "record_id", "family", "pid", "principal", "ip", "computer", "provider"))
-_LIMITS = ("Times are recorded UTC. Ties follow the selected case order and each case's record ID. "
+_LIMITS = ("UTC ordering uses indexed times, including conversions from local clocks. "
+           "Check the recorded clock and time basis. Ties follow case order and then case row ID. "
            "Undated observations follow dated rows. Review clock differences and source coverage. "
            "The same PID may refer to unrelated processes or different hosts. Verify the recorded field role. "
            "The same evidence can appear in more than one case. No duplicates are removed.")
@@ -44,8 +45,10 @@ def _options(args):
         if (not isinstance(value, str) or not value.strip() or len(value) > 512 or "\0" in value
                 or any(0xd800 <= ord(c) <= 0xdfff for c in value)):
             raise ValueError("Use nonempty filter text up to 512 characters.")
-        if key in ("start", "end") and not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?", value):
-            raise ValueError("Use a UTC date and time to the nearest second.")
+        if key in ("start", "end"):
+            if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?", value):
+                raise ValueError("Use a UTC date and time to whole seconds.")
+            filters[key] = timeline._second(value)
     return scope, offset, filters
 
 
@@ -106,7 +109,7 @@ def _stream(db, filters, index, saved, limit):
     if limit is not None:
         select += " LIMIT ?"
         params.append(limit)
-    for row in db.execute(select, params):
+    for row in timeline.review_rows(db.execute(select, params)):
         # Compare the original fixed-width strings, including every 100 ns tick.
         # Refuse noncanonical times instead of silently merging in a wrong order.
         stamp = row[1]

@@ -129,7 +129,10 @@ class ClockWebTests(unittest.TestCase):
                 self.assertEqual(len(rows), 2)
                 for data, row in zip(report["records"], rows):
                     for field in ("id", "computer", "time", "previous", "current", "delta_seconds", "direction",
-                                  "provider", "event_id", "record_id", "source_id", "source", "sha256"):
+                                  "provider", "event_id", "record_id", "source_id", "source", "sha256",
+                                  "channel", "locator", "computer_usable", "indexed_time", "previous_field",
+                                  "previous_raw", "current_raw"):
+                        self.assertTrue(data[field], field)
                         self.assertEqual(row[field], str(data[field]), field)
                     self.assertEqual(row["peer_count"], "1")
                     self.assertEqual(row["peer_ids"], str(data["peers"][0]["id"]))

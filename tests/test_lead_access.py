@@ -55,6 +55,16 @@ class AccessTests(unittest.TestCase):
         for text in (USER, IP, "cmd.exe", "0x123"):
             self.assertIn(text, summary)
 
+    def test_provider_images_require_complete_unpadded_paths(self):
+        self.add(1, 0, 4624, LOGON)
+        for i, (fields, field) in enumerate(((WMI, "ParentImage"), (PROVIDER, "Image"), (CHILD, "ParentImage"))):
+            path = fields[field]
+            for j, bad in enumerate((" " + path, path + " ", path.replace("System32", "System32."))):
+                self.add(10 + 3*i + j, 1, 1, dict(fields, **{field: bad}))
+        self.assertEqual(self.leads(), [])
+        self.add(30, 2, 1, dict(WMI, ParentImage=r"\\archive.lab.test\Share\Tools  2\WmiPrvSE.exe"))
+        self.assertEqual([row[4] for row in self.leads()], [[1, 30]])
+
     def test_mixed_fractional_precision_and_simultaneous_records(self):
         self.add(1, 0, 1, WMI)
         self.add(2, 0, 4624, LOGON)
@@ -101,6 +111,40 @@ class AccessTests(unittest.TestCase):
         (rule, _, _, _, ids), = self.leads()
         self.assertEqual((rule, ids), ("winrm-logon", [11, 12, 13]))
 
+    def test_concurrent_winrm_parents_retire_independently(self):
+        self.add(1, 0, 4624, LOGON)
+        self.add(2, 1, 1, PROVIDER)
+        self.add(3, 2, 1, dict(PROVIDER, ProcessId=89, ProcessGuid=OTHER))
+        other = dict(CHILD, ParentProcessId=89, ParentProcessGuid=OTHER)
+        self.add(4, 62, 1, CHILD)
+        self.add(5, 63, 1, other)
+        self.add(6, 64, 1, dict(CHILD, ParentProcessGuid=OTHER))
+        self.add(7, 65, 5, {"ProcessId": 89})
+        self.add(8, 66, 1, other)
+        self.add(9, 67, 1, CHILD)
+        self.assertEqual(self.leads()[0][4], [1, 2, 3, 4, 5, 9])
+
+    def test_tied_pid_reuse_cannot_extend_a_winrm_parent_by_row_order(self):
+        for order in (0, 1):
+            with self.subTest(order=order):
+                self.db.execute("DELETE FROM events")
+                self.add(1, 0, 4624, LOGON)
+                self.add(2, 1, 1, PROVIDER)
+                self.add(3 + order, 60, 1, CHILD)
+                self.add(4 - order, 60, 1, dict(PROC, ProcessId=88, LogonId=292))
+                self.assertEqual(self.leads()[0][4], [1, 2])
+                self.db.execute("UPDATE events SET time=(SELECT time FROM events WHERE id=2) WHERE id=?",
+                                (4 - order,))
+                self.assertEqual(self.leads()[0][4], [1, 2])
+
+    def test_short_window_parent_image_remains_qualified(self):
+        self.add(1, 0, 4624, LOGON)
+        self.add(2, 1, 1, CHILD)
+        self.add(3, 31, 1, CHILD)
+        (rule, _, _, limit, ids), = self.leads()
+        self.assertEqual((rule, ids), ("winrm-logon", [1, 2]))
+        self.assertIn("without a matching provider start", limit)
+
     def test_terminated_or_expired_provider_does_not_link(self):
         self.add(1, 0, 4624, LOGON)
         self.add(2, 1, 1, PROVIDER)
@@ -110,6 +154,27 @@ class AccessTests(unittest.TestCase):
         self.add(6, 1001, 1, PROVIDER)
         self.add(7, 1700, 1, CHILD)
         self.assertEqual([x[4] for x in self.leads()], [[1, 2], [5, 6]])
+
+    def test_whitespace_cannot_supply_missing_network_or_activity_support(self):
+        for bad in (1, 4):
+            with self.subTest(row=bad):
+                self.db.execute("DELETE FROM events")
+                for row in range(1, 5):
+                    fields = dict(LOGON, IpAddress=" " + IP) if row == bad else LOGON
+                    self.add(row, row, 4624 if row == 4 else 4625, fields)
+                self.assertEqual(self.leads(), [])
+        session = dict(User=USER, Address=IP, Correlation_ActivityID=GUID)
+        self.add(5, 5, 1149, dict(session, Correlation_ActivityID=GUID + " "))
+        self.add(6, 6, 25, session)
+        self.assertEqual([lead[4] for lead in self.leads()], [[6]])
+
+    def test_discarded_domain_cannot_supply_rdp_authentication(self):
+        session = dict(User=USER, Address=IP, Correlation_ActivityID=GUID)
+        self.add(1, 0, 1149, {**session, "RDP fields omitted": "DomainName"})
+        self.add(2, 1, 25, session)
+        lead, = self.leads()
+        self.assertEqual(lead[4], [2])
+        self.assertIn("No supporting event 1149", lead[3])
 
     def test_rdp_grouping_and_evidence_order(self):
         session = dict(User=USER, Address=IP, SessionID=2, Correlation_ActivityID=GUID)
@@ -123,6 +188,86 @@ class AccessTests(unittest.TestCase):
         leads = self.leads()
         self.assertEqual([row[4] for row in leads], [[11, 12, 10], [15], [16]])
         self.assertIn("1 session logon and 1 reconnection", leads[0][2])
+
+    def test_conflicting_channels_cannot_add_session_or_authentication_support(self):
+        session = dict(User=USER, Address=IP, Correlation_ActivityID=GUID)
+        self.add(1, 0, 1149, dict(session, Channel="Security"))
+        self.add(2, 1, 21, dict(session, Channel="System"))
+        self.add(3, 2, 25, dict(session, Channel=lead_access.LSM + "/Operational"))
+        self.add(4, 3, 6, dict(Channel="System"))
+        lead, = self.leads()
+        self.assertEqual(lead[4], [3])
+        self.assertIn("0 session logons and 1 reconnection", lead[2])
+
+    def test_authentication_payload_cannot_supply_a_session_number(self):
+        def project(provider, code):
+            return evtx.compact(dict(provider=provider, channel=provider + "/Operational", event_id=code,
+                                     time=None, record_id=1, computer=HOST,
+                                     data={"EventXML_SessionID": "7", "User": USER}))["meta"]
+
+        self.assertNotIn("SessionID", project(lead_access.RCM, 1149))
+        for code in (21, 25):
+            self.assertEqual(project(lead_access.LSM, code)["SessionID"], "7")
+
+    def test_rdp_citations_keep_separate_log_roles(self):
+        details = {"Provider": lead_access.LSM, "Event ID": 25, "Correlation_ActivityID": GUID,
+                   "User": USER, "Address": IP, "SessionID": 2, "Value": "private",
+                   "RDP fields omitted": "DomainName, private"}
+        fields = evtx.rdp_citation(details)
+        self.assertEqual(fields["Correlation_ActivityID"], GUID)
+        self.assertEqual(fields["SessionID"], 2)
+        self.assertNotIn("private", json.dumps(fields))
+        details.update(Provider=lead_access.RCM, **{"Event ID": 1149})
+        self.assertNotIn("SessionID", evtx.rdp_citation(details))
+        details.update(Provider=next(iter(evtx.RDP_CLIENT_PROVIDERS)), **{"Event ID": 1025})
+        self.assertEqual(evtx.rdp_citation(details), {"Correlation_ActivityID": GUID})
+
+    def test_authentication_with_tied_sessions_cannot_be_assigned_by_row_order(self):
+        session = dict(User=USER, Address=IP, Correlation_ActivityID=GUID)
+        self.add(3, 1, 1149, session)
+        self.add(2, 1, 21, session)
+        self.add(1, 1, 25, session)
+        lead, = self.leads()
+        self.assertEqual(set(lead[4]), {1, 2})
+        self.assertIn("ambiguous", lead[3])
+        self.assertIn("1 session logon and 1 reconnection", lead[2])
+
+    def test_authentication_reuse_after_another_authentication(self):
+        session = dict(User=USER, Address=IP, Correlation_ActivityID=GUID)
+        self.add(1, 0, 1149, session)
+        self.add(2, 1, 21, session)
+        self.add(3, 2, 1149, session)
+        self.add(4, 3, 25, session)
+        self.add(5, 12, 25, session)
+        self.add(6, 13, 1149, session)
+        self.add(7, 14, 25, session)
+        lead, = self.leads()
+        self.assertEqual(lead[4], [2, 4, 5, 7, 6])
+        self.assertIn("ambiguous", lead[3])
+
+    def test_expired_duplicate_does_not_suppress_a_later_unique_authentication(self):
+        session = dict(User=USER, Address=IP, Correlation_ActivityID=GUID)
+        self.add(1, 0, 1149, session)
+        self.add(2, 1, 1149, session)
+        self.add(3, 11, 25, session)
+        lead, = self.leads()
+        self.assertEqual(lead[4], [3, 2])
+        self.assertNotIn("ambiguous", lead[3])
+
+    def test_undated_startup_caution_depends_on_an_actual_rdp_link(self):
+        session = dict(User=USER, Address=IP, Correlation_ActivityID=GUID)
+        self.add(1, 0, 1149, session)
+        self.add(2, 1, 25, session)
+        self.add(3, 2, 25, dict(session, Correlation_ActivityID=OTHER), host="unrelated.lab.test")
+        self.add(4, 3, 1024, dict(TargetServerName=IP, Correlation_ActivityID=GUID, Execution_ProcessID=88))
+        self.add(5, 4, 1025, dict(Correlation_ActivityID=GUID, Execution_ProcessID=88))
+        self.add(6, 5, 1025, dict(Correlation_ActivityID=OTHER, Execution_ProcessID=88))
+        with patch("strata.boots._Starts.has_undated", return_value=True):
+            limits = {tuple(row[4]): row[3] for row in self.leads()}
+        self.assertIn("undated startup", limits[2, 1])
+        self.assertIn("undated startup", limits[5, 4])
+        self.assertNotIn("undated startup", limits[3,])
+        self.assertNotIn("undated startup", limits[6,])
 
     def test_rdp_duplicate_auth_stale_auth_and_citation_limit(self):
         session = dict(User=USER, Address=IP, Correlation_ActivityID=GUID)
@@ -149,6 +294,39 @@ class AccessTests(unittest.TestCase):
         self.add(10, 10, 4624, dict(LOGON, TargetLogonId=292))
         (rule, _, _, _, ids), = self.leads()
         self.assertEqual((rule, ids), ("network-retries", [10, 7, 8, 9]))
+
+    def test_success_without_a_usable_luid_consumes_only_earlier_failures(self):
+        for value in (None, 0, "invalid"):
+            with self.subTest(luid=value):
+                self.db.execute("DELETE FROM events")
+                for n in range(3):
+                    self.add(n + 1, n, 4625, LOGON)
+                self.add(4, 300, 4624, dict(LOGON, TargetLogonId=value))
+                self.add(5, 300, 4625, LOGON)
+                self.add(6, 301, 1, WMI)
+                self.add(7, 302, 4624, LOGON)
+                (rule, _, _, limit, ids), = self.leads()
+                self.assertEqual((rule, ids), ("network-retries", [4, 1, 2, 3]))
+                self.assertIn("lacks a usable logon ID", limit)
+
+    def test_tied_successes_share_a_bounded_retry_sample(self):
+        for n in range(3):
+            self.add(n + 1, n, 4625, LOGON)
+        for n in range(4, 16):
+            self.add(n, 300, 4624, dict(LOGON, TargetLogonId=n))
+        (rule, _, _, limit, ids), = self.leads()
+        self.assertEqual(rule, "network-retries")
+        self.assertEqual(ids[-3:], [1, 2, 3])
+        self.assertEqual(len(ids), 12)
+        self.assertIn("12 success records share the same time", limit)
+
+    def test_expired_failure_cannot_mask_a_later_reused_record_id(self):
+        self.add(1, 0, 4625, LOGON)
+        self.add(2, 299, 4625, LOGON)
+        self.add(3, 301, 4625, dict(LOGON, **{"Record ID": 5001}))
+        self.add(4, 302, 4625, LOGON)
+        self.add(5, 303, 4624, LOGON)
+        self.assertEqual(self.leads()[0][4], [5, 2, 3, 4])
 
     def test_check_interrupts_a_large_scan(self):
         for i in range(1, 400):
@@ -186,6 +364,25 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(matches[0][-1], [2, 1])
         self.assertTrue(any(r[0] == "winrm-client" and r[-1] == [3] for r in results))
         self.assertFalse(any("unrelated.invalid" in r[2] for r in results))
+
+    def test_simultaneous_connections_leave_the_target_unassigned(self):
+        identity = dict(Execution_ProcessID=81, Correlation_ActivityID=OTHER)
+        self.add(1, 0, 1024, dict(identity, TargetServerName="one.invalid"))
+        self.add(3, 1, 1025, identity)
+        self.add(2, 1, 1025, identity)
+        row, = self.leads()
+        self.assertEqual(set(row[-1]), {2, 3})
+        self.assertIn("No unique target", row[2])
+
+    def test_expired_destination_conflict_and_default_port(self):
+        identity = dict(Execution_ProcessID=81, Correlation_ActivityID=OTHER)
+        self.add(1, 0, 1024, dict(identity, TargetServerName="one.invalid"))
+        self.add(2, 1, 1102, dict(identity, TargetServerName="two.invalid"))
+        self.add(3, 2, 1102, dict(identity, TargetServerName="two.invalid:3389"))
+        self.add(4, 121, 1025, identity)
+        row, = self.leads()
+        self.assertEqual(row[-1], [4, 3])
+        self.assertIn("two.invalid", row[2])
 
     def test_competing_rdp_destinations_remain_unresolved(self):
         identity = dict(Execution_ProcessID=81, Correlation_ActivityID=OTHER)

@@ -74,16 +74,69 @@ def _domain(value):
     raise ValueError("Expected a DNS name or hostname without a URL, IP address, port or wildcard.")
 
 
+def windows_key(value):
+    """Compare Windows identifiers without expanding a character into several.
+
+    This is a conservative comparison, not a volume's specific upcase table.
+    Keep ASCII distinct from non-ASCII lookalikes. A key still casefolds to
+    the original SQLite search key so older indexes can narrow candidates.
+    """
+    if value.isascii():
+        return value.lower()
+    result = []
+    for char in value:
+        folded = char.casefold()
+        if len(folded) > 1:
+            folded = char.lower()
+        if len(folded) != 1 or folded.isascii() != char.isascii():
+            folded = char
+        result.append(folded)
+    return "".join(result)
+
+
+def account_components(user, domain, host):
+    """Retain spelling and reject inconsistent inline and separate domains."""
+    if not isinstance(user, str) or not isinstance(domain, str):
+        return None
+    if user != user.strip() or domain != domain.strip():
+        return None
+    if any(len(v) > 512 or not v.isprintable() for v in (user, domain)):
+        return None
+    if domain == "-":
+        domain = ""
+    inline = ""
+    if "\\" in user:
+        inline, user = user.split("\\", 1)
+        if not inline:
+            return None
+    elif "@" in user:
+        user, inline = user.rsplit("@", 1)
+        if not inline:
+            return None
+    if (not user or windows_key(user) in {"-", "n/a", "unknown", "anonymous logon"}
+            or any("\\" in part or "@" in part for part in (user, inline, domain))):
+        return None
+
+    def qualifier(value):
+        if value and windows_key(value) == windows_key(host.partition(".")[2]):
+            return value.partition(".")[0]
+        return value
+
+    if inline and domain and windows_key(qualifier(inline)) != windows_key(qualifier(domain)):
+        return None
+    return user, qualifier(inline or domain)
+
+
 def _name(value):
     if not value.strip() or value.strip() in (".", "..") or len(value) > 255:
         raise ValueError("Expected a Windows name of 1–255 characters. Dot and parent components are invalid.")
     if INVALID_NAME.intersection(value):
         raise ValueError("Use a single Windows name without path separators, reserved characters or wildcards.")
-    return value.casefold()
+    return windows_key(value)
 
 
-def link_component(value, limit):
-    """A complete Windows name revalidated for comparisons of Shell Link fields."""
+def windows_component(value, limit):
+    """A complete Windows name that can be compared without trimming."""
     return (isinstance(value, str) and 0 < len(value) <= limit and value.isprintable()
             and value.strip() == value and not value.endswith(".") and "\ufffd" not in value
             and not INVALID_NAME.intersection(value))
@@ -91,7 +144,7 @@ def link_component(value, limit):
 
 def link_machine(value, limit):
     """Reject ambiguous machine labels, including UNC syntax and email addresses."""
-    if not link_component(value, limit):
+    if not windows_component(value, limit):
         return False
     if value.replace(".", "").isdigit():
         try:
@@ -110,9 +163,8 @@ def link_share(value):
     if len(parts) != 2:
         return None
     server, share = parts
-    if link_machine(server, 253) and link_component(share, 255):
-        # Compare labels without casefold expansions such as ß -> ss.
-        return server.lower(), share.lower()
+    if link_machine(server, 253) and windows_component(share, 255):
+        return windows_key(server), windows_key(share)
 
 
 def sid(value):
@@ -167,11 +219,11 @@ def _path(value, task=False):
 
 def _registry(value):
     parts = value.split("\\")
-    root = HIVES.get(parts[0].casefold())
+    root = HIVES.get(windows_key(parts[0]))
     if (len(parts) < 2 or not root or
             any(not p or p != p.strip() or p in (".", "..") or "/" in p or len(p) > 255 for p in parts[1:])):
         raise ValueError("Use backslashes and an exact registry key rooted at HKLM, HKCU or Amcache.")
-    return "\\".join([root, *(part.casefold() for part in parts[1:])])
+    return "\\".join([root, *(windows_key(part) for part in parts[1:])])
 
 
 def _value(value):
@@ -186,7 +238,12 @@ def _value(value):
 def key(kind, value):
     """Return the matching key for a single typed string, or raise ValueError."""
     kind = _kind(kind)
+    literal = value
     value = _value(value)
+    # parse() trims examiner input. Removing whitespace from a recorded
+    # identifier could create a match between different names.
+    if kind in ("filename", "path", "task", "service", "account") and literal != value:
+        raise ValueError("Cannot compare a name or path by trimming recorded whitespace.")
     if kind == "ip":
         return _ip(value)
     if kind == "tcp":

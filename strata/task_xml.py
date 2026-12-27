@@ -6,7 +6,7 @@ import re
 from xml.etree.ElementTree import TreeBuilder
 from xml.parsers import expat
 
-from . import task_schedule
+from . import observables, task_schedule
 from .registry_services import ACCOUNT
 
 
@@ -98,7 +98,11 @@ def _one(node, tag, warn):
 def _value(node, tag, warn):
     child = _one(node, tag, warn)
     if child is not None:
-        value = (child.text or "").strip()
+        # A URI is compared with the literal task path. Whitespace can
+        # distinguish two registered names even when their labels look alike.
+        value = child.text or ""
+        if tag != "URI":
+            value = value.strip()
         if not len(child) and 0 < len(value) <= 4096 and value.isprintable():
             return value
         warn(f"Invalid task {tag} field omitted")
@@ -190,7 +194,7 @@ def read(stream, emit, warn, *, task_name, check=lambda: None):
         path = "\\" + uri.replace("/", "\\").removeprefix("\\")
         if valid_path(path):
             details["Declared URI"] = uri
-            if path.casefold() != task_name.casefold():
+            if observables.windows_key(path) != observables.windows_key(task_name):
                 details["URI mismatch"] = True
                 warn("Declared task URI differs from the task file location")
         else:

@@ -3,14 +3,14 @@ from collections import Counter
 from itertools import chain
 
 from . import observables
-from .log_coverage import computer_key
+from .log_coverage import computer_key, correlation_computer_key
 
 
 _KINDS = frozenset(("logon", "end", "logoff", "privilege", "process", "reconnect", "disconnect"))
 
 
 def _parts(account):
-    value = account.casefold()
+    value = observables.windows_key(account)
     if "\\" in value:
         domain, _, user = value.partition("\\")
         return user, domain
@@ -66,6 +66,7 @@ def summarize(rows):
     if head is None:
         raise ValueError("Choose at least one logon observation.")
     host = computer_key(head["computer"])
+    usable = correlation_computer_key(head["computer"], exact=True)
     luid, boot_id = head["luid"], head["boot_id"]
     counts = Counter()
     short = qualified = sid = logon_type = address = ""
@@ -74,6 +75,7 @@ def summarize(rows):
     first = last = head["time"]
     first_nonprivilege = None
     unplaced = conflict = False
+    account_warnings = set()
 
     for row in chain((head,), rows):
         kind, stamp = row["kind"], row["time"]
@@ -83,8 +85,10 @@ def summarize(rows):
         if stamp and last and stamp < last:
             raise ValueError("Logon observations must be in recorded time order.")
         counts[kind] += 1
-        unplaced |= bool(row["unplaced"] or not stamp or not host)
+        unplaced |= bool(row["unplaced"] or not stamp or not usable)
         conflict |= bool(row["conflict"])
+        if row.get("account_warning"):
+            account_warnings.add(row["account_warning"])
         last = stamp
         # Keep each spelling class separately so a second domain in either
         # class remains a conflict, even after an apparent short/DNS pair.
@@ -108,16 +112,18 @@ def summarize(rows):
             end, end_id = stamp, row["id"]
 
     account = merge_account(short, qualified)
-    domain_pair = same_sid and not conflict and _domain_pair(short, qualified)
+    domain_pair = same_sid and not conflict and not account_warnings and _domain_pair(short, qualified)
     if domain_pair:
         account = qualified
-    problems = []
+    problems = sorted(account_warnings)
     if unplaced:
         if not host:
             problems.append("The computer name is unavailable.")
+        elif not usable:
+            problems.append("Unusable computer name. This observation cannot be linked by logon ID.")
         if not first:
             problems.append("The event time is unavailable.")
-        if first and host:
+        if first and usable:
             problems.append("The event shares a timestamp with a startup marker.")
     if conflict:
         problems.append("A process record contains conflicting creator and target identities.")
@@ -164,7 +170,7 @@ def summarize(rows):
         problems.append("A 4647 logoff request does not confirm an end. No 4634 was found."
                         if counts["logoff"] else "No 4634 end record was found.")
 
-    return dict(computer=head["computer"], luid=luid, account=account or "", sid=sid or "",
+    return dict(computer=head["computer"], luid=luid, account="" if account_warnings else (account or ""), sid=sid or "",
                 logon_type=logon_type or "", address=address, state=state, first=first, last=last,
                 start=start, end=end, observations=counts.total(), processes=counts["process"],
                 privileges=counts["privilege"], reconnects=counts["reconnect"],

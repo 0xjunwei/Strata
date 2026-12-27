@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from strata import case, indicators, sample
+from strata import case, indicator_report, indicators, sample
 from strata.observables import parse
 
 
@@ -20,7 +20,7 @@ CONTENT = "ca" * 32
 
 class IndicatorScanTests(unittest.TestCase):
     def setUp(self):
-        folder = TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
@@ -47,6 +47,248 @@ class IndicatorScanTests(unittest.TestCase):
             db.create_function("fold", 1, str.casefold, deterministic=True)
             db.executescript(case.INDEXES)
         return path
+
+    def test_recorded_filename_and_path_padding_cannot_create_links(self):
+        from strata import notebook, relationship_keys, relationships
+
+        name = "Two  spaces.txt"
+        padded = [" " + name, name + " ", name + "\u2007", "\u00a0" + name]
+        path = self.indexed("Names", {
+            "USN Journal": [(value, FIRST, {}) for value in [name, *padded]],
+            "Recycle Bin": [("C:\\Docs\\" + value, LAST, {}) for value in [name, *padded]],
+        })
+        result, = indicators.scan([path], parse("filename," + name + "\npath,C:\\Docs\\" + name))["cases"]
+        by_name, by_path = result["results"]
+        self.assertEqual([s["id"] for s in by_name["samples"]], [1, 6])
+        self.assertEqual([s["id"] for s in by_path["samples"]], [6])
+        with closing(sqlite3.connect(path)) as db:
+            rows = notebook.records(db, range(1, 11))
+        for row in rows:
+            self.assertEqual(row["name"], [name, *padded][(row["id"] - 1) % 5])
+            self.assertEqual(bool(relationship_keys.extract(row, "filename")), row["id"] in (1, 6))
+        explorer = relationships.Explorer()
+        state = explorer.action("review", path, dict(action="open", id=1))
+        field = next(i for i, key in enumerate(state["keys"]) if key["kind"] == "filename")
+        with self.assertRaisesRegex(ValueError, "do not share"):
+            explorer.action("review", path, dict(action="follow", reviewed=state["reviewed"],
+                                                 field=field, target=0, id=8))
+
+    def test_srum_account_requires_unique_user_field_on_network_interval(self):
+        from strata import srum
+
+        sid = "S-1-5-18"
+        path = self.indexed("Intervals", {case.SRUM: [("app", FIRST, {"UserID": sid})] * 3})
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("UPDATE events SET action=? WHERE id<3", (srum.ACTION,))
+            raw = '{"UserID":"S-1-5-19","UserID":"S-1-5-18"}'
+            db.execute("UPDATE events SET details=? WHERE id=2", (raw,))
+            db.commit()
+        result, = indicators.scan([path], parse("account," + sid))["cases"]
+        self.assertEqual(result["results"][0]["count"], 1)
+        self.assertTrue(any("SRUM" in warning and "ambiguous" in warning for warning in result["warnings"]))
+
+    def test_padded_process_image_is_omitted_without_erasing_independent_roles(self):
+        from strata import sample_evtx, timeline
+        from tests.test_evtx_visibility import GUID_A, GUID_B, SYSMON
+
+        folder = self.root / "events"
+        folder.mkdir()
+        fields = [("SourceProcessId", "71"), ("TargetProcessId", "82"), ("SourceUser", "Ada"),
+                  ("SourceProcessGuid", GUID_A), ("TargetProcessGUID", GUID_B.strip("{}").replace("-", "")),
+                  ("TargetImage", " " + r"C:\Tools\editor.exe"), ("TargetUser", "Ben"), ("CallTrace", "private")]
+        raw = sample_evtx.generate([(1, 10, fields, FIRST)], provider=SYSMON, channel=SYSMON + "/Operational")
+        source = folder / (SYSMON + "%4Operational.evtx")
+        source.write_bytes(raw)
+        path = self.root / "pair.sqlite"
+        case.build(folder, path)
+        self.assertEqual(source.read_bytes(), raw)
+        with closing(sqlite3.connect(path)) as db:
+            for query in ({"principal": "Ada"}, {"principal": "Ben"}, {"pid": "71"}, {"pid": "82"}):
+                row, = timeline.page(db, query)["records"]
+                details = json.loads(row["details"])
+                self.assertEqual(details["Sysmon fields omitted"], "TargetImage")
+                self.assertNotIn("TargetImage", details)
+                self.assertNotIn("private", row["details"])
+                self.assertEqual(details["TargetProcessGuid"], fields[4][1])
+        results = indicators.scan([path], parse("filename,editor.exe\naccount,Ada"))
+        image, account = results["cases"][0]["results"]
+        self.assertEqual((image["count"], account["count"]), (0, 1))
+        self.assertEqual(account["samples"][0]["event"]["Sysmon fields omitted"], "TargetImage")
+
+    def test_sysmon_source_and_target_users_match_once_and_keep_separate_citations(self):
+        from strata import notebook, relationship_keys, relationships, timeline
+        from tests.test_evtx_visibility import GUID_A, GUID_B, SYSMON
+
+        source, target = r"EXAMPLE\Ada", r"EXAMPLE\Ben"
+        pair = {"Provider": SYSMON, "Category": "Sysmon", "Event ID": 10, "Computer": "example.invalid",
+                "SourceProcessGuid": GUID_A, "TargetProcessGuid": GUID_B, "GrantedAccess": "0x1000",
+                "SourceUser": source, "TargetUser": target, "SourceProcessId": 7, "TargetProcessId": 9,
+                "CallTrace": "private", "User": "unsupported"}
+        same = dict(pair, TargetUser=source, **{"Event ID": 8})
+        omitted = dict(pair, **{"Sysmon fields omitted": "SourceUser, SourceProcessGuid, private"})
+        path = self.indexed("Pairs", {case.EVENTS: [("Pair", FIRST, pair), ("Same", LAST, same),
+                                                     ("Omitted", LAST, omitted)]})
+        report = indicators.scan([path], parse("account," + source + "\naccount," + target))
+        users = report["cases"][0]["results"]
+        self.assertEqual([u["count"] for u in users], [2, 2])
+        with closing(sqlite3.connect(path)) as db:
+            for account, expected in [(source, {1, 2}), (target, {1, 3}), ("Ada", {1, 2}), ("unsupported", set())]:
+                page = timeline.page(db, dict(principal=account))
+                self.assertEqual({r["id"] for r in page["records"]}, expected)
+            row, = notebook.records(db, [3])
+            self.assertEqual([k.fields for k in relationship_keys.extract(row, {"process"})],
+                             [("TargetProcessGuid",)])
+            citation = relationships._ref(row, "A")["event"]
+            self.assertNotIn("SourceUser", citation)
+            self.assertEqual(citation["TargetUser"], target)
+        self.assertNotIn("GrantedAccess", users[0]["samples"][1]["event"])
+        for output in (indicator_report.render(report), json.dumps(report)):
+            for value in (GUID_A, GUID_B, "SourceProcessId", "TargetProcessId", "0x1000", "PID can be reused"):
+                self.assertIn(value, output)
+            self.assertNotIn("private", output)
+            self.assertNotIn("unsupported", output)
+
+    def test_defender_roles_agree_in_timeline_indicators_and_relationships(self):
+        from strata import defender, notebook, relationship_keys, timeline
+
+        fields = {"Category": "Defender", "Provider": defender.PROVIDER, "Channel": defender.CHANNEL}
+        action = {"Event ID": 1117, "Detection User": "Detect", "Remediation User": r"LAB\Operator"}
+        restore = {"Event ID": 1009, "User": "Member", "Domain": "LAB", "SID": "S-1-5-19",
+                   "Security_UserID": "S-1-5-18", "Remediation User": "excluded"}
+        path = self.indexed("Roles", {case.EVENTS: [("Action", FIRST, {**fields, **action}),
+                                                    ("Restore", LAST, {**fields, **restore})]})
+        checks = [(r"LAB\Operator", 1, "Remediation User"), ("Detect", 1, "Detection User"),
+                  (r"LAB\Member", 2, "Domain + User"), ("S-1-5-19", 2, "SID"),
+                  ("S-1-5-18", 2, "Security_UserID")]
+        result, = indicators.scan([path], parse("\n".join("account,"+value for value, _, _ in checks)))["cases"]
+        with closing(sqlite3.connect(path)) as db:
+            for hit, (value, eid, field) in zip(result["results"], checks, strict=True):
+                sample, = hit["samples"]
+                self.assertEqual((sample["id"], sample["field"]), (eid, field))
+                item, = timeline.page(db, {"principal": value})["records"]
+                self.assertEqual(item["id"], eid)
+                row, = notebook.records(db, [eid])
+                self.assertTrue(any(field in k.fields for k in relationship_keys.extract(row)))
+            self.assertEqual(timeline.page(db, {"principal": "excluded"})["total"], 0)
+        self.assertNotIn("excluded", json.dumps(result))
+
+    def test_service_key_and_account_padding_do_not_create_matches(self):
+        from strata import notebook, relationship_keys
+
+        names = ["Example  Service", "Example  Service ", " Example  Service"]
+        path = self.indexed("Names", {
+            case.SERVICES: [(n, None, {"Service name": n, "Account": n}) for n in names],
+            case.EVENTS: [(n, FIRST, {"Category": "Service", "Computer": "client.invalid",
+                                      "ServiceName": n, "ServiceAccount": n}) for n in names],
+        })
+        result, = indicators.scan([path], parse("service, Example  Service \naccount, Example  Service "))["cases"]
+        for hit in result["results"]:
+            self.assertCountEqual([s["id"] for s in hit["samples"]], [1, 4])
+        with closing(sqlite3.connect(path)) as db:
+            for row in notebook.records(db, range(1, 7)):
+                for kind in ("service", "account"):
+                    self.assertEqual(bool(relationship_keys.extract(row, kind)), row["id"] in (1, 4))
+
+    def test_service_configuration_citations_keep_both_hash_scopes(self):
+        from hashlib import sha256
+        from strata import relationship_report, relationships, sample_registry
+
+        main, log = sample_registry.pending_service()
+        source = self.root / "Inputs"
+        source.mkdir()
+        (source / "SYSTEM").write_bytes(main)
+        (source / "SYSTEM.LOG1").write_bytes(log)
+        path = self.root / "Review.sqlite"
+        case.build(source, path)
+        result = indicators.scan([path], parse("service,ExampleService"))
+        sample, = result["cases"][0]["results"][0]["samples"]
+        self.assertIsNone(sample["time"])
+        self.assertEqual(sample["sha256"], sha256(main).hexdigest())
+        config = sample["service"]
+        self.assertEqual(config["Start mode"], "Automatic")
+        self.assertEqual(config["Registry view"], "Replayed")
+        self.assertEqual(config["Hive comparison"], "Fields differ")
+        self.assertEqual(config["Applied Registry logs"][0]["sha256"], sha256(log).hexdigest())
+        explorer = relationships.Explorer()
+        state = explorer.action("review", path, dict(action="open", id=sample["id"]))
+        report = explorer.report("review", state["reviewed"])
+        self.assertEqual(report["records"][0]["service"], config)
+        for html in (relationship_report.render(report), indicator_report.render(result)):
+            for item in ("Main hive SHA-256", sample["sha256"], "Configuration only", config["Control set"],
+                         "Key last write (UTC)", config["Key last write (UTC)"], config["Recovered hive SHA-256"],
+                         "Log SHA-256", sha256(log).hexdigest(), "SYSTEM.LOG1", "Fields differ"):
+                self.assertIn(item, html)
+
+    def test_partial_service_replay_retains_gap_and_applied_order(self):
+        from tests import registry_logs
+
+        source = self.root / "Partial"
+        source.mkdir()
+        for name, data in registry_logs.files(secondary=59).items():
+            (source / name).write_bytes(data)
+        path = self.root / "Partial.sqlite"
+        case.build(source, path)
+        result = indicators.scan([path], parse("service,ExampleService"))
+        sample, = result["cases"][0]["results"][0]["samples"]
+        config = sample["service"]
+        self.assertEqual(config["Registry view"], "Partial replay")
+        self.assertIn("1 sequence after", config["Registry recovery note"])
+        self.assertEqual([log["name"] for log in config["Applied Registry logs"]], ["SYSTEM.LOG2", "SYSTEM.LOG1"])
+        html = indicator_report.render(result)
+        self.assertIn(config["Registry recovery note"], html)
+        self.assertLess(html.index("SYSTEM.LOG2"), html.index("SYSTEM.LOG1"))
+
+    def test_service_citations_bound_legacy_fields_and_flag_incomplete_replay(self):
+        from strata import report, review
+
+        details = {"Service name": ["excluded"], "Account": "excluded/other", "Start value": True,
+                   "Registry view": "Partial replay", "Registry recovery note": "excluded",
+                   "Service type": "excluded", "Control set": "excluded", "Image path": "excluded",
+                   "Applied Registry logs": [{"name": "excluded"}], "Main hive fields": {"Account": "excluded"},
+                   "Key last write FILETIME": str(2**64-1), "Key last write FILETIME status": "Outside supported UTC range"}
+        config = report.service_configuration(case.SERVICES, details)
+        self.assertNotIn("excluded", json.dumps(config))
+        legacy = report.service_configuration(case.SERVICES, {})
+        self.assertEqual(legacy["Registry view"], "No replay recorded")
+        self.assertIn("Replay warning", config)
+        self.assertEqual(config["Key last write FILETIME"], str(2**64-1))
+        with self.assertRaises(ValueError):
+            review.record_details(case.SERVICES, '{"Start value":2,"Start value":4}')
+
+    def test_access_citations_distinguish_failed_target_and_requester(self):
+        fields = {"Category": "Logon", "Provider": "Microsoft-Windows-Security-Auditing", "Event ID": 4625,
+                  "SubjectLogonId": "0X000A", "SubjectUserName": "Operator", "TargetUserName": "Example",
+                  "TargetLogonId": "0xFFFF", "Status": "0xc000006d", "SubStatus": "private"}
+        conflict = dict(fields, **{"Logon fields omitted": "SubjectLogonId, untrusted"})
+        path = self.indexed("Logons", {case.EVENTS: [("Failure", FIRST, fields), ("Failure", LAST, conflict)]})
+        result = indicators.scan([path], parse("account,Example"))
+        first, second = result["cases"][0]["results"][0]["samples"]
+        self.assertEqual(first["event"]["SubjectLogonId"], fields["SubjectLogonId"])
+        self.assertNotIn("SubjectLogonId", second["event"])
+        for output in (indicator_report.render(result), json.dumps(result)):
+            for text in ("requesting session", "Operator", "0xc000006d", "0X000A"):
+                self.assertIn(text, output)
+            for text in ("0xFFFF", "untrusted", "private"):
+                self.assertNotIn(text, output)
+
+    def test_service_accounts_keep_installer_and_configuration_roles(self):
+        service = {"Category": "Service", "ServiceName": "Archive", "Channel": "Security",
+                   "Event ID": 4697, "Provider": "Microsoft-Windows-Security-Auditing",
+                   "SubjectUserName": "Example", "SubjectLogonId": "0X000A",
+                   "ServiceAccount": "Operator", "Service executable": "excluded-argument"}
+        conflict = dict(service, **{"Service fields omitted": "SubjectLogonId, untrusted"})
+        path = self.indexed("Services", {case.EVENTS: [("Archive", FIRST, service), ("Archive", LAST, conflict)]})
+        result = indicators.scan([path], parse("service,Archive"))
+        first, second = result["cases"][0]["results"][0]["samples"]
+        for key in ("SubjectUserName", "SubjectLogonId", "ServiceAccount"):
+            self.assertEqual(first["event"][key], service[key])
+        self.assertNotIn("SubjectLogonId", second["event"])
+        self.assertIn("SubjectLogonId", second["event"]["Service fields omitted"])
+        for output in (indicator_report.render(result), json.dumps(result)):
+            self.assertIn("configured service account", output)
+            self.assertIn("0X000A", output)
+            self.assertNotIn("untrusted", output)
+            self.assertNotIn("excluded-argument", output)
 
     def test_exact_content_hash_and_name_overlap(self):
         path = self.indexed("Files", {"MFT": [
@@ -119,6 +361,26 @@ class IndicatorScanTests(unittest.TestCase):
         self.assertEqual((tcp["record"], tcp["source"], tcp["locator"]), ("701", "artifact-1", "Row 1"))
         self.assertEqual(result["results"][4]["by_source"], {case.BROWSER: 1, case.EVENTS: 1})
 
+    def test_task_reports_cite_only_roles_for_the_recorded_scheduler_event(self):
+        from tests.test_task_activity import GUID, NAME, QUEUED
+
+        fields = {"Category": "Task", "Provider": "Microsoft-Windows-TaskScheduler", "Event ID": 324,
+                  "TaskName": NAME, "QueuedTaskInstanceId": QUEUED.lower(), "RunningTaskInstanceId": GUID,
+                  "InstanceId": "private", "Execution_ProcessID": 123, "EnginePID": 456, "ResultCode": 7}
+        missing = dict(fields, **{"Task fields omitted": "RunningTaskInstanceId, private"})
+        path = self.indexed("Tasks", {case.EVENTS: [(NAME, FIRST, fields), (NAME, LAST, missing)]})
+        report = indicators.scan([path], parse("task," + NAME))
+        first, second = report["cases"][0]["results"][0]["samples"]
+        self.assertEqual(first["event"]["QueuedTaskInstanceId"], QUEUED.lower())
+        self.assertEqual(first["event"]["RunningTaskInstanceId"], GUID)
+        self.assertNotIn("RunningTaskInstanceId", second["event"])
+        self.assertEqual(second["event"]["Task fields omitted"], "RunningTaskInstanceId")
+        for output in (indicator_report.render(report), json.dumps(report)):
+            for text in (GUID, QUEUED.lower(), "A queue event cannot establish a new start"):
+                self.assertIn(text, output)
+            for text in ("private", "Execution_ProcessID", "EnginePID", "ResultCode"):
+                self.assertNotIn(text, output)
+
     def test_category_and_endpoint_context(self):
         task, service = r"\Reports\Daily", "Archive"
         events = [(task, FIRST, {"Category": "Task", "TaskName": task}),
@@ -133,6 +395,10 @@ class IndicatorScanTests(unittest.TestCase):
         self.assertEqual([r["count"] for r in result["results"]], [1, 1, 0, 1, 0, 1])
         self.assertEqual(result["results"][-1]["by_source"], {case.MEMORY: 1})
         self.assertEqual(result["results"][-1]["undated"], 1)
+        for index in (3, 5):
+            sample, = result["results"][index]["samples"]
+            self.assertEqual(sample["memory"], memory)
+            self.assertNotIn("Direction", sample["memory"])
 
     def test_unresolved_ntfs_path_never_matches_as_a_confirmed_location(self):
         path = self.indexed("Partial", {"MFT": [("note.txt", None, {})]})

@@ -118,6 +118,13 @@ class TaskImportTests(unittest.TestCase):
             self.assertEqual(details["Executables"], [TARGETS[name]])
         return info["image"]
 
+    def test_task_directories_allow_ascii_case_but_not_lookalike_characters(self):
+        # Test the stored spelling independently of host filesystem normalization.
+        self.assertEqual(case.identify(Path("WINDOWS/system32/TaSkS/Review")), case.TASK_XML)
+        for folder in ("Windowſ/System32/Tasks", "Windows/Syſtem32/Tasks", "Windows/System32/TasKs"):
+            with self.subTest(folder=folder):
+                self.assertIsNone(case.identify(Path(folder) / "Review"))
+
     def test_extracted_paths_are_relative_to_the_task_directory(self):
         folder = self.root / "evidence"
         for name, target in TARGETS.items():
@@ -129,6 +136,30 @@ class TaskImportTests(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(definition(r"\Copy", r"C:\Tools\copy.exe"))
         self.assertIsNone(self.check_tasks(folder, "extracted"))
+
+    def test_conflicting_uri_filter_keeps_the_declared_name_in_both_exports(self):
+        import csv
+        import io
+        from strata import tasks
+
+        folder = self.root / "input"
+        location = folder / BASE
+        location.mkdir(parents=True)
+        (location / "K").write_bytes(definition("\\K", r"C:\Tools\review.exe"))
+        (location / "Other").write_bytes(definition("\\Other", r"C:\Tools\other.exe"))
+        index = self.root / "compare.sqlite"
+        case.build(folder, index)
+        with closing(sqlite3.connect(index)) as db:
+            filters = {"scope": "difference"}
+            group, = tasks.page(db, filters)["items"]
+            self.assertEqual((group["name"], group["starts"]), ("\\K", 0))
+            row, = json.loads(b"".join(tasks.export(db, filters, "json")))["records"]
+            table = b"".join(tasks.export(db, filters, "csv")).decode("utf-8-sig")
+            item, = csv.DictReader(io.StringIO(table))
+            self.assertEqual(row["details"], json.loads(item["details"]))
+            self.assertEqual(row["details"]["Declared URI"], "\\K")
+            self.assertTrue(row["details"]["URI mismatch"])
+            self.assertIsNone(row["time"])
 
     def test_extracted_links_are_skipped(self):
         folder = self.root / "evidence"

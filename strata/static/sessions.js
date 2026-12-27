@@ -83,10 +83,17 @@
     info.hidden=false;
   }
   function source(row,index){
+    const extra=[["Case row",row.id],["Computer",row.computer],["Record locator",row.locator],
+      ["Recorded logon ID",row.recorded_luid],
+      ["AccountName",row.account_name],["AccountDomain",row.account_domain],
+      ["Recorded SystemTime",row.system_time_raw],["Creation FILETIME",row.creation_filetime],
+      ["Event creation status",row.creation_status],["Recorded Sysmon UtcTime",row.event_time_raw],
+      ["Sysmon clock status",row.event_time_status]].filter(([,v])=>available(v));
     const file=row.source.split(/[\\/]/).pop();
     return '<div class="sessionSource"><button data-session-record="'+index+'">Record '+esc(row.record_id)+' ›</button>'+
       '<details><summary>Source '+esc(row.source_id)+' · <bdi>'+esc(file)+'</bdi></summary>'+
       '<bdi>'+esc(row.source)+'</bdi><strong>Channel</strong>'+value(row.channel)+
+      extra.map(([label,v])=>'<strong>'+label+'</strong><code>'+esc(v)+'</code>').join("")+
       '<strong>SHA-256</strong><code>'+esc(row.sha256||"Unavailable")+'</code></details></div>';
   }
   function observation(row,index){
@@ -94,6 +101,9 @@
       '<div class="sessionAction"><strong>'+esc(row.action)+'</strong><span>'+esc(row.provider)+' · '+esc(row.event_id)+'</span>'+
         '<div>'+value(row.role,"Role unavailable")+'</div><div>'+esc(row.field)+' <code>'+esc(row.luid)+'</code></div></div>'+
       '<div class="sessionFields"><strong>'+value(row.account,"Account unavailable")+'</strong>'+
+        (row.account_warning?'<div class="sessionCaution">'+esc(row.account_warning)+'</div>'+
+          attribute("AccountName",row.account_name)+attribute("AccountDomain",row.account_domain):"")+
+        attribute("Omitted logon fields",row.omitted_logon_fields)+
         attribute("Computer",row.computer)+attribute("SID",row.sid)+
         (available(row.logon_type)?'<div>'+logonType(row.logon_type)+'</div>':"")+
         attribute("Address",row.address)+attribute("Station",row.station)+attribute("Authentication",row.auth)+
@@ -237,9 +247,7 @@
   };
   function move(step){
     if(!response) return;
-    load(response.offset+step*response.limit);
-    status.focus({preventScroll:true});
-    status.scrollIntoView({block:"start"});
+    focusReviewPage(status,load(response.offset+step*response.limit));
   }
   function reset(id=null){
     anchor=id;

@@ -1,0 +1,299 @@
+"""Offline packet metadata only. No socket use, payload retention or stream reconstruction."""
+import hashlib
+import ipaddress
+import re
+import struct
+from collections import OrderedDict
+
+from . import readers
+
+KIND = "Packet capture"
+LIMIT = 4 * 1024**2
+SUPPORTED = {1, 101, 113, 228, 229, 276}
+MAGIC = {b"\xd4\xc3\xb2\xa1": ("<", 10**6), b"\xa1\xb2\xc3\xd4": (">", 10**6),
+         b"\x4d\x3c\xb2\xa1": ("<", 10**9), b"\xa1\xb2\x3c\x4d": (">", 10**9)}
+SECTION = b"\x0a\x0d\x0d\x0a"
+
+
+def _read(f, n):
+    if not 0 <= n <= LIMIT:
+        raise ValueError("Oversized capture record")
+    data = f.read(n)
+    if len(data) != n:
+        raise ValueError("Truncated capture record")
+    return data
+
+
+def _interface(body, endian):
+    link, _, snap = struct.unpack_from(endian+"HHI", body)
+    units, shift = 10**6, 0
+    at = 8
+    options = set()
+    while at < len(body):
+        tag, length = struct.unpack_from(endian+"HH", body, at)
+        at += 4
+        if tag == 0 and length == 0:
+            break
+        if at + length > len(body) or (tag in (9, 14) and tag in options):
+            raise ValueError("Ambiguous interface options")
+        options.add(tag)
+        if tag == 9:
+            if length != 1 or (body[at] & 127) > 63:
+                raise ValueError("Unsupported timestamp resolution")
+            units = (2 if body[at] & 128 else 10) ** (body[at] & 127)
+        if tag == 14:
+            if length != 8:
+                raise ValueError("Invalid interface timestamp offset")
+            shift, = struct.unpack_from(endian+"q", body, at)
+        at += (length+3) & ~3
+    return link, snap, units, shift
+
+
+def _frames(stream, warn, check):
+    magic = _read(stream, 4)
+    if magic in MAGIC:
+        endian, units = MAGIC[magic]
+        major, minor, _, _, snap, link = struct.unpack(endian+"HHIIII", _read(stream, 20))
+        if (major, minor) != (2, 4) or not snap:
+            raise ValueError("Unsupported pcap header")
+        link &= 65535
+        if link not in SUPPORTED:
+            raise ValueError("Unsupported capture link type")
+        while block := stream.read(16):
+            check()
+            start = stream.tell()-len(block)
+            sec, frac, size, wire = struct.unpack(endian+"IIII", block)
+            if frac >= units or not 0 < size <= min(wire, snap):
+                raise ValueError(f"Invalid frame at offset {start}")
+            yield start, "0:0", link, sec*units+frac, units, 0, wire, _read(stream, size)
+        return
+    if magic != SECTION:
+        raise ValueError("Expected pcap or pcapng")
+    stream.seek(0)
+    section, interfaces = -1, []
+    while head := stream.read(8):
+        check()
+        start = stream.tell()-len(head)
+        if head[:4] == SECTION:
+            bom = _read(stream, 4)
+            endian = {b"\x4d\x3c\x2b\x1a": "<", b"\x1a\x2b\x3c\x4d": ">"}.get(bom)
+            if not endian:
+                raise ValueError("Invalid section byte order")
+            section += 1
+            interfaces = []
+        else:
+            bom = b""
+        kind, length = struct.unpack(endian+"II", head)
+        if length % 4 or length < 12+len(bom):
+            raise ValueError("Invalid pcapng block length")
+        body = bom + _read(stream, length-12-len(bom))
+        if struct.unpack(endian+"I", _read(stream, 4))[0] != length:
+            raise ValueError(f"Conflicting block lengths at offset {start}")
+        if head[:4] == SECTION:
+            if len(body) < 16 or struct.unpack_from(endian+"HH", body, 4) != (1, 0):
+                raise ValueError("Unsupported pcapng section")
+        elif kind == 1:
+            if len(interfaces) >= 1024:
+                raise ValueError("Interface limit exceeded")
+            interfaces.append(_interface(body, endian))
+        elif kind == 6:
+            index, high, low, size, wire = struct.unpack_from(endian+"5I", body)
+            if index >= len(interfaces):
+                raise ValueError("Missing packet interface")
+            link, snap, units, shift = interfaces[index]
+            if not 0 < size <= min(snap or LIMIT, wire) or 20+((size+3) & ~3) > len(body):
+                raise ValueError(f"Invalid packet length at offset {start}")
+            yield start, f"{section}:{index}", link, high<<32 | low, units, shift, wire, body[20:20+size]
+        elif kind in (2, 3):
+            warn(f"Unsupported legacy or simple packet block at offset {start}")
+
+
+def _question(data, tcp):
+    if tcp:
+        length, = struct.unpack_from(">H", data)
+        if len(data) != length+2:
+            raise ValueError
+        data = data[2:]
+    ident, flags, count, answers = struct.unpack_from(">HHHH", data)
+    if count != 1 or flags & 0x7800:
+        raise ValueError
+    pos, parts = 12, []
+    while data[pos]:
+        n = data[pos]
+        value = data[pos+1:pos+1+n]
+        if pos+n > 266 or not 1 <= n <= 63 or not re.fullmatch(rb"[A-Za-z0-9_-]+", value):
+            raise ValueError
+        parts.append(value.decode("ascii"))
+        pos += n+1
+    qtype, qclass = struct.unpack_from(">HH", data, pos+1)
+    if not parts or qclass != 1:
+        raise ValueError
+    response = bool(flags & 0x8000)
+    meta = {"DNS ID": ident, "QueryName": ".".join(parts), "Question type": qtype,
+            "DNS role": "Response" if response else "Request"}
+    if response:
+        meta.update({"Response code": flags & 15, "Answer count": answers})
+        pos += 5
+        resolved = []
+        # Only direct owner pointers to this question, never chase untrusted compression chains.
+        if not flags & 0x020f:
+            for _ in range(min(answers, 32)):
+                if data[pos:pos+2] != b"\xc0\x0c":
+                    break
+                kind, cls, ttl, size = struct.unpack_from(">HHIH", data, pos+2)
+                pos += 12
+                if pos+size > len(data):
+                    raise ValueError
+                if cls == 1 and (kind, size) in ((1, 4), (28, 16)):
+                    resolved.append(str(ipaddress.ip_address(data[pos:pos+size])))
+                pos += size
+        if resolved:
+            meta["DNS addresses"] = resolved
+    return meta
+
+
+def _share(payload):
+    if len(payload) < 68 or payload[0] or payload[4:8] != b"\xfeSMB":
+        return {}
+    length = int.from_bytes(payload[1:4], "big")
+    if length < 64 or length > len(payload)-4 or payload[8:10] != b"@\0":
+        return {}
+    data = payload[4:4+length]
+    command, = struct.unpack_from("<H", data, 12)
+    flags, = struct.unpack_from("<I", data, 16)
+    response = bool(flags & 1)
+    meta = {"SMB2 command": command, "SMB2 role": "Response" if response else "Request",
+            "Message ID": str(int.from_bytes(data[24:32], "little"))}
+    if response:
+        meta["SMB2 status"] = hex(int.from_bytes(data[8:12], "little"))
+    elif command == 3 and data[64:66] == b"\x09\0":
+        start, size = struct.unpack_from("<HH", data, 68)
+        if start >= 72 and size <= 1024 and start+size <= len(data):
+            path = data[start:start+size].decode("utf-16-le")
+            if path.isprintable() and re.fullmatch(r"\\\\[^\\/]+\\[^\\/]+", path):
+                meta["ShareName"] = path
+    return meta
+
+
+def _packet(frame, link):
+    if link == 1:
+        kind, = struct.unpack_from(">H", frame, 12)
+        pos = 14
+    elif link in (113, 276):
+        pos = 16 if link == 113 else 20
+        kind, = struct.unpack_from(">H", frame, 14 if link == 113 else 0)
+    elif link in (101, 228, 229):
+        pos = 0
+        kind = {4: 0x800, 6: 0x86dd}.get(frame[0]>>4)
+        if link != 101 and (link == 228) != (kind == 0x800):
+            raise ValueError
+    else:
+        raise ValueError
+    vlans = []
+    for _ in range(2):
+        if kind not in (0x8100, 0x88a8):
+            break
+        tag, kind = struct.unpack_from(">HH", frame, pos)
+        vlans.append(tag & 4095)
+        pos += 4
+    data = frame[pos:]
+    if kind == 0x800:
+        length, _, flags = struct.unpack_from(">HHH", data, 2)
+        if data[0]>>4 != 4 or flags & 0x3fff:
+            raise ValueError
+        offset, proto = (data[0]&15)*4, data[9]
+        if offset < 20:
+            raise ValueError
+        src, dst = data[12:16], data[16:20]
+    elif kind == 0x86dd:
+        if data[0]>>4 != 6:
+            raise ValueError
+        length = 40+int.from_bytes(data[4:6], "big")
+        offset, proto = 40, data[6]
+        src, dst = data[8:24], data[24:40]
+    else:
+        return
+    if length > len(data) or offset > length:
+        raise ValueError
+    if proto not in (6, 17):
+        if proto in (0, 43, 44, 60):
+            raise ValueError
+        return
+    segment = data[offset:length]
+    sport, dport = struct.unpack_from(">HH", segment)
+    info = {"SourceIp": str(ipaddress.ip_address(src)), "SourcePort": sport,
+            "DestinationIp": str(ipaddress.ip_address(dst)), "DestinationPort": dport,
+            "Protocol": "TCP" if proto == 6 else "UDP", "IP bytes": length}
+    if vlans:
+        info["VLAN"] = ".".join(map(str, vlans))
+    if proto == 6:
+        header, flags = (segment[12]>>4)*4, segment[13]
+        if not 20 <= header <= len(segment):
+            raise ValueError
+        info["TCP flags"] = hex(flags)
+        body = segment[header:]
+    else:
+        size, = struct.unpack_from(">H", segment, 4)
+        if size != len(segment) or size < 8:
+            raise ValueError
+        body = segment[8:]
+    info["Transport payload bytes"] = len(body)
+    if body:
+        try:
+            if 53 in (sport, dport):
+                info.update(_question(body, proto == 6))
+            if 445 in (sport, dport) and proto == 6:
+                info.update(_share(body))
+        except (IndexError, ValueError, struct.error):
+            info["Decode warning"] = "Incomplete or unsupported application header"
+    return info
+
+
+def read(stream, emit, warn, *, check=lambda: None):
+    """Keep packets independently citable. Never infer successful transfer from traffic."""
+    flow_ids = OrderedDict()
+    next_flow = 0
+    for start, interface, link, raw, units, shift, wire, frame in _frames(stream, warn, check):
+        locator = f"Packet offset {start} · interface {interface}"
+        try:
+            data = _packet(frame, link)
+        except (IndexError, struct.error, ValueError):
+            warn(locator + " · invalid, fragmented, unsupported or truncated packet")
+            continue
+        if not data:
+            continue
+        data.update({"Interface": interface, "Captured bytes": len(frame), "Wire bytes": wire,
+                     "Packet SHA-256": hashlib.sha256(frame).hexdigest(), "Recorded ticks": str(raw),
+                     "Ticks per second": str(units), "Interface offset (s)": str(shift),
+                     "Time basis": "Capture timestamp · Unix UTC"})
+        fraction, remainder = divmod(raw*10_000_000, units)
+        ticks = 116444736000000000 + fraction + shift*10_000_000
+        when = None
+        if not remainder and ticks > 0:
+            try:
+                when = readers.utc(ticks)
+            except OverflowError:
+                pass
+        if not when:
+            data["Time status"] = "Finer than 100 ns" if remainder else "Outside UTC range"
+            warn(locator + " · " + data["Time status"])
+        if "Decode warning" in data:
+            warn(locator + " · " + data["Decode warning"])
+        src, dst = [(data[k+"Ip"], data[k+"Port"]) for k in ("Source", "Destination")]
+        key = interface, data.get("VLAN"), data["Protocol"], tuple(sorted((src, dst)))
+        prev = flow_ids.pop(key, None)
+        if not prev or not when or not 0 <= ticks-prev[0] <= 600_000_000 or data.get("TCP flags") == "0x2":
+            next_flow += 1
+            number, first = next_flow, src
+        else:
+            _, number, first = prev
+        if when:
+            flow_ids[key] = (ticks, number, first)
+        if len(flow_ids) > 65536:
+            flow_ids.popitem(last=False)
+        data.update({"Flow": number, "Direction": "A to B" if src == first else "B to A",
+                     "Context": "A is first observed. Counts include retransmissions. Receipt is unconfirmed."})
+        label = data.get("QueryName") or data.get("ShareName") or f"{src[0]} → {dst[0]}"
+        action = ("DNS " + data["DNS role"].lower() if "DNS role" in data else
+                  "SMB2 " + data["SMB2 role"].lower() if "SMB2 role" in data else data["Protocol"]+" packet")
+        emit(label, action, locator, data, time=when)

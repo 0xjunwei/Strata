@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -80,6 +81,30 @@ class TranscriptZoneTests(unittest.TestCase):
         self.assertEqual(rows[0][0], "2025-08-01T02:15:00.0000000Z")
         self.assertEqual(rows[0][1]["UTC offset"], "+05:45")
 
+    def test_transcript_citations_retain_header_context_without_body_text(self):
+        rows, _ = self.parse(transitions(), zone=ZONE)
+        for _, details in rows:
+            source = report.source_citations(case.TRANSCRIPTS, details)
+            clock = source["clock"]
+            for key in ("Machine", "PID", "Encoding", "Recorded time", "Time basis", "Recorded precision",
+                        "Session offset", "Byte offset", "Line", "IANA zone", "Timezone database"):
+                self.assertEqual(clock[key], details[key])
+            self.assertIn("command writer", clock["PID role"])
+            self.assertNotIn("Host executable", clock)
+            self.assertNotIn("DO-NOT-RETAIN", json.dumps(source))
+            fields = dict(report.citation_fields(dict(kind=case.TRANSCRIPTS, **source)))
+            if details["Local time status"] == "Ambiguous":
+                for i, candidate in enumerate(CANDIDATES, 1):
+                    self.assertIn(candidate["UTC"], fields[f"UTC candidate {i}"])
+            else:
+                self.assertNotIn("UTC candidate 1", fields)
+
+    def test_transcript_citation_rejects_invalid_host_context(self):
+        for pid in (0, 2**32, True, [], {}):
+            clock = report.transcript_clock(case.TRANSCRIPTS, {
+                "Machine": " ", "PID": pid, "Encoding": "unsupported", "Recorded precision": "second"})
+            self.assertEqual(clock, {"Recorded precision": "second"})
+
     def test_valid_local_time_outside_utc_range_keeps_session(self):
         for options in ({"zone": "America/New_York"}, {"utc_offset": "-03:00"}):
             rows, issues = self.parse(raw(header(stamp="99991231235959") + footer()), **options)
@@ -98,6 +123,9 @@ class TranscriptZoneTests(unittest.TestCase):
             source.mkdir()
             (source / FILENAME).write_bytes(transitions())
             output = Path(folder) / "case.sqlite"
+            with closing(Manager(Path(folder), recent_limit=0)) as manager:
+                selection = manager.inspect(str(source), "folder")
+                self.assertEqual(selection["transcript_zones"], [])
             with self.assertRaisesRegex(ValueError, "timezone data unavailable"):
                 case.build(source, output, transcript_zone=ZONE)
             self.assertFalse(output.exists())
@@ -137,8 +165,12 @@ class TranscriptZoneTests(unittest.TestCase):
             before = old.read_bytes()
             index = root / "rules.sqlite"
             with closing(Manager(root, recent_limit=0)) as manager:
-                key = manager.inspect(str(source), "folder")["key"]
-                args = dict(key=key, title="rules", directory=str(root), transcript_zone=ZONE, command_lines=True)
+                selection = manager.inspect(str(source), "folder")
+                names = selection["transcript_zones"]
+                self.assertIn(ZONE, names)
+                self.assertEqual(names, sorted(set(names)))
+                self.assertNotIn("localtime", names)
+                args = dict(key=selection["key"], title="rules", directory=str(root), transcript_zone=ZONE, command_lines=True)
                 with self.assertRaisesRegex(ValueError, "either"):
                     manager.action("create", dict(args, transcript_offset="+00:00"))
                 manager.action("create", args)
@@ -147,8 +179,15 @@ class TranscriptZoneTests(unittest.TestCase):
             filters = {"activity": "transcript", "pid": "77", "principal": "Avery"}
             with closing(readonly(index)) as db:
                 inventory, = case.summary(db)["sources"]
+                with closing(sqlite3.connect(":memory:")) as legacy:
+                    db.backup(legacy)
+                    legacy.execute("ALTER TABLE source_clocks RENAME TO transcript_clocks")
+                    self.assertEqual(case.summary(legacy)["sources"][0]["transcript_clock"],
+                                     inventory["transcript_clock"])
                 self.assertEqual((inventory["n"], inventory["undated"], inventory["issues"]), (6, 2, 2))
-                for options, dated, undated in ((filters, 4, 2), (dict(filters, start="2025-11-02T05:00:00"), 1, 0)):
+                for options, dated, undated in ((filters, 4, 2), (dict(filters, time_scope="undated"), 0, 2),
+                                                (dict(filters, time_scope="dated"), 4, 0),
+                                                (dict(filters, start="2025-11-02T05:00:00"), 1, 0)):
                     hist = timeline.histogram(db, options)
                     self.assertEqual((hist["dated"], hist["undated"]), (dated, undated))
                     page = timeline.page(db, options)["records"]
@@ -177,16 +216,31 @@ class TranscriptZoneTests(unittest.TestCase):
             self.assertEqual([r["time"] for r in bounded["records"]], ["2025-11-02T07:00:00.0000000Z"])
             book = notebook.Notebook(root)
             book.save(index, repeated["id"], "Verify both instants")
-            result = combined.page([old, index], dict(filters, scope="findings"), lambda _: book)
+            saved = dict(filters, scope="findings", time_scope="undated")
+            result = combined.page([old, index], saved, lambda _: book)
+            self.assertEqual(len(result["records"]), 1)
+            dated = dict(saved, time_scope="dated")
+            self.assertEqual(combined.page([old, index], dated, lambda _: book)["records"], [])
+            with self.assertRaises(ValueError):
+                combined.page([old, index], dict(saved, end="2025-11-02T07:00:00"), lambda _: book)
+            with self.assertRaises(ValueError):
+                b"".join(combined.export([old, index], dated, lambda _: book, "json", result["fingerprint"]))
             for fmt in ("json", "csv"):
-                output = b"".join(combined.export([old, index], dict(filters, scope="findings"), lambda _: book,
+                output = b"".join(combined.export([old, index], saved, lambda _: book,
                                                   fmt, result["fingerprint"]))
                 self.assertIn(b"Verify both instants", output)
                 for item in CANDIDATES:
                     self.assertIn(item["UTC"].encode(), output)
             self.assertEqual(book.list(index)["findings"][0]["record"], repeated)
             html = report.render(book.report(index)).decode()
-            self.assertIn(CANDIDATES[0]["UTC"], html)
+            self.assertIn("4 dated · 2 undated", html)
+            self.assertIn("Local clock and frame", html)
+            for i, candidate in enumerate(CANDIDATES, 1):
+                self.assertIn(f"UTC candidate {i}", html)
+                self.assertIn(f"{candidate['UTC']} (offset {candidate['UTC offset']})", html)
+            legacy = book.report(index)
+            legacy["case"]["sources"][0].pop("undated")
+            self.assertNotIn("4 dated", report.render(legacy).decode())
             self.assertNotIn("DO-NOT-RETAIN", html)
             self.assertEqual(old.read_bytes(), before)
             self.assertEqual((source / FILENAME).read_bytes(), data)

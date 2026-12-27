@@ -5,7 +5,7 @@ from struct import error as StructError
 from dissect.regf.c_regf import REG_EXPAND_SZ, REG_SZ
 from dissect.regf.exceptions import Error, RegistryKeyNotFoundError
 
-from .registry_common import open_hive, program, timestamp
+from .registry_common import key_time_fields, open_hive, program
 
 
 CURRENT = r"Microsoft\Windows\CurrentVersion"
@@ -85,7 +85,7 @@ def _startup(stream, emit, warn, check, scope, prefix):
             if key is None:
                 continue
             try:
-                written = timestamp(key)
+                clock = key_time_fields(key, location, warn, include_missing=True)
             except _BAD_CELL:
                 warn(f"Invalid registry key at {location}")
                 continue
@@ -101,7 +101,7 @@ def _startup(stream, emit, warn, check, scope, prefix):
                     # Neither a parser exception nor the raw data is safe to display.
                     warn(f"Invalid startup value at {location}")
                     continue
-                details = {"Registry key": location, "Key last write (UTC)": written,
+                details = {"Registry key": location, **clock,
                            "Value name": name, "Scope": scope}
                 if image:
                     details["Image path"] = image
@@ -154,11 +154,11 @@ def read_profiles(stream, emit, warn, *, check=lambda: None):
         try:
             value, = fields
             path = _profile_path(value)
-            written = timestamp(key)
+            clock = key_time_fields(key, location, warn, include_missing=True)
         except _BAD_CELL:
             warn(f"Invalid ProfileImagePath at {location}")
             continue
         emit(path, "Profile mapping", location + " / ProfileImagePath", {
             "Profile SID": sid, "Profile path": path, "Registry key": location,
-            "Key last write (UTC)": written,
+            **clock,
         })

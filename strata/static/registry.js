@@ -27,7 +27,7 @@
       '<label id="regFilterLabel"><span id="regField"></span><select id="regSubset" aria-label="Filter records"></select></label>'+
       '<label>Order by<select id="regSort"><option value="name">Name</option><option value="modified">Latest key change</option></select></label>'+
       '<button type="button" id="regReset">Reset</button></form>'+
-    '<div id="regRecovery" hidden></div><div id="regIssues" hidden></div><div id="regCount" role="status"></div>'+
+    '<div id="regRecovery" hidden></div><div id="regIssues" hidden></div><div id="regCount" role="status" tabindex="-1"></div>'+
     '<div id="regRows"></div><div id="regPages" class="pager" hidden>'+
       '<button id="regBack">Previous</button><span id="regRange"></span><button id="regNext">Next</button></div>'+
     '<p class="regFoot">The last write applies to the whole key. It cannot date an individual value or a launch. '+
@@ -162,6 +162,7 @@
       detail=a["Profile SID"];
     }
     const time=a["Key last write (UTC)"];
+    const issue=a["Key last write FILETIME status"];
     const extra=view===views[0] ? record.source : a["Service DLL"];
     const more=extra?'<small class="regExtra">'+(view===views[0]?"Hive ":"DLL ")+field(extra)+'</small>':"";
     const label=a["Registry view"], difference=a["Hive comparison"];
@@ -174,8 +175,8 @@
     return '<button type="button" data-reg="'+i+'" class="regRow">'+
       '<span><strong>'+field(primary)+'</strong>'+marker+(secondary?'<small>'+field(secondary)+'</small>':"")+more+'</span>'+
       '<span class="regDetail">'+field(detail)+(sub?'<small>'+field(sub)+'</small>':"")+'</span>'+
-      '<span class="regTime" title="'+esc(time || "No key timestamp")+'"><span>Key write · UTC </span>'+
-      (time?esc(stamp(time)):"Unavailable")+'</span><span class="regArrow" aria-hidden="true">›</span></button>';
+      '<span class="regTime" title="'+esc(time || issue || "No key timestamp")+'"><span>Key write · UTC </span>'+
+      (time?reviewTime(time):issue?esc(issue):"Unavailable")+'</span><span class="regArrow" aria-hidden="true">›</span></button>';
   }
   function invalidate(){
     clearTimeout(timer);
@@ -272,8 +273,7 @@
   };
   function move(step){
     if(!result) return;
-    search(result.offset+step*result.page_size);
-    $("regCount").scrollIntoView({block:"center"});
+    focusReviewPage($("regCount"),search(result.offset+step*result.page_size));
   }
   $("regBack").onclick=()=>move(-1);
   $("regNext").onclick=()=>move(1);

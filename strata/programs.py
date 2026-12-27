@@ -9,7 +9,10 @@ from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import __version__, case, evtx, task_xml, timeline
+from . import __version__, case, evtx, memory, task_xml, timeline
+from .observables import windows_key
+from .report import service_configuration
+from .review import distinct_fields
 
 PAGE_SIZE = 50
 # Each source has a single evidential role. No numeric confidence score.
@@ -56,7 +59,7 @@ CREATE TABLE program_index (
     view TEXT, sha1 TEXT, action TEXT, target_role TEXT NOT NULL,
     PRIMARY KEY (id,target_role)
 ) WITHOUT ROWID;
-CREATE TABLE program_coverage (omitted INTEGER);
+CREATE TABLE program_coverage (omitted INTEGER, channel_conflicts INTEGER);
 """
 LIMITATION = ("Each row is an observation. Matching names can refer to different programs, files, "
               "hosts or runs. Multiple service or task targets can share a case row ID. "
@@ -81,16 +84,28 @@ def _account(data, prefix):
     return user or _text(data.get(prefix + "UserSid"))
 
 
+def _event_key(data):
+    # Older indexes can contain an event number stored as decimal text.
+    return str(data.get("Provider")).lower(), str(data.get("Event ID"))
+
+
+def _channel_conflict(data):
+    # A legacy case may lack the channel. An explicitly different channel
+    # cannot substantiate this provider's process-creation interpretation.
+    event = _event_key(data)
+    if event == ("microsoft-windows-sysmon", "1"):
+        return not evtx.sysmon_channel(data)
+    if event == ("microsoft-windows-security-auditing", "4688"):
+        return not evtx.security_channel(data)
+    if event == ("microsoft-windows-taskscheduler", "129"):
+        return not evtx.scheduler_channel(data)
+    return False
+
+
 def _classify(row, *, service_field=None, task_target=None):
-    number, kind, action, path, when, raw = row
+    number, kind, action, path, when, data = row
     source = ROLES.get((kind, action))
     if not source and (kind, action) != (case.EVENTS, "Process created"):
-        return None
-    try:
-        data = raw if isinstance(raw, dict) else json.loads(raw)
-    except (ValueError, TypeError, RecursionError):
-        return None
-    if not isinstance(data, dict):
         return None
     program = _text(path)
     target_role = ""
@@ -98,7 +113,7 @@ def _classify(row, *, service_field=None, task_target=None):
     if kind == case.EVENTS:
         # Never use the fallback event label, parent image, image loaded, or
         # command-line fields to identify a newly created process.
-        event = str(data.get("Provider")).casefold(), str(data.get("Event ID"))
+        event = _event_key(data)
         host = _text(data.get("Computer"))
         if source == "Scheduler 129":
             # Event 129 identifies a process, not a task instance or principal.
@@ -157,7 +172,7 @@ def _classify(row, *, service_field=None, task_target=None):
     if category in ("Configuration", "Inventory"):
         when = None
     view = _text(data.get("Registry view")) if kind in (*case.REGISTRY_SOURCES, case.USERASSIST) else None
-    return (number, program, name, name.casefold(), location_type, source, category, when, identity,
+    return (number, program, name, windows_key(name), location_type, source, category, when, identity,
             role if identity else None, host, pid, view, sha1, action, target_role)
 
 
@@ -166,12 +181,7 @@ def _targets(row):
         for field in (("Image path", "Service DLL") if row[1] == case.SERVICES else (None,)):
             yield _classify(row, service_field=field)
         return
-    try:
-        data = json.loads(row[-1])
-    except (TypeError, ValueError, RecursionError):
-        return
-    if not isinstance(data, dict):
-        return
+    data = row[-1]
     commands = data.get("Executables")
     order = data.get("Executable action numbers", [1])
     if not (isinstance(commands, list) and isinstance(order, list) and len(commands) == len(order) <= 32
@@ -179,14 +189,14 @@ def _targets(row):
         return
     for value, position in zip(commands, order):
         if program := task_xml.command(value):
-            yield _classify((*row[:-1], data), task_target=(program, position))
+            yield _classify(row, task_target=(program, position))
 
 
 def build_index(db, check=lambda: None, *, target=None):
     """Keep UI filtering off the full timeline. Only read relevant source families."""
     out = db if target is None else target
     out.executescript(SCHEMA)
-    omitted = 0
+    omitted = channel_conflicts = 0
     kinds = sorted({s[0] for s in SOURCES.values()})
     actions = sorted({a for _, a in ROLES} | {"Process created"})
     rows = db.execute(f"""SELECT e.id,s.kind,e.action,e.path,e.time,e.details
@@ -195,21 +205,33 @@ def build_index(db, check=lambda: None, *, target=None):
         AND e.action IN ({','.join('?' for _ in actions)})""", (*kinds, *actions))
     for raw in rows:
         check()
+        try:
+            data = json.loads(raw[-1], object_pairs_hook=distinct_fields)
+        except (TypeError, ValueError, RecursionError):
+            data = None
+        if not isinstance(data, dict):
+            omitted += 1
+            continue
+        if raw[1] == case.EVENTS and _channel_conflict(data):
+            omitted += 1
+            channel_conflicts += 1
+            continue
         matched = False
-        for item in _targets(raw):
+        for item in _targets((*raw[:-1], data)):
             if item is not None:
                 out.execute("INSERT INTO program_index VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", item)
                 matched = True
         if not matched:
             omitted += 1
-    out.execute("INSERT INTO program_coverage VALUES (?)", (omitted,))
+    out.execute("INSERT INTO program_coverage VALUES (?,?)", (omitted, channel_conflicts))
     out.execute("CREATE INDEX program_name ON program_index(key, time DESC, id)")
     out.execute("CREATE INDEX program_source ON program_index(source)")
 
 
 @contextmanager
 def _index(db):
-    if any(col[1] == "target_role" for col in db.execute("PRAGMA table_info(program_index)")):
+    # Earlier indexes used expanding case folds and lacked channel checks.
+    if any(col[1] == "channel_conflicts" for col in db.execute("PRAGMA table_info(program_coverage)")):
         yield db
         return
     # Compatibility with old, immutable cases. No work files beside evidence.
@@ -262,7 +284,7 @@ def _options(args):
         if key in ("start", "end"):
             value = timeline._second(value)
         if key == "program":
-            value = value.casefold()
+            value = windows_key(value)
         if key == "q":
             value = value.strip()
         filters[key] = value
@@ -274,7 +296,7 @@ def _options(args):
 
 
 def _search(*values):
-    return "\n".join(str(v).casefold().replace("/", "\\") for v in values if v is not None)
+    return "\n".join(windows_key(str(v)).replace("/", "\\") for v in values if v is not None)
 
 
 def _where(idx, options, *, locations=False):
@@ -343,15 +365,7 @@ def _detail(db, idx, filters, offset):
     scope, params = _where(idx, filters, locations=True)
     locations = case.rows(idx, "SELECT program AS path, min(location_type) AS location_type, count(*) AS n "
                           "FROM program_index" + scope + " GROUP BY program ORDER BY n DESC,program", params)
-    records = list(_records(idx, filters, offset))
-    if records:
-        # Supply the exact hive or capture for attribution, never derive a
-        # username from a profile directory or assume a current user.
-        slots = ",".join("?" for _ in records)
-        sources = dict(db.execute(f"""SELECT e.id,s.path FROM events e JOIN sources s ON s.id=e.source_id
-                                  WHERE e.id IN ({slots})""", [r["id"] for r in records]))
-        for r in records:
-            r["artifact_path"] = sources.get(r["id"])
+    records = list(_cited(db, _records(idx, filters, offset)))
     return dict(total=n, observations=n, locations=locations, records=records)
 
 
@@ -361,9 +375,9 @@ def page(db, args):
     with _index(db) as idx:
         results = (_detail(db, idx, filters, offset) if "program" in filters
                    else _summary(idx, filters, offset))
-        omitted, = idx.execute("SELECT omitted FROM program_coverage").fetchone()
-        return dict(results, page_size=PAGE_SIZE, offset=offset, coverage=_coverage(db, idx),
-                    filters=filters, omitted=omitted, limitation=LIMITATION)
+        omitted, conflicts = idx.execute("SELECT omitted,channel_conflicts FROM program_coverage").fetchone()
+        return dict(results, page_size=PAGE_SIZE, offset=offset, coverage=_coverage(db, idx), filters=filters,
+                    omitted=omitted, channel_conflicts=conflicts, limitation=LIMITATION)
 
 
 FIELDS = ("id", "name", "program", "location_type", "target_role", "source", "category", "action", "time",
@@ -371,22 +385,46 @@ FIELDS = ("id", "name", "program", "location_type", "target_role", "source", "ca
           "locator", "sha256", "details")
 
 
-def _cited(db, idx, filters):
+def _event_citation(fields):
+    """Keep the source clocks separate. Never expose arguments in a program row."""
+    clocks = evtx.clock_citation(fields)
+    record = fields.get("Record ID")
+    values = {"Provider": _text(fields.get("Provider")), "Channel": _text(fields.get("Channel")),
+              "Event ID": fields.get("Event ID"),
+              "Record ID": str(record) if type(record) is int else None,
+              "Process GUID": evtx.process_citation(fields).get("ProcessGuid"),
+              "Recorded SystemTime": clocks["system_time_raw"], "Creation FILETIME": clocks["creation_filetime"],
+              "Logged time status": clocks["creation_status"], "Sysmon UtcTime": clocks["event_time_raw"],
+              "Sysmon time status": clocks["event_time_status"]}
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def _cited(db, observations, *, export=False):
     from .notebook import records
     from itertools import islice
-    observations = _records(idx, filters)
     while batch := list(islice(observations, PAGE_SIZE)):
         evidence = {e["id"]: e for e in records(db, dict.fromkeys(item["id"] for item in batch))}
         for item in batch:
             e = evidence[item["id"]]
-            item.update(artifact_path=e["source"], locator=e["locator"], sha256=e["sha256"],
-                        details=e["details"])
+            item.update(artifact_path=e["source"], locator=e["locator"], sha256=e["sha256"])
+            if e["kind"] == case.MEMORY:
+                clocks = memory.clock_citation(e["details"])
+                if warning := clocks.get("Lifetime warning"):
+                    item["meaning"] += " " + warning + ". Check the source before linking this PID."
+                if not export:
+                    item["event"] = clocks
+            if export:
+                item["details"] = e["details"]
+            elif e["kind"] == case.EVENTS:
+                item["event"] = _event_citation(e["details"])
+            elif e["kind"] == case.SERVICES:
+                item["service"] = service_configuration(e["kind"], e["details"])
             yield item
 
 
 def _download(db, filters, fmt):
     with _index(db) as idx:
-        rows = _cited(db, idx, filters)
+        rows = _cited(db, _records(idx, filters), export=True)
         output = io.StringIO(newline="")
         if fmt == "csv":
             writer = csv.writer(output)
@@ -402,9 +440,10 @@ def _download(db, filters, fmt):
             yield output.getvalue().encode()
         else:
             title, = db.execute("SELECT title FROM info LIMIT 1").fetchone()
-            omitted, = idx.execute("SELECT omitted FROM program_coverage").fetchone()
+            omitted, conflicts = idx.execute("SELECT omitted,channel_conflicts FROM program_coverage").fetchone()
             head = dict(strata=__version__, case=title, exported_utc=datetime.now(timezone.utc).isoformat(),
-                        filters=filters, limitation=LIMITATION, coverage=_coverage(db, idx), omitted=omitted)
+                        filters=filters, limitation=LIMITATION, coverage=_coverage(db, idx), omitted=omitted,
+                        channel_conflicts=conflicts)
             yield (json.dumps(head)[:-1] + ', "records": [\n').encode()
             prefix = ""
             for record in rows:

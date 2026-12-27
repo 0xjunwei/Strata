@@ -57,6 +57,46 @@ class SessionEvtxTests(unittest.TestCase):
                            {"LogonId": "000501", "SessionName": "Console"})
             self.assertEqual(compact(code, {"LogonID": "0X0AbC"})["meta"]["LogonId"], "0X0AbC")
 
+    def test_ambiguous_station_accounts_keep_only_the_omission_label(self):
+        for code in (4778, 4779):
+            for field in ("AccountName", "AccountDomain"):
+                for alias in (field, field.lower(), field + "_1"):
+                    with self.subTest(code=code, field=field, alias=alias):
+                        source = binary(code, [("LogonID", "3"), (field, "private"), (alias, "other")])
+                        event, = evtx.events(source, self.fail)
+                        self.assertEqual(event["data"], {"LogonId": "3"})
+                        self.assertEqual(event["omitted_fields"], [field])
+                        event["omitted_fields"].append("arbitrary")
+                        meta = evtx.compact(event, warn=self.fail)["meta"]
+                        self.assertEqual(meta["Logon fields omitted"], field)
+                        self.assertEqual(evtx.omitted_logon_fields(meta), [field])
+                        self.assertNotIn(field, meta)
+                        for rejected in ("private", "other", "arbitrary"):
+                            self.assertNotIn(rejected, json.dumps(meta))
+
+    def test_duplicate_elevation_flags_cannot_select_a_token(self):
+        for alias in ("ElevatedToken", "elevatedtoken", "ElevatedToken_1"):
+            with self.subTest(alias=alias):
+                source = binary(4624, [("TargetLogonId", "3"), ("ElevatedToken", "Yes"), (alias, "No")])
+                event, = evtx.events(source, self.fail)
+                meta = evtx.compact(event, warn=self.fail)["meta"]
+                self.assertNotIn("ElevatedToken", meta)
+                self.assertEqual(meta["TargetLogonId"], "3")
+                self.assertEqual(evtx.omitted_logon_fields(meta), ["ElevatedToken"])
+
+    def test_ambiguous_privilege_and_logoff_accounts_keep_role_without_competing_values(self):
+        for code, role in ((4672, "Subject"), (4647, "Target"), (4647, "Subject")):
+            for suffix in ("UserName", "DomainName", "UserSid"):
+                field = role + suffix
+                key = role + "LogonId"
+                with self.subTest(code=code, field=field):
+                    event, = evtx.events(binary(code, [(key, "3"), (field, "private"), (field, "other")]), self.fail)
+                    self.assertEqual(event["data"], {key: "3"})
+                    self.assertEqual(event["omitted_fields"], [field])
+                    meta = evtx.compact(event, warn=self.fail)["meta"]
+                    self.assertEqual(evtx.omitted_logon_fields(meta), [field])
+                    self.assertNotIn("private", json.dumps([event, meta]))
+
     def test_duplicate_logon_ids_and_aliases_cannot_select_a_value(self):
         for code in (4778, 4779):
             for keys in (("LogonId", "LogonID"), ("LogonID", "LogonID"), ("LogonId", "LogonId"),
@@ -101,6 +141,50 @@ class SessionEvtxTests(unittest.TestCase):
                        [("privilegelist", "SeTcbPrivilege"), ("PrivilegeList", "SeRestorePrivilege")],
                        [("PrivilegeList", "SeBackupPrivilege\r\nprivate")]):
             self.check_raw(4672, [*fields, ("SubjectLogonId", "15")], {"SubjectLogonId": "15"})
+
+    def test_failed_logon_has_no_target_session(self):
+        fields = dict(SubjectLogonId="0x59", TargetLogonId="12", TargetLinkedLogonId="13",
+                      LogonId="14", Status="0xc000006d", SubStatus="0X00000000", FailureReason="private")
+        row = compact(4625, fields)
+        self.assertEqual(row["path"], "Logon event 4625")
+        self.assertEqual(IDENTIFIERS.intersection(row["meta"]), {"SubjectLogonId"})
+        for key in ("SubjectLogonId", "Status", "SubStatus"):
+            self.assertEqual(row["meta"][key], fields[key])
+        self.assertNotIn("private", json.dumps(row))
+        malformed = compact(4625, dict(fields, SubjectLogonId_1="13", Status="4294967296", SubStatus="bad"))
+        self.assertFalse(IDENTIFIERS.intersection(malformed["meta"]))
+        self.assertEqual(malformed["meta"]["Logon fields omitted"], "SubjectLogonId")
+        self.assertFalse({"Status", "SubStatus"}.intersection(malformed["meta"]))
+
+    def test_timeline_label_follows_the_selected_logon_role(self):
+        fields = dict(SubjectUserName="Casey", TargetUserName="Other", SubjectLogonId="13")
+        self.assertEqual(compact(4647, fields)["path"], fields["SubjectUserName"])
+        fields["TargetLogonId"] = "12"
+        self.assertEqual(compact(4647, fields)["path"], fields["TargetUserName"])
+        for code in (4624, 4625, 4634, 4647):
+            with self.subTest(code=code):
+                row = compact(code, dict(fields, TargetUserName_1="private"))
+                self.assertEqual(row["path"], f"Logon event {code}")
+                self.assertEqual(row["meta"]["SubjectUserName"], fields["SubjectUserName"])
+                self.assertNotIn("TargetUserName", row["meta"])
+
+    def test_ambiguous_header_cannot_supply_a_host_or_clock_for_correlation(self):
+        for provider, channel, code in ((SECURITY, "Security", 4672), (SECURITY, "Security", 4778),
+                                        ("Microsoft-Windows-Sysmon", "Microsoft-Windows-Sysmon/Operational", 1)):
+            for key in sorted(evtx.SYSTEM):
+                with self.subTest(code=code, field=key):
+                    rows = [(81, code, [(key, "private")], LOGGED),
+                            (82, code, [(key.lower(), "private")], LOGGED),
+                            (83, code, [], LOGGED)]
+                    stream = io.BytesIO(sample_evtx.generate(rows, provider=provider, channel=channel))
+                    warnings = []
+                    event, = evtx.events(stream, warnings.append)
+                    self.assertEqual(event["record_id"], 83)
+                    self.assertEqual(len(warnings), 2)
+                    for warning in warnings:
+                        self.assertIn("ambiguous system fields", warning)
+                        self.assertIn("offset", warning)
+                        self.assertNotIn("private", warning)
 
     def test_logoff_target_and_subject_variant_preserve_role(self):
         for role in ("Target", "Subject"):

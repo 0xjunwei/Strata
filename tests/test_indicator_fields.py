@@ -48,6 +48,28 @@ class IndicatorFieldsTests(unittest.TestCase):
             for invalid in (f"NOTSHA256={SHA}", f"SHA256={SHA}0", f"MD5={SHA}", f"SHA256={SHA} extra"):
                 self.assertEqual(row(case.EVENTS, "x", {field: invalid}, {"sha256"}), [])
 
+    def test_quoted_service_paths_are_stable_across_projection_and_review(self):
+        path = r"\\files.invalid\Apps\My Service.exe"
+        for provider, number, field in (("Service Control Manager", 7045, "ImagePath"),
+                                        (SECURITY, 4697, "ServiceFileName")):
+            for pad in ("", " ", "\u00a0"):
+                raw = {field: f'  "{pad}{path}" excluded', "ServiceName": "ExampleService"}
+                projected = evtx._activity_fields(provider.lower(), number, raw, omitted := set())
+                item = evtx.compact(dict(provider=provider, event_id=number, channel="Example",
+                                         record_id=123, computer="work.example", time=None,
+                                         data=projected, omitted_fields=list(omitted)))
+                meta = item["meta"]
+                self.assertNotIn("excluded", str(item))
+                self.assertEqual(meta["ServiceName"], "ExampleService")
+                if pad:
+                    self.assertNotIn("Service executable", meta)
+                    self.assertIn("Service executable", meta["Service fields omitted"])
+                else:
+                    self.assertEqual(meta["Service executable"], path)
+        for value in (" " + path, path + " ", path + " excluded.exe"):
+            legacy = {"Category": "Service", "Service executable": value}
+            self.assertFalse(row(case.EVENTS, path, legacy, {"path", "filename", "domain"}))
+
     def test_evtx_display_is_not_a_file(self):
         task = event(SECURITY, 4698, TaskName=r"\Office\Reports", SubjectUserName="Casey")
         self.assertIn(("task", r"\Office\Reports", "TaskName"), task)
@@ -78,6 +100,30 @@ class IndicatorFieldsTests(unittest.TestCase):
         self.assertEqual(row(case.EVENTS, "label", older, {"filename"}), [("filename", "Demo.vbs", "Path")])
         unrelated = {"CommandLine": path, "Threat Name": "Demo.vbs", "TargetObject": path}
         self.assertEqual(row(case.EVENTS, path, unrelated, {"path", "filename"}), [])
+
+    def test_defender_resource_lookups_keep_drive_namespaces_and_unc_hosts(self):
+        from strata import defender, relationship_keys
+
+        drive = r"C:\Apps\My Service.exe"
+        remote = r"\\files.invalid\Apps\My Service.exe"
+        keys = []
+        for value in (drive, "\\\\?\\" + drive, remote):
+            data = evtx.compact(dict(provider=defender.PROVIDER, event_id=1009, channel=defender.CHANNEL,
+                                     record_id=123, computer="work.example", time=None,
+                                     data={"Path": "file:_" + value}))["meta"]
+            candidates = row(case.EVENTS, value, data)
+            self.assertIn(("path", value, "Path"), candidates)
+            self.assertIn(("filename", "My Service.exe", "Path"), candidates)
+            self.assertEqual(("domain", "files.invalid", "Path") in candidates, value == remote)
+            key, = relationship_keys.extract({"kind": case.EVENTS, "details": data}, "path")
+            self.assertEqual(key.value, value)
+            keys.append(key.key)
+        self.assertEqual(len(set(keys)), 3)
+        for data in ({"Path": remote, "Defender fields omitted": "Path"},
+                     {"Path": "url:_https://example.invalid/;file:_" + remote},
+                     {"Path": remote + " /option"}):
+            self.assertFalse(row(case.EVENTS, remote, {"Category": "Defender", **data},
+                                 {"filename", "domain", "path"}))
 
     def test_network_endpoints_are_numeric_explicit_and_same_side(self):
         data = dict(SourceIp="::ffff:192.0.2.4", SourcePort=12345, DestinationIp="2001:db8::7",
@@ -120,6 +166,21 @@ class IndicatorFieldsTests(unittest.TestCase):
         self.assertEqual([r for r in result if r[0] in ("domain", "ip", "tcp")],
                          [("domain", "Files.Example", "URL [0]"), ("ip", "2001:db8::1", "Referrer")])
         self.assertEqual([v for k, v, _ in result if k == "filename"], ["demo.exe", "demo.crdownload"])
+
+    def test_module_paths_require_a_loader_observation_and_valid_filename(self):
+        def extract(path, action="Memory module observed"):
+            data = {"Module path": path, "Process": "demo.exe"}
+            return list(fields(ALL, case.MEMORY, "", "", None, None, data, action=action))
+
+        process = [("filename", "demo.exe", "Process")]
+        for value in (r"\\files.example\share", r"C:\..\sample.dll", "https://files.example/sample.dll",
+                      "folder\\sample.dll", "sample.dll\n", "C:\\*\\sample.dll"):
+            with self.subTest(value=value):
+                self.assertEqual(extract(value), process)
+        path = r"\Device\HarddiskVolume2\sample.dll"
+        self.assertEqual(extract(path, "Memory process observed"), process)
+        self.assertIn(("path", path, "Module path"), extract(path))
+        self.assertIn(("filename", "sample.dll", "Module path"), extract(path))
 
     def test_memory_owner_and_sessions_user_are_different_types(self):
         path, _, data, _ = memory._observation("network", dict(proto="TCPv4", state="ESTABLISHED",

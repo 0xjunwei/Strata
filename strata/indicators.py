@@ -1,5 +1,4 @@
 """Exact field matches across immutable case indexes. No content or network lookups."""
-import json
 import ntpath
 import sqlite3
 from contextlib import closing
@@ -7,17 +6,31 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-from . import __version__, case, observables
-from .indicator_fields import LINK_CAUTION, LINK_SOURCES, fields
+from . import __version__, case, observables, review
+from .indicator_fields import LINK_CAUTION, LINK_SOURCES, MODULE_CAUTION, TRANSFER_CAUTION, fields
 from .manager import readonly
 from .jobs import Cancelled, identity
-from .report import history_citation, zone_citation
+from .report import source_citations
 
 LIMIT = 25
+# Bound large repeated path and source values per indicator, per case.
+# Keep complete examples only. The match count is independent of this limit.
+_SAMPLE_CHARS = 128 * 1024
 
 
 def _matches():
     return dict(count=0, first=None, last=None, undated=0, by_source={}, by_field={}, samples=[])
+
+
+def _sample_size(item):
+    """Count the text in the complete sample, including nested source citations."""
+    if isinstance(item, str):
+        return len(item)
+    if isinstance(item, dict):
+        return sum(map(_sample_size, item.values()))
+    if isinstance(item, list):
+        return sum(map(_sample_size, item))
+    return 0
 
 
 def _record(bucket, kind, row, observed, field, details):
@@ -32,7 +45,10 @@ def _record(bucket, kind, row, observed, field, details):
     counts[kind] = counts.get(kind, 0) + 1
     fields_seen = bucket["by_field"]
     fields_seen[field] = fields_seen.get(field, 0) + 1
+    if bucket.get("sample_limited"):
+        return
     samples = bucket["samples"]
+    replace = None
     if len(samples) >= LIMIT:
         if counts[kind] > 1 and fields_seen[field] > 1:
             return
@@ -41,33 +57,35 @@ def _record(bucket, kind, row, observed, field, details):
         for i, sample in enumerate(samples):
             pair = (sample["kind"], sample["field"])
             if pair in represented:
-                samples.pop(i)
+                replace = i
                 break
             represented.add(pair)
         else:
             return
 
-    def clip(value, size=768):
-        if value is None:
-            return None
-        s = str(value)
-        return s if len(s) <= size else s[:size] + "…"
-
-    sample = dict(id=eid, time=time, action=clip(action, 120), kind=kind, name=clip(name, 256),
-                  path=clip(history if history and status in ("snapshot", "reconstructed") else path),
-                  source=clip(source), sha256=digest, locator=clip(locator, 256),
-                  observed=clip(observed), field=field, record=clip(details.get("Record ID"), 64))
-    if citation := history_citation(kind, details):
-        sample["history"] = citation
-    if citation := zone_citation(kind, details):
-        sample["zone"] = citation
+    record = details.get("Record ID")
+    sample = dict(id=eid, time=time, action=action, kind=kind, name=name,
+                  path=history if history and status in ("snapshot", "reconstructed") else path,
+                  source=source, sha256=digest, locator=locator, observed=observed, field=field,
+                  record=str(record) if type(record) in (int, str) else None)
+    if kind == case.transfers.KIND:
+        sample["path"] = None  # The timeline display target is only a client filename.
+    sample.update(source_citations(kind, details))
+    used = sum(_sample_size(item) for i, item in enumerate(samples) if i != replace)
+    if used + _sample_size(sample) > _SAMPLE_CHARS:
+        bucket["sample_limited"] = True
+        return
+    if replace is not None:
+        samples.pop(replace)
     samples.append(sample)
 
 
 def _queries(db, wanted):
     # STRATA stores folded NTFS basenames at import. A resolved historical
     # path uses that same leaf, so a basename lookup can skip millions of USNs.
-    leaves = sorted({ntpath.basename(value.rstrip("\\")) for kind, value in wanted
+    # The persisted index uses full Unicode folding. Only use it to find
+    # candidates, then recheck their original spelling with observables.key.
+    leaves = sorted({ntpath.basename(value.rstrip("\\")).casefold() for kind, value in wanted
                      if kind in ("filename", "path")})
     hashes = any(k == "sha256" for k, _ in wanted)
     history = case._has_paths(db)
@@ -120,7 +138,7 @@ def _search(db, wanted, progress, stopped):
         warnings.append("Paths are exact. Drive letters are not inferred for volume-relative NTFS paths.")
     if not case._has_paths(db) and "path" in kinds:
         warnings.append("This case has no historical path index.")
-    if ("tcp" in kinds or "ip" in kinds) and not any(sources.get(key) for key in (case.EVENTS, case.MEMORY, case.firewall.KIND)):
+    if ("tcp" in kinds or "ip" in kinds) and not any(sources.get(key) for key in (case.EVENTS, case.MEMORY, case.firewall.KIND, case.packets.KIND)):
         warnings.append("No Windows events or memory observations are present.")
     if not sources.get(case.EVENTS) and kinds.intersection(("service", "task", "account", "domain")):
         warnings.append("No Windows events are present.")
@@ -157,7 +175,7 @@ def _search(db, wanted, progress, stopped):
         except ValueError:
             return None
 
-    seen = 0
+    seen = ambiguous_srum = 0
     for phase, statement, parameters in _queries(db, wanted):
         progress(phase, seen)
         for row in db.execute(statement, parameters):
@@ -167,7 +185,13 @@ def _search(db, wanted, progress, stopped):
                 progress(phase, seen)
             seen += 1
             _, kind, name, path, action, _, _, raw, historical_path, status, _, _, entity = row
-            info = json.loads(raw) if raw else {}
+            if kind == case.SRUM:
+                info = review.unique_metadata(raw)
+                if info is None:
+                    ambiguous_srum += 1
+                    info = {}  # Application paths are indexed independently.
+            else:
+                info = review.record_details(kind, raw) if raw else {}
             if not isinstance(info, dict):
                 raise ValueError("Invalid record metadata.")
             matched = set()
@@ -177,6 +201,16 @@ def _search(db, wanted, progress, stopped):
                 if index is not None and index not in matched:
                     _record(result[index], kind, row, value, field, info)
                     matched.add(index)
+    if any("Client filename" in b["by_field"] for b in result):
+        warnings.append(TRANSFER_CAUTION)
+    if any("Module name" in b["by_field"] or "Module path" in b["by_field"] for b in result):
+        warnings.append(MODULE_CAUTION)
+    if ambiguous_srum:
+        warnings.append(f"{ambiguous_srum:,} SRUM rows have invalid or ambiguous metadata. "
+                        "Check the original intervals. Their user fields were excluded from comparison.")
+    if any(bucket.get("sample_limited") for bucket in result):
+        warnings.append("Large indicator samples reached the text limit. Counts include all matches. "
+                        "Open the timeline to inspect additional records.")
     for bucket in result:
         bucket["samples"].sort(key=lambda r: (not r["time"], r["time"] or "", r["id"]))
     return dict(title=title[0], total=sum(sources.values()), coverage=sources,

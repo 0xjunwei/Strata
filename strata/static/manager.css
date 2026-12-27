@@ -52,6 +52,11 @@ input:focus{outline:2px solid #b4d8c8;outline-offset:0;border-color:#508978}
 #destination,#database,#sourcePath{font:12px var(--mono);color:#395049}
 .sourceHead,.bottom,.subline{display:flex;justify-content:space-between}
 .sourceHead{margin-top:20px;margin-bottom:11px;flex-wrap:wrap}
+#shadowPanel{min-width:0;overflow-wrap:anywhere}
+#shadowPanel :is(select,.ftChoice){min-width:0;width:100%;max-width:100%;margin:0 0 7px}
+#newCase .offsetPanel .volChoice{display:flex;align-items:center;gap:9px;margin:14px 0 5px;cursor:pointer}
+#newCase .offsetPanel #runVol{width:17px;height:17px;margin:0;accent-color:var(--green)}
+#volHint{overflow-wrap:anywhere}
 #newCase .offsetPanel{margin-top:21px}
 #newCase .offsetPanel label{margin:0 0 8px}
 #newCase .offsetPanel label span{font-weight:400;color:var(--muted);margin-inline-start:4px}

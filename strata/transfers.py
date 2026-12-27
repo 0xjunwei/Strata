@@ -6,10 +6,15 @@ same log segment and date. Retain the literal time and supporting locations.
 """
 import json
 import re
+from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 
 KIND = "Cloud transfers"
+CLOCK_POLICY = ("Client clock without year or zone. UTC and year require two distinct same-day "
+                "SDK replies with different node timestamps within 120 seconds of their response clocks. "
+                "Conflicting years remain undated.")
 _MAX_LINE = 128 * 1024
 _MAX_EVENTS = 32_768
 _MAX_NAMES = 8 * 1024 * 1024
@@ -34,13 +39,42 @@ def _date(year, raw):
     return datetime.fromisoformat(f"{year:04d}-{raw[:2]}-{raw[3:5]}T{raw[6:]}")
 
 
+@dataclass(frozen=True)
+class _Reply:
+    year: int
+    clock: str
+    locator: str
+    epochs: tuple[int, ...]
+
+    def reference(self, epoch):
+        return f"{self.locator} · ts {epoch} · response clock {self.clock} · candidate year {self.year}"
+
+
+def _consider(day, reply):
+    # Keep at most two replies per date. One different year vetoes a
+    # previously corroborated year, even if both were in the same reply.
+    if not day:
+        day.append(reply)
+        return
+    first = day[0]
+    if first.year != reply.year:
+        day[1:] = [reply]
+    elif len(day) == 1:
+        # Replayed responses with the same clock and same matching epochs
+        # add no independent evidence. Ignore node order and fractional padding.
+        if first.clock.rstrip("0") == reply.clock.rstrip("0") and first.epochs == reply.epochs:
+            return
+        if len(first.epochs) > 1 or first.epochs != reply.epochs:
+            day.append(reply)
+
+
 def _anchor(raw, locator, payload, dates):
     """Only consider integer node timestamps in structured SDK replies."""
     try:
         items = json.loads(payload, object_pairs_hook=_unique)
     except (ValueError, RecursionError):
         return
-    candidates = set()
+    candidates = defaultdict(set)
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get("f"), list):
             continue
@@ -55,19 +89,39 @@ def _anchor(raw, locator, payload, dates):
                 except ValueError:
                     continue
                 if abs((moment - when).total_seconds()) <= 120:
-                    candidates.add((year, epoch))
-    if not candidates:
-        return
-    # One reply can list hundreds of historical files. Count at most one
-    # vote per reply, and never discard a conflicting candidate year.
-    day = dates.setdefault(raw[:5], {})
-    for year, epoch in sorted(candidates):
-        if day and year not in day:
-            day[None] = None
-            return
-        seen = day.setdefault(year, {})
-        if len(seen) < 2 and epoch not in seen and locator not in seen.values():
-            seen[epoch] = locator
+                    candidates[year].add(epoch)
+    for year, epochs in sorted(candidates.items()):
+        _consider(dates.setdefault(raw[:5], []), _Reply(year, raw, locator, tuple(sorted(epochs))))
+
+
+def _interpret(raw, day, details):
+    if not day:
+        details["Time status"] = "No same-day reference"
+        return None
+    first = day[0]
+    a = first.epochs[0]
+    if len(day) == 1:
+        details["Time status"] = "Insufficient independent references"
+        details["Year evidence"] = [first.reference(a)]
+        return None
+    second = day[1]
+    b = second.epochs[0]
+    # Do not commit to the first epoch in a multi-node reply. If the
+    # second reply repeats it, either reply may supply the other epoch.
+    if first.year == second.year and a == b:
+        if len(first.epochs) > 1:
+            a = first.epochs[1]
+        else:
+            b = second.epochs[1]
+    details["Year evidence"] = [first.reference(a), second.reference(b)]
+    if first.year != second.year:
+        details["Time status"] = "Conflicting years"
+        return None
+    stamp = _date(first.year, raw).isoformat(timespec="microseconds") + "0Z"
+    details.update({"Time status": "Inferred UTC", "Inferred year": first.year,
+                    "Time basis": "UTC and year inferred from distinct same-day SDK replies and node epochs "
+                                  "within 120 seconds of each response clock. No skew adjustment."})
+    return stamp
 
 
 def _lines(stream, check, warn):
@@ -91,6 +145,21 @@ def _lines(stream, check, warn):
         yield locator, text
 
 
+def client_action(details):
+    """Recognize only the combinations of state and evidence emitted by this client reader."""
+    if details.get("Client") != "MEGAsync" or details.get("Name scope") != "Client filename only":
+        return None
+    direction, state = details.get("Direction"), details.get("Transfer state")
+    if direction not in ("Upload", "Download") or state not in (*_STATES.values(), "completed"):
+        return None
+    if direction == "Download" and state == "finished":
+        return None
+    explicit = direction == "Upload" and state == "completed"
+    if details.get("Evidence") == ("Upload complete" if explicit else "Transfer callback"):
+        return f"{direction} {state}"
+    return None
+
+
 def _record(message, level):
     if match := _COMPLETE.fullmatch(message):
         if level == "DBG":
@@ -105,23 +174,11 @@ def _flush(rows, dates, emit, warn, check):
     undated = set()
     for name, direction, state, raw, locator, details in rows:
         check()
-        stamp = None
-        day = dates.get(raw[:5], {})
-        if len(day) == 1 and len(next(iter(day.values()))) == 2:
-            year, anchors = next(iter(day.items()))
-            try:
-                stamp = _date(year, raw).isoformat(timespec="microseconds") + "0Z"
-            except ValueError:
-                pass
-            if stamp:
-                details.update({"Time basis": "UTC and year inferred from same-day SDK node epochs "
-                                              "within 120 seconds of each response clock. No skew adjustment.",
-                                "Inferred year": year,
-                                "Year evidence": [f"{loc} · ts {ts}" for ts, loc in anchors.items()]})
+        stamp = _interpret(raw, dates.get(raw[:5]), details)
         if not stamp:
             details["Time basis"] = "No unique corroborated year and zone. Unplaced client clock."
             if raw[:5] not in undated:
-                warn(f"{locator}: insufficient or conflicting time references. Review undated transfers.")
+                warn(f"{locator}: {details['Time status']}. Review undated transfers.")
                 undated.add(raw[:5])
         emit(name, f"{direction} {state}", locator, details, time=stamp)
 
