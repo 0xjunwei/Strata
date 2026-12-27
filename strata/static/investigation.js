@@ -99,7 +99,8 @@ function investigationPanel(cases){
     const endpoints=d.SourceIp && d.DestinationIp?d.SourceIp+" → "+d.DestinationIp:null;
     const packet=r.kind==="Packet capture";
     const info=r.action==="Kernel banner observed"?
-      [d["XNU build"],d["Build target"],"File offset "+d["File offset"],d["Banner bytes"]+" bytes"]:
+      [d["XNU build"],d["Build target"],"File offset "+d["File offset"],d["Banner bytes"]+" bytes",
+       d.Segment && "Segment "+d.Segment,d["Recorded address"] && d["Address role"]+" "+d["Recorded address"]]:
       r.action==="Kernel module observed"?
       [d.Platform,d["CSV method"],d.Offset && "Offset "+d.Offset,d["Module base"] && "Base "+d["Module base"],
        d["Code size"] && "Code size "+d["Code size"],d["Module size"] && "Size "+d["Module size"],

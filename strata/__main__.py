@@ -1,5 +1,6 @@
 """Case manager, read-only local case viewer and CLI."""
 import argparse
+from contextlib import closing
 import json
 import signal
 import sqlite3
@@ -52,7 +53,7 @@ def main():
                         help=f"Show and remember up to N recent cases (0–{MAX_RECENT_LIMIT}, default "
                              "%(default)s). Use 0 to leave history unread and unchanged for this launch.")
     inspect = commands.add_parser("inspect", help="List supported volumes in an image without importing it")
-    ingest = commands.add_parser("ingest", help="Index an artifact directory or a raw, E01, VMDK or ZIP disk, or a flat memory capture")
+    ingest = commands.add_parser("ingest", help="Index an artifact directory or a raw, E01, VMDK or ZIP disk, or a memory capture")
     for cmd in (inspect, ingest):
         cmd.add_argument("source", type=Path)
         formats = ("auto", "raw", "e01", "vmdk", "zip")
@@ -80,7 +81,7 @@ def main():
     ingest.add_argument("--shadow", help="Import one in-volume shadow store by UUID using libvshadow-python")
     ingest.add_argument("--memory-os", choices=("windows", "linux", "macos"),
                         help="Capture platform for --format memory. Defaults to Windows firewall text. "
-                             "Linux and macOS scan flat RAM for kernel banners.")
+                             "Scan flat RAM, Linux LiME v1 or macOS Mach-O cores for kernel banners.")
     ingest.add_argument("--volatility", action="store_true",
                         help="Run offline Volatility 3 via STRATA_VOL_PYTHON with --format memory")
     ingest.add_argument("--memory-dir", type=Path,
@@ -117,7 +118,14 @@ def main():
     demo = commands.add_parser("demo", help="Parse synthetic raw artifacts and view the result")
     for cmd in (demo, view):
         cmd.add_argument("--port", type=int, default=0, help="Loopback port (default automatic)")
+    ranges = commands.add_parser("memory-map", help="List declared capture ranges and file coverage as JSON")
+    ranges.add_argument("case", type=Path)
     args = parser.parse_args()
+    if args.command == "memory-map":
+        from .manager import readonly
+        with closing(readonly(args.case)) as db:
+            print(json.dumps(case.memory_layout.page(db, limit=case.memory_layout.LIMIT), indent=2))
+        return
     if args.command == "selftest":
         from .selftest import run
         return run()

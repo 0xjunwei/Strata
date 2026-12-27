@@ -74,6 +74,8 @@ HOME = {"strata.svg": VIEW["strata.svg"],
 
 def query(db, route, args):
     offset = max(0, int(args.get("offset", 0)))
+    if route == "memory-map":
+        return case.memory_layout.page(db, offset)
     if route == "summary":
         return case.summary(db)
     if route == "files":
@@ -344,7 +346,7 @@ def server(path=None, port=0, *, manager=None):
                     data = book(source).report(source)
                     body = report.render(data) if route.endswith(".html") else json.dumps(data, indent=2).encode()
                     return self.download((body,), route)
-                if not source or route not in ("summary", "files", "history", "related", "timeline", "lineage", "file", "record",
+                if not source or route not in ("summary", "memory-map", "files", "history", "related", "timeline", "lineage", "file", "record",
                                                "timeline.csv", "timeline.json", "histogram",
                                                "programs", "programs.csv", "programs.json",
                                                "tasks", "tasks.csv", "tasks.json", "task-process",

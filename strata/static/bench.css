@@ -322,6 +322,11 @@
 .fieldFilter [role=status]{flex:none;font-size:12px;color:var(--muted)}
 .ftShell .fieldFilter input{background:#f3f6f9;padding:10px 13px;font-size:14px;border:1px solid transparent}
 .recordGroup{margin:23px 24px 10px;scroll-margin-top:68px}
+.clockSource .memoryMap{min-width:0;margin-top:8px;overflow-wrap:anywhere}
+.memoryMap button{padding:8px 12px;min-height:36px;margin:0 8px 6px 0;border-radius:5px;background:#e7eff8;color:#153d65;font-weight:600}
+.memoryMap :focus-visible{outline:2px solid #2866a6;outline-offset:2px;scroll-margin:80px}
+.memoryMap article{padding:10px 0;border-top:1px solid #d9e3ed}
+.memoryMap p{margin:4px 0 8px}
 .clockSource .warning{margin:10px 0 0}
 .clockSource.memorySource{align-items:stretch;gap:4px;text-align:left;line-height:1.55}
 .clockSource.memorySource code{overflow-wrap:anywhere;line-height:1.55;margin:0}

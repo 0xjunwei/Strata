@@ -110,6 +110,16 @@ def _task_exports(root):
         banner, = investigation.scan([dest], "memory-banner")["records"]
         check(banner["details"]["File offset"] == "4093" and banner["time"] is None
               and banner["details"]["Capture SHA-256"] == banner["sha256"], "Flat RAM banner and hash")
+        segmented = root / (system + "-segments.sqlite")
+        if system == "linux":
+            source.write_bytes(sample_tasks.lime())
+            address = "0x20000000001003"
+        else:
+            source.write_bytes(sample_tasks.core())
+            address = "0xffff800000000043"
+        case.build(source, segmented, fmt="memory", memory_os=system)
+        hit, = investigation.scan([segmented], "memory-banner")["records"]
+        check(hit["details"]["Recorded address"] == address, "Segment mapping and isolation")
 
 
 def run():

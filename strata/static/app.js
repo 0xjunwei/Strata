@@ -1080,6 +1080,7 @@ function coverageSource(s){
       ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+
       (s.memory_run?Object.entries(s.memory_run).map(([label,value])=>
         '<code>'+esc(label)+' · '+esc(String(value))+'</code>').join(""):sourceClockCoverage(s))+
+      (s.memory_run?.Segments?'<section class="memoryMap"><button type="button" aria-expanded="false" data-map="0">Review segments</button><div hidden></div></section>':"")+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
         (s.issues>warnings.length?' · first '+num(warnings.length)+' shown':'')+'</p>'+
         '<ul class="warning">'+warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>':"")+'</div>';
@@ -1098,6 +1099,40 @@ function coverageSource(s){
   return '<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+' records · '+num(s.bytes||0)+
     ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+issues+'</div>';
 }
+$("families").addEventListener("click",async event=>{
+  const button=event.target.closest("button[data-map]");
+  if(!button) return;
+  const panel=button.closest(".memoryMap"), toggle=panel.firstElementChild, rows=panel.lastElementChild;
+  if(button===toggle && !rows.hidden){
+    toggle.setAttribute("aria-expanded","false");
+    rows.hidden=true;
+    return;
+  }
+  if(panel.hasAttribute("aria-busy")) return;
+  panel.setAttribute("aria-busy","true");
+  try {
+    const {segments,total,offset}=await api("memory-map",{offset:button.dataset.map});
+    const end=offset+segments.length;
+    const page=(label,start)=>'<button type="button" data-map="'+start+'">'+label+'</button>';
+    rows.innerHTML='<p tabindex="-1" role="status">Segments '+num(offset+1)+"–"+num(end)+" of "+num(total)+
+      ' · Address ends are inclusive. File offsets are decimal.</p>'+
+      (offset?page("Previous",Math.max(0,offset-25)):"")+(end<total?page("Next",end):"")+
+      segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
+        '<code>'+esc(r.address_start)+' – '+esc(r.address_end)+'</code>'+
+        '<p>Header offset '+esc(r.header_offset)+' · '+esc(r.missing_bytes)+' unbacked bytes</p>'+
+        (r.file_offset==null?'<p>No bytes in file</p>':
+         '<p>File offset '+esc(r.file_offset)+' · '+esc(r.file_bytes)+' bytes</p>'+
+         '<code>Starts at '+esc(r.mapped_start)+(r.high_vm?' · SG_HIGHVM':'')+'</code>')+
+        '</article>').join("");
+  } catch {
+    rows.innerHTML='<p role="alert" tabindex="-1">Unable to read the segment map. Verify the case.</p>';
+  } finally {
+    panel.removeAttribute("aria-busy");
+    toggle.setAttribute("aria-expanded","true");
+    rows.hidden=false;
+    rows.firstElementChild.focus();
+  }
+});
 // Each mark is a separate source. Paginate the digests even when an image
 // has thousands of streams so the case summary stays inexpensive to render.
 function zoneInventory(all,n,start=0,issuesOnly=false){
@@ -1141,8 +1176,11 @@ function coverage(){
     const n=sources.reduce((a,s)=>a+s.n,0), errors=sources.reduce((a,s)=>a+s.issues,0);
     const label=!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":"No records";
     const dates=sources.filter(s=>s.first);
-    const range=dates.length?"<time>"+reviewTime(dates.map(s=>s.first).sort()[0])+"</time> → <time>"+
-      reviewTime(dates.map(s=>s.last).sort().pop())+"</time>":
+    // The terminal Z sorts after digits. Compare only the UTC digits so
+    // a seven-digit tick sorts before its nanosecond successors.
+    const compareUTC=(a,b)=>a.slice(0,-1)<b.slice(0,-1)?-1:a===b?0:1;
+    const range=dates.length?"<time>"+reviewTime(dates.map(s=>s.first).sort(compareUTC)[0])+"</time> → <time>"+
+      reviewTime(dates.map(s=>s.last).sort(compareUTC).pop())+"</time>":
       n?"Snapshot or undated reference":"No dated records";
     return '<details><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
       '<span class="total">'+num(n)+(n===1?' record':' records')+'</span><span class="badge '+(label==="Parsed"?"ok":"")+'">'+label+

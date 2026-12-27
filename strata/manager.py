@@ -198,9 +198,13 @@ class Manager:
                     "history_journals": sidecars.count("history-journal")}
         elif kind == "memory":
             if not path.is_file() or not path.stat().st_size:
-                raise ValueError("Choose one nonempty flat memory capture or firewall log.")
+                raise ValueError("Choose one nonempty memory capture or firewall log.")
             parts = [path]
             data = {"format": "Memory capture", "size": path.stat().st_size, "count": 1, "volumes": []}
+            with case._open_regular(path) as stream:
+                layout = case.memory_layout.inspect(stream)
+            if layout:
+                data["layout"] = dict(layout.summary(), system=layout.system)
         elif kind == "image":
             with open_image(path) as image:
                 parts = image.parts
@@ -307,6 +311,11 @@ class Manager:
             path, data, parts, stamp, hives, logs, history_files = self.selections[key]
             capture = data["format"] == "Memory capture"
             case.raw_memory.validate(memory_os, capture, firewall_offset)
+            if capture and data.get("layout"):
+                if memory_os != data["layout"]["system"]:
+                    raise ValueError("Choose the matching capture platform for this segmented file.")
+                if volatility:
+                    raise ValueError("Disable Volatility for segmented memory.")
             case.transcripts.validate_clock(transcript_offset, transcript_zone)
             if type(volatility) is not bool or (volatility and (not capture or memory_key is not None)):
                 raise ValueError("Run Volatility on a capture without attaching CSV exports.")
