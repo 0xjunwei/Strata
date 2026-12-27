@@ -16,7 +16,7 @@ This is an early investigative aid. Validate important findings against the orig
 | --- | --- | --- | --- |
 | Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron | Launch agents, daemons and quarantine |
 | Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
-| Memory | Selected Volatility 3 CSVs and optional offline runner | Volatility 3 Linux pslist CSV | Volatility 3 Mac pslist CSV |
+| Memory | Selected Volatility 3 CSVs including modules and optional offline runner | Volatility 3 Linux pslist and lsmod CSVs | Volatility 3 Mac pslist and lsmod CSVs |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
 
 Tests use generated fixtures. The platform columns describe evidence formats. Running the workbench on a given operating system does not establish support for all its artifacts.
@@ -25,13 +25,14 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
-| Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through seven fractional digits. An authentication result does not establish a session. |
+| Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
+| `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid and timestamp from LSQuarantineEvent | Immutable main database only. No WAL recovery, URLs or inferred execution. The clock counts seconds from 2001-01-01 UTC. |
 
-The text and database readers stop at 250,000 lines or rows per file. The accounting reader stops at 250,000 records. Text lines over 64 KiB and unsupported record types can be omitted. UTC ranges exclude undated rows. Search the exact account spelling for these sources. AI preview hides login names and configuration filenames by default. Explicit parser details can disclose accounts, hosts, identifiers and addresses.
+The text and database readers stop at 250,000 lines or rows per file. The accounting readers stop at 250,000 records or slots, including empty lastlog slots. Empty slots are skipped. Nonempty slots with an unset clock stay undated. Partial lastlog layouts are rejected. Search for an exact label such as `UID 42`. Text lines over 64 KiB and unsupported record types can be omitted. UTC ranges exclude undated rows. Search the exact account spelling for these sources. AI preview hides login names and configuration filenames by default. Explicit parser details can disclose accounts, hosts, identifiers and addresses.
 
 ```sh
 python -m strata ingest ./linux-collection ./linux.sqlite
@@ -50,7 +51,7 @@ python -m strata ingest ./disk.raw ./volume.sqlite --volume 2
 python -m strata trace ./volume.sqlite --mode ext4 --value /var/log/auth.log
 ```
 
-The reader handles allocated names and extent-backed data on supported unencrypted 1, 2 and 4 KiB block layouts. It reads modification, inode change, access and available creation times as Unix UTC. A clock finer than 100 ns stays outside the UTC sequence with its recorded value intact. Check coverage for invalid names, unclean volumes and omissions. There is no journal replay, checksum validation, deleted-file recovery, symlink traversal, inline or encrypted content extraction. Review important results independently.
+The reader handles allocated names and extent-backed data on supported unencrypted 1, 2 and 4 KiB block layouts. It reads modification, inode change, access and available creation times as Unix UTC. Valid inode clocks retain nanosecond precision in the UTC sequence. Check coverage for invalid names, unclean volumes and omissions. There is no journal replay, checksum validation, deleted-file recovery, symlink traversal, inline or encrypted content extraction. Review important results independently.
 
 Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of directory and selected file data. Each directory is limited to 16 MiB and each selected file to 64 MiB. Synthetic tests cover raw volumes, MBR, GPT and a single raw ZIP member. The 0.24.0 candidate packages do not include these development readers.
 
@@ -65,11 +66,15 @@ python -m strata trace ./selected.sqlite --mode apfs --value /LaunchAgents/revie
 python -m strata trace ./selected.sqlite --mode macos
 ```
 
-This experimental reader checks metadata block checksums and reads current directory entries from the highest supported checkpoint on a 4 KiB layout with a contiguous descriptor area. The four inode clocks retain Unix nanoseconds. Use the undated filter for values finer than the timeline's 100 ns resolution. Exact investigation matches use recorded spelling, even on a case-insensitive volume.
+This experimental reader checks metadata block checksums and reads current directory entries from the highest supported checkpoint on a 4 KiB layout with a contiguous descriptor area. The four inode clocks retain Unix nanoseconds. Use the undated filter for unresolved clocks. Exact investigation matches use recorded spelling, even on a case-insensitive volume.
 
 The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmlink merging, symlink targets, compressed and sparse file contents, and deleted files. It does not validate the complete container or replay transactions. Check import warnings for skipped volumes and files. Large or unsupported trees can stop import. Limits include 100,000 names and inodes each, 64 directory levels, 500,000 records per tree, 65,536 metadata block reads per pass, 64 MiB per selected file and 1 GiB of selected file contents. Tests use synthetic structures, including sibling volumes and GPT and MBR partitions. Independent validation on a populated production macOS filesystem is still needed.
 
-### Compare memory tasks in the development checkout
+### Precise UTC timelines
+
+New imports preserve up to nine fractional digits for ext4, APFS, Linux ISO authentication logs, macOS quarantine and explicitly zoned Linux and Mac task exports. Precision does not establish clock accuracy. SQLite floating-point quarantine values may already have lost precision. Inspect the recorded clock and time basis. Seven digits remain the normal representation for 100 ns ticks. Two more digits appear when needed, without rounding. UTC bounds in the workbench include the whole second. Clear them to see undated records. Existing cases stay unchanged. Reimport into a separate case to apply new interpretations.
+
+### Compare memory tasks and kernel modules in the development checkout
 
 Use a separate **Artifact folder** per host and capture. Alternatively, inspect an image, select the correct volume and check **Add Volatility CSVs from the same host**. Select each CSV explicitly. A disk and an export in one case still need independent host and acquisition verification. The built-in offline engine currently targets Windows flat RAM only.
 
@@ -78,7 +83,17 @@ Use a separate **Artifact folder** per host and capture. Alternatively, inspect 
 | [linux.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/linux/pslist.py) | `linux.pslist.csv` or `linux.pslist.PsList.csv` with OFFSET (V), PID, TID, PPID, COMM, UID, GID, EUID, EGID and CREATION TIME | A task can be a thread. PID filters do not match TID or PPID. Check namespaces and capture context. |
 | [mac.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/pslist.py) | `mac.pslist.csv` or `mac.pslist.PsList.csv` with OFFSET, NAME, PID, UID, GID, Start Time and PPID | A zone-free Start Time remains undated. Verify the exporting tool's time handling independently. |
 
-Generate the CSV offline on a trusted analysis system with Volatility 3 and matching local symbol tables. Linux requires symbols matching the captured kernel build and banner. macOS requires matching kernel symbols for a supported build and architecture. Check the plugin requirements, capture format and symbol selection there. STRATA reads the export and cannot confirm the symbols, completeness, host or capture hash from a CSV. Keep those records with the acquisition. Use UTF-8 CSV with one header and no tool banner. Each Linux or macOS export is limited to 128 MiB, 250,000 nonempty data rows, 64 columns and 64 KiB per logical row. Inspect **Evidence coverage** for omissions.
+For **Memory · kernel modules**, import one of the following Volatility 3 CSV layouts. The renderer's TreeDepth column is optional. Use the listed filename or include the class suffix before `.csv` (for example `windows.modules.Modules.csv`). An optional host prefix with a separator is allowed. Keep the original header. Extra columns or a platform mismatch reject the layout.
+
+| Plugin and filename | Required columns | Retained fields |
+| --- | --- | --- |
+| [windows.modules](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/windows/modules.py) · `windows.modules.csv` | Offset, Base, Size, Name, Path, File output | Offset, base, size in hex and module name |
+| [linux.lsmod](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/symbols/linux/utilities/modules.py) · `linux.lsmod.csv` | Offset, Module Name, Code Size, Taints, Load Arguments, File Output | Offset, code size in hex and module name |
+| [mac.lsmod](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/lsmod.py) · `mac.lsmod.csv` | Offset, Name, Size | Offset, name and decimal size in bytes |
+
+Open **Combined timeline → Investigation → Memory · kernel modules**, clear UTC bounds and leave the name blank or enter an exact case-sensitive name. Check platform, source digest, row and offset before comparing cases. These lists have no load time, PID or host identity. They remain undated. Identical addresses or names across captures do not establish a link. Lists can be incomplete and cannot establish execution, integrity or the absence of hidden modules. Path, arguments, taints and dump output are excluded. The AI preview masks module names by default. Opting into details exposes names and addresses.
+
+Generate the CSV offline on a trusted analysis system with Volatility 3 and matching local symbol tables. Linux requires symbols matching the captured kernel build and banner. macOS requires matching kernel symbols for a supported build and architecture. Check the plugin requirements, capture format and symbol selection there. STRATA reads the export and cannot confirm the symbols, completeness, host or capture hash from a CSV. Keep those records with the acquisition. Use UTF-8 CSV with one header and no tool banner. Each Linux, macOS or Windows kernel module export and each Linux or macOS task export is limited to 128 MiB, 250,000 nonempty data rows, 64 columns and 64 KiB per logical row. Inspect **Evidence coverage** for omissions.
 
 Open **Combined timeline → Investigation → Memory · processes**. Search by PID or leave it blank. Verify the CSV digest, row, offset, clock basis and identifiers in **Source and verification**. Only explicit offsets or UTC markers enter the UTC sequence at representable precision. Kernel names are mutable labels. Do not infer a user, an executable path, a unique lifetime or a link between captures from a label or numeric ID. The parser excludes argument columns and dump output. Explicit AI details can include sensitive task names and numeric IDs.
 
@@ -86,6 +101,7 @@ Open **Combined timeline → Investigation → Memory · processes**. Search by 
 python -m strata ingest ./linux-memory ./linux-memory.sqlite
 python -m strata ingest ./mac-memory ./mac-memory.sqlite
 python -m strata trace ./linux-memory.sqlite ./mac-memory.sqlite --mode memory-process --value 73
+python -m strata trace ./linux-memory.sqlite ./mac-memory.sqlite --mode memory-kernel
 ```
 
 ### Reproduce the three-system review
@@ -866,7 +882,7 @@ Disk imports also hash selected allocated executables, libraries, drivers, insta
 
 For a disk plus memory exports, use the optional GUI selection or the CLI. Supply a dedicated folder or select files explicitly. For externally supplied process, module and socket observations, first process the capture with [Volatility 3](https://volatility3.readthedocs.io/en/latest/getting-started-windows-tutorial.html).
 
-Open **CSV timestamps** in a memory record to compare recorded creation, module load and exit values with UTC. A timestamp without a zone, outside the supported Windows UTC range or finer than 100 ns stays unresolved. STRATA retains the observation and flags the field in coverage. An exit time never dates a process observation. New imports flag an exit earlier than creation after UTC conversion. Compare both recorded clocks in **Programs → Source and verification** before linking a PID to another observation. Clear UTC bounds to see undated rows. The transcript and firewall clock settings do not apply to these CSVs.
+Open **CSV timestamps** in a memory record to compare recorded creation, module load and exit values with UTC. Timestamps without a zone or outside the supported UTC range stay unresolved. Windows CSV clocks finer than 100 ns also stay unresolved. STRATA retains the observation and flags the field in coverage. An exit time never dates a process observation. New imports flag an exit earlier than creation after UTC conversion. Compare both recorded clocks in **Programs → Source and verification** before linking a PID to another observation. Clear UTC bounds to see undated rows. The transcript and firewall clock settings do not apply to these CSVs.
 
 In **Relationships** and indicator results, expand **Source and verification** to check the recorded memory clocks, PID, and any lifetime warning. HTML and JSON reports include those fields when present. An owner name in an endpoint row describes the CSV observation. Verify the host and capture separately.
 

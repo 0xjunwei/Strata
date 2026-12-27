@@ -14,7 +14,7 @@ from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, evtx, notebook, review, timeline
+from . import __version__, instants, notebook, review, timeline
 from .manager import readonly
 
 
@@ -104,18 +104,18 @@ def _stream(db, filters, index, saved, limit):
         if not saved:
             return
         slots = ",".join("?" for _ in saved)
-        select = f"SELECT * FROM ({select}) WHERE id IN ({slots}) ORDER BY time IS NULL, time, id"
+        tick = instants.order(db, "time")
+        select = f"SELECT * FROM ({select}) WHERE id IN ({slots}) ORDER BY time IS NULL, {tick}, id"
         params = [*params, *saved]
     if limit is not None:
         select += " LIMIT ?"
         params.append(limit)
     for row in timeline.review_rows(db.execute(select, params)):
-        # Compare the original fixed-width strings, including every 100 ns tick.
         # Refuse noncanonical times instead of silently merging in a wrong order.
         stamp = row[1]
-        if stamp is not None and evtx.clock_time(stamp) != stamp:
+        if stamp is not None and not instants.canonical(stamp):
             raise ValueError("Invalid UTC timestamp in a selected case.")
-        yield stamp is None, stamp, index, row[0], row
+        yield stamp is None, instants.key(stamp), index, row[0], row
 
 
 def _rows(context, paths, stamps, notes, filters, *, limit=None, offset=0):

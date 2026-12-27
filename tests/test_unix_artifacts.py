@@ -70,6 +70,24 @@ class UnixTests(unittest.TestCase):
         self.assertNotIn("OMIT_TOKEN", json.dumps(report))
         self.assertFalse(investigation.scan(self.paths, "artifacts")["records"])
 
+    def test_lastlog_slots_are_not_user_or_session_attribution(self):
+        row, = investigation.scan(self.paths, "linux", "UID 42")["records"]
+        self.assertEqual(row["kind"], ua.LASTLOG)
+        self.assertEqual(row["locator"], "Slot 42 · byte offset 12264")
+        self.assertEqual(row["details"]["UID"], "42")
+        self.assertNotIn("User", row["details"])
+        self.assertNotIn("PID", row["details"])
+        self.assertEqual(row["details"]["Remote host"], "192.0.2.25")
+        self.assertEqual(row["time"], "2025-01-01T18:30:04.0000000Z")
+        self.assertIsNone(ua.identify(("other", "lastlog")))
+        for n, raw in enumerate((bytes(292), bytes(291), bytes(4)+b"pts/0"+bytes(283))):
+            rows, warnings = [], []
+            ua.lastlog(io.BytesIO(raw), lambda *a, **kw: rows.append((a, kw)), warnings.append, check=lambda: None)
+            self.assertEqual(len(rows), int(n == 2))
+            self.assertEqual(bool(warnings), n > 0)
+            if rows:
+                self.assertIsNone(rows[0][1]["time"])
+
     def test_combined_notes_and_exports(self):
         before = [p.read_bytes() for p in self.paths]
         report = investigation.scan(self.paths, "linux", "River")
@@ -123,5 +141,6 @@ class UnixTests(unittest.TestCase):
         with closing(readonly(path)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM sources WHERE issues>0").fetchone()[0], 4)
             rows = timeline.page(db, {})["records"]
-            self.assertEqual([r["time"] for r in rows], ["2025-01-01T00:00:02.0000000Z", None])
+            self.assertEqual([r["time"] for r in rows], ["2025-01-01T00:00:01.123456789Z",
+                                                        "2025-01-01T00:00:02.0000000Z"])
             self.assertNotIn(b"OMIT_TOKEN", path.read_bytes())

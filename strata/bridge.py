@@ -55,9 +55,9 @@ _TOOLS = {
                           "description": "Return source SHA-256 and locator only where present in the preview."},
             "reference": {"type": "string", "maxLength": 21,
                           "description": "Exact NTFS record:sequence, for example 8:3."},
-            "start": {"type": "string", "maxLength": 28,
-                      "description": "Inclusive UTC YYYY-MM-DDTHH:MM:SSZ, up to 7 fractional digits."},
-            "end": {"type": "string", "maxLength": 28,
+            "start": {"type": "string", "maxLength": 30,
+                      "description": "Inclusive UTC YYYY-MM-DDTHH:MM:SSZ, up to 9 fractional digits."},
+            "end": {"type": "string", "maxLength": 30,
                     "description": "Inclusive UTC as for start. Whole seconds include the full second."},
             "offset": {"type": "integer", "minimum": 0, "maximum": 75, "default": 0},
             "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 10},
@@ -91,16 +91,16 @@ def _validate(schema, args):
 
 
 def _utc(value, end=False):
-    # Preserve the seventh FILETIME digit, which datetime silently drops.
-    match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,7}))?Z", value)
+    # Compare integer fractions without passing them through datetime.
+    match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z", value)
     if match:
         try:
             datetime.fromisoformat(match[1])
         except ValueError:
             pass
         else:
-            fraction = match[2] or ("9999999" if end else "0")
-            return match[1] + "." + fraction.ljust(7, "0")
+            fraction = match[2] or ("999999999" if end else "0")
+            return match[1] + "." + fraction.ljust(9, "0")
     raise _InputError("Use a valid UTC timestamp like 2025-01-01T00:00:00Z.")
 
 

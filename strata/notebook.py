@@ -9,7 +9,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, case, review, timeline
+from . import __version__, case, instants, review, timeline
 
 MAX_FINDINGS = 500
 MAX_NOTE = 4000
@@ -35,7 +35,7 @@ def records(db, ids):
     select = timeline._filter(db, {})[0]
     slots = ",".join("?" for _ in ids)
     result = case.event_rows(db, f"SELECT * FROM ({select}) WHERE id IN ({slots}) "
-                           "ORDER BY time IS NULL, time, id", ids)
+                           f"ORDER BY time IS NULL, {instants.order(db, 'time')}, id", ids)
     for row in result:
         row["details"] = review.record_details(row["kind"], row["details"])
         if not isinstance(row["details"], dict):

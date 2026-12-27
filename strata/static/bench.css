@@ -336,7 +336,7 @@
 .ftShell :is(#relInspect,#record) .recordGroup :is(dt,dd){padding:9px 0;margin:0;border:0;font-size:13px;line-height:1.6}
 .recordGroup dt{color:#465e76;font-weight:540}
 .recordGroup dd{font-family:var(--mono);font-variant-ligatures:none;color:#132d46;white-space:pre-wrap}
-[data-look=bench] .event time{font:13px/1.5 var(--mono);width:8ch;color:#304a63;white-space:nowrap}
+[data-look=bench] .event time{font:13px/1.5 var(--mono);width:10ch;color:#304a63;white-space:nowrap}
 [data-look=bench] .event time small{font:12px/1.45 var(--mono);margin:0;color:#455f78}
 .ftCase #explorer{container:explorer / inline-size}
 .ftCase :is(#results,#detail){container:observations / inline-size}

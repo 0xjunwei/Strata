@@ -230,8 +230,7 @@ def _clock(inode, offset):
     fields = {"Time basis": "APFS inode · Unix UTC", "Precision": "nanoseconds",
               "Unix seconds": seconds, "Nanoseconds": ns, "Recorded timestamp": f"{prefix}.{ns:09d}Z"}
     if ns % 100:
-        fields["Time status"] = "Finer than 100 ns"
-        return None, fields
+        return fields["Recorded timestamp"], fields
     return f"{prefix}.{ns//100:07d}Z", fields
 
 

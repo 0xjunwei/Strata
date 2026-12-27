@@ -95,15 +95,16 @@ def _record(row, args):
                 result["details"] = {key: val for key, val in data.items()
                                      if key in case.unix_artifacts.FIELDS and type(val) in (str, int, bool)}
         return result
-    if row["kind"] == case.MEMORY and row["action"] in case.memory.UNIX_ACTIONS.values():
-        result.update(path="[memory task]", entity="source observation")
+    kernel = row["action"] == case.memory.KERNEL
+    if row["kind"] == case.MEMORY and (kernel or row["action"] in case.memory.UNIX_ACTIONS.values()):
+        result.update(path="[kernel module]" if kernel else "[memory task]", entity="source observation")
         if args.get("details") is True:
             result.update({k: row[k] for k in ("locator", "sha256")})
             data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
             if isinstance(data, dict):
-                result["details"] = {k: v for k, v in case.memory.citation(data).items()
-                                     if k in (*case.memory.UNIX_FIELDS, "Offset (V)", "Offset", "Time basis",
-                                              "Created (UTC)", "Creation time status")}
+                allowed = case.memory.KERNEL_FIELDS if kernel else (
+                    *case.memory.UNIX_FIELDS, "Offset (V)", "Offset", "Time basis", "Created (UTC)", "Creation time status")
+                result["details"] = {k: v for k, v in case.memory.citation(data).items() if k in allowed}
         return result
     if row["kind"] == case.TRANSCRIPTS:
         # Usernames can appear in both source paths and the transcript header.

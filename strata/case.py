@@ -18,6 +18,7 @@ from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, me
 from . import observables, registry_comparison, registry_recovery, registry_services, registry_startup
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
+from . import instants
 from .paths import build_paths, _valid as valid_reference
 
 ZONE = zone.KIND
@@ -76,47 +77,57 @@ CREATE TABLE events (id INTEGER PRIMARY KEY, source_id INTEGER, entity TEXT, nam
 """
 # Cases are immutable after import. Keep the per-source inventory small enough
 # to open without scanning a multi-gigabyte timeline on every request.
-SOURCE_TOTALS = """
+_SOURCE_TOTALS = """
 CREATE TABLE source_totals AS
-    SELECT source_id, count(*) AS n, min(time) AS first, max(time) AS last, count(*) - count(time) AS undated
+    SELECT source_id, count(*) AS n, min({tick}){suffix} AS first, max({tick}){suffix} AS last, count(*) - count(time) AS undated
     FROM events GROUP BY source_id;
 """
+SOURCE_TOTALS = _SOURCE_TOTALS.format(tick="time", suffix="")
 # The boot review and same-host correlation guards share this partial index.
 # The set comes exclusively from the compiled parser definitions.
 BOOT_PREDICATE = "action IN (" + ",".join(
     "'" + label.replace("'", "''") + "'" for _, _, label in evtx.BOOT_EVENTS.values()) + ")"
-INDEXES = """
+_INDEXES = """
 CREATE INDEX boot_activity ON events(id) WHERE """ + BOOT_PREDICATE + """;
-CREATE INDEX by_entity ON events(entity,time);
+CREATE INDEX by_entity ON events(entity,{tick});
 CREATE INDEX by_name ON events(folded);
 CREATE INDEX by_source ON events(source_id);
 CREATE INDEX visit_locator ON events(source_id,locator) WHERE action='Browser visit';
 CREATE INDEX visit_url ON events(source_id,entity,time,id) WHERE action='Browser visit';
 CREATE INDEX computer_changes ON events(id) WHERE action='Computer name change recorded';
 CREATE INDEX clock_changes ON events(id) WHERE action='System time change recorded';
-CREATE INDEX chronology ON events(time IS NULL, time, id);
+CREATE INDEX {chronology} ON events(time IS NULL, {tick}, id);
 CREATE INDEX by_time ON events(time) WHERE time IS NOT NULL;
 CREATE TABLE files AS
-    WITH totals AS (SELECT entity, count(*) AS n, max(time) AS last FROM events GROUP BY entity)
-    SELECT e.id, e.entity, e.name, e.path, t.n, t.last FROM totals t JOIN events e ON e.id=(
-        SELECT id FROM events WHERE entity=t.entity ORDER BY time DESC,id DESC LIMIT 1
+    WITH totals AS (SELECT entity, count(*) AS n FROM events GROUP BY entity)
+    SELECT e.id, e.entity, e.name, e.path, t.n, e.time AS last FROM totals t JOIN events e ON e.id=(
+        SELECT id FROM events WHERE entity=t.entity ORDER BY {tick} DESC,id DESC LIMIT 1
     );
 CREATE INDEX file_ids ON files(id);
 CREATE INDEX file_entities ON files(entity);
-CREATE INDEX latest ON files(last DESC, id DESC);
+CREATE INDEX latest ON files({latest} DESC, id DESC);
 CREATE TABLE search_paths (
     entity TEXT, folded TEXT, PRIMARY KEY (entity, folded)
 ) WITHOUT ROWID;
 INSERT OR IGNORE INTO search_paths
     SELECT e.entity, fold(COALESCE(h.path, e.path))
     FROM events e LEFT JOIN historical h ON h.event_id=e.id;
-""" + SOURCE_TOTALS + """
+""" + _SOURCE_TOTALS + """
 CREATE UNIQUE INDEX totals_by_source ON source_totals(source_id);
 CREATE TABLE inventory_totals AS
     SELECT s.kind, count(*) AS inputs, sum(coalesce(t.n,0)) AS n, sum(s.issues) AS issues,
-           min(t.first) AS first, max(t.last) AS last
+           min({first}){suffix} AS first, max({last}){suffix} AS last
     FROM sources s LEFT JOIN source_totals t ON t.source_id=s.id GROUP BY s.kind;
 """
+
+
+def _indexes(precise):
+    return _INDEXES.format(tick=instants.sql_key("time", precise), latest=instants.sql_key("last", precise),
+                           first=instants.sql_key("t.first", precise), last=instants.sql_key("t.last", precise),
+                           chronology="chronology_ns" if precise else "chronology", suffix="||'Z'" if precise else "")
+
+
+INDEXES = _indexes(False)
 
 
 class ImportCancelled(Exception):
@@ -130,6 +141,7 @@ class _Progress:
         self.callback = callback
         self.cancel = cancel
         self.next_update = 0
+        self.nanoseconds = False
 
     def check(self):
         if self.cancel is not None and self.cancel.is_set():
@@ -596,6 +608,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
     def emit(path, action, locator, meta, identity=None, time=None):
         nonlocal count
         progress.check()
+        if time and len(time) == 30:
+            progress.nanoseconds = True
         if kind == VISITS:
             from .navigation import visit_entity
             entity = visit_entity(sid, path)
@@ -1191,7 +1205,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                 zones.ingest(progress)
             progress("Indexing the case")
             db.create_function("fold", 1, str.casefold, deterministic=True)
-            db.executescript(INDEXES)
+            db.executescript(_indexes(progress.nanoseconds))
             db.execute("CREATE INDEX path_status ON historical(status)")
             from . import programs, sessions, tasks
             progress("Indexing program observations")
@@ -1298,7 +1312,8 @@ def search(db, q="", offset=0):
         targets = f"SELECT entity FROM {table} WHERE instr(folded,?)"
         params = (q,)
         where = f"WHERE entity IN ({targets})"
-    return rows(db, f"SELECT * FROM files {where} ORDER BY last DESC,id DESC LIMIT 60 OFFSET ?",
+    latest = instants.order(db, "last")
+    return rows(db, f"SELECT * FROM files {where} ORDER BY {latest} DESC,id DESC LIMIT 60 OFFSET ?",
                 (*params, offset))
 
 
@@ -1326,5 +1341,5 @@ def history(db, file_id, related=False, offset=0):
         join = "LEFT JOIN historical h ON h.event_id=e.id"
     return event_rows(db, f"""SELECT e.*, s.kind, s.path AS source, s.sha256 {columns}
         FROM events e JOIN sources s ON s.id=e.source_id {join} WHERE {condition}
-        ORDER BY e.time IS NULL, e.time, e.id LIMIT 100 OFFSET ?""",
+        ORDER BY e.time IS NULL, {instants.order(db, 'e.time')}, e.id LIMIT 100 OFFSET ?""",
         (*params, offset))
