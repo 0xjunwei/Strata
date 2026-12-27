@@ -16,9 +16,10 @@ SERVICE = "Linux systemd services"
 CRON = "Linux cron"
 LAUNCH = "macOS launchd"
 QUARANTINE = "macOS quarantine"
+EXT4 = "Linux ext4 metadata"
 LINUX = (AUTH, SESSIONS, SERVICE, CRON)
 MACOS = (LAUNCH, QUARANTINE)
-PLATFORMS = {"linux": LINUX, "macos": MACOS}
+PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,)}
 CONFIGS = (SERVICE, CRON, LAUNCH)
 FIELDS = frozenset((
     "Computer", "User", "Program", "SourceIp", "SourcePort", "Method", "Invalid user reported",
@@ -27,6 +28,8 @@ FIELDS = frozenset((
     "ExecStart present", "Type", "Group", "Restart", "Schedule", "Label", "Encoding", "RunAtLoad",
     "Disabled", "KeepAlive", "StartInterval present", "StartCalendarInterval present", "Program present",
     "ProgramArguments present", "Database view", "Agent", "Agent bundle ID", "Quarantine type", "Event identifier",
+    "Filesystem UUID", "Inode", "Inode generation", "Inode byte offset", "Size", "Mode", "Links",
+    "Directory", "Parent inode", "Directory entry offset", "Nanoseconds", "Precision",
 ))
 _LINE = 65536
 _MAX = 250_000

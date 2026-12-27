@@ -51,11 +51,46 @@ class WorkbenchLayout(unittest.TestCase):
             page.click("#ftToggle")
         page.click("#" + tab)
 
+    def test_ext4_import_and_volume_switch(self):
+        from strata import sample_ext4
+        from tests.test_images import mbr, ntfs
+
+        source = self.case_file.parent / "volumes.raw"
+        source.write_bytes(mbr(ntfs(), sample_ext4.image()))
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 810})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base)
+                page.click("#libNew")
+                page.click("#typePath")
+                page.fill("#sourcePath", str(source))
+                page.click("#inspect")
+                choices = page.locator("input[name=volume]")
+                choices.first.wait_for()
+                self.assertEqual(choices.count(), 2)
+                self.assertIn("ext4 volume 2", page.locator("#volumes").inner_text())
+                self.assertTrue(page.is_disabled("#create"))
+                choices.first.check()
+                self.assertTrue(page.is_visible("#commandPanel"))
+                choices.last.press("Space")
+                self.assertTrue(choices.last.is_checked())
+                self.assertTrue(page.is_hidden("#commandPanel"))
+                self.assertTrue(page.is_hidden("#memoryPanel"))
+                self.assertTrue(page.locator("#volumes").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#name", f"Linux {width}")
+                page.click("#create")
+                page.wait_for_selector("#view")
+                self.assertIn("13 records", page.locator("#jobMessage").inner_text())
+                if width == 320:
+                    page.click("#reset")
+
     def test_linux_and_mac_trace(self):
         from strata.sample_unix import fixtures
 
         for folder, option, target, expected in zip(fixtures(self.case_file.parent),
-                ("Linux ·", "macOS ·"), ("River", "org.example.demo"),
+                ("Linux · logins, services and cron", "macOS · launchd and quarantine"), ("River", "org.example.demo"),
                 ("SSH authentication accepted", "launchd job configured")):
             path = folder.with_suffix(".sqlite")
             case.build(folder, path)
@@ -68,7 +103,7 @@ class WorkbenchLayout(unittest.TestCase):
                     self.navigate(page, "combined")
                     page.locator("#investigation summary").first.press("Enter")
                     page.locator("#investigation .ftChoice").first.press("Enter")
-                    page.get_by_role("option", name=option).click()
+                    page.get_by_role("option", name=option, exact=True).click()
                     page.fill("#traceValue", target)
                     page.press("#traceRun", "Enter")
                     page.locator("#traceRows summary").first.press("Enter")

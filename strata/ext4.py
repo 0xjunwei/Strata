@@ -1,0 +1,265 @@
+"""Read a bounded subset of allocated ext4 directory trees from an image stream.
+
+See https://docs.kernel.org/filesystems/ext4/ for disk structures. No mounts,
+symlink traversal, deleted inode carving, journal replay or checksum repair.
+"""
+from collections import deque
+from datetime import datetime, timedelta
+from functools import lru_cache
+from struct import unpack_from
+from uuid import UUID
+import stat
+
+from . import unix_artifacts
+
+KIND = unix_artifacts.EXT4
+MAX_NODES = 100_000
+MAX_DIRECTORY = 16 << 20
+MAX_FILE = 64 << 20
+MAX_TOTAL = 1024 << 20
+EXTENTS = 0x80000
+ENCRYPTED = 0x800
+INLINE = 0x10000000
+# File types, recovery, extents, 64-bit, MMP, flex_bg, EA inodes, checksum seed,
+# large directories, inline data, encryption and case folding. Entries with
+# inline or encrypted contents retain metadata only.
+SUPPORTED_INCOMPAT = (0x2 | 0x4 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 |
+                      0x2000 | 0x4000 | 0x8000 | 0x10000 | 0x20000)
+SCOPE = ("Allocated ext4 entries only. No journal replay, checksum validation, deleted files or symlink traversal. "
+         "Timestamps describe inode fields. A pathname may be one of several hard links.")
+
+
+def _u16(data, pos):
+    return unpack_from("<H", data, pos)[0]
+
+
+def _u32(data, pos):
+    return unpack_from("<I", data, pos)[0]
+
+
+def probe(sb, size):
+    if len(sb) < 1024 or sb[56:58] != b"\x53\xef" or not _u32(sb, 96) & 0x40:
+        return None
+    shift = _u32(sb, 24)
+    blocks = _u32(sb, 4) + (_u32(sb, 336) << 32 if _u32(sb, 96) & 0x80 else 0)
+    if shift > 6 or not blocks or blocks * (1024 << shift) > size:
+        raise ValueError("Invalid or truncated ext4 filesystem")
+    return str(UUID(bytes=sb[104:120]))
+
+
+def _time(inode, pos, extra, extra_size):
+    seconds = unpack_from("<i", inode, pos)[0]
+    has_extra = 128 + extra_size >= extra+4
+    encoded = _u32(inode, extra) if has_extra else 0
+    seconds += (encoded & 3) << 32
+    ns = encoded >> 2
+    details = {"Unix seconds": seconds, "Time basis": "ext4 inode · Unix UTC",
+               "Precision": "nanoseconds" if has_extra else "seconds"}
+    if has_extra:
+        details["Nanoseconds"] = ns
+    if ns >= 1_000_000_000:
+        details["Time status"] = "Invalid nanoseconds"
+        return None, details
+    dt = datetime(1970, 1, 1) + timedelta(seconds=seconds)
+    prefix = dt.isoformat(timespec="seconds")
+    details["Recorded timestamp"] = f"{prefix}.{ns:09d}Z" if has_extra else prefix+"Z"
+    if ns % 100:
+        details["Time status"] = "Finer than 100 ns"
+        return None, details
+    return f"{prefix}.{ns//100:07d}Z", details
+
+
+class _Reader:
+    def __init__(self, stream, check):
+        self.stream = stream
+        self.check = check
+        self.size = stream.seek(0, 2)
+        s = self.read(1024, 1024)
+        self.uuid = probe(s, self.size)
+        flags = _u32(s, 96)
+        if not self.uuid or not flags & 2 or flags & ~SUPPORTED_INCOMPAT:
+            raise ValueError("Unsupported ext4 incompatible features or directory format")
+        # Features that relocate group descriptor blocks or change allocation units.
+        if _u32(s, 100) & 0x200 or _u32(s, 28) != _u32(s, 24):
+            raise ValueError("Unsupported ext4 block group or cluster layout")
+        self.bs = 1024 << _u32(s, 24)
+        self.blocks = _u32(s, 4) + (_u32(s, 336) << 32 if flags & 0x80 else 0)
+        self.count = _u32(s, 0)
+        self.ipg = _u32(s, 40)
+        self.inode_size = _u16(s, 88)
+        self.desc_size = _u16(s, 254) if flags & 0x80 else 32
+        self.table = 2 if self.bs == 1024 else 1
+        self.dirty = flags & 4 or not _u16(s, 58) & 1
+        if (self.bs > 4096 or self.desc_size not in (32, 64) or
+                self.inode_size not in (128, 256, 512, 1024) or
+                not 1 <= self.ipg <= self.bs*8 or not 2 <= self.count <= self.blocks*self.bs//self.inode_size):
+            raise ValueError("Unsupported ext4 block, descriptor or inode geometry")
+        self.size = self.blocks*self.bs
+        self.group = lru_cache(maxsize=64)(self._group)
+        self.budget = MAX_TOTAL
+
+    def read(self, pos, size):
+        if pos < 0 or size < 0 or pos+size > self.size:
+            raise ValueError("Out-of-range filesystem offset")
+        self.stream.seek(pos)
+        data = self.stream.read(size)
+        if len(data) != size:
+            raise ValueError("Short filesystem read")
+        return data
+
+    def _group(self, group):
+        desc = self.read(self.table*self.bs + group*self.desc_size, self.desc_size)
+        bitmap, table = _u32(desc, 4), _u32(desc, 8)
+        if self.desc_size == 64:
+            bitmap |= _u32(desc, 36) << 32
+            table |= _u32(desc, 40) << 32
+        if not bitmap or not table or _u16(desc, 18) & 1:
+            raise ValueError("Invalid or uninitialized inode group")
+        return self.read(bitmap*self.bs, self.bs), table
+
+    def inode(self, number):
+        if not 1 <= number <= self.count:
+            raise ValueError("Invalid inode number")
+        group, index = divmod(number-1, self.ipg)
+        bitmap, table = self.group(group)
+        if not bitmap[index//8] & (1 << (index % 8)):
+            raise ValueError("Directory points to an unallocated inode")
+        pos = table*self.bs + index*self.inode_size
+        raw = self.read(pos, self.inode_size)
+        if _u32(raw, 20) or not _u16(raw, 26):
+            raise ValueError("Deleted or unlinked inode")
+        return raw, pos
+
+    def content(self, inode, size, limit):
+        if size > limit or size > self.budget:
+            raise ValueError("File or directory exceeds read budget")
+        flags = _u32(inode, 32)
+        if flags & (INLINE | ENCRYPTED) or not flags & EXTENTS:
+            raise ValueError("Inline, encrypted or non-extent data omitted")
+        self.budget -= size
+        visited = set()
+        blocks = (size+self.bs-1)//self.bs
+        remaining = 65536
+
+        def walk(buf, low, high, depth=None):
+            nonlocal remaining
+            self.check()
+            magic, n, capacity, level = unpack_from("<4H", buf)
+            if (magic != 0xf30a or level > 5 or (depth is not None and level != depth)
+                    or not n <= capacity <= (len(buf)-12)//12 or n > remaining):
+                raise ValueError("Invalid extent header or extent budget exceeded")
+            remaining -= n
+            for i in range(n):
+                pos = 12 + 12*i
+                start = _u32(buf, pos)
+                if not low <= start < high:
+                    raise ValueError("Out-of-order extent")
+                if level:
+                    child = _u32(buf, pos+4) | (_u16(buf, pos+8) << 32)
+                    if not 0 < child < self.blocks or child in visited or len(visited) >= 1024:
+                        raise ValueError("Invalid or repeated extent index")
+                    visited.add(child)
+                    stop = _u32(buf, pos+12) if i+1 < n else high
+                    if not start < stop <= high:
+                        raise ValueError("Invalid extent boundary")
+                    if start < blocks:
+                        yield from walk(self.read(child*self.bs, self.bs), start, stop, level-1)
+                    low = stop
+                else:
+                    length, upper, base = unpack_from("<HHI", buf, pos+4)
+                    physical = base | (upper << 32)
+                    count = length if length <= 32768 else length-32768
+                    if not count or not physical or physical+count > self.blocks or start+count > high:
+                        raise ValueError("Invalid data extent")
+                    low = start+count
+                    if length <= 32768 and start < blocks:
+                        yield start, physical, min(count, blocks-start)
+
+        data = bytearray(size)
+        for start, physical, count in walk(inode[40:100], 0, 1 << 32):
+            self.check()
+            offset = start*self.bs
+            length = min(count*self.bs, size-offset)
+            data[offset:offset+length] = self.read(physical*self.bs, length)
+        return data
+
+    def children(self, inode, size):
+        data = self.content(inode, size, MAX_DIRECTORY)
+        pos = 0
+        while pos < size:
+            self.check()
+            if pos+8 > size:
+                raise ValueError("Short directory entry")
+            ino, length, n, _ = unpack_from("<IHBB", data, pos)
+            if (length < 8+n or length % 4 or pos+length > size or pos % self.bs+length > self.bs):
+                raise ValueError("Invalid directory record length")
+            raw = data[pos+8:pos+8+n]
+            if ino and raw not in (b".", b".."):
+                yield ino, raw, pos
+            pos += length
+
+
+def read(stream, emit, warn, *, check, artifact):
+    fs = _Reader(stream, check)
+    if fs.dirty:
+        warn("Unclean ext4 volume. No journal replay. Corroborate all metadata.")
+    queue = deque([(2, (), 0, 0)])
+    directories = set()
+    seen = 1
+    while queue:
+        check()
+        number, parts, parent, offset = queue.popleft()
+        loc = f"Inode {number}"
+        try:
+            inode, pos = fs.inode(number)
+            loc += f" · volume byte {pos}"
+            mode = _u16(inode, 0)
+            size = _u32(inode, 4) | (_u32(inode, 108) << 32)
+            directory = stat.S_ISDIR(mode)
+            if not parts and not directory:
+                raise ValueError("Root is not a directory")
+            path = "/" + "/".join(parts)
+            extra = _u16(inode, 128) if len(inode) > 128 else 0
+            if extra > len(inode)-128:
+                raise ValueError("Invalid inode field size")
+            meta = {"Filesystem UUID": fs.uuid, "Inode": number, "Inode generation": _u32(inode, 100),
+                    "Inode byte offset": pos, "Size": size, "Mode": oct(mode), "Links": _u16(inode, 26),
+                    "Directory": directory}
+            if parts:
+                meta.update({"Parent inode": parent, "Directory entry offset": offset})
+            clocks = [("modification", 16, 136), ("metadata change", 12, 132), ("access", 8, 140)]
+            if extra >= 24 and (_u32(inode, 144) or _u32(inode, 148)):
+                clocks.append(("creation", 144, 148))
+            for field, base, ext in clocks:
+                when, details = _time(inode, base, ext, extra)
+                emit(path, "ext4 " + field + " time", loc + f" · field +{base}",
+                     {**meta, **details}, identity=str(number), time=when)
+            if directory:
+                if number in directories or len(parts) >= 64:
+                    raise ValueError("Repeated directory or depth limit")
+                directories.add(number)
+                names = set()
+                for child, raw, entry in fs.children(inode, size):
+                    if seen >= MAX_NODES:
+                        warn("Directory entry limit reached. Remaining entries omitted.")
+                        return
+                    seen += 1
+                    try:
+                        name = raw.decode("utf-8")
+                    except UnicodeError:
+                        warn(f"{loc} · entry +{entry} · invalid UTF-8 name skipped")
+                        continue
+                    if not name or "/" in name or "\x00" in name:
+                        warn(f"{loc} · entry +{entry} · invalid component skipped")
+                        continue
+                    if name in names or len(path)+len(name) > 4095:
+                        warn(loc + " · duplicate or oversized path skipped")
+                        continue
+                    names.add(name)
+                    queue.append((child, (*parts, name), number, entry))
+            elif stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)):
+                artifact(kind, path, fs.content(inode, size, MAX_FILE), meta)
+        except (ValueError, EOFError, OSError) as error:
+            if not parts:
+                raise ValueError("Cannot index ext4 root directory") from error
+            warn(loc + " · " + str(error))

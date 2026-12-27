@@ -269,6 +269,9 @@ function showVolumes(data) {
     (data.registry_logs?" · "+data.registry_logs+" adjacent Registry log"+(data.registry_logs===1?"":"s"):" found"));
   target.replaceChildren(status);
   const notes = [...(data.warnings || [])];
+  if(data.volumes.some(v=>v.filesystem==="ext4")){
+    notes.push("ext4 reads allocated directory entries and selected Linux artifacts. No journal replay, recovery of deleted files or symlink traversal.");
+  }
   if(data.volumes.length>1){
     notes.push("Switching volumes clears the transcript time setting, command-line opt-in and memory CSV selections.");
   }
@@ -290,15 +293,19 @@ function showVolumes(data) {
       showStores(v);
       $("commandLines").checked=false;
       resetMemoryAttachment();
-      hidden("commandPanel",false);
-      hidden("memoryPanel",false);
-      transcript.reset(true);
+      const unix=v.filesystem==="ext4";
+      hidden("commandPanel",unix);
+      hidden("memoryPanel",unix);
+      hidden("historyPanel",unix);
+      hidden("registryPanel",unix);
+      transcript.reset(!unix);
       buttons();
     };
     const copy=document.createElement("span");
     const caption=document.createElement("small");
-    caption.textContent="Offset "+v.offset.toLocaleString("en-US")+" bytes · Serial "+v.serial;
-    copy.append("NTFS volume "+v.number+" · "+v.scheme,caption);
+    caption.textContent="Offset "+v.offset.toLocaleString("en-US")+" bytes · "+
+      (v.filesystem==="ext4"?"UUID ":"Serial ")+v.serial;
+    copy.append((v.filesystem||"NTFS")+" volume "+v.number+" · "+v.scheme,caption);
     const size=document.createElement("b");
     size.textContent=bytes(v.size);
     label.append(radio,copy,size);
@@ -333,11 +340,12 @@ async function inspectSource(path) {
     const capture=kind==="memory";
     firewall.reset(capture);
     const needsVolume=kind==="image" && result.volumes.length!==1;
-    transcript.reset(!capture && !needsVolume);
-    hidden("historyPanel",capture || kind==="folder" && !result.history_mains);
-    hidden("registryPanel",capture);
-    hidden("commandPanel",capture || needsVolume);
-    hidden("memoryPanel",kind==="folder" || needsVolume);
+    const unix=result.volumes.length===1 && result.volumes[0].filesystem==="ext4";
+    transcript.reset(!capture && !needsVolume && !unix);
+    hidden("historyPanel",capture || unix || kind==="folder" && !result.history_mains);
+    hidden("registryPanel",capture || unix);
+    hidden("commandPanel",capture || needsVolume || unix);
+    hidden("memoryPanel",kind==="folder" || needsVolume || unix);
     hidden("manual");
   } catch(error) {
     if(current===revision) message("sourceError",error.message);

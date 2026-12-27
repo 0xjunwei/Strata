@@ -53,11 +53,26 @@ def _unix_folders(root):
         case.build(folder, output)
         paths.append(output)
     for mode, kinds in unix_artifacts.PLATFORMS.items():
+        if mode == "ext4":
+            continue
         records = investigation.scan(paths, mode)["records"]
         check({row["kind"] for row in records} == set(kinds) and
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+
+
+def _ext4(root):
+    from . import sample_ext4, unix_artifacts
+    path = root / "ext4.raw"
+    path.write_bytes(sample_ext4.image())
+    output = root / "ext4.sqlite"
+    summary = case.build(path, output)
+    check(summary["image"]["serial"] == sample_ext4.UUID_TEXT, "ext4 volume")
+    with closing(readonly(output)) as db:
+        item, = timeline.page(db, {"kind": unix_artifacts.AUTH})["records"]
+        check(item["source"] == "/auth.log" and json.loads(item["details"])["Inode"] == 11,
+              "ext4 artifact provenance")
 
 
 def run():
@@ -68,6 +83,7 @@ def run():
         root = Path(temporary)
         _transcript_zone(root)
         _unix_folders(root)
+        _ext4(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)

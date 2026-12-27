@@ -10,12 +10,12 @@ STRATA brings filesystem and browser history, Windows event logs, Registry artif
 
 This is an early investigative aid. Validate important findings against the original artifacts. Keep your evidence on read-only media, work from a verified copy and use an isolated environment for untrusted files. The parser process has the same permissions as the account running it.
 
-## Review Linux and macOS folders in the development checkout
+## Review Linux and macOS evidence in the development checkout
 
 | Workflow | Windows | Linux | macOS |
 | --- | --- | --- | --- |
 | Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron | Launch agents, daemons and quarantine |
-| Disk volumes | NTFS, optional historical views | ext4 pending | APFS pending |
+| Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | APFS pending |
 | Memory | Selected offline Volatility 3 outputs | Native outputs pending | Native outputs pending |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
 
@@ -39,6 +39,20 @@ python -m strata ingest ./mac-collection ./mac.sqlite
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
+
+### Inspect an ext4 volume
+
+In **New case → Disk image**, inspect the image and choose the partition by number, offset, size and UUID. Import a new case for each volume. In **Investigation** choose ext4 for inode clocks or Linux for parsed logs and service settings. The volume source records a SHA-256 for the selected byte range. Parsed files also have their own hashes. Check the image parts, inode number, generation, volume-relative inode offset and parent directory entry offset before citing a path. Hard links can share the same inode and clocks.
+
+```sh
+python -m strata inspect ./disk.raw
+python -m strata ingest ./disk.raw ./volume.sqlite --volume 2
+python -m strata trace ./volume.sqlite --mode ext4 --value /var/log/auth.log
+```
+
+The reader handles allocated names and extent-backed data on supported unencrypted 1, 2 and 4 KiB block layouts. It reads modification, inode change, access and available creation times as Unix UTC. A clock finer than 100 ns stays outside the UTC sequence with its recorded value intact. Check coverage for invalid names, unclean volumes and omissions. There is no journal replay, checksum validation, deleted-file recovery, symlink traversal, inline or encrypted content extraction. Review important results independently.
+
+Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of directory and selected file data. Each directory is limited to 16 MiB and each selected file to 64 MiB. Synthetic tests cover raw volumes, MBR, GPT and a single raw ZIP member. The 0.24.0 candidate packages do not include these development readers.
 
 ## What's new in 0.24.0
 

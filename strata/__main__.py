@@ -51,7 +51,7 @@ def main():
     launch.add_argument("--recent-limit", type=int, default=DEFAULT_RECENT_LIMIT, metavar="N",
                         help=f"Show and remember up to N recent cases (0–{MAX_RECENT_LIMIT}, default "
                              "%(default)s). Use 0 to leave history unread and unchanged for this launch.")
-    inspect = commands.add_parser("inspect", help="List NTFS volumes in an image without importing it")
+    inspect = commands.add_parser("inspect", help="List supported volumes in an image without importing it")
     ingest = commands.add_parser("ingest", help="Index an artifact directory or a raw, E01, VMDK or ZIP disk, or a flat memory capture")
     for cmd in (inspect, ingest):
         cmd.add_argument("source", type=Path)
@@ -59,7 +59,7 @@ def main():
         cmd.add_argument("--format", choices=formats + (("memory",) if cmd is ingest else ()), default="auto",
                          help="ZIP supports one stored or deflated raw image or *-flat.vmdk")
     ingest.add_argument("case", type=Path)
-    ingest.add_argument("--volume", type=int, help="NTFS volume number shown by inspect")
+    ingest.add_argument("--volume", type=int, help="Volume number shown by inspect")
     ingest.add_argument("--no-registry-replay", dest="registry_replay", action="store_false",
                         help="Read only the main Registry hives and skip adjacent .LOG1 and .LOG2 files")
     ingest.add_argument("--firewall-offset", metavar="±HH:MM",
@@ -169,7 +169,7 @@ def main():
             for warning in image.warnings:
                 print(f"Warning · {warning}")
             for volume in image.volumes:
-                print(f"Volume {volume.number} · {volume.scheme} · NTFS {volume.serial} · "
+                print(f"Volume {volume.number} · {volume.scheme} · {volume.filesystem} {volume.serial} · "
                       f"offset {volume.offset:,} · {volume.size:,} bytes")
         return
     with TemporaryDirectory() as temp:

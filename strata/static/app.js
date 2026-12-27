@@ -43,6 +43,7 @@ const fileIcon = name => {
     (type==="sheet"?'<path d="M7 12h9v8H7z M7 16h9 M11.5 12v8"/>':'<path d="M7 13h9M7 17h7"/>')+'</svg></span>';
 };
 const hints = {
+  "Linux ext4 metadata":"Allocated inode times from the selected volume. Verify hard links and clock precision. No journal replay or deleted file recovery.",
   "Task definitions":"Task files show settings at collection. Check the event log to establish activity. Commands exclude arguments.",
   "Registry TaskCache":"Tree and Tasks keys map registered names to IDs. Check the same hive and its recovery status before interpreting differences.",
   "BAM/DAM":"Activity is associated with a SID. The recorded time can reflect a start or exit. Keep device paths and package identifiers separate from verified filenames.",
@@ -968,7 +969,7 @@ function imageDetails(image) {
     "Disk size":bytes(image.disk_size),
     "Volume offset":bytes(image.offset),
     "Volume size":bytes(image.size),
-    "NTFS serial":esc(image.serial)
+    [image.filesystem?"Filesystem UUID":"NTFS serial"]:esc(image.serial)
   };
   if (image.shadow) {
     facts["Shadow store"]=esc(image.shadow.id);
@@ -988,7 +989,7 @@ function imageDetails(image) {
     facts["Hash scope"]="Selected allocated programs, scripts and archives up to 64 MiB under Users, ProgramData, Tools, Shares and Windows/Temp. Look for File SHA-256 in MFT snapshots.";
   }
   panel.innerHTML = '<details><summary><span><strong>'+esc(image.format)+' disk image</strong>'+
-    '<small>NTFS volume '+esc(image.volume)+' · '+bytes(image.size)+'</small></span>'+
+    '<small>'+esc(image.filesystem||"NTFS")+' volume '+esc(image.volume)+' · '+bytes(image.size)+'</small></span>'+
     '<span class="parts-count">'+num(parts.length)+(parts.length===1?" input file":" input files")+'</span></summary>'+
     '<div class="sources"><dl>'+Object.entries(facts).map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join("")+'</dl>'+
     parts.map(p=>'<div><strong>'+esc(p.name)+'</strong> · '+bytes(p.bytes)+
