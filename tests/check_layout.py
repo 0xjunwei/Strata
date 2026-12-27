@@ -65,6 +65,10 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#traceRun", "Enter")
                 page.locator("#traceRows summary").first.press("Enter")
                 self.assertIn(str(self.usn), page.locator("#traceRows").inner_text())
+                self.assertIn("1 observation ·", page.locator("#traceStatus").inner_text())
+                self.assertIn("1 match ·", page.locator("#traceCoverage").inner_text())
+                self.assertTrue(page.locator("#traceRows time").first.evaluate(
+                    "el=>el.clientHeight<=Math.ceil(parseFloat(getComputedStyle(el).lineHeight))"))
                 self.assertTrue(page.locator("#traceRows dd,#traceCoverage section,#traceRows article").evaluate_all(
                     "xs=>xs.length>0 && xs.every(x=>x.scrollWidth<=x.clientWidth+2)"))
                 page.fill("#traceValue", "")

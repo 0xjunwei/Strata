@@ -128,7 +128,7 @@
 #traceRows {display:grid;gap:10px;margin:14px 0;grid-template-columns:minmax(0,1fr)}
 #traceRows article {border-inline-start:3px solid #5c80a5}
 #traceRows p {margin:6px 0}
-#traceRows time {font:12.5px var(--mono);color:#34536e}
+#traceRows time {width:auto;max-width:100%;margin-inline-start:auto;font:12.5px/1.5 var(--mono);color:#34536e}
 #traceRows bdi,#traceCoverage bdi {white-space:pre-wrap;overflow-wrap:anywhere}
 #traceRows .traceTarget {font:13px/1.55 var(--mono);color:#203e5a}
 #traceRows summary {justify-content:start}

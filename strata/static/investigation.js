@@ -75,7 +75,7 @@ function investigationPanel(cases){
       esc(s)+' · '+num(c.stages[s] || 0)+'</span>').join("");
     return '<section><strong>'+letter(i)+' '+literal(c.title)+'</strong>'+
       (c.shadow?'<p>Shadow copy · '+reviewTime(c.shadow.created)+'<br>'+literal(c.shadow.id)+'</p>':"")+
-      '<p>'+num(c.direct)+' matches · '+num(c.related)+' by NTFS reference · '+num(c.undated)+' undated</p>'+
+      '<p>'+num(c.direct)+(c.direct===1?' match':' matches')+' · '+num(c.related)+' by NTFS reference · '+num(c.undated)+' undated</p>'+
       (stages?'<div class="traceStages">'+stages+'</div>':"")+
       (c.warnings || c.ambiguous?'<p class="warning">'+num(c.warnings)+' import issues · '+num(c.ambiguous)+
         ' unusable metadata rows. Check Evidence coverage.</p>':"")+
@@ -138,7 +138,8 @@ function investigationPanel(cases){
       }
       if(state.status!=="complete") throw new Error(state.error || "Review cancelled.");
       result=state.result;
-      status.textContent=result.records.length?num(result.records.length)+" observations · UTC first, undated last":
+      const count=result.records.length;
+      status.textContent=count?num(count)+(count===1?" observation":" observations")+" · UTC first, undated last":
         "No matching observations. Check the spelling, case inputs and warnings.";
       const dates=result.start || result.end?"UTC · "+(result.start || "Earliest")+" to "+(result.end || "Latest")+". ":"";
       $("traceLimits").textContent=dates+result.limits+" Exports include all matched rows and may contain sensitive metadata.";
