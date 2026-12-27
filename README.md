@@ -10,9 +10,17 @@ STRATA brings filesystem and browser history, Windows event logs, Registry artif
 
 This is an early investigative aid. Validate important findings against the original artifacts. Keep your evidence on read-only media, work from a verified copy and use an isolated environment for untrusted files. The parser process has the same permissions as the account running it.
 
+## What's new in 0.24.0
+
+- Use **Combined timeline → Investigation** to follow a file, account, network endpoint or process across up to eight cases. Open **Source and verification** to check the timestamp, locator and hash before exporting a lead.
+- Import PowerShell transcript clocks using an explicit IANA zone. Repeated local times keep both possible UTC instants. Skipped and unresolved times remain outside the UTC sequence.
+- Review packet metadata, directory changes, additional Windows artifacts and Recycle Bin companion hashes. Historical NTFS imports and offline Volatility 3 processing require separate optional installations. Neither engine is included in the standalone downloads.
+
+Windows, Linux and macOS are supported **examiner systems**. This version reads NTFS disk volumes and selected extracted artifacts. It does not open ext4 or APFS volumes directly. Existing cases require no conversion. To index additional artifacts or reinterpret a transcript clock, import the source into a new case.
+
 ## Run the standalone app
 
-STRATA 0.23.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
+STRATA 0.24.0 includes Python, SQLite and the artifact readers in its standalone packages. Extract the entire archive for your processor. No Python installation, terminal or internet connection is needed to investigate a case. A GitHub source download requires the [checkout setup](#first-time-setup-for-a-new-checkout).
 
 Existing Filetrail case indexes open directly. If the default STRATA library does not exist, the standalone app reuses a local `Filetrail Cases` directory in your home folder. No database migration is required.
 

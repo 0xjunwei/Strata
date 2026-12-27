@@ -13,7 +13,7 @@ jobs:
   test:
     name: ${{ matrix.os }} / ${{ matrix.arch }} / Python 3.13
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -82,3 +82,61 @@ jobs:
         shell: pwsh
         run: |
           & '.\check\STRATA\runtime\python.exe' -I -B '.\check\STRATA\packaging\windows\check_ui.py'
+      - name: Stage tested archives for a release candidate
+        if: >-
+          github.event_name == 'workflow_dispatch' ||
+          (startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standalone-${{ matrix.os }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          path: |
+            dist/STRATA-Windows-x64.zip
+            dist/STRATA-macOS-arm64.zip
+            dist/STRATA-Linux-x86_64.tar.gz
+            dist/STRATA-Linux-aarch64.tar.gz
+
+  candidate:
+    name: Verify Linux ARM64 and assemble release candidate
+    needs: test
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: standalone-*
+          merge-multiple: true
+          path: dist
+      - name: Test bundled ARM64 runtime and verify all four archives against source
+        id: verify
+        run: |
+          test "$(uname -m)" = aarch64
+          tar -xzf dist/STRATA-Linux-aarch64.tar.gz
+          STRATA/runtime/bin/python3.13 -I -B -m strata selftest
+          python3 packaging/source.py
+          echo "version=$(python3 -c 'from strata import __version__; print(__version__)')" >> "$GITHUB_OUTPUT"
+          cd dist
+          test "$(wc -l < SHA256SUMS.txt)" -eq 5
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Retain candidate without publishing a release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: STRATA-${{ steps.verify.outputs.version }}-candidate
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+          path: |
+            dist/STRATA-Windows-x64.zip
+            dist/STRATA-macOS-arm64.zip
+            dist/STRATA-Linux-x86_64.tar.gz
+            dist/STRATA-Linux-aarch64.tar.gz
+            dist/STRATA-source.zip
+            dist/SHA256SUMS.txt
