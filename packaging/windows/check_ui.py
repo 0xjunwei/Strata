@@ -27,8 +27,10 @@ def render(exe, profile, target, markers):
                               "--disable-background-networking", "--disable-extensions", "--disable-sync",
                               "--user-data-dir=" + str(profile), "--virtual-time-budget=10000",
                               "--dump-dom", target], capture_output=True, timeout=75)
-    if process.returncode or not all(marker in process.stdout for marker in markers):
-        raise RuntimeError(f"{exe.name} did not render {profile.name} (exit {process.returncode}).")
+    missing = [marker for marker in markers if marker not in process.stdout]
+    if process.returncode or missing:
+        raise RuntimeError(f"{exe.name} did not render {profile.name} (exit {process.returncode}). "
+                           f"Missing expected demo markers: {missing!r}")
 
 
 def check_links(client, base):
@@ -157,7 +159,7 @@ def check(exe, root, manager, url):
     anchor = check_links(client, base)
     target = base + "#record="
     render(exe, root / "process-inspector", target + str(child["id"]),
-           (b'id="sessionQuery"', b'id="pidForm"', b"82 records", b"<strong>Northwind</strong>",
+           (b'id="sessionQuery"', b'id="pidForm"', b"82 records", b'<strong dir="auto">Northwind</strong>',
             b'<input name="pid"', b'<option value="transcript">',
             b'<dialog id="record" open', b'<button id="pidPivot">', b'NewProcessId', b'0xcd0'))
     render(exe, root / "shortcut-inspector", target + str(anchor),
