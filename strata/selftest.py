@@ -120,6 +120,14 @@ def _task_exports(root):
         case.build(source, segmented, fmt="memory", memory_os=system)
         hit, = investigation.scan([segmented], "memory-banner")["records"]
         check(hit["details"]["Recorded address"] == address, "Segment mapping and isolation")
+    source = root / "linux.core"
+    source.write_bytes(sample_tasks.elf())
+    dest = root / "elf.sqlite"
+    case.build(source, dest, fmt="memory", memory_os="linux")
+    hit, = investigation.scan([dest], "memory-banner")["records"]
+    with closing(readonly(dest)) as db:
+        byte = case.memory_layout.lookup(db, address="0xffff800000001003")["lookup"]
+    check(hit["details"]["File offset"] == byte["file_offset"] == "4099", "ELF64 virtual mapping")
 
 
 def run():

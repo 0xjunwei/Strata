@@ -132,3 +132,101 @@ class Segments(unittest.TestCase):
             with self.assertRaises(ValueError):
                 case.build(src, dest, fmt="memory", memory_os=platform, volatility=engine)
             self.assertFalse(dest.exists())
+
+    def test_elf_note_exclusion_and_precise_citations(self):
+        path = self.build("linux", sample_tasks.elf())
+        record, = investigation.scan([path], "memory-banner")["records"]
+        self.assertIsNone(record["time"])
+        self.assertEqual(record["details"]["Recorded address"], "0xffff800000001003")
+        self.assertEqual(record["details"]["File offset"], "4099")
+        self.assertEqual(record["details"]["ELF flags"], "r-x")
+        self.assertEqual(record["details"]["ELF p_paddr"], "0x0")
+        self.assertEqual(record["details"]["Header offset"], "176")
+        self.assertEqual(record["details"]["Address role"], "Virtual address")
+        self.notes.save(path, record["id"], "Confirm mapping")
+        args = {"scope": "findings"}
+        self.assertNotIn("ELF flags", json.dumps(assistant.preview(path, self.notes, args)))
+        details = json.dumps(assistant.preview(path, self.notes, dict(args, details=True)))
+        self.assertIn("ELF flags", details)
+        self.assertNotIn("OMIT_", details)
+        with closing(readonly(path)) as db:
+            page = web.query(db, "memory-map", {"all": "1"})
+            self.assertEqual(page["coverage"]["Segments"], 2)
+            self.assertEqual(page["coverage"]["Outside segments (bytes)"], "4096")
+            self.assertEqual(page["segments"][0]["permissions"], "rw-")
+            self.assertIsNone(page["segments"][0]["file_offset"])
+            self.assertEqual(page["segments"][1]["mapped_start"], "0xffff800000001000")
+            self.assertEqual(timeline.histogram(db, {})["undated"], 1)
+            for fmt in ("csv", "json"):
+                raw = b"".join(timeline.export(db, {"time_scope": "undated"}, fmt))
+                for marker in (b"0xffff800000001003", b"ELF flags", b"File offset 4099", record["sha256"].encode()):
+                    self.assertIn(marker, raw)
+                self.assertNotIn(b"OMIT_", raw)
+
+    def test_elf_validation(self):
+        raw = sample_tasks.elf(183)
+        info = memory_layout.inspect(BytesIO(raw))
+        self.assertEqual(info.name, "ELF64 core · AArch64")
+        self.assertEqual(info.ranges[1].paddr, 0)
+        for offset, fmt, value in (
+                (4, "B", 1), (5, "B", 2), (6, "B", 0), (7, "B", 9),
+                (16, "H", 2), (18, "H", 3), (20, "I", 2), (32, "Q", 56), (32, "Q", 65),
+                (40, "Q", 500), (52, "H", 32), (54, "H", 32), (56, "H", 0), (56, "H", 65535),
+                (64, "I", 2), (72, "Q", 4096), (96, "Q", 7000), (176, "I", 0),
+                (180, "I", 8), (184, "Q", 0), (192, "Q", 0x400000), (192, "Q", 2**64-4095),
+                (208, "Q", 4097), (216, "Q", 2), (224, "Q", 3), (192, "Q", 0xffff800000001001)):
+            with self.subTest(offset=offset, value=value), self.assertRaises(ValueError):
+                memory_layout.inspect(BytesIO(changed(raw, offset, fmt, value)))
+        with self.assertRaises(ValueError):
+            memory_layout.inspect(BytesIO(raw[:-1]))
+        # Both address and file offset have the same nonzero remainder modulo 8192.
+        self.assertEqual(memory_layout.inspect(BytesIO(changed(raw, 224, "Q", 8192))), info)
+        # Preserve nonzero p_paddr as recorded, never treat it as the virtual mapping.
+        atypical = changed(raw, 200, "Q", 0xdead0000)
+        info = memory_layout.inspect(BytesIO(atypical))
+        self.assertEqual(info.ranges[1].row()["p_paddr"], "0xdead0000")
+        self.assertEqual(info.ranges[1].address, 0xffff800000001000)
+
+    def test_lookup_in_both_directions_and_boundaries(self):
+        path = self.build("linux", sample_tasks.elf())
+        digest = sha256(path.read_bytes()).digest()
+        # An immutable case remains usable without the original capture.
+        (self.root/"linux.mem").rename(self.root/"renamed.mem")
+        with closing(readonly(path)) as db:
+            for offset, address in ((4096, "0xffff800000001000"), (4099, "0xffff800000001003"),
+                                    (len(sample_tasks.elf())-1, hex(0xffff800000000000+len(sample_tasks.elf())-1))):
+                result = memory_layout.lookup(db, address=address)
+                self.assertEqual(result["lookup"], {"status": "File-backed", "file_offset": str(offset), "address": address})
+                self.assertEqual(memory_layout.lookup(db, file_offset=hex(offset)), result)
+                self.assertEqual(result["segment"]["segment"], 2)
+            for address in ("0x400000", "0x400fff", "0xffff800000001fff"):
+                result = memory_layout.lookup(db, address=address)
+                self.assertEqual(result["lookup"]["status"], "Unbacked")
+                self.assertIsNone(result["lookup"]["file_offset"])
+            self.assertEqual(memory_layout.lookup(db, address="0x401000")["lookup"]["status"], "Outside declared ranges")
+            self.assertEqual(memory_layout.lookup(db, file_offset="256")["lookup"]["status"], "Outside file-backed segments")
+            self.assertEqual(memory_layout.lookup(db, file_offset=str(len(sample_tasks.elf())))["lookup"]["status"], "Outside capture")
+            for value in ("", "-1", "0x", "0xG", "1_2", "1.5", "1e6", "١", " 32", str(2**64), True):
+                with self.assertRaises(ValueError):
+                    memory_layout.lookup(db, address=value)
+            with self.assertRaises(ValueError):
+                memory_layout.lookup(db, address="0", file_offset="0")
+        self.assertEqual(digest, sha256(path.read_bytes()).digest())
+        for flag, value in (("--address", "0XFFFF800000001003"), ("--file-offset", "4099")):
+            result = subprocess.run([sys.executable, "-X", "utf8", "-m", "strata", "memory-map", path, flag, value],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(json.loads(result.stdout)["lookup"]["file_offset"], "4099")
+
+    def test_lime_and_mach_high_vm_lookup(self):
+        for system, data, start, file in (
+                ("linux", sample_tasks.lime(), 0x20000000001000, 65),
+                ("macos", sample_tasks.core(), 0xffff800000000040, 512)):
+            path = self.build(system, data)
+            with closing(readonly(path)) as db:
+                self.assertEqual(memory_layout.lookup(db, file_offset=str(file))["lookup"]["address"], hex(start))
+                self.assertEqual(memory_layout.lookup(db, address=str(start))["lookup"]["file_offset"], str(file))
+                if system == "macos":
+                    self.assertEqual(memory_layout.lookup(db, address=hex(start-1))["lookup"]["status"], "Unbacked")
+                else:
+                    self.assertEqual(memory_layout.lookup(db, address="0")["lookup"]["file_offset"], "32")

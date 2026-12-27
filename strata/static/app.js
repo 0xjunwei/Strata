@@ -1080,7 +1080,7 @@ function coverageSource(s){
       ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+
       (s.memory_run?Object.entries(s.memory_run).map(([label,value])=>
         '<code>'+esc(label)+' · '+esc(String(value))+'</code>').join(""):sourceClockCoverage(s))+
-      (s.memory_run?.Segments?'<section class="memoryMap"><button type="button" aria-expanded="false" data-map="0">Review segments</button><div hidden></div></section>':"")+
+      (s.memory_run?.Segments?memoryMapControls(s.memory_run["Address role"]):"")+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
         (s.issues>warnings.length?' · first '+num(warnings.length)+' shown':'')+'</p>'+
         '<ul class="warning">'+warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>':"")+'</div>';
@@ -1099,12 +1099,66 @@ function coverageSource(s){
   return '<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+' records · '+num(s.bytes||0)+
     ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+issues+'</div>';
 }
+function memoryMapControls(role){
+  return '<section class="memoryMap"><button type="button" aria-expanded="false" data-map="0">Review segments</button>'+
+    '<form class="mapLookup" hidden autocomplete="off"><fieldset><legend>Locate a byte</legend>'+
+    '<label><input type="radio" name="by" value="address" checked> '+esc(role)+'</label>'+
+    '<label><input type="radio" name="by" value="offset"> File offset</label></fieldset>'+
+    '<div><input name="byte" required maxlength="20" spellcheck="false" aria-label="Decimal or hexadecimal value" '+
+    'placeholder="Decimal or 0x hex"><button type="submit">Locate</button></div>'+
+    '<output role="status"></output></form><div hidden></div></section>';
+}
+function memoryByte(map,by,raw){
+  if(!/^(?:0[xX][0-9a-fA-F]{1,16}|[0-9]{1,20})$/.test(raw)) return "Enter a decimal number or hexadecimal with 0x.";
+  const value=BigInt(raw), address=by==="address";
+  if(value>=1n<<64n) return "Value exceeds 64 bits.";
+  if(!address && value>=BigInt(map.file_size)) return "Outside capture.";
+  let result="";
+  for(const row of map.segments){
+    if(address && (value<BigInt(row.address_start) || value>BigInt(row.address_end))) continue;
+    const length=BigInt(row.file_bytes), label="Segment "+row.segment+" · ";
+    const base=BigInt(row.mapped_start ?? 0), file=BigInt(row.file_offset ?? 0);
+    const delta=value-(address?base:file);
+    if(delta>=0n && delta<length){
+      if(result) return "Ambiguous segment map. Verify the case.";
+      result=label+map.coverage["Address role"]+" 0x"+(base+delta).toString(16)+" · File offset "+(file+delta);
+    } else if(address){
+      if(result) return "Ambiguous segment map. Verify the case.";
+      result=label+"Unbacked. No file offset for this address.";
+    }
+  }
+  return result || (address?"Outside declared ranges.":"Outside file-backed segments.");
+}
+$("families").addEventListener("input",event=>{
+  const form=event.target.closest(".mapLookup");
+  if(form) form.querySelector("output").textContent="";
+});
+$("families").addEventListener("submit",async event=>{
+  const form=event.target;
+  if(!form.matches(".mapLookup")) return;
+  event.preventDefault();
+  const result=form.querySelector("output"), field=form.elements.byte;
+  const by=form.elements.by.value, raw=field.value;
+  result.textContent="Checking segments…";
+  try {
+    // Fetch only the bounded map. Never send the analyst's lookup value.
+    const map=await (form.inventory ??= api("memory-map",{all:"1"}));
+    if(field.value===raw && form.elements.by.value===by) result.textContent=memoryByte(map,by,raw);
+  } catch {
+    form.inventory=null;
+    result.textContent="Unable to read the segment map. Verify the case.";
+  }
+});
 $("families").addEventListener("click",async event=>{
   const button=event.target.closest("button[data-map]");
   if(!button) return;
   const panel=button.closest(".memoryMap"), toggle=panel.firstElementChild, rows=panel.lastElementChild;
+  const form=panel.querySelector(".mapLookup");
   if(button===toggle && !rows.hidden){
     toggle.setAttribute("aria-expanded","false");
+    form.hidden=true;
+    form.reset();
+    form.querySelector("output").textContent="";
     rows.hidden=true;
     return;
   }
@@ -1114,14 +1168,16 @@ $("families").addEventListener("click",async event=>{
     const {segments,total,offset}=await api("memory-map",{offset:button.dataset.map});
     const end=offset+segments.length;
     const page=(label,start)=>'<button type="button" data-map="'+start+'">'+label+'</button>';
-    rows.innerHTML='<p tabindex="-1" role="status">Segments '+num(offset+1)+"–"+num(end)+" of "+num(total)+
+    const count=segments.length===1?"Segment "+num(end):"Segments "+num(offset+1)+"–"+num(end);
+    rows.innerHTML='<p tabindex="-1" role="status">'+count+" of "+num(total)+
       ' · Address ends are inclusive. File offsets are decimal.</p>'+
       (offset?page("Previous",Math.max(0,offset-25)):"")+(end<total?page("Next",end):"")+
       segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
         '<code>'+esc(r.address_start)+' – '+esc(r.address_end)+'</code>'+
+        (r.permissions?'<code>ELF flags '+esc(r.permissions)+' · p_paddr '+esc(r.p_paddr)+' (recorded only)</code>':"")+
         '<p>Header offset '+esc(r.header_offset)+' · '+esc(r.missing_bytes)+' unbacked bytes</p>'+
         (r.file_offset==null?'<p>No bytes in file</p>':
-         '<p>File offset '+esc(r.file_offset)+' · '+esc(r.file_bytes)+' bytes</p>'+
+         '<p>File offset '+esc(r.file_offset)+' · '+esc(r.file_bytes)+(r.file_bytes==="1"?' byte':' bytes')+'</p>'+
          '<code>Starts at '+esc(r.mapped_start)+(r.high_vm?' · SG_HIGHVM':'')+'</code>')+
         '</article>').join("");
   } catch {
@@ -1130,7 +1186,9 @@ $("families").addEventListener("click",async event=>{
     panel.removeAttribute("aria-busy");
     toggle.setAttribute("aria-expanded","true");
     rows.hidden=false;
-    rows.firstElementChild.focus();
+    form.hidden=false;
+    if(button===toggle) form.elements.byte.focus();
+    else rows.firstElementChild.focus();
   }
 });
 // Each mark is a separate source. Paginate the digests even when an image

@@ -66,3 +66,17 @@ def core(cpu=0x0100000C):
                 + segment(0xffff800000000000, len(data)+64, 512, len(data), 1)
                 + segment(0x2000, 1, 512+len(data), 1, 0))
     return (header+commands+BANNERS["macos"]+b"\0").ljust(512, b"\0") + data + b"x"
+
+
+def elf(machine=62):
+    """Sectionless ELF64 with one skipped note, one omitted mapping and a partial mapping."""
+    import struct
+
+    ident = b"\x7fELF\x02\x01\x01\x03"
+    header = struct.pack("<16sHHIQQQIHHHHHH", ident, 4, machine, 1, 0, 64, 0, 0, 64, 56, 3, 0, 0, 0)
+    note = b"OMIT_NOTE\0" + BANNERS["linux"] + b"\0"
+    payload = b"abc" + BANNERS["linux"] + b"\0"
+    entries = (struct.pack("<II6Q", 4, 0, 256, 0, 0, len(note), 0, 4)
+               + struct.pack("<II6Q", 1, 6, 4096, 0x400000, 0, 0, 4096, 4096)
+               + struct.pack("<II6Q", 1, 5, 4096, 0xffff800000001000, 0, len(payload), 4096, 4096))
+    return ((header+entries).ljust(256, b"\0")+note).ljust(4096, b"\0")+payload
