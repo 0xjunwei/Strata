@@ -38,13 +38,13 @@ class ApfsTests(unittest.TestCase):
             self.assertEqual(job["source"], "/LaunchAgents/review.plist")
             self.assertEqual(len(case.search(db, job["source"])), 1)
             chart = timeline.histogram(db, {"kind": apfs.KIND})
-            self.assertEqual((chart["dated"], chart["undated"]), (9, 3))
+            self.assertEqual((chart["dated"], chart["undated"]), (12, 0))
         rows = investigation.scan([self.output], "apfs", job["source"])["records"]
         self.assertEqual(len(rows), 4)
         self.assertTrue(all(r["sha256"] == hashlib.sha256(raw).hexdigest() for r in rows))
         self.assertTrue(all("container byte" in r["locator"] for r in rows))
         self.assertEqual(rows[0]["time"], "2024-07-03T09:46:40.1234567Z")
-        self.assertIsNone(rows[-1]["time"])
+        self.assertEqual(rows[-1]["time"], "2024-07-03T09:46:40.123457001Z")
         self.assertEqual(rows[-1]["details"]["Recorded timestamp"], "2024-07-03T09:46:40.123457001Z")
         self.assertFalse(investigation.scan([self.output], "apfs", "/launchagents/review.plist")["records"])
 
@@ -62,8 +62,10 @@ class ApfsTests(unittest.TestCase):
         self.assertEqual(len(investigation.scan([sibling], "apfs")["records"]), 4)
         paths = [self.output, sibling]
         notes = notebook.Notebook(self.root / "notes")
-        query = {"kind": apfs.KIND, "q": "/LaunchAgents/review.plist", "time_scope": "undated"}
-        row, = combined.page(paths, query, lambda _: notes)["records"]
+        query = {"kind": apfs.KIND, "q": "/LaunchAgents/review.plist", "time_scope": "dated"}
+        rows = combined.page(paths, query, lambda _: notes)["records"]
+        self.assertEqual(len(rows), 4)
+        row = rows[-1]
         self.assertEqual(row["case_index"], 0)
         notes.save(self.output, row["id"], "Verify access precision")
         query["scope"] = "findings"

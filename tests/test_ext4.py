@@ -79,7 +79,7 @@ class ExtTests(unittest.TestCase):
         self.assertTrue(any("Unclean" in row["warnings"] for row in result["sources"]))
         match, = [r for r in investigation.scan([self.output], "ext4", "/auth.log")["records"]
                   if r["action"] == "ext4 modification time"]
-        self.assertIsNone(match["time"])
+        self.assertEqual(match["time"], "2024-07-03T09:46:42.123456789Z")
         self.assertTrue(match["details"]["Recorded timestamp"].endswith(".123456789Z"))
         data[3*sample.BLOCK+1] &= ~4
         self.source.write_bytes(data)

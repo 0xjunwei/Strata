@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-from . import __version__, case, observables, review
+from . import __version__, case, instants, observables, review
 from .indicator_fields import LINK_CAUTION, LINK_SOURCES, MODULE_CAUTION, TRANSFER_CAUTION, fields
 from .manager import readonly
 from .jobs import Cancelled, identity
@@ -37,8 +37,8 @@ def _record(bucket, kind, row, observed, field, details):
     eid, _, name, path, action, time, locator, _, history, status, source, digest, _ = row
     bucket["count"] += 1
     if time:
-        bucket["first"] = min(bucket["first"] or time, time)
-        bucket["last"] = max(bucket["last"] or time, time)
+        bucket["first"] = min(bucket["first"] or time, time, key=instants.key)
+        bucket["last"] = max(bucket["last"] or time, time, key=instants.key)
     else:
         bucket["undated"] += 1
     counts = bucket["by_source"]
@@ -212,7 +212,7 @@ def _search(db, wanted, progress, stopped):
         warnings.append("Large indicator samples reached the text limit. Counts include all matches. "
                         "Open the timeline to inspect additional records.")
     for bucket in result:
-        bucket["samples"].sort(key=lambda r: (not r["time"], r["time"] or "", r["id"]))
+        bucket["samples"].sort(key=lambda r: (not r["time"], instants.key(r["time"]), r["id"]))
     return dict(title=title[0], total=sum(sources.values()), coverage=sources,
                 candidates=seen, warnings=warnings, results=result)
 

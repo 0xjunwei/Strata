@@ -5,6 +5,8 @@ import ntpath
 import re
 from datetime import datetime, timezone
 
+from . import instants
+
 
 _HEADERS = {
     "linux": {"offset(v)", "pid", "tid", "ppid", "comm", "uid", "gid", "euid", "egid", "creationtime"},
@@ -65,7 +67,7 @@ def _rows(stream, check, limit=None):
         remaining = _ROW_LIMIT
 
 
-def _clock(value, role, meta):
+def _clock(value, role, meta, *, nanoseconds=False):
     """Keep valid CSV clocks even when the UTC sequence cannot represent them."""
     if value is None:
         return None
@@ -78,10 +80,10 @@ def _clock(value, role, meta):
     offset = "+00:00" if zone and zone.upper() in ("UTC", "Z") else zone or ""
     local = datetime.fromisoformat(seconds + offset)
     meta["Recorded " + role] = value
-    digits = (fraction or "").ljust(7, "0")
+    digits = instants.fraction(fraction or "")
     if not zone:
         reason = "Zone unspecified"
-    elif digits[7:].strip("0"):
+    elif not nanoseconds and len(digits) > 7:
         reason = "Finer than 100 ns"
     else:
         try:
@@ -89,7 +91,7 @@ def _clock(value, role, meta):
         except OverflowError:
             utc = None
         if utc is not None and utc.year >= 1601:
-            return utc.replace(tzinfo=None).isoformat() + "." + digits[:7] + "Z"
+            return utc.replace(tzinfo=None).isoformat() + "." + digits + "Z"
         reason = "Outside Windows UTC range"
     meta[role.capitalize() + " time status"] = reason
     return None
@@ -251,7 +253,7 @@ def _unix_task(kind, row):
     meta["Task name"] = name
     meta["Context"] = "Kernel label and numeric IDs only. Verify host, capture, namespaces and lifetime separately."
     meta["Offset (V)" if linux else "Offset"] = _module_hex(row["offset(v)" if linux else "offset"], 16)
-    created = _clock(row["creationtime" if linux else "starttime"], "creation", meta)
+    created = _clock(row["creationtime" if linux else "starttime"], "creation", meta, nanoseconds=True)
     if "Recorded creation" in meta:
         meta["Time basis"] = "Linux task creation" if linux else "macOS process start"
         meta["Created (UTC)"] = created

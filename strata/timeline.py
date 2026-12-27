@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, evtx, indicator_fields, review, srum, zone
+from . import __version__, case, evtx, indicator_fields, instants, review, srum, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
@@ -376,7 +376,8 @@ def _filter(db, args, *, times_only=False):
             value = _second(value)
             if key == "start":
                 clauses.append("e.time >= ?")
-                params.append(value + ".0000000Z")
+                # The prefix includes .000000001Z as well as .0000000Z.
+                params.append(value + ".0000000")
             else:
                 clauses.append("e.time <= ?")
                 params.append(value + ".9999999Z")
@@ -430,8 +431,9 @@ def _filter(db, args, *, times_only=False):
     select = f"""SELECT e.id, e.time, s.kind, e.action, e.name, e.path, e.entity,
                  {columns}, s.path AS source, e.locator, s.sha256, e.details"""
     # With either bound present SQLite can use the partial index on dated records.
-    order = (" ORDER BY e.time, e.id" if "start" in conditions or "end" in conditions
-             else " ORDER BY e.time IS NULL, e.time, e.id")
+    tick = instants.order(db, "e.time")
+    order = (f" ORDER BY {tick}, e.id" if "start" in conditions or "end" in conditions
+             else f" ORDER BY e.time IS NULL, {tick}, e.id")
     return select + sql + (reg_order or order), sql, params, conditions
 
 
@@ -526,7 +528,7 @@ def histogram(db, args):
     grid.step(last)
     bins = list(grid.bins())
     for row in bins:
-        bounds = max(first, row["start"] + ".0000000Z"), min(last, row["end"] + ".9999999Z")
+        bounds = max(first, row["start"] + ".0000000"), min(last, row["end"] + ".9999999Z")
         row["count"] = db.execute("SELECT count(*) FROM events WHERE time>=? AND time<=?", bounds).fetchone()[0]
     return _distribution(bins, undated)
 

@@ -27,6 +27,7 @@ def fixtures(root):
     raw[44:49] = b"River"
     struct.pack_into("<ii", raw, 340, 1735756204, 456)
     put(linux, "var/log/wtmp", raw)
+    put(linux, "var/log/lastlog", bytes(292*42) + struct.pack("<I32s256s", 1735756204, b"pts/1", b"192.0.2.25"))
     put(mac, "Library/LaunchAgents/org.example.demo.plist", plistlib.dumps(
         {"Label": "org.example.demo", "RunAtLoad": True, "UserName": "River",
          "ProgramArguments": ["/opt/demo", "OMIT_TOKEN"], "EnvironmentVariables": {"X": "OMIT_TOKEN"}},

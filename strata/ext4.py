@@ -64,8 +64,7 @@ def _time(inode, pos, extra, extra_size):
     prefix = dt.isoformat(timespec="seconds")
     details["Recorded timestamp"] = f"{prefix}.{ns:09d}Z" if has_extra else prefix+"Z"
     if ns % 100:
-        details["Time status"] = "Finer than 100 ns"
-        return None, details
+        return details["Recorded timestamp"], details
     return f"{prefix}.{ns//100:07d}Z", details
 
 

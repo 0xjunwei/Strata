@@ -62,6 +62,7 @@ const hints = {
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
   "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
   "Linux login accounting":"Selected Linux 384-byte little-endian wtmp and btmp records. Check the layout and compare with authentication logs.",
+  "Linux lastlog":"Latest recorded slot per numeric UID, using the 292-byte little-endian layout. Verify the account and session independently.",
   "Linux systemd services":"Service file metadata only. Drop-ins, enabled state and execution are not inferred.",
   "Linux cron":"System cron entries. A configured schedule does not prove a run.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",

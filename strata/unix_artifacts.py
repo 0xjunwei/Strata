@@ -8,10 +8,11 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
-from . import artifact_databases, downloads
+from . import artifact_databases, downloads, instants
 
 AUTH = "Linux authentication"
 SESSIONS = "Linux login accounting"
+LASTLOG = "Linux lastlog"
 SERVICE = "Linux systemd services"
 CRON = "Linux cron"
 LAUNCH = "macOS launchd"
@@ -19,7 +20,7 @@ QUARANTINE = "macOS quarantine"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, SESSIONS, SERVICE, CRON)
+LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON)
 MACOS = (LAUNCH, QUARANTINE)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,)}
 CONFIGS = (SERVICE, CRON, LAUNCH)
@@ -42,6 +43,8 @@ _ACCOUNT = r"[A-Za-z0-9_.][A-Za-z0-9_.$@+-]{0,254}"
 def identify(parts):
     """Use collection-relative components, never a directory above the chosen root."""
     name = parts[-1]
+    if tuple(parts[-3:]) == ("var", "log", "lastlog"):
+        return LASTLOG
     if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", name):
         return AUTH
     if re.fullmatch(r"[wb]tmp(?:\.[0-9]+|-[0-9]{8})?", name):
@@ -84,7 +87,7 @@ def _lines(stream, warn, check):
 
 
 def _utc(dt, fraction=""):
-    return dt.isoformat(timespec="seconds").split("+")[0] + "." + fraction.ljust(7, "0") + "Z"
+    return dt.isoformat(timespec="seconds").split("+")[0] + "." + instants.fraction(fraction) + "Z"
 
 
 _PREFIX = re.compile(
@@ -114,11 +117,11 @@ def _log_time(stamp, meta, warn, loc):
         if not offset:
             meta["Time status"] = "Offset unknown"
             return
-        if len(fraction) > 7:
-            meta["Time status"] = "Finer than 100 ns"
-            warn(loc + " · timestamp exceeds timeline precision")
-            return
         dt = datetime.fromisoformat(local + offset).astimezone(timezone.utc)
+        if dt.year < 1601:
+            meta["Time status"] = "Outside UTC range"
+            warn(loc + " · timestamp outside supported range")
+            return
     except (ValueError, OverflowError):
         meta["Time status"] = "Invalid timestamp"
         warn(loc + " · invalid timestamp")
@@ -217,6 +220,48 @@ def sessions(stream, emit, warn, *, check, filename):
         emit(meta.get("User") or meta.get("Terminal") or action, action, loc, meta, time=when)
     if stream.read(1):
         warn("Login record limit reached.")
+
+
+def lastlog(stream, emit, warn, *, check):
+    """glibc x86-64 lastlog, indexed by numeric UID. Empty slots are sparse holes."""
+    slot = struct.Struct("<I32s256s")
+    size = stream.seek(0, 2)
+    if size % slot.size:
+        warn("Unexpected lastlog length. Expected whole 292-byte slots. No UID mapping attempted.")
+        return
+    stream.seek(0)
+    count = size // slot.size
+    for uid in range(min(count, _MAX)):
+        check()
+        raw = stream.read(slot.size)
+        if len(raw) != slot.size:
+            warn("Short lastlog read. Remaining slots omitted.")
+            return
+        if not raw.strip(b"\0"):
+            continue
+        seconds, terminal, host = slot.unpack(raw)
+        loc = f"Slot {uid} · byte offset {uid*slot.size}"
+        meta = {"Layout": "Linux lastlog · 292 bytes · little-endian", "UID": uid,
+                "Time basis": "ll_time · Unix UTC", "Unix seconds": seconds, "Precision": "seconds",
+                "Context": "Latest recorded slot only. UID reuse and incomplete updates are possible. Verify the account separately."}
+        for field, data in (("Terminal", terminal), ("Remote host", host)):
+            value = data.partition(b"\0")[0]
+            if not value:
+                continue
+            text = value.decode("utf-8", "replace")
+            if _text(text, 256) and "\ufffd" not in text:
+                meta[field] = text
+            else:
+                warn(loc + " · unreadable " + field.lower() + " omitted")
+        when = None
+        if seconds:
+            when = _utc(datetime(1970, 1, 1) + timedelta(seconds=seconds))
+        else:
+            meta["Time status"] = "Unset lastlog clock"
+            warn(loc + " · unset clock in nonempty slot")
+        emit(f"UID {uid}", "Last login slot recorded", loc, meta, time=when)
+    if count > _MAX:
+        warn("Lastlog slot limit reached. Higher UID slots omitted.")
 
 
 _CONFIG = {"Time basis": "Undated configuration snapshot",
@@ -338,15 +383,17 @@ def _events(db, warn, check):
         if type(raw) in (int, float) and math.isfinite(raw):
             meta["Recorded timestamp"] = str(raw)
             if -63113904000 <= raw < 252423993600:
-                ticks = Decimal(str(raw)) * 10_000_000
+                ticks = Decimal(str(raw)) * 1_000_000_000
                 if ticks == int(ticks):
-                    seconds, fraction = divmod(int(ticks), 10_000_000)
+                    seconds, fraction = divmod(int(ticks), 1_000_000_000)
                     try:
-                        when = _utc(datetime(2001, 1, 1) + timedelta(seconds=seconds), f"{fraction:07d}")
+                        instant = datetime(2001, 1, 1) + timedelta(seconds=seconds)
+                        if instant.year >= 1601:
+                            when = _utc(instant, f"{fraction:09d}")
                     except OverflowError:
                         pass
         if not when:
-            meta["Time status"] = "Missing, invalid or finer than 100 ns"
+            meta["Time status"] = "Missing, outside range, invalid or finer than 1 ns"
             warn(loc + " · unresolved quarantine timestamp")
         yield meta.get("Agent bundle ID") or meta.get("Agent") or "Quarantine", "Quarantine event recorded", loc, meta, when
 
@@ -355,4 +402,5 @@ def quarantine(stream, emit, warn, *, check):
     artifact_databases._database(stream, emit, warn, check, _events)
 
 
-READERS = {AUTH: auth, SESSIONS: sessions, SERVICE: service, CRON: cron, LAUNCH: launch, QUARANTINE: quarantine}
+READERS = {AUTH: auth, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+           LAUNCH: launch, QUARANTINE: quarantine}

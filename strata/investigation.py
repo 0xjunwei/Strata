@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
+from . import instants
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -185,7 +186,7 @@ def _match(mode, key, row, data):
 
 def _record(index, row, data, roles, mode):
     eid, kind, _, path, action, time, locator, _, historical, status, source, sha256, entity = row
-    if time is not None and evtx.clock_time(time) != time:
+    if time is not None and not instants.canonical(time):
         raise ValueError("Noncanonical case time. Check the original record before combining cases.")
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
     if kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
@@ -305,7 +306,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if not isinstance(bound, str) or (bound and not re.fullmatch(
                 r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", bound)):
             raise ValueError("Use a UTC date and time to whole seconds.")
-    first = timeline._second(start) + ".0000000Z" if start else None
+    first = timeline._second(start) + ".0000000" if start else None
     last = timeline._second(end) + ".9999999Z" if end else None
     if first and last and last < first:
         raise ValueError("The end precedes the start.")
@@ -388,7 +389,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise jobs.Cancelled
     if stamps != combined._stamps(paths):
         raise ValueError("A selected case changed during review. Run the investigation again.")
-    results.sort(key=lambda r: (r["time"] is None, r["time"], r["case_index"], r["id"]))
+    results.sort(key=lambda r: (r["time"] is None, instants.key(r["time"]), r["case_index"], r["id"]))
     _process_views(results)
     stages, limits = [], LIMITS
     if mode in FILE_TYPES:

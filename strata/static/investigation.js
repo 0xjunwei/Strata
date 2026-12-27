@@ -10,7 +10,7 @@ function investigationPanel(cases){
     ["tcp","TCP endpoint","Address and port"],["task","Scheduled task","Full task name"],
     ["service","Service","Service name"],["registry","Registry","Registry key"],
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
-    ["linux","Linux · logins, services and cron","Exact user, host, IP or name (optional)"],
+    ["linux","Linux · logins, services and cron","Exact user, UID 42, host, IP or name (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
     ["macos","macOS · launchd and quarantine","Exact label, user, agent or name (optional)"],
@@ -102,7 +102,7 @@ function investigationPanel(cases){
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
       ["linux","macos","ext4","apfs"].includes(result.mode)?
       [d.Inode && "Inode "+d.Inode,d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
-        d.Terminal,d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
+        d.Terminal,d["Remote host"],d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
       [r.stages.join(" · "),fields,packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
         packet && d["Transport payload bytes"]+" payload bytes",endpoints && endpoints!==r.path && endpoints,
         d.ServiceName,d["Transfer state"],d["Decode warning"]];
