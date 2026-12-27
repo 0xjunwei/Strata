@@ -31,3 +31,14 @@ def modules(root):
         folder.mkdir()
         (folder / name).write_bytes(raw)
         yield folder
+
+# Exact input bytes for the symbol-independent scanners. No capture required.
+BANNERS = {
+    "linux": b"Linux version 6.8.0-42-generic (builder@OMIT_HOST) (compiler) #42 SMP PREEMPT_DYNAMIC\n",
+    "macos": (b"Darwin Kernel Version 23.4.0: Fri Mar 15 12:00:00 PDT 2024; "
+              b"root:xnu-10063.101.1~2/RELEASE_ARM64_T6000"),
+}
+
+
+def flat(system):
+    return bytes(4093) + BANNERS[system] + b"\x00OMIT_NEIGHBOUR\x00" + bytes(8192)

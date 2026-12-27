@@ -290,7 +290,7 @@ class Manager:
 
     def start(self, key, title, directory, volume=None, memory_key=None, memory_files=None, *,
               registry_replay=True, history_mode="wal", command_lines=False, firewall_offset=None,
-              transcript_offset=None, transcript_zone=None, volatility=False, shadow=None):
+              transcript_offset=None, transcript_zone=None, volatility=False, shadow=None, memory_os=None):
         if type(command_lines) is not bool:
             raise ValueError("command_lines must be true or false.")
         if type(registry_replay) is not bool:
@@ -306,6 +306,7 @@ class Manager:
                 raise ValueError("Inspect the source again before importing.")
             path, data, parts, stamp, hives, logs, history_files = self.selections[key]
             capture = data["format"] == "Memory capture"
+            case.raw_memory.validate(memory_os, capture, firewall_offset)
             case.transcripts.validate_clock(transcript_offset, transcript_zone)
             if type(volatility) is not bool or (volatility and (not capture or memory_key is not None)):
                 raise ValueError("Run Volatility on a capture without attaching CSV exports.")
@@ -351,7 +352,8 @@ class Manager:
             self.job = {"id": secrets.token_urlsafe(12), "title": title, "path": str(output),
                         "state": "running", "message": "Checking source files"}
             self.worker = threading.Thread(target=self._run, args=(path, output, parts, stamp, volume, title, memory_input),
-                                           kwargs={"capture": capture, "volatility": volatility, "shadow": shadow, "firewall_offset": firewall_offset,
+                                           kwargs={"capture": capture, "volatility": volatility, "memory_os": memory_os,
+                                                   "shadow": shadow, "firewall_offset": firewall_offset,
                                                    "transcript_offset": transcript_offset,
                                                    "transcript_zone": transcript_zone,
                                                    "command_lines": command_lines, "registry_replay": registry_replay, "hives": hives, "logs": logs,
@@ -362,7 +364,8 @@ class Manager:
 
     def _run(self, path, output, parts, stamp, volume, title, memory_input, *,
              registry_replay, hives, logs, history_mode, history_files, command_lines=False,
-             capture=False, volatility=False, shadow=None, firewall_offset=None, transcript_offset=None, transcript_zone=None):
+             capture=False, volatility=False, shadow=None, firewall_offset=None, transcript_offset=None, transcript_zone=None,
+             memory_os=None):
         def progress(message):
             with self.lock:
                 self.job["message"] = message
@@ -379,6 +382,8 @@ class Manager:
                 options["shadow"] = shadow
             if capture:
                 options.update(fmt="memory", firewall_offset=firewall_offset)
+                if memory_os:
+                    options["memory_os"] = memory_os
                 if volatility:
                     options["volatility"] = True
             if transcript_offset is not None:
@@ -415,7 +420,7 @@ class Manager:
             return self.start(data["key"], data["title"], data["directory"], data.get("volume"),
                               data.get("memory_key"), data.get("memory_files"),
                               firewall_offset=data.get("firewall_offset"),
-                              volatility=data.get("volatility", False), shadow=data.get("shadow"),
+                              volatility=data.get("volatility", False), memory_os=data.get("memory_os"), shadow=data.get("shadow"),
                               transcript_offset=data.get("transcript_offset"),
                               transcript_zone=data.get("transcript_zone"),
                               command_lines=data.get("command_lines", False),

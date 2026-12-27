@@ -95,6 +95,14 @@ def _record(row, args):
                 result["details"] = {key: val for key, val in data.items()
                                      if key in case.unix_artifacts.FIELDS and type(val) in (str, int, bool)}
         return result
+    if row["kind"] == case.MEMORY and row["action"] == case.raw_memory.ACTION:
+        result.update(path="[kernel banner]", entity="source observation")
+        if args.get("details") is True:
+            result.update({k: row[k] for k in ("locator", "sha256")})
+            data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                result["details"] = case.raw_memory.citation(data)
+        return result
     kernel = row["action"] == case.memory.KERNEL
     if row["kind"] == case.MEMORY and (kernel or row["action"] in case.memory.UNIX_ACTIONS.values()):
         result.update(path="[kernel module]" if kernel else "[memory task]", entity="source observation")

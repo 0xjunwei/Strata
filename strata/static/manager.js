@@ -149,6 +149,20 @@ function offsetControl(source,status){
   return {reset,value,valid:()=>field.disabled || field.validity.valid};
 }
 const firewall=offsetControl("firewall","offsetStatus");
+const captureOS=()=>document.querySelector('input[name="memoryOS"]:checked').value;
+function selectCapture(){
+  const windows=captureOS()==="windows", linux=captureOS()==="linux";
+  firewall.reset(windows);
+  $("captureHelp").textContent=windows?"Scan flat RAM or a firewall log for Windows Firewall text.":
+    "Scan flat RAM for "+(linux?"Linux":"Darwin")+" kernel banners without symbols. Matches are undated. Cached copies can differ from the active kernel.";
+  $("volHint").textContent=(windows?"For flat RAM only. Leave off for firewall logs.":
+    "Also review "+(linux?"Linux tasks":"macOS processes")+" and kernel modules. Requires a supported capture layer. "+(linux?"Check the kernel build.":"Apple silicon support is unverified."))+
+    " Requires STRATA_VOL_PYTHON and matching local symbols. Review sensitive fields before sharing.";
+  $("runVol").checked=false;
+  $("runVol").disabled=$("attachMemory").checked;
+  $("attachMemory").disabled=false;
+}
+$("captureSystem").onchange=()=>{selectCapture();message("createError");buttons();};
 function transcriptControl(){
   const mode=$("transcriptMode"), zone=$("transcriptZone"), offset=$("transcriptOffset");
   const fixed=offsetControl("transcript","transcriptStatus");
@@ -193,6 +207,7 @@ function transcriptControl(){
 const transcript=transcriptControl();
 function clearSelection(){
   inspected=null;
+  hidden("capturePanel");
   firewall.reset(false);
   $("runVol").checked=false;
   transcript.reset(false);
@@ -220,7 +235,7 @@ function evidenceType(value,reset=false){
   for(const id of ["disk","folder","memory"]) $(id).setAttribute("aria-pressed",String((id==="disk"?"image":id)===kind));
   $("driveGlyph").setAttribute("href",kind==="folder"?"#folderIcon":kind==="memory"?"#memoryIcon":"#diskIcon");
   $("hint").textContent=kind==="folder"?"Choose extracted Windows, Linux or macOS artifacts from one system. Keep the directory structure. Packet capture folders are also supported.":
-    kind==="memory"?"Scan for Windows Firewall text. For RAM, optionally run Volatility 3 offline or attach CSVs.":
+    kind==="memory"?"Check the file, then choose Windows, Linux or macOS. For flat RAM, optionally run Volatility 3 offline or attach CSVs.":
     "For split images, choose the first E01 or the VMDK descriptor.";
   $("sourcePath").value="";
   clearSelection();
@@ -343,7 +358,11 @@ async function inspectSource(path) {
     showStores(result.volumes.length===1?result.volumes[0]:null);
     $("historyCount").textContent=historyCount(result);
     const capture=kind==="memory";
-    firewall.reset(capture);
+    hidden("capturePanel",!capture);
+    if(capture){
+      document.querySelector('input[name="memoryOS"][value="windows"]').checked=true;
+      selectCapture();
+    }else firewall.reset(false);
     const needsVolume=kind==="image" && result.volumes.length!==1;
     const unix=result.volumes.length===1 && ["ext4","APFS"].includes(result.volumes[0].filesystem);
     transcript.reset(!capture && !needsVolume && !unix);
@@ -476,7 +495,7 @@ $("newCase").onsubmit=async e=>{
   try {
     const volume=kind!=="image"?null:Number(document.querySelector("input[name=volume]:checked")?.value);
     const memory=$("attachMemory").checked?{memory_key:memorySelection.memory_key,memory_files:memoryFiles()}:{};
-    const options=kind==="memory"?{firewall_offset:firewall.value() || null}:{
+    const options=kind==="memory"?{memory_os:captureOS(),firewall_offset:firewall.value() || null}:{
       command_lines:$("commandLines").checked,
       registry_replay:$("registryReplay").checked,
       history_mode:historyMode()

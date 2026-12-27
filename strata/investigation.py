@@ -165,6 +165,10 @@ def _match(mode, key, row, data):
         mode, key = key
     if mode in DIRECTORY_MODES:
         return _directory(mode, key, data) if kind == case.EVENTS else {}
+    if mode == "memory-banner":
+        if kind == case.MEMORY and action == case.raw_memory.ACTION and (not key or data.get("Kernel release") == key):
+            return {"Observation": action}
+        return {}
     if mode == "memory-kernel":
         if kind == case.MEMORY and action == case.memory.KERNEL and (not key or data.get("Kernel module") == key):
             return {"Observation": action}
@@ -208,11 +212,14 @@ def _record(index, row, data, roles, mode):
         details["DNS addresses"] = ", ".join(map(str, data["DNS addresses"][:32]))
     if kind == case.MEMORY:
         details.update(case.memory.clock_citation(data))
-        if action == case.memory.KERNEL:
+        if action == case.raw_memory.ACTION:
+            details = {k: str(v) for k, v in case.raw_memory.citation(data).items()}
+        elif action == case.memory.KERNEL:
             details = {k: str(v) for k, v in case.memory.citation(data).items() if k in case.memory.KERNEL_FIELDS}
         elif action in case.memory.UNIX_ACTIONS.values():
             details.update({k: str(v) for k, v in case.memory.citation(data).items()
                             if k in case.memory.UNIX_FIELDS})
+        details.update(case.memory.run_citation(data))
     stages = list(dict.fromkeys(_stages(kind, action, data, roles))) if mode in FILE_TYPES else []
     if mode in DIRECTORY_MODES:
         stages = [directory.family(data["Event ID"])]
@@ -300,9 +307,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = value
     elif mode == "artifacts" or mode in DIRECTORY_MODES:
         key = observables.windows_key(value)
-    elif mode == "memory-kernel":
+    elif mode in ("memory-kernel", "memory-banner"):
         if len(value) > 256 or not value.isprintable():
-            raise ValueError("Use an exact module name up to 256 printable characters or leave it empty.")
+            raise ValueError("Use an exact name or kernel release up to 256 printable characters or leave it empty.")
         key = value
     elif mode in ("memory", "memory-process", "memory-region"):
         if value and (not re.fullmatch("[0-9]{1,10}", value) or int(value) >= 2**32):
@@ -402,6 +409,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     results.sort(key=lambda r: (r["time"] is None, instants.key(r["time"]), r["case_index"], r["id"]))
     _process_views(results)
     stages, limits = [], LIMITS
+    if mode in ("memory", "memory-banner"):
+        limits += (" Kernel banners are undated strings. File offsets are byte positions in the input. "
+                   "Cached copies can differ from the active kernel. Clear UTC bounds to see them.")
     if mode in ("memory", "memory-kernel"):
         limits += (" Kernel module lists are undated snapshots. Clear UTC bounds to include them. "
                    "Verify symbols and the capture before comparing names. A list entry cannot establish execution or integrity.")

@@ -16,7 +16,7 @@ This is an early investigative aid. Validate important findings against the orig
 | --- | --- | --- | --- |
 | Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron | Launch agents, daemons and quarantine |
 | Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
-| Memory | Selected Volatility 3 CSVs including modules and optional offline runner | Volatility 3 Linux pslist and lsmod CSVs | Volatility 3 Mac pslist and lsmod CSVs |
+| Memory | Selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM banners, optional Linux pslist and lsmod or their CSVs | Flat RAM banners, optional Mac pslist and lsmod or their CSVs |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
 
 Tests use generated fixtures. The platform columns describe evidence formats. Running the workbench on a given operating system does not establish support for all its artifacts.
@@ -76,7 +76,7 @@ New imports preserve up to nine fractional digits for ext4, APFS, Linux ISO auth
 
 ### Compare memory tasks and kernel modules in the development checkout
 
-Use a separate **Artifact folder** per host and capture. Alternatively, inspect an image, select the correct volume and check **Add Volatility CSVs from the same host**. Select each CSV explicitly. A disk and an export in one case still need independent host and acquisition verification. The built-in offline engine currently targets Windows flat RAM only.
+Use a separate **Artifact folder** per host and capture. Alternatively, inspect an image, select the correct volume and check **Add Volatility CSVs from the same host**. Select each CSV explicitly. A disk and an export in one case still need independent host and acquisition verification. For a raw file, use **Memory capture** and choose the captured system as described below.
 
 | Volatility 3 export | Required layout and clock | Scope |
 | --- | --- | --- |
@@ -232,18 +232,45 @@ python -m strata trace ./network.sqlite --mode network --start 2026-03-12T08:00:
 
 CLI modes include `filename`, `path`, `sha256`, `ip`, `tcp`, `domain`, `account`, `task`, `service`, `registry`, `memory-process`, `memory-region`, `memory`, `directory`, `directory-changes`, `directory-auth`, `artifacts`, `network` and `transfers`. Use explicit values for the first ten. Command arguments can appear in shell history.
 
+## Flat memory analysis in the development checkout
+
+1. Choose **New case → Memory capture** and inspect a local, uncompressed flat RAM file. Select the **Capture platform** explicitly. Windows remains the default for older workflows and firewall text. Changing platform clears the firewall offset and disables the optional run until selected again.
+2. For Linux or macOS, create a case without enabling Volatility to scan for kernel banners. No external tools, symbols or CSVs are needed. Look in **Evidence coverage** for the selected platform, capture hash, skipped candidates and multiple builds.
+3. Open **Combined timeline → Investigation → Memory · kernel banners**. Clear UTC bounds, leave the release blank or enter an exact release such as `6.8.0-42-generic`. Expand **Source and verification** to compare the original byte position, length and SHA-256 against the capture. The length includes any final newline and excludes the terminating NUL.
+
+```sh
+python -m strata ingest ./linux.raw ./linux.sqlite --format memory --memory-os linux
+python -m strata ingest ./mac.raw ./mac.sqlite --format memory --memory-os macos
+python -m strata trace ./linux.sqlite ./mac.sqlite --mode memory-banner
+```
+
+The native reader searches for selected NUL-terminated ASCII Linux version strings and Darwin Kernel Version strings through 512 bytes. It retains the release, and for Darwin the XNU build and target. It omits the surrounding bytes, build user, host and compiler text. A file offset is a position in the original stream. No address translation is implied. The scan stops after 4,096 matches or 4,096 rejections and warns if it skips further candidates. Every copy stays separate and undated. Cached binaries and log strings can match. Verify the running kernel independently. An empty result cannot rule out a platform. AI previews hide banner identifiers by default. Explicit details disclose build identifiers, offsets and hashes.
+
+This mode expects contiguous flat RAM. It rejects several common container signatures but cannot identify all wrappers. Do not use compressed files, LiME containers, ELF or Mach-O cores, crash dumps or encrypted captures. STRATA does not acquire live RAM. Host architecture, capture architecture and installed plugin support are separate questions.
+
 ## Optional offline memory analysis
 
-Prepare a trusted separate Python installation with Volatility 3 and the necessary local Windows symbols. Set `STRATA_VOL_PYTHON` to its absolute interpreter path before launching STRATA. No additional engine or symbols are bundled. The integration uses the Volatility 3 CLI and the plugin names in [volatility.py](strata/volatility.py). The development smoke check used framework 2.28.2. Keep the analysis environment offline.
+Prepare a trusted separate Python installation with Volatility 3 and the necessary local symbols for the captured system. Set `STRATA_VOL_PYTHON` to its absolute interpreter path before launching STRATA. No additional engine or symbols are bundled. The integration uses the Volatility 3 CLI and the plugin names in [volatility.py](strata/volatility.py). The development smoke check used framework 2.28.2. Keep the analysis environment offline.
 
-1. Choose **New case → Memory capture** and inspect a flat RAM file. Select **Run Volatility 3 offline** or attach previously exported CSVs. Leave the engine disabled for firewall logs.
-2. Check **Evidence coverage** for the capture SHA-256, per-plugin CSV digest, versions, failures and skipped rows. The fixed plugin list runs sequentially with offline mode, isolated Python, private temporary files, a 30-minute limit and a 128 MiB CSV limit per plugin. The engine uses its installed symbol directories. A missing installation or complete plugin failure prevents case creation. Partial successes keep failed inputs visible. Generated CSVs are temporary. The case retains selected fields and derived source hashes.
+1. Choose **New case → Memory capture** and inspect a flat RAM file. Choose the capture platform and select **Run Volatility 3 offline** or attach previously exported CSVs. Leave the engine disabled for firewall logs.
+2. Check **Evidence coverage** for the capture SHA-256, per-plugin CSV digest, versions, failures and skipped rows. The fixed plugin list runs sequentially with offline mode, isolated Python, private temporary files, a 30-minute limit and a 128 MiB CSV limit per plugin. The engine uses its installed symbol directories. An unset or invalid interpreter path stops the requested run. If no plugin succeeds, Windows import stops. Linux and macOS keep their independent banner scan and per-plugin failure warnings. Partial successes keep failed inputs visible. Generated CSVs are temporary. The case retains selected fields and derived source hashes.
 3. Open **Combined timeline → Investigation → Memory**. Handle values and service records are observations. A PID can recur between processes. Service binary commands, memory bytes, disassembly and tree command columns are excluded. Treat case databases and exports as sensitive.
 
 ```sh
 python -m strata ingest ./capture.vmem ./ram.sqlite --format memory --volatility
 python -m strata trace ./ram.sqlite --mode memory-process
 ```
+
+For Linux and macOS the development checkout requests only the platform's pslist and lsmod plugins. Install matching symbols in the trusted Volatility package's symbol directories before analysis. Keep the exact symbol files, versions and digests with acquisition records. STRATA cannot verify which symbol table was appropriate. No symbols are fetched. The worker requests UTC and checks winter and summer conversions before macOS pslist because some plugin versions use local time. Zone-free output remains undated. Plugin metadata can include task names, numeric identifiers, addresses, capture hashes and derived CSV hashes. Check the original capture independently before attributing a process or module.
+
+```sh
+python -m strata ingest ./linux.raw ./linux-tasks.sqlite --format memory --memory-os linux --volatility
+python -m strata ingest ./mac.raw ./mac-tasks.sqlite --format memory --memory-os macos --volatility
+python -m strata trace ./linux-tasks.sqlite ./mac-tasks.sqlite --mode memory-kernel
+python -m unittest tests.test_raw_memory tests.test_offline_memory
+```
+
+The optional engine needs a supported translation layer and matching kernel build. Tests use synthetic bytes and generated task and module rows. They cover missing requirements and the renderer contract. They do not validate extraction from production captures or Apple silicon kernel layers. A Darwin ARM64 banner can be visible even when the plugin cannot construct the memory layer.
 
 ## Packet captures and transfer review
 
@@ -1003,7 +1030,7 @@ node --test tests/*.test.js
 
 For optional browser checks, run `python -m tests.check_layout` in a development environment with the project dependencies, Playwright for Python and Chromium installed. These checks generate a temporary synthetic case, allow only local app requests and inspect the rendered workbench at 320, 390, 1100 and 1440 CSS pixels.
 
-The offline self-test generates synthetic inputs in temporary storage and checks import, historical paths, SQLite integrity and both exports. In the development checkout it also exercises Linux and macOS artifacts, ext4 and APFS structures and task exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
+The offline self-test generates synthetic inputs in temporary storage and checks import, historical paths, SQLite integrity and both exports. In the development checkout it also exercises Linux and macOS artifacts, ext4 and APFS structures, flat RAM banners and task exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
 
 See the [Windows build](packaging/windows/README.md), [Linux build](packaging/linux/README.txt) and [Mac build](macos/README.md) instructions. The launcher at the root of a configured Mac checkout is for development and uses the adjacent virtual environment. Distribute the standalone archives from `dist/`. Run `python packaging/source.py` after building to generate a matching source ZIP, verify app sources inside available packages and refresh checksums. The [release checks](.github/workflows/release-checks.yml) run source tests on three operating systems and exercise the packaged Windows launcher.
 

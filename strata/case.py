@@ -18,7 +18,7 @@ from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, me
 from . import observables, registry_comparison, registry_recovery, registry_services, registry_startup
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
-from . import instants
+from . import instants, raw_memory
 from .paths import build_paths, _valid as valid_reference
 
 ZONE = zone.KIND
@@ -583,7 +583,7 @@ def _bin_content(opener, local, progress, warn):
 
 def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None, bin_content=None, bin_reference=None,
            history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None,
-           transcript_offset=None, transcript_zone=None, provenance=None, volume_uuid=None):
+           transcript_offset=None, transcript_zone=None, provenance=None, volume_uuid=None, raw_system=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -787,7 +787,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["tally"] = Tally()
             if kind in (PREFETCH, "Jump Lists"):
                 options["filename"] = ntpath.basename(label)
-            if kind == MEMORY:
+            if raw_system:
+                options.update(system=raw_system, digest=digest)
+            elif kind == MEMORY:
                 options.update(filename=label, provenance=provenance)
             if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS):
                 options["filename"] = label.rsplit("/", 1)[-1]
@@ -797,7 +799,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                         TASK_XML, *REGISTRY_SOURCES, *EXTRA):
                 options["check"] = progress.check
             progress(f"Reading {kind}", force=size >= 4 * 1024 * 1024)
-            reader = READERS[kind]
+            reader = raw_memory.read if raw_system else READERS[kind]
             if kind == STARTUP and re.fullmatch(
                     r"(?:\[ntfs:\d+:\d+\] )?ntuser\.dat", ntpath.basename(label), re.I):
                 reader = registry_startup.read_user
@@ -833,7 +835,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
     except (sqlite3.Error, ImportCancelled):
         raise
     except Exception as exc:  # Isolate corrupt inputs and report failures in the source inventory.
-        if kind in unix_artifacts.DISKS:
+        if raw_system or kind in unix_artifacts.DISKS:
             raise
         warn(f"{type(exc).__name__}: {exc}")
     if clock_counts:
@@ -1098,7 +1100,7 @@ def _publish(staging, output, progress):
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
           title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True,
           history_mode="wal", command_lines=False, firewall_offset=None, transcript_offset=None, transcript_zone=None,
-          volatility=False, shadow=None):
+          volatility=False, shadow=None, memory_os=None):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
@@ -1116,6 +1118,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
         shadow = ntfs_history.store_id(shadow)
         if not root.is_file() or fmt == "memory" or memory_dir is not None:
             raise ValueError("Use a disk image without attached memory for a separate historical case.")
+    raw_memory.validate(memory_os, fmt == "memory", firewall_offset)
     if type(volatility) is not bool or (volatility and (fmt != "memory" or memory_dir is not None)):
         raise ValueError("Run Volatility on a memory capture without attached CSVs.")
     if fmt == "memory":
@@ -1165,15 +1168,26 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
             if inputs is None:
                 if fmt == "memory":
                     before = _memory_stamp(root.lstat())
-                    ingest(db, firewall.KIND, root.name, lambda: _open_regular(root), local=True,
-                           progress=progress, firewall_offset=firewall_offset)
+                    system = memory_os or "windows"
+                    unix = system in raw_memory.PLATFORMS
+                    if unix:
+                        raw_memory.check_flat(root, _open_regular)
+                    sid = ingest(db, MEMORY if unix else firewall.KIND, root.name, lambda: _open_regular(root),
+                                 local=True, progress=progress, firewall_offset=firewall_offset,
+                                 raw_system=system if unix else None)
                     if before != _memory_stamp(root.lstat()):
                         raise ValueError("Capture changed during analysis. Results discarded.")
-                    if not db.execute("SELECT sha256 FROM sources WHERE sha256 IS NOT NULL").fetchone():
+                    digest, = db.execute("SELECT sha256 FROM sources WHERE id=?", (sid,)).fetchone()
+                    if not digest:
                         raise ValueError("Cannot verify the selected memory capture.")
+                    if unix:
+                        db.execute("CREATE TABLE memory_runs(source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)")
+                        info = {"Platform selected": raw_memory.PLATFORMS[system], "Mode": "Flat RAM · kernel banners",
+                                "Scope": "Undated strings only. Verify active kernel and symbols separately."}
+                        db.execute("INSERT INTO memory_runs VALUES (?,?)", (sid, json.dumps(info)))
                     if volatility:
                         from .volatility import analyze
-                        analyze(db, root, Path(folder), progress)
+                        analyze(db, root, Path(folder), progress, system, digest)
                         if before != _memory_stamp(root.lstat()):
                             raise ValueError("Capture changed during offline analysis. Results discarded.")
                     _reconstruct(db, progress)
