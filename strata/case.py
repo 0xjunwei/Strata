@@ -18,7 +18,7 @@ from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, me
 from . import observables, registry_comparison, registry_recovery, registry_services, registry_startup
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
-from . import instants, raw_memory
+from . import instants, memory_layout, raw_memory
 from .paths import build_paths, _valid as valid_reference
 
 ZONE = zone.KIND
@@ -583,7 +583,7 @@ def _bin_content(opener, local, progress, warn):
 
 def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None, bin_content=None, bin_reference=None,
            history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None,
-           transcript_offset=None, transcript_zone=None, provenance=None, volume_uuid=None, raw_system=None):
+           transcript_offset=None, transcript_zone=None, provenance=None, volume_uuid=None, raw_system=None, layout=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -788,7 +788,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if kind in (PREFETCH, "Jump Lists"):
                 options["filename"] = ntpath.basename(label)
             if raw_system:
-                options.update(system=raw_system, digest=digest)
+                options.update(system=raw_system, digest=digest, layout=layout)
             elif kind == MEMORY:
                 options.update(filename=label, provenance=provenance)
             if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS):
@@ -1170,11 +1170,18 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                     before = _memory_stamp(root.lstat())
                     system = memory_os or "windows"
                     unix = system in raw_memory.PLATFORMS
-                    if unix:
+                    with _open_regular(root) as stream:
+                        layout = memory_layout.inspect(stream, progress.check)
+                    if layout:
+                        if system != layout.system:
+                            raise ValueError("Choose the matching capture platform for this segmented file.")
+                        if volatility:
+                            raise ValueError("Disable Volatility for segmented memory. Analyze a verified layer separately.")
+                    elif unix:
                         raw_memory.check_flat(root, _open_regular)
                     sid = ingest(db, MEMORY if unix else firewall.KIND, root.name, lambda: _open_regular(root),
                                  local=True, progress=progress, firewall_offset=firewall_offset,
-                                 raw_system=system if unix else None)
+                                 raw_system=system if unix else None, layout=layout)
                     if before != _memory_stamp(root.lstat()):
                         raise ValueError("Capture changed during analysis. Results discarded.")
                     digest, = db.execute("SELECT sha256 FROM sources WHERE id=?", (sid,)).fetchone()
@@ -1184,6 +1191,9 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         db.execute("CREATE TABLE memory_runs(source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)")
                         info = {"Platform selected": raw_memory.PLATFORMS[system], "Mode": "Flat RAM · kernel banners",
                                 "Scope": "Undated strings only. Verify active kernel and symbols separately."}
+                        if layout:
+                            memory_layout.save(db, sid, layout)
+                            info.update(layout.summary(), Mode="Segmented memory · kernel banners")
                         db.execute("INSERT INTO memory_runs VALUES (?,?)", (sid, json.dumps(info)))
                     if volatility:
                         from .volatility import analyze

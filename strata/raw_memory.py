@@ -1,11 +1,13 @@
-"""Bounded kernel banner observations from an explicitly selected flat RAM file."""
+"""Bounded kernel banner observations in flat RAM and validated file-backed ranges."""
 import hashlib
 import re
 
 ACTION = "Kernel banner observed"
 PLATFORMS = {"linux": "Linux", "macos": "macOS"}
 FIELDS = ("Platform", "Kernel release", "XNU build", "Build target", "File offset",
-          "Banner bytes", "Banner SHA-256", "Capture SHA-256", "Context")
+          "Banner bytes", "Banner SHA-256", "Capture SHA-256", "Context", "Layout",
+          "Segment", "Header offset", "Segment file offset", "Segment file bytes",
+          "Address role", "Recorded address")
 LIMIT = 4096
 CHUNK = 1024 * 1024
 WIDTH = 512
@@ -28,13 +30,19 @@ def validate(system, capture, offset):
         raise ValueError("A firewall offset applies only to Windows memory or firewall logs.")
 
 
-def _blocks(stream, check):
+def _blocks(stream, check, region):
     """Keep enough lookahead to decide termination even across a read boundary."""
     data = b""
-    offset = 0
+    offset = region.file if region else 0
+    remaining = region.length if region else None
+    stream.seek(offset)
     while True:
         check()
-        block = stream.read(CHUNK)
+        block = stream.read(CHUNK if remaining is None else min(CHUNK, remaining))
+        if remaining is not None:
+            if remaining and not block:
+                raise ValueError("Short read in memory segment. Check the original file.")
+            remaining -= len(block)
         data += block
         stop = max(0, len(data) - WIDTH) if block else len(data)
         yield offset, data, stop
@@ -44,12 +52,15 @@ def _blocks(stream, check):
         data = data[stop:]
 
 
-def read(stream, emit, warn, *, system, digest, check):
+def read(stream, emit, warn, *, system, digest, check, layout=None):
     """Only retain validated version fields, never compiler, user or host text."""
     prefix = _PREFIX[system]
     count = rejected = 0
     releases = set()
-    for offset, data, stop in _blocks(stream, check):
+    # Restart lookahead at each boundary, even for adjacent addresses.
+    blocks = ((region, *block) for region in (layout.ranges if layout else (None,))
+              if not region or region.length for block in _blocks(stream, check, region))
+    for region, offset, data, stop in blocks:
         start = 0
         while 0 <= (index := data.find(prefix, start)) < stop:
             start = index + len(prefix)
@@ -70,8 +81,10 @@ def read(stream, emit, warn, *, system, digest, check):
             meta = {"Platform": platform, "Kernel release": match[1], "File offset": str(pos),
                     "Banner bytes": len(raw), "Banner SHA-256": hashlib.sha256(raw).hexdigest(),
                     "Capture SHA-256": digest,
-                    "Context": "String in flat memory. Copies, cached files and stale data can match. "
+                    "Context": "String in memory. Copies, cached files and stale data can match. "
                                "Verify the active kernel and symbols independently."}
+            if region:
+                meta.update(layout.locate(region, pos))
             if system == "macos":
                 meta.update({"XNU build": match[2], "Build target": match[3]})
             releases.add(match.groups())

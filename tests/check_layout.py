@@ -122,6 +122,51 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.locator("#aiJSON").text_content(), "")
                 self.assertTrue(page.is_disabled("#aiSubmit"))
 
+    def test_segmented_capture_coverage(self):
+        from strata import sample_tasks
+
+        for system, width in (("linux", 340), ("macos", 1366)):
+            source = self.case_file.parent / (system + "-segments.raw")
+            source.write_bytes(sample_tasks.lime([(i, b"x") for i in range(26)]) if system == "linux"
+                               else sample_tasks.core())
+            with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(self.base)
+                for button in ("libNew", "memory", "typePath"):
+                    page.press("#"+button, "Enter")
+                page.fill("#sourcePath", str(source))
+                page.press("#inspect", "Enter")
+                page.wait_for_selector("#capturePanel")
+                self.assertIn("file-backed bytes", page.inner_text("#captureHelp"))
+                self.assertTrue(page.is_disabled("#create"))
+                page.press('input[name="memoryOS"][value="windows"]', "ArrowRight")
+                if system == "macos":
+                    page.keyboard.press("ArrowRight")
+                self.assertTrue(page.is_disabled("#runVol"))
+                self.assertTrue(page.is_disabled("#firewallOffset"))
+                page.fill("#name", "Segments "+system)
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                page.press("#view", "Enter")
+                page.locator("#caseTitle").filter(has_text="Segments "+system).wait_for()
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                panel = page.locator(".memoryMap")
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                panel.locator("article").first.wait_for()
+                if system == "linux":
+                    panel.get_by_role("button", name="Next").press("Enter")
+                    panel.get_by_text("Segment 26", exact=True).wait_for()
+                    self.assertIn("File offset 857", panel.inner_text())
+                    panel.get_by_role("button", name="Previous").press("Enter")
+                    panel.get_by_text("Segment 1", exact=True).wait_for()
+                else:
+                    self.assertIn("0xffff800000000040", panel.inner_text())
+                    self.assertIn("No bytes in file", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_flat_capture_platform_and_review(self):
         from strata import sample_tasks
 

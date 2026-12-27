@@ -1,0 +1,134 @@
+"""Segmented capture fixtures only. No acquired memory or external engine."""
+from contextlib import closing
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from strata import assistant, case, combined, investigation, memory_layout, notebook, raw_memory, sample_tasks, timeline, web
+from strata.manager import readonly
+
+
+def changed(data, offset, fmt, value):
+    buf = bytearray(data)
+    struct.pack_into("<"+fmt, buf, offset, value)
+    return bytes(buf)
+
+
+class Segments(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.notes = notebook.Notebook(self.root/"library")
+
+    def build(self, system, data):
+        src = self.root / (system + ".mem")
+        src.write_bytes(data)
+        dest = src.with_suffix(".sqlite")
+        with patch.object(raw_memory, "CHUNK", 23):
+            case.build(src, dest, fmt="memory", memory_os=system)
+        self.assertEqual(src.read_bytes(), data)
+        self.assertNotIn(b"OMIT_", dest.read_bytes())
+        return dest
+
+    def test_physical_and_virtual_ranges_hashes_exports_and_privacy(self):
+        paths = []
+        for system, raw, pos, address, role, missing in (
+                ("linux", sample_tasks.lime(), 68, "0x20000000001003", "Physical address", 0),
+                ("macos", sample_tasks.core(), 515, "0xffff800000000043", "Virtual address", 4160)):
+            path = self.build(system, raw)
+            paths.append(path)
+            with closing(readonly(path)) as db:
+                page = web.query(db, "memory-map", {})
+                self.assertEqual(page["sha256"], sha256(raw).hexdigest())
+                self.assertEqual(page["coverage"]["Address role"], role)
+                self.assertEqual(page["coverage"]["Address gaps between segments"], 1)
+                self.assertEqual(page["coverage"]["Unbacked segment bytes"], str(missing))
+                self.assertEqual(page["segments"][1]["segment"], 2)
+                if system == "macos":
+                    self.assertIsNone(page["segments"][0]["file_offset"])
+                    self.assertEqual(page["segments"][1]["mapped_start"], "0xffff800000000040")
+                self.assertEqual(timeline.histogram(db, {})["undated"], 1)
+                hit, = timeline.page(db, {})["records"]
+                self.notes.save(path, hit["id"], "Compare range")
+            record, = investigation.scan([path], "memory-banner")["records"]
+            self.assertIsNone(record["time"])
+            d = record["details"]
+            self.assertEqual(d["Recorded address"], address)
+            self.assertEqual(d["Address role"], role)
+            self.assertEqual(d["File offset"], str(pos))
+            self.assertEqual(d["Segment"], "2")
+            self.assertEqual(d["Banner SHA-256"], sha256(raw[pos:pos+int(d["Banner bytes"])]).hexdigest())
+            self.assertEqual(d["Capture SHA-256"], page["sha256"])
+            args = {"scope": "timeline", "paths": True}
+            self.assertNotIn(address, json.dumps(assistant.preview(path, self.notes, args)))
+            self.assertIn(address, json.dumps(assistant.preview(path, self.notes, dict(args, details=True))))
+        query = {"scope": "findings", "time_scope": "undated"}
+        page = combined.page(paths, query, lambda _: self.notes)
+        self.assertEqual(len(page["records"]), 2)
+        for fmt in ("csv", "json"):
+            data = b"".join(combined.export(paths, query, lambda _: self.notes, fmt, page["fingerprint"]))
+            for text in (b"Physical address", b"0xffff800000000043", b"Compare range", b"File offset 68"):
+                self.assertIn(text, data)
+            self.assertNotIn(b"OMIT_", data)
+
+    def test_no_crossing_and_map_without_events(self):
+        # Adjacent Mach-O file bytes separated by different virtual mappings.
+        data = sample_tasks.core(0x01000007)
+        size = len(data)-513
+        data = changed(data, 104+48, "Q", size-1)
+        data = changed(data, 176+40, "Q", len(data)-2)
+        data = changed(data, 176+48, "Q", 2)
+        data = changed(data, 176+32, "Q", 2)
+        path = self.build("macos", data)
+        self.assertFalse(investigation.scan([path], "memory-banner")["records"])
+        with closing(readonly(path)) as db:
+            self.assertEqual(memory_layout.page(db)["coverage"]["Layout"], "Mach-O core · x86_64")
+        path = self.build("linux", sample_tasks.lime([(i, b"x") for i in range(26)]))
+        with closing(readonly(path)) as db:
+            self.assertEqual(len(memory_layout.page(db)["segments"]), 25)
+            last, = web.query(db, "memory-map", {"offset": "25"})["segments"]
+            self.assertEqual(last["address_end"], "0x19")
+            self.assertEqual(last["file_offset"], str(25*33+32))
+        result = subprocess.run([sys.executable, "-X", "utf8", "-m", "strata", "memory-map", path],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(len(json.loads(result.stdout)["segments"]), 26)
+
+    def test_reject_inconsistent_or_unsupported_layouts(self):
+        lime, core = sample_tasks.lime(), sample_tasks.core()
+        invalid = [lime[:-1], lime+b"x", core[:-1], core[:100], b"LiME", b"\xfe\xed\xfa\xcf",
+                   sample_tasks.lime([(1, b"xy"), (2, b"z")])]
+        for offset, fmt, value in ((4, "I", 2), (24, "Q", 1), (33, "I", 0), (41, "Q", 2**64-1)):
+            invalid.append(changed(lime, offset, fmt, value))
+        for offset, fmt, value in ((4, "I", 7), (12, "I", 2), (16, "I", 10000), (20, "I", 215),
+                                   (32, "I", 0xff), (36, "I", 0), (36, "I", 73), (104+64, "I", 1),
+                                   (104+68, "I", 8), (104+24, "Q", 2**64-1), (104+40, "Q", 32),
+                                   (104+32, "Q", 1), (176+40, "Q", 512), (176+24, "Q", 0x1000)):
+            invalid.append(changed(core, offset, fmt, value))
+        for i, data in enumerate(invalid):
+            with self.subTest(case=i), self.assertRaises(ValueError):
+                memory_layout.inspect(BytesIO(data))
+        with patch.object(memory_layout, "LIMIT", 1):
+            with self.assertRaises(ValueError):
+                memory_layout.inspect(BytesIO(lime))
+        def cancel():
+            raise case.ImportCancelled
+        with self.assertRaises(case.ImportCancelled):
+            memory_layout.inspect(BytesIO(core), cancel)
+
+    def test_wrong_platform_and_no_invalid_fallback(self):
+        src, dest = self.root/"ram", self.root/"invalid.sqlite"
+        for data, platform, engine in ((sample_tasks.lime(), "macos", False),
+                                        (sample_tasks.core(), "windows", False),
+                                        (sample_tasks.core(), "macos", True),
+                                        (sample_tasks.lime()[:-1], "linux", False)):
+            src.write_bytes(data)
+            with self.assertRaises(ValueError):
+                case.build(src, dest, fmt="memory", memory_os=platform, volatility=engine)
+            self.assertFalse(dest.exists())

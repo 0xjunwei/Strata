@@ -42,3 +42,27 @@ BANNERS = {
 
 def flat(system):
     return bytes(4093) + BANNERS[system] + b"\x00OMIT_NEIGHBOUR\x00" + bytes(8192)
+
+
+def lime(regions=None):
+    import struct
+    if regions is None:
+        regions = [(0, b"x"), (0x20000000001000, b"abc"+BANNERS["linux"]+b"\0")]
+    return b"".join(struct.pack("<IIQQ8x", 0x4C694D45, 1, start, start+len(data)-1) + data
+                    for start, data in regions)
+
+
+def core(cpu=0x0100000C):
+    import struct
+    # A completely unbacked range, a high-VM stack and ordinary bytes.
+    # The banner in the padding is a decoy and must never be indexed.
+    data = b"abc"+BANNERS["macos"]+b"\0"
+    header = struct.pack("<8I", 0xFEEDFACF, cpu, 0, 4, 3, 216, 0, 0)
+
+    def segment(base, size, file, length, flags):
+        return struct.pack("<II16s4Q4I", 25, 72, b"OMIT_LABEL", base, size, file, length, 3, 3, 0, flags)
+
+    commands = (segment(0x1000, 4096, 0, 0, 0)
+                + segment(0xffff800000000000, len(data)+64, 512, len(data), 1)
+                + segment(0x2000, 1, 512+len(data), 1, 0))
+    return (header+commands+BANNERS["macos"]+b"\0").ljust(512, b"\0") + data + b"x"
