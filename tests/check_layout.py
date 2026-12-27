@@ -52,11 +52,12 @@ class WorkbenchLayout(unittest.TestCase):
         page.click("#" + tab)
 
     def test_ext4_import_and_volume_switch(self):
-        from strata import sample_ext4
+        from strata import sample_ext4, sample_tasks
         from tests.test_images import mbr, ntfs
 
         source = self.case_file.parent / "volumes.raw"
         source.write_bytes(mbr(ntfs(), sample_ext4.image()))
+        memory = next(sample_tasks.folders(self.case_file.parent))
         for width in (320, 1366):
             with self.subTest(width=width), closing(self.browser.new_page(
                     viewport={"width": width, "height": 810})) as page:
@@ -77,14 +78,43 @@ class WorkbenchLayout(unittest.TestCase):
                 choices.last.press("Space")
                 self.assertTrue(choices.last.is_checked())
                 self.assertTrue(page.is_hidden("#commandPanel"))
-                self.assertTrue(page.is_hidden("#memoryPanel"))
+                self.assertTrue(page.is_visible("#memoryPanel"))
+                self.assertFalse(page.is_checked("#attachMemory"))
                 self.assertTrue(page.locator("#volumes").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#attachMemory", "Space")
+                page.fill("#memoryPath", str(memory))
+                page.press("#memoryInspect", "Enter")
+                page.locator("#memoryFiles input").press("Space")
+                self.assertTrue(page.locator("#memoryOptions").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 page.fill("#name", f"Linux {width}")
                 page.click("#create")
                 page.wait_for_selector("#view")
-                self.assertIn("13 records", page.locator("#jobMessage").inner_text())
+                self.assertIn("14 records", page.locator("#jobMessage").inner_text())
                 if width == 320:
                     page.click("#reset")
+
+    def test_memory_task_reviewer(self):
+        from strata import sample_tasks
+
+        for folder, width, expected in zip(sample_tasks.folders(self.case_file.parent), (355, 1366),
+                                            ("TID 81", "Zone unspecified")):
+            path = folder.with_suffix(".sqlite")
+            case.build(folder, path)
+            with closing(self.browser.new_page(viewport={"width": width, "height": 820})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base+self.app.register(path))
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.get_by_role("option", name="Memory · processes", exact=True).click()
+                page.fill("#traceValue", "73")
+                page.press("#traceRun", "Enter")
+                page.locator("#traceRows summary").first.press("Enter")
+                panel = page.locator("#traceRows")
+                self.assertIn(expected, panel.inner_text())
+                self.assertNotIn("OMIT_", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
     def test_inode_history_preserves_grouping(self):
         from strata import sample_apfs, sample_ext4

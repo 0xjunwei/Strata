@@ -92,10 +92,12 @@ function investigationPanel(cases){
   }
   function item(r){
     const d=r.details, fields=Object.keys(r.matches).map(k=>esc(k)).join(" · ");
+    const task=["Linux memory task observed","macOS memory process observed"].includes(r.action);
     const process=r.action==="Memory process observed";
     const endpoints=d.SourceIp && d.DestinationIp?d.SourceIp+" → "+d.DestinationIp:null;
     const packet=r.kind==="Packet capture";
-    const info=process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
+    const info=task?[d["Task name"],d["CSV method"],d.PPID && "PPID "+d.PPID,d["Creation time status"]]:
+      process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
       ["linux","macos","ext4","apfs"].includes(result.mode)?

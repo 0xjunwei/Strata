@@ -275,8 +275,10 @@ function showVolumes(data) {
   if(data.volumes.some(v=>v.filesystem==="APFS")){
     notes.push("APFS volumes share container space. Confirm the slot and UUID. Size and hash cover the container partition. Snapshots, encrypted and sealed volumes are excluded.");
   }
-  if(data.volumes.length>1 && data.volumes.some(v=>!v.filesystem || v.filesystem==="NTFS")){
-    notes.push("Switching volumes clears the transcript time setting, command-line opt-in and memory CSV selections.");
+  if(data.volumes.length>1){
+    notes.push(data.volumes.some(v=>!v.filesystem || v.filesystem==="NTFS")?
+      "Switching volumes clears the transcript time setting, command-line opt-in and memory CSV selections.":
+      "Switching volumes clears memory CSV selections.");
   }
   if (data.member) notes.unshift("ZIP member · "+data.member+" · STRATA verifies the disk during import without extracting a copy.");
   for (const text of notes) {
@@ -298,7 +300,7 @@ function showVolumes(data) {
       resetMemoryAttachment();
       const unix=["ext4","APFS"].includes(v.filesystem);
       hidden("commandPanel",unix);
-      hidden("memoryPanel",unix);
+      hidden("memoryPanel",false);
       hidden("historyPanel",unix);
       hidden("registryPanel",unix);
       transcript.reset(!unix);
@@ -348,7 +350,7 @@ async function inspectSource(path) {
     hidden("historyPanel",capture || unix || kind==="folder" && !result.history_mains);
     hidden("registryPanel",capture || unix);
     hidden("commandPanel",capture || needsVolume || unix);
-    hidden("memoryPanel",kind==="folder" || needsVolume || unix);
+    hidden("memoryPanel",kind==="folder" || needsVolume);
     hidden("manual");
   } catch(error) {
     if(current===revision) message("sourceError",error.message);

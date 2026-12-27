@@ -68,7 +68,7 @@ const hints = {
   "macOS quarantine":"Launch Services main database only. Check WAL coverage and corroborate file activity separately.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
-  "Memory observations":"Volatility CSVs from an artifact folder. Times describe process creation, module load or endpoint creation. Check the recorded CSV clock and UTC conversion. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
+  "Memory observations":"Volatility CSVs. Check the recorded clock, UTC conversion and capture. Task names may be shortened or changed. Linux TIDs can differ from PIDs. Verify account context and PID reuse independently.",
   "USN Journal":"One change record can accumulate several reasons. Close alone does not establish a person opened the file.",
   "MFT":"Metadata reflects the record at acquisition. Its timestamps do not date a deletion.",
   "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion. Verify any $R match independently. Pairing uses names in one folder.",

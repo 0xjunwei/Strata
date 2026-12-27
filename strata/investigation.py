@@ -167,7 +167,7 @@ def _match(mode, key, row, data):
     if mode.startswith("memory"):
         if kind != case.MEMORY or (key is not None and data.get("PID") != key):
             return {}
-        if mode == "memory-process" and action != "Memory process observed":
+        if mode == "memory-process" and action not in ("Memory process observed", *case.memory.UNIX_ACTIONS.values()):
             return {}
         if mode == "memory-region" and action != "Memory region flagged":
             return {}
@@ -203,6 +203,9 @@ def _record(index, row, data, roles, mode):
         details["DNS addresses"] = ", ".join(map(str, data["DNS addresses"][:32]))
     if kind == case.MEMORY:
         details.update(case.memory.clock_citation(data))
+        if action in case.memory.UNIX_ACTIONS.values():
+            details.update({k: str(v) for k, v in case.memory.citation(data).items()
+                            if k in case.memory.UNIX_FIELDS})
     stages = list(dict.fromkeys(_stages(kind, action, data, roles))) if mode in FILE_TYPES else []
     if mode in DIRECTORY_MODES:
         stages = [directory.family(data["Event ID"])]
@@ -390,6 +393,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     stages, limits = [], LIMITS
     if mode in FILE_TYPES:
         stages = list(STAGES)
+    if mode in ("memory", "memory-process"):
+        limits += (" Task names can be abbreviated or changed. Linux TIDs identify tasks within a capture. "
+                   "Numeric IDs alone cannot establish a user, a process lifetime or a cross-host link.")
     if mode in case.unix_artifacts.PLATFORMS:
         limits = ("Compare each source and host. UTC bounds exclude undated observations. " +
                   ("Authentication alone does not prove a session. Cron and service settings do not prove execution."

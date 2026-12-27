@@ -16,7 +16,7 @@ This is an early investigative aid. Validate important findings against the orig
 | --- | --- | --- | --- |
 | Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron | Launch agents, daemons and quarantine |
 | Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
-| Memory | Selected offline Volatility 3 outputs | Native outputs pending | Native outputs pending |
+| Memory | Selected Volatility 3 CSVs and optional offline runner | Volatility 3 Linux pslist CSV | Volatility 3 Mac pslist CSV |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
 
 Tests use generated fixtures. The platform columns describe evidence formats. Running the workbench on a given operating system does not establish support for all its artifacts.
@@ -68,6 +68,25 @@ python -m strata trace ./selected.sqlite --mode macos
 This experimental reader checks metadata block checksums and reads current directory entries from the highest supported checkpoint on a 4 KiB layout with a contiguous descriptor area. The four inode clocks retain Unix nanoseconds. Use the undated filter for values finer than the timeline's 100 ns resolution. Exact investigation matches use recorded spelling, even on a case-insensitive volume.
 
 The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmlink merging, symlink targets, compressed and sparse file contents, and deleted files. It does not validate the complete container or replay transactions. Check import warnings for skipped volumes and files. Large or unsupported trees can stop import. Limits include 100,000 names and inodes each, 64 directory levels, 500,000 records per tree, 65,536 metadata block reads per pass, 64 MiB per selected file and 1 GiB of selected file contents. Tests use synthetic structures, including sibling volumes and GPT and MBR partitions. Independent validation on a populated production macOS filesystem is still needed.
+
+### Compare memory tasks in the development checkout
+
+Use a separate **Artifact folder** per host and capture. Alternatively, inspect an image, select the correct volume and check **Add Volatility CSVs from the same host**. Select each CSV explicitly. A disk and an export in one case still need independent host and acquisition verification. The built-in offline engine currently targets Windows flat RAM only.
+
+| Volatility 3 export | Required layout and clock | Scope |
+| --- | --- | --- |
+| [linux.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/linux/pslist.py) | `linux.pslist.csv` or `linux.pslist.PsList.csv` with OFFSET (V), PID, TID, PPID, COMM, UID, GID, EUID, EGID and CREATION TIME | A task can be a thread. PID filters do not match TID or PPID. Check namespaces and capture context. |
+| [mac.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/pslist.py) | `mac.pslist.csv` or `mac.pslist.PsList.csv` with OFFSET, NAME, PID, UID, GID, Start Time and PPID | A zone-free Start Time remains undated. Verify the exporting tool's time handling independently. |
+
+Generate the CSV offline on a trusted analysis system with Volatility 3 and matching local symbol tables. Linux requires symbols matching the captured kernel build and banner. macOS requires matching kernel symbols for a supported build and architecture. Check the plugin requirements, capture format and symbol selection there. STRATA reads the export and cannot confirm the symbols, completeness, host or capture hash from a CSV. Keep those records with the acquisition. Use UTF-8 CSV with one header and no tool banner. Each Linux or macOS export is limited to 128 MiB, 250,000 nonempty data rows, 64 columns and 64 KiB per logical row. Inspect **Evidence coverage** for omissions.
+
+Open **Combined timeline → Investigation → Memory · processes**. Search by PID or leave it blank. Verify the CSV digest, row, offset, clock basis and identifiers in **Source and verification**. Only explicit offsets or UTC markers enter the UTC sequence at representable precision. Kernel names are mutable labels. Do not infer a user, an executable path, a unique lifetime or a link between captures from a label or numeric ID. The parser excludes argument columns and dump output. Explicit AI details can include sensitive task names and numeric IDs.
+
+```sh
+python -m strata ingest ./linux-memory ./linux-memory.sqlite
+python -m strata ingest ./mac-memory ./mac-memory.sqlite
+python -m strata trace ./linux-memory.sqlite ./mac-memory.sqlite --mode memory-process --value 73
+```
 
 ## What's new in 0.24.0
 

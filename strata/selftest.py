@@ -88,6 +88,18 @@ def _apfs(root):
               "APFS artifact provenance")
 
 
+def _task_exports(root):
+    from . import investigation, sample_tasks
+    paths = []
+    for folder in sample_tasks.folders(root):
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest)
+        paths.append(dest)
+    rows = investigation.scan(paths, "memory-process", "73")["records"]
+    check(len(rows) == 2 and rows[0]["details"]["TID"] == "81" and rows[1]["time"] is None,
+          "Linux and macOS memory task clocks")
+
+
 def run():
     check(callable(open_vmdk), "VMDK reader")
     for filename, _ in [*HOME.values(), *VIEW.values()]:
@@ -98,6 +110,7 @@ def run():
         _unix_folders(root)
         _ext4(root)
         _apfs(root)
+        _task_exports(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)
