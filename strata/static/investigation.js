@@ -105,6 +105,9 @@ function investigationPanel(cases){
       [d.Platform,d["CSV method"],d.Offset && "Offset "+d.Offset,d["Module base"] && "Base "+d["Module base"],
        d["Code size"] && "Code size "+d["Code size"],d["Module size"] && "Size "+d["Module size"],
        d["Size (bytes)"] && d["Size (bytes)"]+" bytes"]:
+      r.action==="Memory network endpoint"?
+      [d.Platform,d["CSV method"],d["Task name"] || d.Owner,d.PID && "PID "+d.PID,d.TID && "TID "+d.TID,
+       d.NetNS && "NetNS "+d.NetNS,d.FD && "FD "+d.FD,d.State,"Direction unrecorded"]:
       task?[d["Task name"],d["CSV method"],d.PPID && "PPID "+d.PPID,d["Creation time status"]]:
       process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],

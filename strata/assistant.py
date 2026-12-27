@@ -103,6 +103,16 @@ def _record(row, args):
             if isinstance(data, dict):
                 result["details"] = case.raw_memory.citation(data)
         return result
+    if row["kind"] == case.MEMORY and row["action"] == case.memory.NETWORK:
+        result.update(path="[memory endpoint]", entity="source observation")
+        if args.get("details") is True:
+            result.update({k: row[k] for k in ("locator", "sha256")})
+            data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                allowed = (*case.memory.SOCKET_FIELDS, "Owner", "Offset (P)", "Offset (V)", "Created (UTC)",
+                           "Time basis", "Creation time status", *case.memory.run_citation(data))
+                result["details"] = {k: v for k, v in case.memory.citation(data).items() if k in allowed}
+        return result
     kernel = row["action"] == case.memory.KERNEL
     if row["kind"] == case.MEMORY and (kernel or row["action"] in case.memory.UNIX_ACTIONS.values()):
         result.update(path="[kernel module]" if kernel else "[memory task]", entity="source observation")

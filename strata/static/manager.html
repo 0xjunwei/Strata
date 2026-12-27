@@ -162,6 +162,7 @@
           <div id="memoryOptions" hidden>
             <p>Select Volatility 3 CSVs from the same host. Use linux.pslist.csv for Linux tasks or mac.pslist.csv for macOS processes. Windows exports include processes, DLLs, sessions, handles, services, malfind and network observations. STRATA checks this folder only.</p>
             <p>For undated kernel modules use windows.modules.csv, linux.lsmod.csv or mac.lsmod.csv.</p>
+            <p>For TCP and UDP sockets use linux.sockstat.csv or mac.netstat.csv. Socket rows alone cannot establish traffic direction.</p>
             <div class="inputRow">
               <input id="memoryPath" type="text" aria-label="Volatility CSV folder" placeholder="Full folder path" spellcheck="false">
               <button type="button" class="outline" id="memoryBrowse">Browse…</button>

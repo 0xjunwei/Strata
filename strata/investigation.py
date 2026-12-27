@@ -216,6 +216,9 @@ def _record(index, row, data, roles, mode):
             details = {k: str(v) for k, v in case.raw_memory.citation(data).items()}
         elif action == case.memory.KERNEL:
             details = {k: str(v) for k, v in case.memory.citation(data).items() if k in case.memory.KERNEL_FIELDS}
+        elif action == case.memory.NETWORK:
+            details.update({k: str(v) for k, v in case.memory.citation(data).items()
+                            if k in case.memory.SOCKET_FIELDS or k == "Owner"})
         elif action in case.memory.UNIX_ACTIONS.values():
             details.update({k: str(v) for k, v in case.memory.citation(data).items()
                             if k in case.memory.UNIX_FIELDS})
@@ -409,6 +412,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     results.sort(key=lambda r: (r["time"] is None, instants.key(r["time"]), r["case_index"], r["id"]))
     _process_views(results)
     stages, limits = [], LIMITS
+    if mode in ("memory", "network", "tcp", "ip"):
+        limits += (" Socket endpoints alone cannot establish traffic, direction or ownership. "
+                   "Clear UTC bounds to include undated observations.")
     if mode in ("memory", "memory-banner"):
         limits += (" Kernel banners are undated strings. File offsets are byte positions in the input. "
                    "Cached copies can differ from the active kernel. Clear UTC bounds to see them.")

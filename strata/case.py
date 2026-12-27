@@ -386,7 +386,7 @@ def inspect_memory(folder, names=None):
         if _regular(st):
             found[path.name] = _memory_stamp(st)
     if not found:
-        raise ValueError("No pslist, dlllist, sessions, netscan or netstat CSV exports found directly in this folder.")
+        raise ValueError("No supported Volatility CSV exports found directly in this folder. Check the filenames.")
     if names is None:
         return found
     if (not isinstance(names, (list, tuple)) or not names or

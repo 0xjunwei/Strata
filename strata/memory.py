@@ -27,6 +27,16 @@ _ROW_LIMIT = 64 * 1024
 _UNIX_ROWS = 250_000
 _UNIX_BYTES = 128 << 20
 UNIX_ACTIONS = {"linux": "Linux memory task observed", "mac": "macOS memory process observed"}
+NETWORK = "Memory network endpoint"
+SOCKET_FIELDS = ("Platform", "Task name", "PID", "TID", "NetNS", "FD", "Family", "Socket type",
+                 "Offset", "Protocol", "State", "Local address", "Local port", "Foreign address",
+                 "Foreign port", "Direction", "CSV method", "Context")
+_SOCKET_FILE = re.compile(r"(?:^|[._ -])(?:(linux)\.sockstat(?:\.sockstat)?|(mac)\.netstat(?:\.netstat)?)\.csv\Z")
+_SOCKET_HEADERS = {
+    "linux": {"netns", "processname", "pid", "tid", "fd", "sockoffset", "family", "type", "proto",
+              "sourceaddr", "sourceport", "destinationaddr", "destinationport", "state", "filter"},
+    "mac": {"offset", "proto", "localip", "localport", "remoteip", "remoteport", "state", "process"},
+}
 UNIX_FIELDS = ("Platform", "Task name", "TID", "UID", "GID", "EUID", "EGID", "PID", "PPID", "Context", "CSV method")
 KERNEL = "Kernel module observed"
 KERNEL_FIELDS = ("Platform", "Kernel module", "Offset", "Module base", "Module size",
@@ -42,7 +52,7 @@ _MODULE_HEADERS = {
 def supported(name):
     """Match e.g. ws-pslist.csv and windows.pslist.PsList.csv."""
     name = ntpath.basename(name).casefold()
-    return bool(_MODULE_FILE.search(name) or re.search(
+    return bool(_MODULE_FILE.search(name) or _SOCKET_FILE.search(name) or re.search(
         r"(?:^|[._ -])(?:pslist|psscan|pstree|sessions|netscan|netstat|dlllist|handles|svcscan|malfind)\.csv\Z", name))
 
 
@@ -167,7 +177,47 @@ def _network(row):
     # establish which peer initiated traffic, including for a closed socket.
     meta["Direction"] = "Not recorded"
     label = f"{proto} · Local {endpoints[0]} · Foreign {endpoints[1]}"
-    return label, "Memory network endpoint", meta
+    return label, NETWORK, meta
+
+
+def _socket(system, row):
+    """Map the exported socket ends, never infer initiation, bytes sent or ownership."""
+    linux = system == "linux"
+    proto = row["proto"]
+    if proto not in ("TCP", "UDP") or (linux and row["family"] not in ("AF_INET", "AF_INET6")):
+        return None
+    if linux:
+        if row["type"] != {"TCP": "STREAM", "UDP": "DGRAM"}[proto]:
+            raise ValueError
+        name, pid = row["processname"], row["pid"]
+        local, remote = row["sourceaddr"], row["destinationaddr"]
+        lport, rport = row["sourceport"], row["destinationport"]
+        extra = {"TID": _number(row["tid"]), "NetNS": _number(row["netns"]), "FD": _number(row["fd"]),
+                 "Family": row["family"], "Socket type": row["type"]}
+        if extra["TID"] is None:
+            raise ValueError
+        context = "Source and destination are socket endpoints. Verify namespace and task lifetime."
+    else:
+        # mac.netstat renders task labels (which can contain a slash) as name/pid.
+        name, sep, pid = (row["process"] or "").rpartition("/")
+        if not sep:
+            raise ValueError
+        local, remote = row["localip"], row["remoteip"]
+        lport, rport = row["localport"], row["remoteport"]
+        extra = {}
+        context = "Local and remote are socket endpoints. Verify the process label and lifetime."
+    if pid is None or (name and (len(name) > 256 or not name.isprintable())):
+        raise ValueError
+    version = ipaddress.ip_address(local).version
+    if (linux and version != (4 if row["family"] == "AF_INET" else 6)
+            or remote is not None and ipaddress.ip_address(remote).version != version):
+        raise ValueError
+    label, action, meta = _network(dict(proto=proto, state=row["state"], owner=None, pid=pid,
+                                       localaddr=local, localport=lport, foreignaddr=remote, foreignport=rport))
+    meta.update(extra, Platform="Linux" if linux else "macOS", Context=context,
+                Offset=_module_hex(row["sockoffset" if linux else "offset"], 16))
+    meta["Task name"] = name or None
+    return label, action, {k: v for k, v in meta.items() if v is not None}, None
 
 
 def _module_hex(value, digits):
@@ -385,10 +435,13 @@ def citation(details):
             value = details.get(key)
             if isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable():
                 fields[key] = value
-        for key in ("UID", "GID", "EUID", "EGID", "TID"):
+        for key in ("UID", "GID", "EUID", "EGID", "TID", "NetNS", "FD"):
             value = details.get(key)
             if type(value) is int and 0 <= value < 2**32:
                 fields[key] = value
+        for key, choices in (("Family", ("AF_INET", "AF_INET6")), ("Socket type", ("STREAM", "DGRAM"))):
+            if details.get(key) in choices:
+                fields[key] = details[key]
     for key in ("PID", "PPID", "Session ID"):
         value = details.get(key)
         if type(value) is int and 0 <= value < 2**32:
@@ -411,6 +464,8 @@ def citation(details):
             fields[key] = value
     if details.get("Direction") == "Not recorded":
         fields["Direction"] = "Not recorded"
+        if details.get("CSV method") in ("netstat", "netscan", "sockstat"):
+            fields["CSV method"] = details["CSV method"]
     for side in ("Local", "Foreign"):
         addr, port = side + " address", side + " port"
         value = details.get(addr)
@@ -432,17 +487,26 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                        ntpath.basename(filename or "").casefold())
     module = _MODULE_FILE.search(ntpath.basename(filename or "").casefold())
     kernel = (module[1] or module[2]) if module else None
-    rows = _rows(stream, check, _UNIX_BYTES if system or kernel else None)
+    socket_file = _SOCKET_FILE.search(ntpath.basename(filename or "").casefold())
+    sockets = (socket_file[1] or socket_file[2]) if socket_file else None
+    bounded = system or kernel or sockets
+    rows = _rows(stream, check, _UNIX_BYTES if bounded else None)
+    excluded = 0
     try:
         _, header = next(rows, (0, []))
         fields = [re.sub(r"[ _]", "", h.strip().casefold()) for h in header]
         kinds = [kind for kind, required in _HEADERS.items() if required.issubset(fields)]
-        if len(fields) != len(set(fields)) or "" in fields or len(fields) > 64 or (not kernel and len(kinds) != 1):
+        if (len(fields) != len(set(fields)) or "" in fields or len(fields) > 64
+                or not kernel and not sockets and len(kinds) != 1):
             warn("Missing, ambiguous or unsupported Volatility CSV headers")
             return
         method = re.split(r"[._ -]", ntpath.basename(filename).lower())[-2] if filename and supported(filename) else None
         expected = {"psscan": "pslist", "pstree": "pslist", "netscan": "network", "netstat": "network"}
-        if kernel:
+        if sockets:
+            if set(fields) - {"treedepth"} != _SOCKET_HEADERS[sockets]:
+                warn("Socket filename and Volatility CSV schema disagree. Check the export.")
+                return
+        elif kernel:
             schema = set(fields) - {"treedepth"}
             reduced = (kernel == "linux" and provenance and provenance.get("Plugin") == "linux.lsmod.Lsmod"
                        and schema == {"offset", "modulename", "codesize"})
@@ -458,7 +522,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
             warn("Filename and Volatility CSV schema disagree. Check the export.")
             return
         for number, (line, values) in enumerate(rows, 1):
-            if (system or kernel) and number > _UNIX_ROWS:
+            if bounded and number > _UNIX_ROWS:
                 warn("Stopped at the Volatility CSV row limit.")
                 return
             locator = f"CSV row {line}"
@@ -468,7 +532,16 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
             row = {k: None if v.strip().casefold() in _ABSENT else v.strip()
                    for k, v in zip(fields, values)}
             try:
-                path, action, meta, created = _kernel_module(kernel, row) if kernel else _observation(kinds[0], row)
+                if sockets:
+                    observation = _socket(sockets, row)
+                    if observation is None:
+                        excluded += 1
+                        continue
+                    path, action, meta, created = observation
+                elif kernel:
+                    path, action, meta, created = _kernel_module(kernel, row)
+                else:
+                    path, action, meta, created = _observation(kinds[0], row)
                 if method:
                     meta["CSV method"] = method
                 if method == "pstree":
@@ -490,6 +563,9 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
             emit(path, action, locator, meta, time=created)
     except (csv.Error, UnicodeDecodeError):
         warn("Stopped at malformed, oversized or non-UTF-8 Volatility CSV data")
+    finally:
+        if excluded:
+            warn(f"Skipped {excluded} socket rows outside IPv4/IPv6 TCP and UDP coverage.")
 
 
 def sample():
