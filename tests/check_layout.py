@@ -145,6 +145,43 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertNotIn("OMIT_", panel.inner_text())
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_kernel_and_precise_clock_review(self):
+        from strata import sample_tasks
+        from tests.test_precise_timeline import LINE, TIMES
+
+        folder = self.case_file.parent / "observations"
+        folder.mkdir()
+        (folder / "linux.lsmod.csv").write_bytes(sample_tasks.MODULES["linux.lsmod.Lsmod.csv"])
+        (folder / "auth.log").write_bytes((TIMES[-1]+LINE).encode("ascii"))
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest)
+        url = self.base + self.app.register(dest)
+        for width in (355, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 820})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "history")
+                page.fill("#search", "Taylor")
+                clock = page.locator("#detail .event time").first
+                self.assertEqual(clock.text_content(), TIMES[-1][11:-1])
+                self.assertTrue(clock.evaluate("e=>e.querySelector('small').getBoundingClientRect().right"
+                                               "<=e.getBoundingClientRect().right+1"))
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                for key in ("End", "ArrowUp", "Enter"):
+                    page.keyboard.press(key)
+                self.assertEqual(page.locator("#traceMode").input_value(), "memory-kernel")
+                page.fill("#traceValue", "example_lkm")
+                page.press("#traceRun", "Enter")
+                page.locator("#traceRows summary").first.press("Enter")
+                panel = page.locator("#traceRows")
+                self.assertIn("Code size", panel.inner_text())
+                self.assertIn("CSV row 2", panel.inner_text())
+                self.assertNotIn("OMIT_", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_inode_history_preserves_grouping(self):
         from strata import sample_apfs, sample_ext4
 

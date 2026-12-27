@@ -91,13 +91,17 @@ def _apfs(root):
 def _task_exports(root):
     from . import investigation, sample_tasks
     paths = []
-    for folder in sample_tasks.folders(root):
+    for folder in (*sample_tasks.folders(root), *sample_tasks.modules(root)):
         dest = folder.with_suffix(".sqlite")
         case.build(folder, dest)
         paths.append(dest)
     rows = investigation.scan(paths, "memory-process", "73")["records"]
     check(len(rows) == 2 and rows[0]["details"]["TID"] == "81" and rows[1]["time"] is None,
           "Linux and macOS memory task clocks")
+    modules = investigation.scan(paths, "memory-kernel")["records"]
+    check(len(modules) == 3 and all(m["time"] is None for m in modules)
+          and {m["details"]["Platform"] for m in modules} == {"Windows", "Linux", "macOS"},
+          "Kernel module lists from three platforms")
 
 
 def run():

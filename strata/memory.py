@@ -28,12 +28,22 @@ _UNIX_ROWS = 250_000
 _UNIX_BYTES = 128 << 20
 UNIX_ACTIONS = {"linux": "Linux memory task observed", "mac": "macOS memory process observed"}
 UNIX_FIELDS = ("Platform", "Task name", "TID", "UID", "GID", "EUID", "EGID", "PID", "PPID", "Context", "CSV method")
+KERNEL = "Kernel module observed"
+KERNEL_FIELDS = ("Platform", "Kernel module", "Offset", "Module base", "Module size",
+                 "Code size", "Size (bytes)", "CSV method")
+_MODULE_FILE = re.compile(r"(?:^|[._ -])(?:(windows)\.modules(?:\.modules)?|(linux|mac)\.lsmod(?:\.lsmod)?)\.csv\Z")
+_MODULE_HEADERS = {
+    "windows": {"offset", "base", "size", "name", "path", "fileoutput"},
+    "linux": {"offset", "modulename", "codesize", "taints", "loadarguments", "fileoutput"},
+    "mac": {"offset", "name", "size"},
+}
 
 
 def supported(name):
     """Match e.g. ws-pslist.csv and windows.pslist.PsList.csv."""
-    return bool(re.search(r"(?:^|[._ -])(?:pslist|psscan|pstree|sessions|netscan|netstat|dlllist|handles|svcscan|malfind)\.csv\Z",
-                          ntpath.basename(name).casefold()))
+    name = ntpath.basename(name).casefold()
+    return bool(_MODULE_FILE.search(name) or re.search(
+        r"(?:^|[._ -])(?:pslist|psscan|pstree|sessions|netscan|netstat|dlllist|handles|svcscan|malfind)\.csv\Z", name))
 
 
 def _rows(stream, check, limit=None):
@@ -165,6 +175,24 @@ def _module_hex(value, digits):
     if value is not None and not re.fullmatch(rf"0x[0-9a-f]{{1,{digits}}}", value, re.I):
         raise ValueError
     return value
+
+
+def _kernel_module(system, row):
+    # No timestamps or PIDs in these schemas. Never retain parameters, paths
+    # or output-file fields. Keep code size distinct from mapped module size.
+    name = row["modulename" if system == "linux" else "name"]
+    if _process(name) != name or not row["offset"]:
+        raise ValueError
+    platform = {"windows": "Windows", "linux": "Linux", "mac": "macOS"}[system]
+    meta = {"Platform": platform, "Kernel module": name, "Offset": _module_hex(row["offset"], 16)}
+    if system == "windows":
+        meta["Module base"] = _module_hex(row["base"], 16)
+        meta["Module size"] = _module_hex(row["size"], 16)
+    elif system == "linux":
+        meta["Code size"] = _module_hex(row["codesize"], 16)
+    else:
+        meta["Size (bytes)"] = _number(row["size"])
+    return name, KERNEL, meta, None
 
 
 def _module_path(value):
@@ -318,7 +346,7 @@ def clock_citation(details):
         value = details.get(key)
         if isinstance(value, str) and 0 < len(value) <= 80 and value.isprintable():
             fields[key] = value
-    for key in ("Offset (V)", "Offset (P)", "Offset", "Module base", "Module size"):
+    for key in ("Offset (V)", "Offset (P)", "Offset", "Module base", "Module size", "Code size"):
         value = details.get(key)
         if isinstance(value, str) and re.fullmatch(r"0x[0-9a-f]{1,16}", value, re.I):
             fields[key] = value
@@ -328,6 +356,15 @@ def clock_citation(details):
 def citation(details):
     """Preserve the CSV field roles for a review without inferring an owner or peer."""
     fields = clock_citation(details)
+    if "Kernel module" in details:
+        for key in ("Platform", "Kernel module", "CSV method"):
+            value = details.get(key)
+            if isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable():
+                fields[key] = value
+        size = details.get("Size (bytes)")
+        if type(size) is int and 0 <= size < 2**32:
+            fields["Size (bytes)"] = size
+        return {k: v for k, v in fields.items() if k in KERNEL_FIELDS}
     if details.get("Platform") in ("Linux", "macOS"):
         for key in ("Platform", "Task name", "Context", "CSV method"):
             value = details.get(key)
@@ -378,17 +415,24 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
     """Index only allowlisted fields. Warnings never include input row values."""
     system = re.search(r"(?:^|[._ -])(linux|mac)\.pslist(?:\.pslist)?\.csv\Z",
                        ntpath.basename(filename or "").casefold())
-    rows = _rows(stream, check, _UNIX_BYTES if system else None)
+    module = _MODULE_FILE.search(ntpath.basename(filename or "").casefold())
+    kernel = (module[1] or module[2]) if module else None
+    rows = _rows(stream, check, _UNIX_BYTES if system or kernel else None)
     try:
         _, header = next(rows, (0, []))
         fields = [re.sub(r"[ _]", "", h.strip().casefold()) for h in header]
         kinds = [kind for kind, required in _HEADERS.items() if required.issubset(fields)]
-        if len(kinds) != 1 or len(fields) != len(set(fields)) or "" in fields or len(fields) > 64:
+        if len(fields) != len(set(fields)) or "" in fields or len(fields) > 64 or (not kernel and len(kinds) != 1):
             warn("Missing, ambiguous or unsupported Volatility CSV headers")
             return
         method = re.split(r"[._ -]", ntpath.basename(filename).lower())[-2] if filename and supported(filename) else None
         expected = {"psscan": "pslist", "pstree": "pslist", "netscan": "network", "netstat": "network"}
-        if system or kinds[0] in UNIX_ACTIONS:
+        if kernel:
+            if set(fields) - {"treedepth"} != _MODULE_HEADERS[kernel]:
+                warn("Kernel module filename and Volatility CSV schema disagree. Check the export.")
+                return
+            method = "modules" if kernel == "windows" else "lsmod"
+        elif system or kinds[0] in UNIX_ACTIONS:
             if not system or system[1] != kinds[0]:
                 warn("Use matching linux.pslist.csv or mac.pslist.csv names and Volatility 3 headers.")
                 return
@@ -396,8 +440,8 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
             warn("Filename and Volatility CSV schema disagree. Check the export.")
             return
         for number, (line, values) in enumerate(rows, 1):
-            if system and number > _UNIX_ROWS:
-                warn("Stopped at the Volatility task row limit.")
+            if (system or kernel) and number > _UNIX_ROWS:
+                warn("Stopped at the Volatility CSV row limit.")
                 return
             locator = f"CSV row {line}"
             if len(values) != len(fields):
@@ -406,7 +450,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
             row = {k: None if v.strip().casefold() in _ABSENT else v.strip()
                    for k, v in zip(fields, values)}
             try:
-                path, action, meta, created = _observation(kinds[0], row)
+                path, action, meta, created = _kernel_module(kernel, row) if kernel else _observation(kinds[0], row)
                 if method:
                     meta["CSV method"] = method
                 if method == "pstree":

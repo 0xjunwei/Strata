@@ -20,6 +20,7 @@ function investigationPanel(cases){
     ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)"],
     ["directory-auth","Directory · authentication","Host, account, SID or IP (optional)"],
     ["memory-process","Memory · processes","PID (optional)"],["memory-region","Memory · flagged regions","PID (optional)"],
+    ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
     ["memory","Memory · all observations","PID (optional)"]
   ];
   root.innerHTML='<details><summary>Investigation · files, systems, memory and network</summary>'+
@@ -96,7 +97,11 @@ function investigationPanel(cases){
     const process=r.action==="Memory process observed";
     const endpoints=d.SourceIp && d.DestinationIp?d.SourceIp+" → "+d.DestinationIp:null;
     const packet=r.kind==="Packet capture";
-    const info=task?[d["Task name"],d["CSV method"],d.PPID && "PPID "+d.PPID,d["Creation time status"]]:
+    const info=r.action==="Kernel module observed"?
+      [d.Platform,d["CSV method"],d.Offset && "Offset "+d.Offset,d["Module base"] && "Base "+d["Module base"],
+       d["Code size"] && "Code size "+d["Code size"],d["Module size"] && "Size "+d["Module size"],
+       d["Size (bytes)"] && d["Size (bytes)"]+" bytes"]:
+      task?[d["Task name"],d["CSV method"],d.PPID && "PPID "+d.PPID,d["Creation time status"]]:
       process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
