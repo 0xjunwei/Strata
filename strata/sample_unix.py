@@ -1,0 +1,45 @@
+"""Generate small Linux and macOS collections for offline self-tests."""
+import plistlib
+import sqlite3
+import struct
+from contextlib import closing
+
+
+def put(root, name, data):
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def fixtures(root):
+    linux, mac = root / "linux", root / "mac"
+    put(linux, "var/log/auth.log", (
+        b"2025-01-02T00:15:01.1234567+05:45 lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2: OMIT_TOKEN\r\n"
+        b"Feb  3 13:12:11 lab sshd[11]: pam_unix(sshd:session): session opened for user River(uid=1001) by (uid=0)\n"
+        b"2025-01-01T18:30:02Z lab sshd-session[12]: Failed password for invalid user river from 2001:db8::2 port 52110 ssh2\n"
+        b"2025-01-01T18:30:03Z lab sudo[99]: River : COMMAND=OMIT_TOKEN\n"))
+    put(linux, "etc/systemd/system/watch.service",
+        b"[Service]\nUser=River\nType=simple\nExecStart=/opt/test OMIT_TOKEN\nEnvironment=OMIT_TOKEN\n")
+    put(linux, "etc/cron.d/watch", b"SECRET=OMIT_TOKEN\r\n@reboot River OMIT_TOKEN\n")
+    raw = bytearray(384)
+    struct.pack_into("<h2xi", raw, 0, 7, 33)
+    raw[44:49] = b"River"
+    struct.pack_into("<ii", raw, 340, 1735756204, 456)
+    put(linux, "var/log/wtmp", raw)
+    put(mac, "Library/LaunchAgents/org.example.demo.plist", plistlib.dumps(
+        {"Label": "org.example.demo", "RunAtLoad": True, "UserName": "River",
+         "ProgramArguments": ["/opt/demo", "OMIT_TOKEN"], "EnvironmentVariables": {"X": "OMIT_TOKEN"}},
+        fmt=plistlib.FMT_BINARY))
+    put(mac, "Library/LaunchDaemons/org.example.agent.plist", plistlib.dumps(
+        {"Label": "org.example.agent", "KeepAlive": {"NetworkState": True}, "Program": "OMIT_TOKEN"}))
+    path = mac / "com.apple.LaunchServices.QuarantineEventsV2"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            CREATE TABLE LSQuarantineEvent(LSQuarantineEventIdentifier,LSQuarantineTimeStamp,
+                LSQuarantineAgentName, LSQuarantineAgentBundleIdentifier, LSQuarantineTypeNumber,
+                LSQuarantineDataURLString);
+            INSERT INTO LSQuarantineEvent VALUES('test-1',757382400.125,'Example','org.example.agent',3,'OMIT_TOKEN');
+            INSERT INTO LSQuarantineEvent VALUES('test-2',NULL,'Other',NULL,1,'OMIT_TOKEN');
+            """)
+    return linux, mac

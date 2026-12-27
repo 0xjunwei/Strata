@@ -25,6 +25,8 @@ function exactRecordId(details,locator){
 }
 const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
 const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
+  /^(apfs|ext4):\d+:\d+$/.test(key) ? (key.startsWith("apfs:")?"APFS":"ext4")+" inode "+key.split(":")[2] :
+  key.startsWith("artifact:") ? "Source observation" :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
   key.startsWith("observation:") ? "Matching name in one source" :
   key.startsWith("visit:") ? "Same URL in one History view" :
@@ -43,6 +45,8 @@ const fileIcon = name => {
     (type==="sheet"?'<path d="M7 12h9v8H7z M7 16h9 M11.5 12v8"/>':'<path d="M7 13h9M7 17h7"/>')+'</svg></span>';
 };
 const hints = {
+  "Linux ext4 metadata":"Allocated inode times from the selected volume. Verify hard links and clock precision. No journal replay or deleted file recovery.",
+  "macOS APFS metadata":"Current volume only. Check the UUID, checkpoint, inode and nanosecond precision. No snapshots or sealed volumes.",
   "Task definitions":"Task files show settings at collection. Check the event log to establish activity. Commands exclude arguments.",
   "Registry TaskCache":"Tree and Tasks keys map registered names to IDs. Check the same hive and its recovery status before interpreting differences.",
   "BAM/DAM":"Activity is associated with a SID. The recorded time can reflect a start or exit. Keep device paths and package identifiers separate from verified filenames.",
@@ -56,9 +60,15 @@ const hints = {
   "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
   "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
+  "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
+  "Linux login accounting":"Selected Linux 384-byte little-endian wtmp and btmp records. Check the layout and compare with authentication logs.",
+  "Linux systemd services":"Service file metadata only. Drop-ins, enabled state and execution are not inferred.",
+  "Linux cron":"System cron entries. A configured schedule does not prove a run.",
+  "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
+  "macOS quarantine":"Launch Services main database only. Check WAL coverage and corroborate file activity separately.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
-  "Memory observations":"Volatility CSVs from an artifact folder. Times describe process creation, module load or endpoint creation. Check the recorded CSV clock and UTC conversion. Session accounts reflect process context. Verify host, capture and PID reuse independently.",
+  "Memory observations":"Volatility CSVs. Check the recorded clock, UTC conversion and capture. Task names may be shortened or changed. Linux TIDs can differ from PIDs. Verify account context and PID reuse independently.",
   "USN Journal":"One change record can accumulate several reasons. Close alone does not establish a person opened the file.",
   "MFT":"Metadata reflects the record at acquisition. Its timestamps do not date a deletion.",
   "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion. Verify any $R match independently. Pairing uses names in one folder.",
@@ -518,10 +528,13 @@ async function loadEvents(append=false){
   const start=append?events.length:0;
   events=append?events.concat(batch):batch;
   const ntfs=f.entity.startsWith("ntfs:"), memory=f.entity.startsWith("memory:");
+  const inode=/^(apfs|ext4):\d+:\d+$/.test(f.entity);
   const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const visit=f.entity.startsWith("visit:");
   const explanation=f.entity.startsWith("transcript:") && !related?hints["PowerShell transcripts"]:visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"These observations share a current or former name. Verify the path, volume and file reference before linking them.":
+    inode?esc(ident(f.entity))+" on one volume. Hard links may share these timestamps. Verify the path and source offsets.":
+    f.entity.startsWith("artifact:")?"One source observation. Check the original record and corroborate related activity.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("zone:")?hints["Zone.Identifier"]:
     f.entity.startsWith("registry:")?(hints[batch[0]?.kind] || "Check the original Registry key and corroborate activity independently."):
@@ -962,7 +975,7 @@ function imageDetails(image) {
     "Disk size":bytes(image.disk_size),
     "Volume offset":bytes(image.offset),
     "Volume size":bytes(image.size),
-    "NTFS serial":esc(image.serial)
+    [image.filesystem?"Filesystem UUID":"NTFS serial"]:esc(image.serial)
   };
   if (image.shadow) {
     facts["Shadow store"]=esc(image.shadow.id);
@@ -982,7 +995,7 @@ function imageDetails(image) {
     facts["Hash scope"]="Selected allocated programs, scripts and archives up to 64 MiB under Users, ProgramData, Tools, Shares and Windows/Temp. Look for File SHA-256 in MFT snapshots.";
   }
   panel.innerHTML = '<details><summary><span><strong>'+esc(image.format)+' disk image</strong>'+
-    '<small>NTFS volume '+esc(image.volume)+' · '+bytes(image.size)+'</small></span>'+
+    '<small>'+esc(image.filesystem||"NTFS")+' volume '+esc(image.volume)+' · '+bytes(image.size)+'</small></span>'+
     '<span class="parts-count">'+num(parts.length)+(parts.length===1?" input file":" input files")+'</span></summary>'+
     '<div class="sources"><dl>'+Object.entries(facts).map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join("")+'</dl>'+
     parts.map(p=>'<div><strong>'+esc(p.name)+'</strong> · '+bytes(p.bytes)+

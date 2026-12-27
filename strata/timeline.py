@@ -119,6 +119,9 @@ def _log_match(raw, source, key, needle, path, action):
         hosts = indicator_fields.url_hosts({"ip"}, fields, zone=source == case.ZONE)
         return int(any(_address(value) == needle for _, value, _ in hosts))
     if key == "principal":
+        if source in case.unix_artifacts.READERS:
+            return int(fields.get("User") == needle)
+        needle = windows_key(needle).replace("/", "\\")
         if source == case.EVENTS and (fields.get("Category") == "Defender" or evtx.sysmon_role_event(fields)):
             accounts = indicator_fields.fields({"account"}, source, "", path, None, None, fields, action=action)
             for _, value, _ in accounts:
@@ -235,6 +238,7 @@ def _filter(db, args, *, times_only=False):
         params.append(case.EVENTS)
     elif args.get("principal") or args.get("ip"):
         kinds = [case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML, case.TRANSCRIPTS]
+        kinds.extend(case.unix_artifacts.READERS)
         if args.get("ip") and not args.get("principal"):
             kinds.extend((case.firewall.KIND, case.ZONE, case.VISITS, case.BROWSER, case.artifact_databases.FIREFOX,
                           case.packets.KIND, *indicator_fields.LINK_SOURCES))
@@ -342,7 +346,7 @@ def _filter(db, args, *, times_only=False):
                                             AND json_extract(e.details,'$."Event ID"') IN ({marks})"""))
             params.extend(int(code) for code in codes)
         elif key in ("principal", "ip"):
-            value = _address(value.strip()) if key == "ip" else windows_key(value.strip()).replace("/", "\\")
+            value = _address(value.strip()) if key == "ip" else value.strip()
             clauses.append(_event_test("log_match(e.details,s.kind,?,?,e.path,e.action)=1"))
             params.extend([key, value])
         elif key == "detail":
@@ -393,7 +397,8 @@ def _filter(db, args, *, times_only=False):
             # Match the name at this observation, not every alias for its file.
             db.create_function("fold_text", 1, str.casefold, deterministic=True)
             expr = "COALESCE(h.path,e.path)" if has_paths else "e.path"
-            needle = value.replace("/", "\\").casefold()
+            posix = "/" in value and db.execute("SELECT 1 FROM sources WHERE kind IN (?,?)", case.unix_artifacts.DISKS).fetchone()
+            needle = (value if posix else value.replace("/", "\\")).casefold()
             # Narrow by distinct paths before touching the journal. The final
             # condition below still checks each individual historical name.
             if (has_paths and len(needle) >= 3 and not any(args.get(k) for k in

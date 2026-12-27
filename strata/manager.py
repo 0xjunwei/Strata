@@ -185,7 +185,7 @@ class Manager:
                 raise ValueError("Select a directory containing extracted artifacts.")
             inputs = case.collect(path)
             if not inputs:
-                raise ValueError("No supported Windows artifacts found in this folder.")
+                raise ValueError("No supported artifacts found. Preserve the extracted directory structure.")
             parts = list(dict.fromkeys(p for _, p, _ in inputs))
             hives = {(p.parent, p.name.casefold()) for k, p, _ in inputs if k in case.HIVES}
             logs = _registry_stamp(hives)
@@ -210,6 +210,8 @@ class Manager:
                     data["member"] = image.member_name
                 from .images import RangeStream
                 for volume, entry in zip(image.volumes, data["volumes"]):
+                    if volume.filesystem != "NTFS":
+                        continue
                     try:
                         catalog = case.ntfs_history.shadow_data(
                             RangeStream(image.stream, volume.offset, volume.size), lambda: None)
@@ -318,7 +320,7 @@ class Manager:
                 raise ValueError("Only memory captures and firewall logs take a firewall offset.")
             allowed = [v["number"] for v in data["volumes"]]
             if (allowed and (type(volume) is not int or volume not in allowed)) or (not allowed and volume is not None):
-                raise ValueError("Select one of the inspected NTFS volumes.")
+                raise ValueError("Select one of the inspected volumes.")
             if shadow is not None:
                 shadow = case.ntfs_history.store_id(shadow)
                 ids = [s["id"] for v in data["volumes"] if v["number"] == volume for s in v.get("stores", [])]

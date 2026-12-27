@@ -107,7 +107,7 @@
           <p id="offsetStatus" role="status"></p>
           <label class="volChoice"><input type="checkbox" id="runVol" aria-describedby="volHint">
             Run Volatility 3 offline</label>
-          <p id="volHint">Flat RAM only. Requires STRATA_VOL_PYTHON and local symbols. Leave off for firewall logs
+          <p id="volHint">Windows flat RAM only. Requires STRATA_VOL_PYTHON and local symbols. Leave off for firewall logs
             or attached CSVs. Review sensitive process, service, handle and network metadata before sharing.</p>
         </div>
         <fieldset id="historyPanel" aria-describedby="historyHelp" hidden>
@@ -148,7 +148,7 @@
         <div id="memoryPanel" hidden>
           <label><input type="checkbox" id="attachMemory">Add Volatility CSVs from the same host <span>Optional</span></label>
           <div id="memoryOptions" hidden>
-            <p>Select Volatility 3 process, module, session, handle, service, malfind or network CSVs from the same host as the selected evidence. STRATA checks this folder only.</p>
+            <p>Select Volatility 3 CSVs from the same host. Use linux.pslist.csv for Linux tasks or mac.pslist.csv for macOS processes. Windows exports include processes, modules, sessions, handles, services, malfind and network observations. STRATA checks this folder only.</p>
             <div class="inputRow">
               <input id="memoryPath" type="text" aria-label="Volatility CSV folder" placeholder="Full folder path" spellcheck="false">
               <button type="button" class="outline" id="memoryBrowse">Browse…</button>

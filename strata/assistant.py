@@ -80,8 +80,31 @@ def _plan(config, args):
 
 def _record(row, args):
     result = {key: row[key] for key in ("id", "time", "kind", "action", "path_status")}
+    if args.get("citations") is True:
+        result.update({k: row[k] for k in ("sha256", "locator")})
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
+    if row["kind"] in case.unix_artifacts.READERS or row["kind"] in case.unix_artifacts.DISKS:
+        # Login rows use an account name in the local target column. Never
+        # disclose it through a filename or path toggle.
+        result.update(path="[" + row["kind"] + "]", entity="source observation")
+        if args.get("details") is True:
+            result.update({k: row[k] for k in ("locator", "sha256")})
+            data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                result["details"] = {key: val for key, val in data.items()
+                                     if key in case.unix_artifacts.FIELDS and type(val) in (str, int, bool)}
+        return result
+    if row["kind"] == case.MEMORY and row["action"] in case.memory.UNIX_ACTIONS.values():
+        result.update(path="[memory task]", entity="source observation")
+        if args.get("details") is True:
+            result.update({k: row[k] for k in ("locator", "sha256")})
+            data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                result["details"] = {k: v for k, v in case.memory.citation(data).items()
+                                     if k in (*case.memory.UNIX_FIELDS, "Offset (V)", "Offset", "Time basis",
+                                              "Created (UTC)", "Creation time status")}
+        return result
     if row["kind"] == case.TRANSCRIPTS:
         # Usernames can appear in both source paths and the transcript header.
         result.update(path="[PowerShell transcript]", entity="transcript marker")

@@ -8,7 +8,7 @@ KINDS = (case.EVENTS, case.MEMORY, case.firewall.KIND, case.TRANSCRIPTS)
 _ACTIONS = {
     case.MEMORY: {"Memory process observed", "Memory module observed", "Memory session context",
                   "Memory network endpoint", "Memory region flagged", "Memory handle observed",
-                  "Memory service observed"},
+                  "Memory service observed", *case.memory.UNIX_ACTIONS.values()},
     case.firewall.KIND: {"Firewall allow", "Firewall drop"},
     case.TRANSCRIPTS: {"Transcript started", "Command time recorded", "Transcript ended"},
 }

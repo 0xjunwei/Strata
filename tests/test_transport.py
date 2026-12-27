@@ -31,7 +31,10 @@ class TransportTests(unittest.TestCase):
         path = route if route.startswith("/") else self.base + route
         fields = {} if body is None else {"Content-Type": "application/json", "X-STRATA": "1"}
         fields.update(headers or {})
-        client = HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
+        # The first demo request builds a complete synthetic case synchronously.
+        # Allow for slower filesystem writes on hosted Windows runners.
+        timeout = 30 if route == "api/demo" else 5
+        client = HTTPConnection("127.0.0.1", self.http.server_port, timeout=timeout)
         try:
             client.request("GET" if body is None else "POST", path, body, fields)
             response = client.getresponse()

@@ -1,4 +1,4 @@
-"""One NTFS volume per SQLite case from a disk image or an extracted collection."""
+"""Build a SQLite case from one selected disk volume or an extracted collection."""
 import errno
 import hashlib
 import json
@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, memory, pca, prefetch, readers, srum, transfers, userassist
 from . import observables, registry_comparison, registry_recovery, registry_services, registry_startup
-from . import artifact_databases, device_history, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, visits, zone, zone_ntfs
+from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
 from .paths import build_paths, _valid as valid_reference
 
@@ -50,7 +50,7 @@ HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat"
 HISTORY_SIDECARS = history_recovery.NAMES
 EXTRA = {**artifact_databases.READERS, packets.KIND: packets.read, device_history.BAGS: device_history.bags,
          device_history.SYSTEM: device_history.system, ntfs_history.LOG: ntfs_history.logfile,
-         ntfs_history.SHADOW: ntfs_history.shadows}
+         ntfs_history.SHADOW: ntfs_history.shadows, ext4.KIND: ext4.read, apfs.KIND: apfs.read, **unix_artifacts.READERS}
 NAMES = {**artifact_databases.NAMES, "usrclass.dat": device_history.BAGS, "$logfile": ntfs_history.LOG,
          "$logfile.bin": ntfs_history.LOG}
 READERS = {**EXTRA, "MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
@@ -335,7 +335,10 @@ def collect(root, *, check=lambda: None):
             p = Path(folder) / name
             if p.is_symlink() or not p.is_file() or (in_bin and name.casefold().startswith("$r")):
                 continue
-            if kind := identify(p):
+            relative = p.relative_to(root).parts
+            if kind := (unix_artifacts.identify(relative) or identify(p)):
+                if kind in unix_artifacts.READERS and _link(p):
+                    continue
                 if kind == ZONE and (not _regular(p.lstat()) or (os.name == "nt" and ":" in name)):
                     continue
                 if kind == BROWSER and p.parent != root and not _history_candidate(
@@ -568,7 +571,7 @@ def _bin_content(opener, local, progress, warn):
 
 def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None, hive=None, bin_content=None, bin_reference=None,
            history_mode="wal", browser=None, zones=None, command_lines=False, firewall_offset=None,
-           transcript_offset=None, transcript_zone=None, provenance=None):
+           transcript_offset=None, transcript_zone=None, provenance=None, volume_uuid=None):
     progress = progress or _Progress()
     progress.check()
     sid = db.execute("INSERT INTO sources(kind,path) VALUES (?,?)",
@@ -606,7 +609,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             title = meta.get("Title", "")
             path = name + (" · " + title[:300] if title else "")
         else:
-            name = readers.target_name(path)
+            name = (path.rsplit("/", 1)[-1] or "/") if kind in unix_artifacts.DISKS else readers.target_name(path)
         if not name or "\0" in path:
             raise ValueError("Missing or invalid target name")
         if kind == EVENTS:
@@ -614,6 +617,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 if omitted := meta.get(label + " fields omitted"):
                     warn(f"{locator} · ambiguous {label} fields omitted · {omitted}")
             entity = "event:" + meta["Category"] + ":" + observables.windows_key(path)
+        elif kind in unix_artifacts.DISKS:
+            prefix = "apfs" if kind == apfs.KIND else "ext4"
+            entity = f"{prefix}:{sid}:{identity}"
         elif kind in EXTRA:
             entity = f"artifact:{sid}:{count}"
         elif kind == TRANSCRIPTS:
@@ -650,6 +656,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 if bin_reference:
                     meta["Paired $R NTFS reference"] = bin_reference
         stored = {**meta, **hive.details} if hive else meta
+        if provenance and kind in unix_artifacts.READERS:
+            stored = {**meta, **provenance}
         if browser:
             stored = {**meta, **browser.fields}
         row_id = db.execute("""INSERT INTO events(source_id,entity,name,folded,path,action,time,locator,details)
@@ -730,6 +738,17 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                                    browser=browser)
                 db.execute("INSERT INTO browser_profiles VALUES (?,?)", (sid, visit_sid))
             options = {"partner": partner} if kind == "Recycle Bin" else {}
+            if kind in unix_artifacts.DISKS:
+                from io import BytesIO
+                if kind == apfs.KIND:
+                    options["volume_uuid"] = volume_uuid
+
+                def artifact(family, path, raw, fields):
+                    details = {k: fields[k] for k in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID",
+                                                       "Container UUID", "Checkpoint XID", "Volume XID") if k in fields}
+                    ingest(db, family, path, lambda: BytesIO(raw), progress=progress, provenance=details)
+
+                options["artifact"] = artifact
             if kind == ZONE:
                 if partner:
                     options.update(partner)
@@ -756,6 +775,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["filename"] = ntpath.basename(label)
             if kind == MEMORY:
                 options.update(filename=label, provenance=provenance)
+            if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS):
+                options["filename"] = label.rsplit("/", 1)[-1]
             if kind == TASK_XML:
                 options["task_name"] = partner or _task_name(label.replace("/", "\\").split("\\"))
             if kind in ("MFT", "USN Journal", BROWSER, VISITS, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST, transfers.KIND,
@@ -798,6 +819,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
     except (sqlite3.Error, ImportCancelled):
         raise
     except Exception as exc:  # Isolate corrupt inputs and report failures in the source inventory.
+        if kind in unix_artifacts.DISKS:
+            raise
         warn(f"{type(exc).__name__}: {exc}")
     if clock_counts:
         db.execute("INSERT INTO source_clocks VALUES (?,?)",
@@ -984,6 +1007,19 @@ def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=Tru
     with open_image(path, fmt, progress=progress) as image, ExitStack() as stack:
         volume = image.select(number)
         metadata = image.metadata(volume, progress, hash_stream=progress.digest)
+        if volume.filesystem in ("ext4", "APFS"):
+            disk = apfs if volume.filesystem == "APFS" else ext4
+            if shadow is not None or command_lines or transcript_offset is not None or transcript_zone is not None:
+                raise ValueError(f"Windows import options cannot be applied to {volume.filesystem}.")
+            from .images import RangeStream
+            progress(f"Reading {volume.filesystem} volume {volume.number} at byte {volume.offset:,}")
+            metadata["warnings"].append(disk.SCOPE)
+            ingest(db, disk.KIND, f"{volume.filesystem} volume {volume.number} · {volume.serial}",
+                   lambda: nullcontext(RangeStream(image.stream, volume.offset, volume.size)),
+                   progress=progress, volume_uuid=volume.serial)
+            _reconstruct(db, progress)
+            db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(metadata),))
+            return
         if shadow:
             progress("Opening selected shadow copy")
             fs = ntfs_history.snapshot(image, volume, shadow, stack, metadata)
@@ -1147,7 +1183,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         if not _link(sibling) and sibling.is_file():
                             companion = lambda: _open_regular(sibling)
                     ingest(db, kind, p.relative_to(root).as_posix(),
-                           lambda: _open_regular(p) if kind in (BROWSER, ZONE, TRANSCRIPTS, "MFT") else p.open("rb"),
+                           lambda: _open_regular(p) if kind in (BROWSER, ZONE, TRANSCRIPTS, "MFT", *unix_artifacts.READERS) else p.open("rb"),
                            partner, True, bin_content=companion, progress=progress, history_mode=history_mode, command_lines=command_lines,
                            transcript_offset=transcript_offset, transcript_zone=transcript_zone,
                            zones=zones if kind == "MFT" else None)
@@ -1254,7 +1290,9 @@ def summary(db):
 def search(db, q="", offset=0):
     where, params = "", ()
     if q:
-        q = q.replace("/", "\\").casefold()
+        if "/" in q and not db.execute("SELECT 1 FROM sources WHERE kind IN (?,?)", unix_artifacts.DISKS).fetchone():
+            q = q.replace("/", "\\")
+        q = q.casefold()
         # Scan distinct, pre-folded names and paths instead of re-parsing every event.
         table = "search_paths" if _has_paths(db) else "events"
         targets = f"SELECT entity FROM {table} WHERE instr(folded,?)"

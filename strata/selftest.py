@@ -45,6 +45,61 @@ def _transcript_zone(root):
               "offline transcript timezone rules")
 
 
+def _unix_folders(root):
+    from . import investigation, sample_unix, unix_artifacts
+    paths = []
+    for folder in sample_unix.fixtures(root):
+        output = root / (folder.name + ".sqlite")
+        case.build(folder, output)
+        paths.append(output)
+    for mode, kinds in unix_artifacts.PLATFORMS.items():
+        if mode in ("ext4", "apfs"):
+            continue
+        records = investigation.scan(paths, mode)["records"]
+        check({row["kind"] for row in records} == set(kinds) and
+              all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
+        check(any(row["time"] for row in records) and any(not row["time"] for row in records),
+              mode + " dated and undated records")
+
+
+def _ext4(root):
+    from . import sample_ext4, unix_artifacts
+    path = root / "ext4.raw"
+    path.write_bytes(sample_ext4.image())
+    output = root / "ext4.sqlite"
+    summary = case.build(path, output)
+    check(summary["image"]["serial"] == sample_ext4.UUID_TEXT, "ext4 volume")
+    with closing(readonly(output)) as db:
+        item, = timeline.page(db, {"kind": unix_artifacts.AUTH})["records"]
+        check(item["source"] == "/auth.log" and json.loads(item["details"])["Inode"] == 11,
+              "ext4 artifact provenance")
+
+
+def _apfs(root):
+    from . import sample_apfs, unix_artifacts
+    path = root / "apfs.raw"
+    path.write_bytes(sample_apfs.image(second=True))
+    output = root / "apfs.sqlite"
+    summary = case.build(path, output, volume=1)
+    check(summary["image"]["serial"] == sample_apfs.UUID_TEXT, "APFS volume")
+    with closing(readonly(output)) as db:
+        item, = timeline.page(db, {"kind": unix_artifacts.LAUNCH})["records"]
+        check(item["source"] == "/LaunchAgents/review.plist" and json.loads(item["details"])["Inode"] == "17",
+              "APFS artifact provenance")
+
+
+def _task_exports(root):
+    from . import investigation, sample_tasks
+    paths = []
+    for folder in sample_tasks.folders(root):
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest)
+        paths.append(dest)
+    rows = investigation.scan(paths, "memory-process", "73")["records"]
+    check(len(rows) == 2 and rows[0]["details"]["TID"] == "81" and rows[1]["time"] is None,
+          "Linux and macOS memory task clocks")
+
+
 def run():
     check(callable(open_vmdk), "VMDK reader")
     for filename, _ in [*HOME.values(), *VIEW.values()]:
@@ -52,6 +107,10 @@ def run():
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
         _transcript_zone(root)
+        _unix_folders(root)
+        _ext4(root)
+        _apfs(root)
+        _task_exports(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)

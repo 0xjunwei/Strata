@@ -2,13 +2,104 @@
 
 **Digital Forensics Workbench** · Windows, Linux and macOS
 
-STRATA brings filesystem and browser history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
+STRATA brings filesystem and browser history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Keep each source system and volume in a separate case.
 
 [Try the demo](#try-the-demo) · [Browser history](#follow-a-download-through-browser-history) · [Download origin](#check-the-origin-of-a-downloaded-file) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Logon sessions](#review-logon-sessions) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [PID history](#compare-pid-history) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
 This is an early investigative aid. Validate important findings against the original artifacts. Keep your evidence on read-only media, work from a verified copy and use an isolated environment for untrusted files. The parser process has the same permissions as the account running it.
+
+## Review Linux and macOS evidence in the development checkout
+
+| Workflow | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron | Launch agents, daemons and quarantine |
+| Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
+| Memory | Selected Volatility 3 CSVs and optional offline runner | Volatility 3 Linux pslist CSV | Volatility 3 Mac pslist CSV |
+| Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
+
+Tests use generated fixtures. The platform columns describe evidence formats. Running the workbench on a given operating system does not establish support for all its artifacts.
+
+Choose **New case → Artifact folder**. Preserve the paths below relative to the selected folder. Inspect **Evidence coverage** for hashes, unreadable records and omitted data. Select a source under **Case timeline** to see all its records. In **Combined timeline → Investigation**, choose Linux or macOS. Leave the value blank for the inventory or type the exact recorded value, including case. Expand **Source and verification** before saving a finding or exporting a lead.
+
+| Source | Indexed observations | Limits |
+| --- | --- | --- |
+| Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through seven fractional digits. An authentication result does not establish a session. |
+| Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
+| `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
+| `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
+| `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid and timestamp from LSQuarantineEvent | Immutable main database only. No WAL recovery, URLs or inferred execution. The clock counts seconds from 2001-01-01 UTC. |
+
+The text and database readers stop at 250,000 lines or rows per file. The accounting reader stops at 250,000 records. Text lines over 64 KiB and unsupported record types can be omitted. UTC ranges exclude undated rows. Search the exact account spelling for these sources. AI preview hides login names and configuration filenames by default. Explicit parser details can disclose accounts, hosts, identifiers and addresses.
+
+```sh
+python -m strata ingest ./linux-collection ./linux.sqlite
+python -m strata ingest ./mac-collection ./mac.sqlite
+python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
+python -m strata trace ./mac.sqlite --mode macos --format csv
+```
+
+### Inspect an ext4 volume
+
+In **New case → Disk image**, inspect the image and choose the partition by number, offset, size and UUID. Import a new case for each volume. In **Investigation** choose ext4 for inode clocks or Linux for parsed logs and service settings. The volume source records a SHA-256 for the selected byte range. Parsed files also have their own hashes. Check the image parts, inode number, generation, volume-relative inode offset and parent directory entry offset before citing a path. Hard links can share the same inode and clocks.
+
+```sh
+python -m strata inspect ./disk.raw
+python -m strata ingest ./disk.raw ./volume.sqlite --volume 2
+python -m strata trace ./volume.sqlite --mode ext4 --value /var/log/auth.log
+```
+
+The reader handles allocated names and extent-backed data on supported unencrypted 1, 2 and 4 KiB block layouts. It reads modification, inode change, access and available creation times as Unix UTC. A clock finer than 100 ns stays outside the UTC sequence with its recorded value intact. Check coverage for invalid names, unclean volumes and omissions. There is no journal replay, checksum validation, deleted-file recovery, symlink traversal, inline or encrypted content extraction. Review important results independently.
+
+Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of directory and selected file data. Each directory is limited to 16 MiB and each selected file to 64 MiB. Synthetic tests cover raw volumes, MBR, GPT and a single raw ZIP member. The 0.24.0 candidate packages do not include these development readers.
+
+### Inspect an APFS container
+
+Use **New case → Disk image**. Identify the container by partition and byte offset, then select a volume by its APFS slot and UUID. Use the volume number shown by `inspect` for the CLI. A container with several readable volumes has a separate selector for each one. The source size and SHA-256 cover the shared container partition. They can be identical across sibling cases. Verify the volume UUID, container UUID, checkpoint and volume transaction IDs (XIDs), inode and container-relative offsets under **Source and verification**. Launchd and quarantine files read from the tree have separate file hashes.
+
+```sh
+python -m strata inspect ./container.raw
+python -m strata ingest ./container.raw ./selected.sqlite --volume 1
+python -m strata trace ./selected.sqlite --mode apfs --value /LaunchAgents/review.plist
+python -m strata trace ./selected.sqlite --mode macos
+```
+
+This experimental reader checks metadata block checksums and reads current directory entries from the highest supported checkpoint on a 4 KiB layout with a contiguous descriptor area. The four inode clocks retain Unix nanoseconds. Use the undated filter for values finer than the timeline's 100 ns resolution. Exact investigation matches use recorded spelling, even on a case-insensitive volume.
+
+The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmlink merging, symlink targets, compressed and sparse file contents, and deleted files. It does not validate the complete container or replay transactions. Check import warnings for skipped volumes and files. Large or unsupported trees can stop import. Limits include 100,000 names and inodes each, 64 directory levels, 500,000 records per tree, 65,536 metadata block reads per pass, 64 MiB per selected file and 1 GiB of selected file contents. Tests use synthetic structures, including sibling volumes and GPT and MBR partitions. Independent validation on a populated production macOS filesystem is still needed.
+
+### Compare memory tasks in the development checkout
+
+Use a separate **Artifact folder** per host and capture. Alternatively, inspect an image, select the correct volume and check **Add Volatility CSVs from the same host**. Select each CSV explicitly. A disk and an export in one case still need independent host and acquisition verification. The built-in offline engine currently targets Windows flat RAM only.
+
+| Volatility 3 export | Required layout and clock | Scope |
+| --- | --- | --- |
+| [linux.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/linux/pslist.py) | `linux.pslist.csv` or `linux.pslist.PsList.csv` with OFFSET (V), PID, TID, PPID, COMM, UID, GID, EUID, EGID and CREATION TIME | A task can be a thread. PID filters do not match TID or PPID. Check namespaces and capture context. |
+| [mac.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/pslist.py) | `mac.pslist.csv` or `mac.pslist.PsList.csv` with OFFSET, NAME, PID, UID, GID, Start Time and PPID | A zone-free Start Time remains undated. Verify the exporting tool's time handling independently. |
+
+Generate the CSV offline on a trusted analysis system with Volatility 3 and matching local symbol tables. Linux requires symbols matching the captured kernel build and banner. macOS requires matching kernel symbols for a supported build and architecture. Check the plugin requirements, capture format and symbol selection there. STRATA reads the export and cannot confirm the symbols, completeness, host or capture hash from a CSV. Keep those records with the acquisition. Use UTF-8 CSV with one header and no tool banner. Each Linux or macOS export is limited to 128 MiB, 250,000 nonempty data rows, 64 columns and 64 KiB per logical row. Inspect **Evidence coverage** for omissions.
+
+Open **Combined timeline → Investigation → Memory · processes**. Search by PID or leave it blank. Verify the CSV digest, row, offset, clock basis and identifiers in **Source and verification**. Only explicit offsets or UTC markers enter the UTC sequence at representable precision. Kernel names are mutable labels. Do not infer a user, an executable path, a unique lifetime or a link between captures from a label or numeric ID. The parser excludes argument columns and dump output. Explicit AI details can include sensitive task names and numeric IDs.
+
+```sh
+python -m strata ingest ./linux-memory ./linux-memory.sqlite
+python -m strata ingest ./mac-memory ./mac-memory.sqlite
+python -m strata trace ./linux-memory.sqlite ./mac-memory.sqlite --mode memory-process --value 73
+```
+
+### Reproduce the three-system review
+
+Run `python -m unittest tests.test_workbench_platforms tests.test_scoped_triage` from the configured checkout. The first test creates separate synthetic NTFS, ext4 and APFS disk cases, each with an explicit memory export. It verifies hashes, combines the timeline, saves six source observations, checks CSV and JSON citations and compares the case bytes after review. The second test checks that a local MCP client cannot search fields outside the approved preview or reuse a revoked or expired link. No external model or original media is needed.
+
+Use these public references to plan independent checks. The development readers cover the specific subsets above.
+
+| Comparison | What to verify independently |
+| --- | --- |
+| [MFTECmd](https://github.com/EricZimmerman/MFTECmd) and [RECmd](https://github.com/EricZimmerman/RECmd) | Compare NTFS record and sequence, timestamp field, Registry key, value and hive recovery state. STRATA's targeted views cover selected records and settings. They do not implement every batch rule or recovery method. |
+| [Sleuth Kit](https://github.com/sleuthkit/sleuthkit), [Dissect extfs](https://github.com/fox-it/dissect.extfs) and [Dissect APFS](https://github.com/fox-it/dissect.apfs) | Compare partition boundaries, inode allocation, hard links and raw clock fields. Recheck unsupported layouts separately. Filesystem checksums and forensic acquisition integrity are distinct checks. |
+| [mac_apt](https://github.com/ydkhatri/mac_apt) | Check volume role, launchd configuration, quarantine history and associated WALs. Unified logs, snapshots and a merged macOS namespace remain outside this reader. |
+| [Volatility 3](https://github.com/volatilityfoundation/volatility3) | Verify capture layer, symbols, plugin version and renderer. Linux and macOS task lists alone do not cover memory mappings, open files or sockets. |
 
 ## What's new in 0.24.0
 
@@ -709,6 +800,20 @@ AI review is optional. Opening or importing a case does not contact any provider
 2. Review the preview. A timeline selection contains only the current page. A findings selection includes up to the first 75 saved records in chronological order. Each preview has a 96 KiB size limit. Narrow the selection if needed. **Include full file paths** and **Include sources and raw details** start off. Details can expose usernames, paths, private URLs or tokens even when full paths are otherwise excluded. Filenames and timestamps can themselves be sensitive.
 3. Inspect the exact evidence JSON. Confirm permission to disclose it only after reviewing retention requirements. Treat evidence as untrusted input. Text from an artifact can try to misdirect a model. Verify every inference and record citation independently.
 
+### Review citations in the development checkout
+
+Select **Include source hashes and locators** to add just those fields to the default preview. Leave paths, parser details and coverage off unless you intend to share them. A locator can contain names or identifiers, and matching hashes can reveal shared sources. Check the exact JSON, especially undated rows and potentially sensitive names. Changing the preview clears its approval. Disconnect any existing link separately to revoke access to its frozen selection. Revocation cannot remove copies a client already received.
+
+The local `strata_search` tool can combine these optional arguments with existing filters. It never opens the case. No result can establish absence outside the selected records or in fields omitted from the preview.
+
+| Argument | Effect within the approved selection |
+| --- | --- |
+| `time_scope` | Choose `dated` or `undated`. UTC bounds and `undated` are incompatible. |
+| `citations` | Set to true to include available source SHA-256 hashes and locators in search results. Does not grant access to more fields. |
+| `source_sha256` | Filter by a shared source digest. Check container and filesystem UUIDs separately for APFS. |
+| `inode` | Match a decimal inode string in approved filesystem details. Verify generation, volume and hard links. |
+| `memory_pid` | Match the primary numeric PID in approved memory details. Corroborate each lifetime independently. |
+
 ### Use an existing Codex or Claude Code login
 
 Choose **Codex**, **Claude Code** or **Other MCP client** and create a 15-minute link. STRATA serves a frozen read-only selection through the [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) on the same computer. STRATA never handles your subscription token. You ask questions inside your signed-in client, subject to that client’s account permissions and usage limits.
@@ -882,7 +987,7 @@ node --test tests/*.test.js
 
 For optional browser checks, run `python -m tests.check_layout` in a development environment with the project dependencies, Playwright for Python and Chromium installed. These checks generate a temporary synthetic case, allow only local app requests and inspect the rendered workbench at 320, 390, 1100 and 1440 CSS pixels.
 
-The offline self-test generates 21 synthetic input files in temporary storage and checks import, historical paths, SQLite integrity and both exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
+The offline self-test generates synthetic inputs in temporary storage and checks import, historical paths, SQLite integrity and both exports. In the development checkout it also exercises Linux and macOS artifacts, ext4 and APFS structures and task exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
 
 See the [Windows build](packaging/windows/README.md), [Linux build](packaging/linux/README.txt) and [Mac build](macos/README.md) instructions. The launcher at the root of a configured Mac checkout is for development and uses the adjacent virtual environment. Distribute the standalone archives from `dist/`. Run `python packaging/source.py` after building to generate a matching source ZIP, verify app sources inside available packages and refresh checksums. The [release checks](.github/workflows/release-checks.yml) run source tests on three operating systems and exercise the packaged Windows launcher.
 

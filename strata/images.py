@@ -132,13 +132,21 @@ class Volume:
     size: int
     scheme: str
     serial: str
+    filesystem: str = "NTFS"
 
 
 def _volume_at(stream, disk_size, number, offset, size, scheme):
     if offset < 0 or offset + 512 > disk_size:
         return None
     boot = _at(stream, offset, 512)
+    if boot[32:36] == b"NXSB" and offset+size <= disk_size and size >= 4096:
+        return Volume(number, offset, size, scheme, "", "APFS")
     if boot[3:11] != b"NTFS    ":
+        if size >= 2048 and offset + size <= disk_size:
+            from .ext4 import probe
+            uuid = probe(_at(stream, offset+1024, 1024), size)
+            if uuid:
+                return Volume(number, offset, size, scheme, uuid, "ext4")
         return None
     bps = int.from_bytes(boot[11:13], "little")
     count = int.from_bytes(boot[40:48], "little")
@@ -154,7 +162,7 @@ def _volumes(stream, size):
     if standalone:
         return [standalone]
     if _at(stream, 510, 2) != b"\x55\xaa":
-        raise ValueError("No NTFS volume or Windows partition table found")
+        raise ValueError("No supported volume or partition table found")
     for sector in (512, 4096):
         # Bound the iteration count even when a damaged GPT claims billions of entries.
         head = _at(stream, sector, 92)
@@ -178,9 +186,39 @@ def _volumes(stream, size):
                 volumes.append(entry)
         if volumes:
             if len({v.number for v in volumes}) != len(volumes):
-                raise ValueError("Ambiguous partition numbering. Supply a standalone NTFS volume")
+                raise ValueError("Ambiguous partition numbering. Supply a standalone volume")
             return volumes
-    raise ValueError("No readable NTFS volumes found. Check for encryption or an unsupported partition layout")
+    raise ValueError("No readable volumes found. Check for encryption or an unsupported partition layout")
+
+
+def _expand_apfs(image, check):
+    """Retain existing partition numbers and allocate additional selectors for sibling volumes."""
+    from .apfs import Reader
+    next_number = max(v.number for v in image.volumes)+1
+    volumes, warnings = [], []
+    containers = 0
+    for v in image.volumes:
+        if v.filesystem != "APFS":
+            volumes.append(v)
+            continue
+        containers += 1
+        if containers > 16:
+            raise ValueError("APFS container inspection limit exceeded")
+        try:
+            reader = Reader(RangeStream(image.stream, v.offset, v.size), check)
+            choices = list(reader.volumes(warnings.append))
+        except ValueError as exc:
+            warnings.append(f"APFS partition {v.number} omitted · {exc}")
+            continue
+        for i, (slot, uuid, _) in enumerate(choices):
+            scheme = f"{v.scheme} {v.number} · APFS slot {slot}"
+            volumes.append(Volume(next_number if i else v.number, v.offset, v.size, scheme, uuid, "APFS"))
+            if i:
+                next_number += 1
+    if not volumes:
+        raise ValueError(warnings[0] if warnings else "No readable APFS volumes")
+    image.warnings += tuple(warnings)
+    image.volumes = volumes
 
 
 def _fingerprint(path):
@@ -211,9 +249,11 @@ class Image:
             if number == vol.number:
                 return vol
         choices = ", ".join(str(v.number) for v in self.volumes)
-        raise ValueError(f"Select one NTFS volume with --volume ({choices}). Use inspect for details")
+        raise ValueError(f"Select one volume with --volume ({choices}). Use inspect for details")
 
     def filesystem(self, volume):
+        if volume.filesystem != "NTFS":
+            raise ValueError("This operation requires an NTFS volume.")
         try:
             return NTFS(RangeStream(self.stream, volume.offset, volume.size))
         except Exception as exc:
@@ -232,6 +272,8 @@ class Image:
         data = {"format": self.format, "disk_size": self.size, "parts": parts,
                 "volume": volume.number, "offset": volume.offset, "size": volume.size,
                 "serial": volume.serial, "scheme": volume.scheme, "warnings": list(self.warnings)}
+        if volume.filesystem != "NTFS":
+            data["filesystem"] = volume.filesystem
         if self.member_name:
             data["member"] = {"name": self.member_name, "sha256": self.member_sha256,
                               "crc32": self.stream.crc32, "bytes": self.size}
@@ -270,9 +312,6 @@ def open_image(path, fmt="auto", *, progress=None):
                 parts = [path]
                 inferred = member_name.casefold().endswith("-flat.vmdk")
                 label = "ZIP (flat VMDK, inferred)" if inferred else "ZIP (raw)"
-                boot = _at(stream, 0, 512)
-                if boot[3:11] != b"NTFS    " and boot[510:512] != b"\x55\xaa":
-                    raise ValueError("ZIP member has no NTFS volume or Windows partition table")
             elif fmt == "raw" or inferred:
                 stream = stack.enter_context(path.open("rb"))
                 parts, label = [path], "VMDK (flat, inferred)" if inferred else "Raw"
@@ -290,12 +329,15 @@ def open_image(path, fmt="auto", *, progress=None):
         except Exception as exc:
             raise ValueError(f"Unable to open {fmt} image: {exc}") from exc
         # Import builds the DEFLATE index during the cancellable integrity pass.
-        # Inspect only reads the ranges needed to identify NTFS volumes.
+        # Inspect only reads the ranges needed to identify supported volumes.
         if progress is not None:
             image.verify_member(progress)
         try:
             image.volumes = _volumes(stream, size)
-            if inferred and any(_at(stream, v.offset + 510, 2) != b"\x55\xaa" for v in image.volumes):
+            if any(v.filesystem == "APFS" for v in image.volumes):
+                _expand_apfs(image, getattr(progress, "check", lambda: None))
+            if inferred and any(v.filesystem == "NTFS" and _at(stream, v.offset + 510, 2) != b"\x55\xaa"
+                                for v in image.volumes):
                 raise ValueError("Invalid NTFS boot signature in standalone flat VMDK")
         except (ValueError, OSError):
             raise

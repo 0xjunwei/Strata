@@ -51,6 +51,184 @@ class WorkbenchLayout(unittest.TestCase):
             page.click("#ftToggle")
         page.click("#" + tab)
 
+    def test_ext4_import_and_volume_switch(self):
+        from strata import sample_ext4, sample_tasks
+        from tests.test_images import mbr, ntfs
+
+        source = self.case_file.parent / "volumes.raw"
+        source.write_bytes(mbr(ntfs(), sample_ext4.image()))
+        memory = next(sample_tasks.folders(self.case_file.parent))
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 810})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base)
+                page.click("#libNew")
+                page.click("#typePath")
+                page.fill("#sourcePath", str(source))
+                page.click("#inspect")
+                choices = page.locator("input[name=volume]")
+                choices.first.wait_for()
+                self.assertEqual(choices.count(), 2)
+                self.assertIn("ext4 volume 2", page.locator("#volumes").inner_text())
+                self.assertTrue(page.is_disabled("#create"))
+                choices.first.check()
+                self.assertTrue(page.is_visible("#commandPanel"))
+                choices.last.press("Space")
+                self.assertTrue(choices.last.is_checked())
+                self.assertTrue(page.is_hidden("#commandPanel"))
+                self.assertTrue(page.is_visible("#memoryPanel"))
+                self.assertFalse(page.is_checked("#attachMemory"))
+                self.assertTrue(page.locator("#volumes").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#attachMemory", "Space")
+                page.fill("#memoryPath", str(memory))
+                page.press("#memoryInspect", "Enter")
+                page.locator("#memoryFiles input").press("Space")
+                self.assertTrue(page.locator("#memoryOptions").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#name", f"Linux {width}")
+                page.click("#create")
+                page.wait_for_selector("#view")
+                self.assertIn("14 records", page.locator("#jobMessage").inner_text())
+                if width == 320:
+                    page.click("#reset")
+
+    def test_citations_only_preview(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.url)
+                self.navigate(page, "assistant")
+                page.locator("#aiRaw:not([hidden])").wait_for()
+                page.locator("label:has(#aiScope) .ftChoice").press("Enter")
+                page.get_by_role("option", name="Saved findings · records only", exact=True).click()
+                page.locator("#aiCount").filter(has_text="1 of 1 record").wait_for()
+                page.press("#aiCitations:enabled", "Space")
+                page.press("#aiPreview:enabled", "Enter")
+                page.wait_for_selector("#aiRaw[open] #aiJSON")
+                record, = json.loads(page.locator("#aiJSON").text_content())["records"]
+                self.assertIn("locator", record)
+                self.assertEqual(len(record["sha256"]), 64)
+                self.assertNotIn("details", record)
+                self.assertNotIn("source", record)
+                self.assertTrue(page.is_visible("#aiCitationRisk"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#aiConsent:enabled", "Space")
+                self.assertTrue(page.is_enabled("#aiSubmit"))
+                page.press("#aiCitations", "Space")
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertEqual(page.locator("#aiJSON").text_content(), "")
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+
+    def test_memory_task_reviewer(self):
+        from strata import sample_tasks
+
+        for folder, width, expected in zip(sample_tasks.folders(self.case_file.parent), (355, 1366),
+                                            ("TID 81", "Zone unspecified")):
+            path = folder.with_suffix(".sqlite")
+            case.build(folder, path)
+            with closing(self.browser.new_page(viewport={"width": width, "height": 820})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base+self.app.register(path))
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.get_by_role("option", name="Memory · processes", exact=True).click()
+                page.fill("#traceValue", "73")
+                page.press("#traceRun", "Enter")
+                page.locator("#traceRows summary").first.press("Enter")
+                panel = page.locator("#traceRows")
+                self.assertIn(expected, panel.inner_text())
+                self.assertNotIn("OMIT_", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_inode_history_preserves_grouping(self):
+        from strata import sample_apfs, sample_ext4
+
+        for reader, path, label in ((sample_apfs, "/LaunchAgents/review.plist", "APFS inode 17"),
+                                    (sample_ext4, "/linked.log", "ext4 inode 11")):
+            image = self.case_file.parent / (reader.__name__ + ".raw")
+            image.write_bytes(reader.image())
+            dest = image.with_suffix(".sqlite")
+            case.build(image, dest)
+            with closing(self.browser.new_page(viewport={"width": 355, "height": 810})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base+self.app.register(dest))
+                self.navigate(page, "history")
+                page.fill("#search", path)
+                notice = page.locator("#detail .notice").filter(has_text=label)
+                notice.wait_for()
+                self.assertIn("Hard links", notice.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+
+    def test_apfs_sibling_selection(self):
+        from strata import sample_apfs
+
+        source = self.case_file.parent / "siblings.raw"
+        source.write_bytes(sample_apfs.image(second=True))
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 810})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base)
+                page.click("#libNew")
+                page.click("#typePath")
+                page.fill("#sourcePath", str(source))
+                page.press("#inspect", "Enter")
+                choices = page.locator("input[name=volume]")
+                choices.first.wait_for()
+                self.assertEqual(choices.count(), 2)
+                panel = page.locator("#volumes")
+                self.assertIn(sample_apfs.SECOND, panel.inner_text())
+                choices.first.press("Space")
+                choices.first.press("ArrowDown")
+                self.assertTrue(choices.last.is_checked())
+                self.assertTrue(page.is_hidden("#commandPanel"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#name", f"APFS {width}")
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                self.assertIn("4 records", page.locator("#jobMessage").inner_text())
+                if width == 320:
+                    page.click("#reset")
+
+    def test_linux_and_mac_trace(self):
+        from strata.sample_unix import fixtures
+
+        for folder, option, target, expected in zip(fixtures(self.case_file.parent),
+                ("Linux · logins, services and cron", "macOS · launchd and quarantine"), ("River", "org.example.demo"),
+                ("SSH authentication accepted", "launchd job configured")):
+            path = folder.with_suffix(".sqlite")
+            case.build(folder, path)
+            url = self.base + self.app.register(path)
+            for width in (320, 1366):
+                with self.subTest(system=folder.name, width=width), closing(
+                        self.browser.new_page(viewport={"width": width, "height": 800})) as page:
+                    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                    page.goto(url)
+                    self.navigate(page, "combined")
+                    page.locator("#investigation summary").first.press("Enter")
+                    page.locator("#investigation .ftChoice").first.press("Enter")
+                    page.get_by_role("option", name=option, exact=True).click()
+                    page.fill("#traceValue", target)
+                    page.press("#traceRun", "Enter")
+                    page.locator("#traceRows summary").first.press("Enter")
+                    rows = page.locator("#traceRows")
+                    self.assertIn(expected, rows.inner_text())
+                    self.assertNotIn("OMIT_TOKEN", rows.inner_text())
+                    self.assertNotIn("NTFS reference", page.locator("#traceCoverage").inner_text())
+                    if width > 480:
+                        self.assertTrue(rows.locator("details[open] dl").first.evaluate("""dl =>
+                            [...dl.querySelectorAll('dt')].every(dt => Math.abs(dt.getBoundingClientRect().top -
+                            dt.nextElementSibling.getBoundingClientRect().top) <= 3)"""))
+                    self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth"))
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
     def test_investigation_trace_and_offline_choice(self):
         for width, zoom in ((320, 1), (390, 1), (1220, 1.5), (1440, 1)):
             with self.subTest(width=width), closing(self.browser.new_page(
@@ -453,7 +631,7 @@ class WorkbenchLayout(unittest.TestCase):
             page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
             page.set_default_timeout(5000)
             page.goto(self.base + self.app.register(index) + "#record=1")
-            page.press("#pidPivot", "Enter")
+            page.press("#pidPivot:visible", "Enter")
             page.wait_for_selector(".pidChosen")
             self.assertIn("Possible PID reuse", page.locator("#pidNotices").inner_text())
             self.assertEqual(page.locator(".pidIdentity strong bdi").all_inner_texts(), [image] * 3)

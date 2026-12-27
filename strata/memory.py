@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 
 
 _HEADERS = {
+    "linux": {"offset(v)", "pid", "tid", "ppid", "comm", "uid", "gid", "euid", "egid", "creationtime"},
+    "mac": {"offset", "name", "pid", "uid", "gid", "starttime", "ppid"},
     "handles": {"pid", "process", "offset", "handlevalue", "type", "grantedaccess", "name"},
     "svcscan": {"offset", "pid", "start", "state", "type", "name", "display"},
     "malfind": {"pid", "process", "startvpn", "endvpn", "protection", "tag"},
@@ -20,6 +22,10 @@ _HEADERS = {
 }
 _ABSENT = {"", "-", "--", "n/a", "not applicable", "unreadable", "unparsable"}
 _ROW_LIMIT = 64 * 1024
+_UNIX_ROWS = 250_000
+_UNIX_BYTES = 128 << 20
+UNIX_ACTIONS = {"linux": "Linux memory task observed", "mac": "macOS memory process observed"}
+UNIX_FIELDS = ("Platform", "Task name", "TID", "UID", "GID", "EUID", "EGID", "PID", "PPID", "Context", "CSV method")
 
 
 def supported(name):
@@ -28,17 +34,21 @@ def supported(name):
                           ntpath.basename(name).casefold()))
 
 
-def _rows(stream, check):
+def _rows(stream, check, limit=None):
     """Cap a logical CSV row including quoted multiline fields."""
     remaining = _ROW_LIMIT
 
     def lines():
-        nonlocal remaining
+        nonlocal remaining, limit
         while True:
             check()
             line = stream.readline(remaining + 1)
             if not line:
                 return
+            if limit is not None:
+                limit -= len(line)
+                if limit < 0:
+                    raise csv.Error("Export exceeds limit")
             remaining -= len(line)
             if remaining < 0:
                 raise csv.Error("Row exceeds limit")
@@ -227,7 +237,33 @@ def _object(kind, row):
     return path, action, {k: v for k, v in meta.items() if v is not None}, None
 
 
+def _unix_task(kind, row):
+    """The kernel task name is a label. Do not interpret it as an executable path."""
+    linux = kind == "linux"
+    name = row["comm" if linux else "name"]
+    if name is not None and (len(name) > 256 or not name.isprintable()):
+        raise ValueError
+    fields = ("pid", "ppid", "uid", "gid") + (("tid", "euid", "egid") if linux else ())
+    meta = {k.upper(): _number(row[k]) for k in fields}
+    if meta["PID"] is None or linux and meta["TID"] is None:
+        raise ValueError
+    meta["Platform"] = "Linux" if linux else "macOS"
+    meta["Task name"] = name
+    meta["Context"] = "Kernel label and numeric IDs only. Verify host, capture, namespaces and lifetime separately."
+    meta["Offset (V)" if linux else "Offset"] = _module_hex(row["offset(v)" if linux else "offset"], 16)
+    created = _clock(row["creationtime" if linux else "starttime"], "creation", meta)
+    if "Recorded creation" in meta:
+        meta["Time basis"] = "Linux task creation" if linux else "macOS process start"
+        meta["Created (UTC)"] = created
+    label = f"{meta['Platform']} PID {meta['PID']}"
+    if linux:
+        label += f" · TID {meta['TID']}"
+    return label, UNIX_ACTIONS[kind], {k: v for k, v in meta.items() if v is not None}, created
+
+
 def _observation(kind, row):
+    if kind in UNIX_ACTIONS:
+        return _unix_task(kind, row)
     if kind in ("handles", "svcscan", "malfind"):
         return _object(kind, row)
     if kind == "dlllist":
@@ -290,6 +326,15 @@ def clock_citation(details):
 def citation(details):
     """Preserve the CSV field roles for a review without inferring an owner or peer."""
     fields = clock_citation(details)
+    if details.get("Platform") in ("Linux", "macOS"):
+        for key in ("Platform", "Task name", "Context", "CSV method"):
+            value = details.get(key)
+            if isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable():
+                fields[key] = value
+        for key in ("UID", "GID", "EUID", "EGID", "TID"):
+            value = details.get(key)
+            if type(value) is int and 0 <= value < 2**32:
+                fields[key] = value
     for key in ("PID", "PPID", "Session ID"):
         value = details.get(key)
         if type(value) is int and 0 <= value < 2**32:
@@ -329,7 +374,9 @@ def citation(details):
 
 def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=None):
     """Index only allowlisted fields. Warnings never include input row values."""
-    rows = _rows(stream, check)
+    system = re.search(r"(?:^|[._ -])(linux|mac)\.pslist(?:\.pslist)?\.csv\Z",
+                       ntpath.basename(filename or "").casefold())
+    rows = _rows(stream, check, _UNIX_BYTES if system else None)
     try:
         _, header = next(rows, (0, []))
         fields = [re.sub(r"[ _]", "", h.strip().casefold()) for h in header]
@@ -339,10 +386,17 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
             return
         method = re.split(r"[._ -]", ntpath.basename(filename).lower())[-2] if filename and supported(filename) else None
         expected = {"psscan": "pslist", "pstree": "pslist", "netscan": "network", "netstat": "network"}
-        if method and expected.get(method, method) != kinds[0]:
+        if system or kinds[0] in UNIX_ACTIONS:
+            if not system or system[1] != kinds[0]:
+                warn("Use matching linux.pslist.csv or mac.pslist.csv names and Volatility 3 headers.")
+                return
+        elif method and expected.get(method, method) != kinds[0]:
             warn("Filename and Volatility CSV schema disagree. Check the export.")
             return
-        for line, values in rows:
+        for number, (line, values) in enumerate(rows, 1):
+            if system and number > _UNIX_ROWS:
+                warn("Stopped at the Volatility task row limit.")
+                return
             locator = f"CSV row {line}"
             if len(values) != len(fields):
                 warn(f"{locator} · skipped unexpected column count")
@@ -355,7 +409,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                     meta["CSV method"] = method
                 if method == "pstree":
                     meta["Tree depth"] = _number(row.get("treedepth"), 4096)
-                if method in ("pslist", "pstree", "psscan"):
+                if not system and method in ("pslist", "pstree", "psscan"):
                     meta["Exit evidence"] = ("Recorded exit" if meta.get("Exited (UTC)") else
                                              "Unresolved exit" if meta.get("Recorded exit") else "No exit recorded")
                 if provenance:

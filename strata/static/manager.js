@@ -219,7 +219,7 @@ function evidenceType(value,reset=false){
   kind=value;
   for(const id of ["disk","folder","memory"]) $(id).setAttribute("aria-pressed",String((id==="disk"?"image":id)===kind));
   $("driveGlyph").setAttribute("href",kind==="folder"?"#folderIcon":kind==="memory"?"#memoryIcon":"#diskIcon");
-  $("hint").textContent=kind==="folder"?"Choose artifacts from one volume or a folder of pcap or pcapng captures.":
+  $("hint").textContent=kind==="folder"?"Choose extracted Windows, Linux or macOS artifacts from one system. Keep the directory structure. Packet capture folders are also supported.":
     kind==="memory"?"Scan for Windows Firewall text. For RAM, optionally run Volatility 3 offline or attach CSVs.":
     "For split images, choose the first E01 or the VMDK descriptor.";
   $("sourcePath").value="";
@@ -269,8 +269,16 @@ function showVolumes(data) {
     (data.registry_logs?" · "+data.registry_logs+" adjacent Registry log"+(data.registry_logs===1?"":"s"):" found"));
   target.replaceChildren(status);
   const notes = [...(data.warnings || [])];
+  if(data.volumes.some(v=>v.filesystem==="ext4")){
+    notes.push("ext4 reads allocated directory entries and selected Linux artifacts. No journal replay, recovery of deleted files or symlink traversal.");
+  }
+  if(data.volumes.some(v=>v.filesystem==="APFS")){
+    notes.push("APFS volumes share container space. Confirm the slot and UUID. Size and hash cover the container partition. Snapshots, encrypted and sealed volumes are excluded.");
+  }
   if(data.volumes.length>1){
-    notes.push("Switching volumes clears the transcript time setting, command-line opt-in and memory CSV selections.");
+    notes.push(data.volumes.some(v=>!v.filesystem || v.filesystem==="NTFS")?
+      "Switching volumes clears the transcript time setting, command-line opt-in and memory CSV selections.":
+      "Switching volumes clears memory CSV selections.");
   }
   if (data.member) notes.unshift("ZIP member · "+data.member+" · STRATA verifies the disk during import without extracting a copy.");
   for (const text of notes) {
@@ -290,15 +298,19 @@ function showVolumes(data) {
       showStores(v);
       $("commandLines").checked=false;
       resetMemoryAttachment();
-      hidden("commandPanel",false);
+      const unix=["ext4","APFS"].includes(v.filesystem);
+      hidden("commandPanel",unix);
       hidden("memoryPanel",false);
-      transcript.reset(true);
+      hidden("historyPanel",unix);
+      hidden("registryPanel",unix);
+      transcript.reset(!unix);
       buttons();
     };
     const copy=document.createElement("span");
     const caption=document.createElement("small");
-    caption.textContent="Offset "+v.offset.toLocaleString("en-US")+" bytes · Serial "+v.serial;
-    copy.append("NTFS volume "+v.number+" · "+v.scheme,caption);
+    caption.textContent="Offset "+v.offset.toLocaleString("en-US")+" bytes · "+
+      (["ext4","APFS"].includes(v.filesystem)?"UUID ":"Serial ")+v.serial;
+    copy.append((v.filesystem||"NTFS")+" volume "+v.number+" · "+v.scheme,caption);
     const size=document.createElement("b");
     size.textContent=bytes(v.size);
     label.append(radio,copy,size);
@@ -333,10 +345,11 @@ async function inspectSource(path) {
     const capture=kind==="memory";
     firewall.reset(capture);
     const needsVolume=kind==="image" && result.volumes.length!==1;
-    transcript.reset(!capture && !needsVolume);
-    hidden("historyPanel",capture || kind==="folder" && !result.history_mains);
-    hidden("registryPanel",capture);
-    hidden("commandPanel",capture || needsVolume);
+    const unix=result.volumes.length===1 && ["ext4","APFS"].includes(result.volumes[0].filesystem);
+    transcript.reset(!capture && !needsVolume && !unix);
+    hidden("historyPanel",capture || unix || kind==="folder" && !result.history_mains);
+    hidden("registryPanel",capture || unix);
+    hidden("commandPanel",capture || needsVolume || unix);
     hidden("memoryPanel",kind==="folder" || needsVolume);
     hidden("manual");
   } catch(error) {

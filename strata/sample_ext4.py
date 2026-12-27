@@ -1,0 +1,47 @@
+"""Small ext4 parser fixture. No journal, checksums, host files or mounting."""
+from struct import pack_into
+from uuid import UUID
+
+BLOCK = 4096
+UUID_TEXT = "00000000-0000-4000-8000-000000000024"
+AUTH = b"2025-01-02T01:01:01Z test sshd[5]: Failed password for Demo from 192.0.2.7 port 22 ssh2\r\n"
+
+
+def image():
+    data = bytearray(32 * BLOCK)
+
+    def put(offset, fmt, *values):
+        pack_into("<" + fmt, data, offset, *values)
+
+    put(1024, "II", 16, 32)
+    put(1024+24, "IIIII", 2, 2, 32, 32, 16)
+    put(1024+56, "HH", 0xef53, 1)
+    put(1024+76, "I", 1)
+    put(1024+88, "H", 256)
+    put(1024+96, "I", 0x42)
+    put(1024+104, "16s", UUID(UUID_TEXT).bytes)
+    put(BLOCK, "III", 2, 3, 4)
+    put(BLOCK*2, "H", 0x7f)
+    put(BLOCK*3, "H", 0xfff)
+
+    def inode(ino, mode, size, block):
+        offset = BLOCK*4+(ino-1)*256
+        put(offset, "H", mode)
+        put(offset+4, "4I", size, 1720000000, 1720000001, 1720000002)
+        put(offset+26, "HII", 2, 8, 0x80000)
+        put(offset+40, "HHHHIIHHI", 0xf30a, 1, 4, 0, 0, 0, 1, 0, block)
+        put(offset+100, "I", 101)
+        put(offset+128, "H", 32)
+        put(offset+136, "I", 123456700 << 2)
+        put(offset+144, "II", 1719999999, 0)
+
+    inode(2, 0o40755, BLOCK, 5)
+    inode(11, 0o100600, len(AUTH), 6)
+    pos = BLOCK*5
+    for ino, name, length, kind in ((2, b".", 12, 2), (2, b"..", 12, 2),
+                                    (11, b"auth.log", 16, 1), (11, b"linked.log", BLOCK-40, 1)):
+        put(pos, "IHBB", ino, length, len(name), kind)
+        data[pos+8:pos+8+len(name)] = name
+        pos += length
+    data[BLOCK*6:BLOCK*6+len(AUTH)] = AUTH
+    return data

@@ -38,7 +38,7 @@ nav button{white-space:nowrap}
 #aiPrompt label{margin:0}
 #aiPrompt button{margin:7px 0 3px}
 #aiPrompt p{margin:4px 0 22px}
-#aiDetailsRisk{color:#864722}
+#aiDetailsRisk,#aiCitationRisk{color:#864722}
 .aiLayout .consent{font-weight:540;margin:0 0 18px}
 #aiSummary,#aiHelp,.aiLink p,.aiAnswer p{margin-top:9px}
 #aiRows:not(:empty){max-height:235px;overflow:auto;margin-top:14px}
