@@ -1036,7 +1036,8 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn(value, source.inner_text())
             self.assertTrue(panel.evaluate("e => e.scrollWidth <= e.clientWidth"))
             candidate.press("Enter")
-            page.press("#processComparison > button:focus", "Enter")
+            # The original button can still be focused while the record loads.
+            panel.locator("button:focus", has_text="Return to Scheduler event").press("Enter")
             page.wait_for_selector("#processComparison [data-candidate]:focus")
             self.assertTrue(candidate.evaluate("e => e === document.activeElement"))
 
