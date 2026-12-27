@@ -327,6 +327,15 @@
 .memoryMap :focus-visible{outline:2px solid #2866a6;outline-offset:2px;scroll-margin:80px}
 .memoryMap article{padding:10px 0;border-top:1px solid #d9e3ed}
 .memoryMap p{margin:4px 0 8px}
+.mapLookup{background:#f0f5fa;padding:12px;border-radius:6px;margin:6px 0 12px}
+.mapLookup fieldset{border:0;padding:0;min-width:0;margin:0}
+.mapLookup legend{color:#153d65;font-weight:650;font-size:14px;padding:0}
+.mapLookup fieldset label{display:inline-flex;align-items:center;gap:6px;margin:3px 16px 6px 0;min-height:32px;cursor:pointer}
+.mapLookup input[type=radio]{width:16px;height:16px;accent-color:#245988;margin:0}
+.mapLookup>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.memoryMap .mapLookup button{background:#194973;color:#fff;min-height:38px;margin:0}
+.mapLookup input[name=byte]{flex:1 1 185px;min-width:0;max-width:300px;font:13px var(--mono);height:38px;padding:0 8px;scroll-margin:100px}
+.mapLookup output:not(:empty){display:block;margin-top:10px;font:13px/1.6 var(--mono);color:#163c5e;overflow-wrap:anywhere}
 .clockSource .warning{margin:10px 0 0}
 .clockSource.memorySource{align-items:stretch;gap:4px;text-align:left;line-height:1.55}
 .clockSource.memorySource code{overflow-wrap:anywhere;line-height:1.55;margin:0}

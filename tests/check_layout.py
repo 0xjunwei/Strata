@@ -122,6 +122,58 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.locator("#aiJSON").text_content(), "")
                 self.assertTrue(page.is_disabled("#aiSubmit"))
 
+    def test_elf_byte_lookup(self):
+        from strata import sample_tasks
+
+        source = self.case_file.parent / "synthetic.core"
+        source.write_bytes(sample_tasks.elf())
+        for width in (340, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                urls = []
+                page.on("request", lambda request: urls.append(request.url))
+                page.goto(self.base)
+                for button in ("libNew", "memory", "typePath"):
+                    page.press("#"+button, "Enter")
+                page.fill("#sourcePath", str(source))
+                page.press("#inspect", "Enter")
+                page.wait_for_selector("#capturePanel")
+                page.press('input[name="memoryOS"][value="windows"]', "ArrowRight")
+                self.assertIn("ELF64 core", page.inner_text("#captureHelp"))
+                self.assertTrue(page.is_disabled("#runVol"))
+                page.fill("#name", "ELF "+str(width))
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                page.press("#view", "Enter")
+                page.locator("#caseTitle").filter(has_text="ELF "+str(width)).wait_for()
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                panel = page.locator(".memoryMap")
+                toggle = panel.get_by_role("button", name="Review segments")
+                toggle.press("Enter")
+                field = panel.locator("input[name=byte]")
+                field.wait_for()
+                self.assertTrue(field.evaluate("e=>e===document.activeElement"))
+                for value, expected in (("0x400000", "Unbacked"), ("0x401000", "Outside declared ranges"),
+                                        ("0xffff800000001003", "File offset 4099")):
+                    field.fill(value)
+                    field.press("Enter")
+                    panel.locator("output").filter(has_text=expected).wait_for()
+                self.assertIn("ELF flags r-x", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
+                self.assertEqual(panel.locator("output").text_content(), "")
+                field.fill("4105")
+                field.press("Enter")
+                panel.locator("output").filter(has_text="0xffff800000001009").wait_for()
+                queries = [url.split("?", 1)[-1] for url in urls if "memory-map?" in url]
+                self.assertIn("all=1", queries)
+                self.assertFalse(any("ffff800000001003" in query or "4105" in query for query in queries))
+                toggle.press("Enter")
+                self.assertTrue(field.is_hidden())
+                self.assertEqual(field.input_value(), "")
+
     def test_segmented_capture_coverage(self):
         from strata import sample_tasks
 

@@ -7,7 +7,7 @@ PLATFORMS = {"linux": "Linux", "macos": "macOS"}
 FIELDS = ("Platform", "Kernel release", "XNU build", "Build target", "File offset",
           "Banner bytes", "Banner SHA-256", "Capture SHA-256", "Context", "Layout",
           "Segment", "Header offset", "Segment file offset", "Segment file bytes",
-          "Address role", "Recorded address")
+          "Address role", "Recorded address", "ELF p_paddr", "ELF flags")
 LIMIT = 4096
 CHUNK = 1024 * 1024
 WIDTH = 512

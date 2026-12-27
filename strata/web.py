@@ -75,6 +75,8 @@ HOME = {"strata.svg": VIEW["strata.svg"],
 def query(db, route, args):
     offset = max(0, int(args.get("offset", 0)))
     if route == "memory-map":
+        if args.get("all") == "1":
+            return case.memory_layout.page(db, limit=case.memory_layout.LIMIT)
         return case.memory_layout.page(db, offset)
     if route == "summary":
         return case.summary(db)

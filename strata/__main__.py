@@ -81,7 +81,7 @@ def main():
     ingest.add_argument("--shadow", help="Import one in-volume shadow store by UUID using libvshadow-python")
     ingest.add_argument("--memory-os", choices=("windows", "linux", "macos"),
                         help="Capture platform for --format memory. Defaults to Windows firewall text. "
-                             "Scan flat RAM, Linux LiME v1 or macOS Mach-O cores for kernel banners.")
+                             "Scan flat RAM, Linux LiME v1, ELF64 cores or macOS Mach-O cores for kernel banners.")
     ingest.add_argument("--volatility", action="store_true",
                         help="Run offline Volatility 3 via STRATA_VOL_PYTHON with --format memory")
     ingest.add_argument("--memory-dir", type=Path,
@@ -120,11 +120,18 @@ def main():
         cmd.add_argument("--port", type=int, default=0, help="Loopback port (default automatic)")
     ranges = commands.add_parser("memory-map", help="List declared capture ranges and file coverage as JSON")
     ranges.add_argument("case", type=Path)
+    target = ranges.add_mutually_exclusive_group()
+    target.add_argument("--address", help="Declared address in decimal or 0x hexadecimal")
+    target.add_argument("--file-offset", help="Capture file offset in decimal or 0x hexadecimal")
     args = parser.parse_args()
     if args.command == "memory-map":
         from .manager import readonly
         with closing(readonly(args.case)) as db:
-            print(json.dumps(case.memory_layout.page(db, limit=case.memory_layout.LIMIT), indent=2))
+            if args.address is None and args.file_offset is None:
+                result = case.memory_layout.page(db, limit=case.memory_layout.LIMIT)
+            else:
+                result = case.memory_layout.lookup(db, address=args.address, file_offset=args.file_offset)
+            print(json.dumps(result, indent=2))
         return
     if args.command == "selftest":
         from .selftest import run

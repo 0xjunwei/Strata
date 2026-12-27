@@ -286,3 +286,23 @@ test("Defender labels distinguish reported actions, blocked settings and result 
   const blocked = page.defenderLabels({Category:"Defender", "Blocked exclusion":"example"});
   assert.deepEqual([...blocked], ["Blocked exclusion · example"]);
 });
+
+test("Map lookup handles exact physical and virtual addresses without rounding", () => {
+  const map={file_size:"9007199254741000",coverage:{"Address role":"Virtual address"},segments:[
+    {segment:1,address_start:"0xffff800000000000",address_end:"0xffff800000000043",
+     mapped_start:"0xffff800000000040",file_offset:"9007199254740993",file_bytes:"4"},
+    {segment:2,address_start:"0x1234",address_end:"0x4567",file_offset:null,mapped_start:null,file_bytes:"0"}
+  ]};
+  const lookup=(by,raw)=>page.memoryByte(map,by,raw);
+  assert.match(lookup("address","0xffff800000000043"),/File offset 9007199254740996$/);
+  assert.match(lookup("offset","9007199254740994"),/0xffff800000000041/);
+  assert.match(lookup("offset","0"),/Outside file-backed/);
+  assert.match(lookup("offset",map.file_size),/Outside capture/);
+  assert.match(lookup("address","0xffff80000000003f"),/Unbacked/);
+  assert.match(lookup("address","0X1234"),/Unbacked/);
+  assert.match(lookup("address","0xffff800000000044"),/Outside declared/);
+  assert.match(lookup("address","18446744073709551616"),/exceeds/);
+  for(const bad of ["","1.0","1e5","0x", "-12","12 "]) assert.match(lookup("address",bad),/Enter/);
+  map.segments.push(map.segments[0]);
+  assert.match(lookup("offset","9007199254740995"),/Ambiguous/);
+});
