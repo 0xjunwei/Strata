@@ -2,6 +2,7 @@
 import sqlite3
 import unittest
 from contextlib import closing
+from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -24,13 +25,14 @@ def process(seconds):
 class BootPathTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
+        self.case_numbers = count(1)
 
     def fixture(self, marker=None, computer=HOST):
         rows = {1: logon(0), 2: process(3), 3: logon(12), 4: process(14)}
         if marker:
             rows[5] = marker
-        suffix = f"{marker['event_id']}-{computer}" if marker else "legacy"
-        path = write_case(self.folder / f"case-{suffix}.sqlite", HOST, rows)
+        # Host names can differ only in case on a case-insensitive filesystem.
+        path = write_case(self.folder / f"case-{next(self.case_numbers)}.sqlite", HOST, rows)
         if marker is None:
             with closing(sqlite3.connect(path)) as db, db:
                 db.execute("DROP INDEX IF EXISTS boot_activity")
