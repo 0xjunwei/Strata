@@ -43,6 +43,16 @@ _TOOLS = {
                       "description": "Literal case-insensitive substring of path or action."},
             "kind": {"type": "string", "maxLength": 100,
                      "description": "Exact artifact family, for example USN Journal."},
+            "time_scope": {"type": "string", "maxLength": 7, "enum": ["dated", "undated"],
+                           "description": "Require a resolved UTC instant or select unresolved observations."},
+            "source_sha256": {"type": "string", "maxLength": 64,
+                              "description": "Exact approved source digest. Sibling APFS volumes may share it."},
+            "inode": {"type": "string", "maxLength": 19,
+                      "description": "Decimal ext4 or APFS inode from approved details. Verify filesystem UUID."},
+            "memory_pid": {"type": "integer", "minimum": 0, "maximum": 4294967295,
+                           "description": "Primary PID in approved memory details. Never identifies a lifetime."},
+            "citations": {"type": "boolean", "default": False,
+                          "description": "Return source SHA-256 and locator only where present in the preview."},
             "reference": {"type": "string", "maxLength": 21,
                           "description": "Exact NTFS record:sequence, for example 8:3."},
             "start": {"type": "string", "maxLength": 28,
@@ -68,11 +78,16 @@ def _validate(schema, args):
         raise _InputError("Check the required and allowed arguments in tools/list.")
     for name, value in args.items():
         field = fields[name]
-        if field["type"] == "integer":
+        if field["type"] == "boolean":
+            if type(value) is not bool:
+                raise _InputError(f"Use true or false for {name}.")
+        elif field["type"] == "integer":
             if type(value) is not int or not field["minimum"] <= value <= field["maximum"]:
                 raise _InputError(f"Use an integer from {field['minimum']} to {field['maximum']} for {name}.")
         elif not isinstance(value, str) or len(value) > field["maxLength"]:
             raise _InputError(f"Use a string of up to {field['maxLength']} characters for {name}.")
+        elif "enum" in field and value not in field["enum"]:
+            raise _InputError(f"Choose one of the listed values for {name}.")
 
 
 def _utc(value, end=False):
@@ -95,6 +110,13 @@ def _search(records, args):
     end = _utc(args["end"], end=True) if "end" in args else None
     if start and end and start > end:
         raise _InputError("End precedes start.")
+    if args.get("time_scope") == "undated" and (start or end):
+        raise _InputError("UTC bounds cannot include undated observations.")
+    digest = args.get("source_sha256", "").lower()
+    if "source_sha256" in args and not re.fullmatch("[0-9a-f]{64}", digest):
+        raise _InputError("Supply 64 hexadecimal characters for the source SHA-256.")
+    if "inode" in args and (not re.fullmatch("[1-9][0-9]{0,18}", args["inode"]) or int(args["inode"]) >= 2**60):
+        raise _InputError("Supply a positive decimal ext4 or APFS inode.")
     if "reference" in args:
         if not re.fullmatch(r"[0-9]{1,15}:[0-9]{1,5}", args["reference"]):
             raise _InputError("Use an NTFS record and sequence, for example 8:3.")
@@ -106,6 +128,21 @@ def _search(records, args):
     for row in records:
         if "kind" in args and row["kind"] != args["kind"]:
             continue
+        if "time_scope" in args and bool(row["time"]) != (args["time_scope"] == "dated"):
+            continue
+        if digest and (not isinstance(row.get("sha256"), str) or row["sha256"].lower() != digest):
+            continue
+        details = row.get("details")
+        if "inode" in args:
+            if not isinstance(details, dict) or not details.get("Filesystem UUID"):
+                continue
+            if str(details.get("Inode")) != args["inode"]:
+                continue
+        if "memory_pid" in args:
+            if not isinstance(details, dict) or row["kind"] != "Memory observations":
+                continue
+            if type(details.get("PID")) is not int or details["PID"] != args["memory_pid"]:
+                continue
         if query and not any(query in row[k].casefold() for k in ("path", "action")):
             continue
         if start or end:
@@ -117,8 +154,9 @@ def _search(records, args):
         matches.append(row)
     offset = args.get("offset", 0)
     stop = offset + args.get("limit", 10)
+    keys = _FIELDS + (("sha256", "locator") if args.get("citations") else ())
     return {"total": len(matches), "offset": offset, "next_offset": stop if stop < len(matches) else None,
-            "records": [{k: row[k] for k in _FIELDS} for row in matches[offset:stop]]}
+            "records": [{k: row[k] for k in keys if k in row} for row in matches[offset:stop]]}
 
 
 def _call(name, args, snapshot):

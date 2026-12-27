@@ -93,6 +93,35 @@ class WorkbenchLayout(unittest.TestCase):
                 if width == 320:
                     page.click("#reset")
 
+    def test_citations_only_preview(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.url)
+                self.navigate(page, "assistant")
+                page.locator("#aiRaw:not([hidden])").wait_for()
+                page.locator("label:has(#aiScope) .ftChoice").press("Enter")
+                page.get_by_role("option", name="Saved findings · records only", exact=True).click()
+                page.locator("#aiCount").filter(has_text="1 of 1 record").wait_for()
+                page.press("#aiCitations:enabled", "Space")
+                page.press("#aiPreview:enabled", "Enter")
+                page.wait_for_selector("#aiRaw[open] #aiJSON")
+                record, = json.loads(page.locator("#aiJSON").text_content())["records"]
+                self.assertIn("locator", record)
+                self.assertEqual(len(record["sha256"]), 64)
+                self.assertNotIn("details", record)
+                self.assertNotIn("source", record)
+                self.assertTrue(page.is_visible("#aiCitationRisk"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#aiConsent:enabled", "Space")
+                self.assertTrue(page.is_enabled("#aiSubmit"))
+                page.press("#aiCitations", "Space")
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertEqual(page.locator("#aiJSON").text_content(), "")
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+
     def test_memory_task_reviewer(self):
         from strata import sample_tasks
 

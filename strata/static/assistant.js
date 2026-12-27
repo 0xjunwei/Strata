@@ -46,6 +46,8 @@ const reviewSelection=(()=>{
         </select></label>
         <div id="aiProjection">
           <label class="aiCheck"><input type="checkbox" id="aiPaths">Include full file paths</label>
+          <label class="aiCheck"><input type="checkbox" id="aiCitations">Include source hashes and locators</label>
+          <p id="aiCitationRisk" hidden>Locators can reveal names and identifiers. Hashes can link records across cases. Inspect the exact JSON before sharing.</p>
           <label class="aiCheck"><input type="checkbox" id="aiDetails">Include sources and raw details</label>
           <p id="aiDetailsRisk" hidden>Details may reveal usernames, paths, shortcut arguments, device IDs, browsing history, page titles and URLs with private access tokens, including those in zone streams. Inspect the exact JSON first.</p>
           <label class="aiCheck"><input type="checkbox" id="aiCoverage">Include case coverage totals</label>
@@ -116,7 +118,7 @@ const reviewSelection=(()=>{
     $("listModels").disabled=pending || !ack;
     $("aiPlan").disabled=pending || !ack || !$("aiQuestion").value.trim();
     $("aiPreview").disabled=pending;
-    for(const id of ["aiClient","aiQuestion","aiScope","aiPaths","aiDetails","aiCoverage","aiBase","aiKey","aiModel","aiConsent","forgetKey"])
+    for(const id of ["aiClient","aiQuestion","aiScope","aiPaths","aiCitations","aiDetails","aiCoverage","aiBase","aiKey","aiModel","aiConsent","forgetKey"])
       $(id).disabled=pending;
   }
   function resetAck(){
@@ -132,6 +134,7 @@ const reviewSelection=(()=>{
     $("aiRaw").hidden=$("aiAnswer").hidden=true;
     $("aiProjection").hidden=isScope("coverage");
     $("aiDetailsRisk").hidden=!check("aiDetails");
+    $("aiCitationRisk").hidden=!check("aiCitations");
     resetAck();message();
   }
   function forget(){
@@ -172,7 +175,7 @@ const reviewSelection=(()=>{
       snapshot.scope+". "+(count?"Up to 75 records. ":"")+"Case title, disk image and analyst notes are excluded.";
     $("aiJSON").textContent=JSON.stringify(snapshot,null,2);
     $("aiRaw").hidden=false;
-    $("aiRaw").open=check("aiDetails") && !!count;
+    $("aiRaw").open=(check("aiDetails") || check("aiCitations")) && !!count;
     const root=$("aiRows");
     for(const item of snapshot.coverage){
       const line=document.createElement("div");
@@ -191,7 +194,8 @@ const reviewSelection=(()=>{
     const row=await api("record",{id});
     show(row);
   }
-  const projection=()=>({paths:check("aiPaths"),details:check("aiDetails"),coverage:check("aiCoverage")});
+  const projection=()=>({paths:check("aiPaths"),citations:check("aiCitations"),
+    details:check("aiDetails"),coverage:check("aiCoverage")});
   function preview(){
     if(pending) return;
     invalidate();
@@ -288,7 +292,7 @@ const reviewSelection=(()=>{
   $("aiPreview").onclick=preview;
   $("aiClient").onchange=connection;
   $("aiScope").onchange=preview;
-  for(const id of ["aiPaths","aiDetails","aiCoverage"]) $(id).onchange=invalidate;
+  for(const id of ["aiPaths","aiCitations","aiDetails","aiCoverage"]) $(id).onchange=invalidate;
   $("aiConsent").onchange=controls;
   $("aiBase").oninput=forget;
   $("aiQuestion").oninput=controls;

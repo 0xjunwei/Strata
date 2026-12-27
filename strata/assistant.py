@@ -80,6 +80,8 @@ def _plan(config, args):
 
 def _record(row, args):
     result = {key: row[key] for key in ("id", "time", "kind", "action", "path_status")}
+    if args.get("citations") is True:
+        result.update({k: row[k] for k in ("sha256", "locator")})
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
     if row["kind"] in case.unix_artifacts.READERS or row["kind"] in case.unix_artifacts.DISKS:

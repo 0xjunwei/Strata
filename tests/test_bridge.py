@@ -102,6 +102,18 @@ class TestBridge(unittest.TestCase):
         self.assertEqual([r["id"] for r in page["records"]], [11, 12])
         self.assertIsNone(page["next_offset"])
 
+    def test_frozen_search_with_explicit_citations(self):
+        first, second, third = self.snapshot["records"]
+        first.update(sha256="ab"*32, locator="MFT entry 8")
+        third.update(sha256="ab"*32, locator="MFT entry 9")
+        self.assertEqual(self.call("strata_search", time_scope="dated")["total"], 2)
+        kept, = self.call("strata_search", citations=True, time_scope="undated", source_sha256="AB"*32)["records"]
+        self.assertEqual((kept["id"], kept["locator"], kept["sha256"]), (7, "MFT entry 9", "ab"*32))
+        self.assertNotIn("locator", self.call("strata_search")["records"][0])
+        self.assertNotIn("locator", self.call("strata_search", citations=True)["records"][1])
+        self.assertNotIn("details", self.call("strata_search", citations=True)["records"][0])
+        self.assertEqual(self.call("strata_search", source_sha256="ba"*32)["total"], 0)
+
     def test_untrusted_params(self):
         for invalid in (None, [], {}, dict(request("ping"), id=True), dict(request("ping"), id=None)):
             status, result = bridge.dispatch(invalid, self.snapshot)
@@ -111,6 +123,9 @@ class TestBridge(unittest.TestCase):
             self.assertEqual(bridge.dispatch(payload, self.snapshot)[1]["error"]["code"], -32602)
         self.assertEqual(bridge.dispatch(request("resources/list"), self.snapshot)[1]["error"]["code"], -32601)
         for args in ({"limit": 11}, {"limit": True}, {"offset": -1}, {"query": {}}, {"query": "x" * 513},
+                     {"time_scope": "all"}, {"time_scope": "undated", "start": "2025-01-01T01:00:00Z"},
+                     {"inode": "0"}, {"inode": str(1 << 60)}, {"inode": 2}, {"citations": 1},
+                     {"source_sha256": "x"*64}, {"memory_pid": True}, {"memory_pid": -1},
                      {"kind": None}, {"sql": "SELECT *"}, {"reference": "8:65536"}, {"reference": "ntfs:8:3"},
                      {"start": "2025-02-29T05:00:00Z"}, {"end": "2026-02-01T01:00:00+01:00"},
                      {"start": "2025-01-01T00:00:00Z", "end": "2024-01-01T01:00:00Z"}):

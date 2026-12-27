@@ -88,6 +88,19 @@ python -m strata ingest ./mac-memory ./mac-memory.sqlite
 python -m strata trace ./linux-memory.sqlite ./mac-memory.sqlite --mode memory-process --value 73
 ```
 
+### Reproduce the three-system review
+
+Run `python -m unittest tests.test_workbench_platforms tests.test_scoped_triage` from the configured checkout. The first test creates separate synthetic NTFS, ext4 and APFS disk cases, each with an explicit memory export. It verifies hashes, combines the timeline, saves six source observations, checks CSV and JSON citations and compares the case bytes after review. The second test checks that a local MCP client cannot search fields outside the approved preview or reuse a revoked or expired link. No external model or original media is needed.
+
+Use these public references to plan independent checks. The development readers cover the specific subsets above.
+
+| Comparison | What to verify independently |
+| --- | --- |
+| [MFTECmd](https://github.com/EricZimmerman/MFTECmd) and [RECmd](https://github.com/EricZimmerman/RECmd) | Compare NTFS record and sequence, timestamp field, Registry key, value and hive recovery state. STRATA's targeted views cover selected records and settings. They do not implement every batch rule or recovery method. |
+| [Sleuth Kit](https://github.com/sleuthkit/sleuthkit), [Dissect extfs](https://github.com/fox-it/dissect.extfs) and [Dissect APFS](https://github.com/fox-it/dissect.apfs) | Compare partition boundaries, inode allocation, hard links and raw clock fields. Recheck unsupported layouts separately. Filesystem checksums and forensic acquisition integrity are distinct checks. |
+| [mac_apt](https://github.com/ydkhatri/mac_apt) | Check volume role, launchd configuration, quarantine history and associated WALs. Unified logs, snapshots and a merged macOS namespace remain outside this reader. |
+| [Volatility 3](https://github.com/volatilityfoundation/volatility3) | Verify capture layer, symbols, plugin version and renderer. Linux and macOS task lists alone do not cover memory mappings, open files or sockets. |
+
 ## What's new in 0.24.0
 
 - Use **Combined timeline → Investigation** to follow a file, account, network endpoint or process across up to eight cases. Open **Source and verification** to check the timestamp, locator and hash before exporting a lead.
@@ -787,6 +800,20 @@ AI review is optional. Opening or importing a case does not contact any provider
 2. Review the preview. A timeline selection contains only the current page. A findings selection includes up to the first 75 saved records in chronological order. Each preview has a 96 KiB size limit. Narrow the selection if needed. **Include full file paths** and **Include sources and raw details** start off. Details can expose usernames, paths, private URLs or tokens even when full paths are otherwise excluded. Filenames and timestamps can themselves be sensitive.
 3. Inspect the exact evidence JSON. Confirm permission to disclose it only after reviewing retention requirements. Treat evidence as untrusted input. Text from an artifact can try to misdirect a model. Verify every inference and record citation independently.
 
+### Review citations in the development checkout
+
+Select **Include source hashes and locators** to add just those fields to the default preview. Leave paths, parser details and coverage off unless you intend to share them. A locator can contain names or identifiers, and matching hashes can reveal shared sources. Check the exact JSON, especially undated rows and potentially sensitive names. Changing the preview clears its approval. Disconnect any existing link separately to revoke access to its frozen selection. Revocation cannot remove copies a client already received.
+
+The local `strata_search` tool can combine these optional arguments with existing filters. It never opens the case. No result can establish absence outside the selected records or in fields omitted from the preview.
+
+| Argument | Effect within the approved selection |
+| --- | --- |
+| `time_scope` | Choose `dated` or `undated`. UTC bounds and `undated` are incompatible. |
+| `citations` | Set to true to include available source SHA-256 hashes and locators in search results. Does not grant access to more fields. |
+| `source_sha256` | Filter by a shared source digest. Check container and filesystem UUIDs separately for APFS. |
+| `inode` | Match a decimal inode string in approved filesystem details. Verify generation, volume and hard links. |
+| `memory_pid` | Match the primary numeric PID in approved memory details. Corroborate each lifetime independently. |
+
 ### Use an existing Codex or Claude Code login
 
 Choose **Codex**, **Claude Code** or **Other MCP client** and create a 15-minute link. STRATA serves a frozen read-only selection through the [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) on the same computer. STRATA never handles your subscription token. You ask questions inside your signed-in client, subject to that client’s account permissions and usage limits.
@@ -960,7 +987,7 @@ node --test tests/*.test.js
 
 For optional browser checks, run `python -m tests.check_layout` in a development environment with the project dependencies, Playwright for Python and Chromium installed. These checks generate a temporary synthetic case, allow only local app requests and inspect the rendered workbench at 320, 390, 1100 and 1440 CSS pixels.
 
-The offline self-test generates 21 synthetic input files in temporary storage and checks import, historical paths, SQLite integrity and both exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
+The offline self-test generates synthetic inputs in temporary storage and checks import, historical paths, SQLite integrity and both exports. In the development checkout it also exercises Linux and macOS artifacts, ext4 and APFS structures and task exports. It needs no case files. Run `./STRATA --selftest` from the extracted Linux folder or `.\runtime\python.exe -I -B -m strata selftest` from the extracted Windows folder in PowerShell. The Mac packaging script runs the test after relocating the app.
 
 See the [Windows build](packaging/windows/README.md), [Linux build](packaging/linux/README.txt) and [Mac build](macos/README.md) instructions. The launcher at the root of a configured Mac checkout is for development and uses the adjacent virtual environment. Distribute the standalone archives from `dist/`. Run `python packaging/source.py` after building to generate a matching source ZIP, verify app sources inside available packages and refresh checksums. The [release checks](.github/workflows/release-checks.yml) run source tests on three operating systems and exercise the packaged Windows launcher.
 
