@@ -1,0 +1,352 @@
+"""Selected Linux and macOS metadata. Never evaluate paths, commands or plist contents."""
+import ipaddress
+import math
+import plistlib
+import re
+import struct
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from xml.parsers.expat import ExpatError
+
+from . import artifact_databases, downloads
+
+AUTH = "Linux authentication"
+SESSIONS = "Linux login accounting"
+SERVICE = "Linux systemd services"
+CRON = "Linux cron"
+LAUNCH = "macOS launchd"
+QUARANTINE = "macOS quarantine"
+LINUX = (AUTH, SESSIONS, SERVICE, CRON)
+MACOS = (LAUNCH, QUARANTINE)
+PLATFORMS = {"linux": LINUX, "macos": MACOS}
+CONFIGS = (SERVICE, CRON, LAUNCH)
+FIELDS = frozenset((
+    "Computer", "User", "Program", "SourceIp", "SourcePort", "Method", "Invalid user reported",
+    "Log PID", "Session ID", "UID", "Time status", "Time basis", "Recorded timestamp", "UTC offset",
+    "Record type", "Layout", "Terminal", "Remote host", "Unix seconds", "Microseconds", "Context",
+    "ExecStart present", "Type", "Group", "Restart", "Schedule", "Label", "Encoding", "RunAtLoad",
+    "Disabled", "KeepAlive", "StartInterval present", "StartCalendarInterval present", "Program present",
+    "ProgramArguments present", "Database view", "Agent", "Agent bundle ID", "Quarantine type", "Event identifier",
+))
+_LINE = 65536
+_MAX = 250_000
+_ACCOUNT = r"[A-Za-z0-9_.][A-Za-z0-9_.$@+-]{0,254}"
+
+
+def identify(parts):
+    """Use collection-relative components, never a directory above the chosen root."""
+    name = parts[-1]
+    if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", name):
+        return AUTH
+    if re.fullmatch(r"[wb]tmp(?:\.[0-9]+|-[0-9]{8})?", name):
+        return SESSIONS
+    if name.endswith(".service") and tuple(parts[-3:-1]) in (("systemd", "system"), ("systemd", "user")):
+        return SERVICE
+    if tuple(parts[-2:]) == ("etc", "crontab") or (tuple(parts[-3:-1]) == ("etc", "cron.d")
+                                                   and re.fullmatch(r"[a-zA-Z0-9_-]+", name)):
+        return CRON
+    if name.endswith(".plist") and len(parts) > 1 and parts[-2] in ("LaunchAgents", "LaunchDaemons"):
+        return LAUNCH
+    if name == "com.apple.LaunchServices.QuarantineEventsV2":
+        return QUARANTINE
+
+
+def _lines(stream, warn, check):
+    for number in range(1, _MAX+1):
+        check()
+        pos = stream.tell()
+        line = stream.readline(_LINE+1)
+        if not line:
+            return
+        loc = f"Line {number} · byte offset {pos}"
+        if len(line) > _LINE:
+            warn(loc + " · oversized line skipped")
+            while line and not line.endswith(b"\n"):
+                check()
+                line = stream.readline(_LINE)
+            continue
+        try:
+            text = line.rstrip(b"\r\n").decode("utf-8")
+            if "\0" in text:
+                raise ValueError
+        except ValueError:
+            warn(loc + " · unsupported text encoding")
+            continue
+        yield loc, text
+    if stream.read(1):
+        warn("Line limit reached. Remaining records omitted.")
+
+
+def _utc(dt, fraction=""):
+    return dt.isoformat(timespec="seconds").split("+")[0] + "." + fraction.ljust(7, "0") + "Z"
+
+
+_PREFIX = re.compile(
+    r"(?P<stamp>[A-Z][a-z]{2} +[0-9]{1,2} [0-9:]{8}|[0-9]{4}-[0-9-]{5}T\S{8,40}) +"
+    r"(?P<host>[A-Za-z0-9_.:-]{1,255}) +(?P<app>sshd(?:-session)?|login|su|sudo|systemd-logind)"
+    r"(?:\[(?P<pid>[0-9]{1,10})\])?: +(?P<message>.*)")
+_ISO = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})"
+                  r"(?:\.([0-9]{1,9}))?(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?")
+_SSH = re.compile(r"(Accepted|Failed) (password|publickey|keyboard-interactive(?:/pam)?|none|hostbased)"
+                  rf" for (invalid user )?({_ACCOUNT}) from (\S{{1,48}}) port ([0-9]{{1,5}})(?: |$)")
+_PAM = re.compile(r"pam_unix\((sshd|sudo|su|su-l|login):session\): session (opened|closed)"
+                  rf" for user ({_ACCOUNT})(?:\(uid=([0-9]{{1,10}})\))?(?: |$)")
+
+
+def _log_time(stamp, meta, warn, loc):
+    meta["Recorded timestamp"] = stamp
+    meta["Time basis"] = "Recorded wall time"
+    if stamp[0].isalpha():
+        meta["Time status"] = "Year and offset unknown"
+        return
+    try:
+        match = _ISO.fullmatch(stamp)
+        if not match:
+            raise ValueError
+        local, fraction, offset = match.groups()
+        fraction = fraction or ""
+        if not offset:
+            meta["Time status"] = "Offset unknown"
+            return
+        if len(fraction) > 7:
+            meta["Time status"] = "Finer than 100 ns"
+            warn(loc + " · timestamp exceeds timeline precision")
+            return
+        dt = datetime.fromisoformat(local + offset).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        meta["Time status"] = "Invalid timestamp"
+        warn(loc + " · invalid timestamp")
+        return
+    meta.update({"UTC offset": offset, "Time basis": "Recorded ISO timestamp with explicit offset"})
+    if offset == "-00:00":
+        meta["Time basis"] = "RFC 3339 UTC instant · local offset unknown"
+    return _utc(dt, fraction)
+
+
+def auth(stream, emit, warn, *, check):
+    count = 0
+    for loc, line in _lines(stream, warn, check):
+        header = _PREFIX.fullmatch(line)
+        if not header:
+            continue
+        stamp, host, app, pid, message = header.groups()
+        meta = {"Computer": host, "Program": app}
+        if pid:
+            meta["Log PID"] = pid
+        if app in ("sshd", "sshd-session") and (match := _SSH.match(message)):
+            result, method, invalid, user, ip, port = match.groups()
+            if bool(invalid) and result == "Accepted":
+                warn(loc + " · contradictory SSH outcome")
+                continue
+            action = "SSH authentication " + result.lower()
+            meta.update({"Method": method, "Invalid user reported": bool(invalid),
+                         "Context": "An authentication result alone does not establish a session."})
+            try:
+                if not 1 <= int(port) <= 65535 or "%" in ip:
+                    raise ValueError
+                ipaddress.ip_address(ip)
+                meta.update({"SourceIp": ip, "SourcePort": int(port)})
+            except ValueError:
+                warn(loc + " · SSH endpoint omitted")
+        elif (match := _PAM.match(message)):
+            service, verb, user, uid = match.groups()
+            if service.removesuffix("-l") != app.removesuffix("-session"):
+                warn(loc + " · inconsistent PAM service")
+                continue
+            action = "PAM session " + verb
+            if uid:
+                meta["UID"] = uid
+        elif app == "systemd-logind" and (match := re.fullmatch(
+                rf"New session ([A-Za-z0-9_-]{{1,32}}) of user ({_ACCOUNT})\.", message)):
+            session, user = match.groups()
+            meta["Session ID"] = session
+            action = "Login session reported"
+        else:
+            continue
+        meta["User"] = user
+        when = _log_time(stamp, meta, warn, loc)
+        emit(user, action, loc, meta, time=when)
+        count += 1
+    if not count:
+        warn("No supported authentication or session messages found.")
+
+
+def _text(value, maximum=255):
+    return isinstance(value, str) and 0 < len(value) <= maximum and value.isprintable()
+
+
+def sessions(stream, emit, warn, *, check, filename):
+    """Linux glibc little-endian 384-byte utmp records, including 32-bit timeval."""
+    failed = filename.startswith("btmp")
+    for i in range(_MAX):
+        check()
+        block = stream.read(384)
+        if not block:
+            return
+        loc = f"Record {i+1} · byte offset {384*i}"
+        if len(block) < 384:
+            warn(loc + " · incomplete login record")
+            return
+        kind, pid = struct.unpack_from("<h2xi", block)
+        if kind in (0, 1, 3, 4, 5, 6, 9) and not failed:
+            continue
+        if kind not in ((6, 7) if failed else (2, 7, 8)) or pid < 0:
+            warn(loc + " · unsupported login record or layout")
+            continue
+        meta = {"Record type": kind, "Log PID": pid, "Layout": "Linux utmp · 384 bytes · little-endian"}
+        for label, raw in (("Terminal", block[8:40]), ("User", block[44:76]), ("Remote host", block[76:332])):
+            value = raw.partition(b"\0")[0].decode("utf-8", "replace")
+            if value and _text(value, 256) and "\ufffd" not in value:
+                meta[label] = value
+        seconds, micros = struct.unpack_from("<ii", block, 340)
+        meta.update({"Unix seconds": seconds, "Microseconds": micros, "Time basis": "ut_tv · Unix UTC"})
+        when = None
+        if seconds > 0 and 0 <= micros < 1_000_000:
+            when = _utc(datetime(1970, 1, 1) + timedelta(seconds=seconds), f"{micros:06d}")
+        else:
+            meta["Time status"] = "Invalid or unset login clock"
+            warn(loc + " · unresolved login time")
+        action = "Failed login recorded" if failed else {
+            2: "Boot recorded", 7: "Login recorded", 8: "Session end recorded"}[kind]
+        emit(meta.get("User") or meta.get("Terminal") or action, action, loc, meta, time=when)
+    if stream.read(1):
+        warn("Login record limit reached.")
+
+
+_CONFIG = {"Time basis": "Undated configuration snapshot",
+           "Context": "A configuration does not establish enablement, execution or persistence."}
+
+
+def service(stream, emit, warn, *, check, filename):
+    # Read individual files only. Do not resolve specifiers, drop-ins or continuations.
+    section = None
+    meta = dict(_CONFIG)
+    running = False
+    anchor = None
+    for loc, text in _lines(stream, warn, check):
+        line = text.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if running or line.endswith("\\"):
+            if not running:
+                warn(loc + " · multiline directive omitted")
+            running = line.endswith("\\")
+            continue
+        if line.startswith("["):
+            section = line
+            if section == "[Service]" and not anchor:
+                anchor = loc
+            continue
+        key, eq, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if not eq or section != "[Service]":
+            continue
+        if key == "ExecStart" and value:
+            meta["ExecStart present"] = True
+        if key in ("Type", "User", "Group", "Restart") and re.fullmatch(_ACCOUNT, value):
+            if key in meta:
+                warn(loc + " · repeated service directive")
+                meta[key] = None
+            else:
+                meta[key] = value
+    if not anchor:
+        raise ValueError("No [Service] section found")
+    emit(filename, "systemd service configured", anchor, {k: v for k, v in meta.items() if v is not None})
+
+
+def cron(stream, emit, warn, *, check, filename):
+    for loc, text in _lines(stream, warn, check):
+        line = text.strip()
+        if not line or line.startswith("#") or re.match(r"[A-Za-z_][A-Za-z_0-9]*\s*=", line):
+            continue
+        width = 1 if line.startswith("@") else 5
+        fields = line.split(None, width+2)
+        if len(fields) != width+2 or not re.fullmatch(_ACCOUNT, fields[width]) or not (
+                width == 1 and fields[0] in ("@reboot", "@yearly", "@annually", "@monthly",
+                                             "@weekly", "@daily", "@midnight", "@hourly") or
+                width == 5 and all(re.fullmatch(r"[0-9*,/-]{1,80}", word) for word in fields[:5])):
+            warn(loc + " · unsupported system cron entry")
+            continue
+        emit(filename, "System cron entry recorded", loc,
+             {**_CONFIG, "Schedule": " ".join(fields[:width]), "User": fields[width]})
+
+
+class _Unique(dict):
+    def __setitem__(self, key, value):
+        if not isinstance(key, str) or key in self:
+            raise ValueError("Duplicate or invalid plist key")
+        super().__setitem__(key, value)
+
+
+def launch(stream, emit, warn, *, check, filename):
+    check()
+    raw = stream.read(1024**2 + 1)
+    if len(raw) > 1024**2:
+        raise ValueError("Launch plist exceeds 1 MiB")
+    try:
+        data = plistlib.loads(raw, dict_type=_Unique)
+    except (ValueError, ExpatError, plistlib.InvalidFileException, OverflowError, RecursionError,
+            TypeError, IndexError, struct.error):
+        raise ValueError("Malformed launch plist or duplicate key") from None
+    if not isinstance(data, dict) or not _text(data.get("Label")):
+        raise ValueError("Missing or invalid launch label")
+    meta = {**_CONFIG, "Label": data["Label"], "Encoding": "Binary plist" if raw.startswith(b"bplist") else "XML plist"}
+    if _text(data.get("UserName")):
+        meta["User"] = data["UserName"]
+    for key in ("RunAtLoad", "Disabled", "KeepAlive"):
+        if type(data.get(key)) is bool:
+            meta[key] = data[key]
+        elif key == "KeepAlive" and isinstance(data.get(key), dict):
+            meta[key] = "Conditional"
+        elif key in data:
+            warn(key + " · unsupported value")
+    for key in ("StartInterval", "StartCalendarInterval", "Program", "ProgramArguments"):
+        if key in data:
+            meta[key + " present"] = True
+    emit(filename, "launchd job configured", "Root dictionary · Label", meta)
+
+
+def _events(db, warn, check):
+    columns = downloads._columns(db, "LSQuarantineEvent")
+    names = ("LSQuarantineTimeStamp", "LSQuarantineEventIdentifier", "LSQuarantineAgentName",
+             "LSQuarantineAgentBundleIdentifier", "LSQuarantineTypeNumber")
+    if names[0].lower() not in columns or any(k in columns for k in ("rowid", "_rowid_", "oid")):
+        raise ValueError("Unsupported LSQuarantineEvent table")
+    projection = ", ".join(k if k.lower() in columns else "NULL" for k in names)
+    for i, row in enumerate(db.execute(f"SELECT rowid, {projection} FROM LSQuarantineEvent")):
+        check()
+        if i == _MAX:
+            warn("Quarantine event limit reached.")
+            break
+        rid, raw, identifier, agent, bundle, category = row
+        loc = f"LSQuarantineEvent · rowid {rid}"
+        meta = {"Time basis": "LSQuarantineTimeStamp · seconds since 2001-01-01 UTC",
+                "Database view": "Main database only · WAL excluded",
+                "Context": "A quarantine record does not establish file receipt, opening or execution."}
+        for key, value in (("Event identifier", identifier), ("Agent", agent), ("Agent bundle ID", bundle)):
+            if _text(value):
+                meta[key] = value
+        if type(category) is int:
+            meta["Quarantine type"] = category
+        when = None
+        if type(raw) in (int, float) and math.isfinite(raw):
+            meta["Recorded timestamp"] = str(raw)
+            if -63113904000 <= raw < 252423993600:
+                ticks = Decimal(str(raw)) * 10_000_000
+                if ticks == int(ticks):
+                    seconds, fraction = divmod(int(ticks), 10_000_000)
+                    try:
+                        when = _utc(datetime(2001, 1, 1) + timedelta(seconds=seconds), f"{fraction:07d}")
+                    except OverflowError:
+                        pass
+        if not when:
+            meta["Time status"] = "Missing, invalid or finer than 100 ns"
+            warn(loc + " · unresolved quarantine timestamp")
+        yield meta.get("Agent bundle ID") or meta.get("Agent") or "Quarantine", "Quarantine event recorded", loc, meta, when
+
+
+def quarantine(stream, emit, warn, *, check):
+    artifact_databases._database(stream, emit, warn, check, _events)
+
+
+READERS = {AUTH: auth, SESSIONS: sessions, SERVICE: service, CRON: cron, LAUNCH: launch, QUARANTINE: quarantine}

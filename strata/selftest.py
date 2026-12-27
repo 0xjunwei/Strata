@@ -45,6 +45,21 @@ def _transcript_zone(root):
               "offline transcript timezone rules")
 
 
+def _unix_folders(root):
+    from . import investigation, sample_unix, unix_artifacts
+    paths = []
+    for folder in sample_unix.fixtures(root):
+        output = root / (folder.name + ".sqlite")
+        case.build(folder, output)
+        paths.append(output)
+    for mode, kinds in unix_artifacts.PLATFORMS.items():
+        records = investigation.scan(paths, mode)["records"]
+        check({row["kind"] for row in records} == set(kinds) and
+              all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
+        check(any(row["time"] for row in records) and any(not row["time"] for row in records),
+              mode + " dated and undated records")
+
+
 def run():
     check(callable(open_vmdk), "VMDK reader")
     for filename, _ in [*HOME.values(), *VIEW.values()]:
@@ -52,6 +67,7 @@ def run():
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
         _transcript_zone(root)
+        _unix_folders(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)

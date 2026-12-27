@@ -51,6 +51,34 @@ class WorkbenchLayout(unittest.TestCase):
             page.click("#ftToggle")
         page.click("#" + tab)
 
+    def test_linux_and_mac_trace(self):
+        from strata.sample_unix import fixtures
+
+        for folder, option, target, expected in zip(fixtures(self.case_file.parent),
+                ("Linux ·", "macOS ·"), ("River", "org.example.demo"),
+                ("SSH authentication accepted", "launchd job configured")):
+            path = folder.with_suffix(".sqlite")
+            case.build(folder, path)
+            url = self.base + self.app.register(path)
+            for width in (320, 1366):
+                with self.subTest(system=folder.name, width=width), closing(
+                        self.browser.new_page(viewport={"width": width, "height": 800})) as page:
+                    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                    page.goto(url)
+                    self.navigate(page, "combined")
+                    page.locator("#investigation summary").first.press("Enter")
+                    page.locator("#investigation .ftChoice").first.press("Enter")
+                    page.get_by_role("option", name=option).click()
+                    page.fill("#traceValue", target)
+                    page.press("#traceRun", "Enter")
+                    page.locator("#traceRows summary").first.press("Enter")
+                    rows = page.locator("#traceRows")
+                    self.assertIn(expected, rows.inner_text())
+                    self.assertNotIn("OMIT_TOKEN", rows.inner_text())
+                    self.assertNotIn("NTFS reference", page.locator("#traceCoverage").inner_text())
+                    self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth"))
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
     def test_investigation_trace_and_offline_choice(self):
         for width, zoom in ((320, 1), (390, 1), (1220, 1.5), (1440, 1)):
             with self.subTest(width=width), closing(self.browser.new_page(

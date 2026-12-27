@@ -219,7 +219,7 @@ function evidenceType(value,reset=false){
   kind=value;
   for(const id of ["disk","folder","memory"]) $(id).setAttribute("aria-pressed",String((id==="disk"?"image":id)===kind));
   $("driveGlyph").setAttribute("href",kind==="folder"?"#folderIcon":kind==="memory"?"#memoryIcon":"#diskIcon");
-  $("hint").textContent=kind==="folder"?"Choose artifacts from one volume or a folder of pcap or pcapng captures.":
+  $("hint").textContent=kind==="folder"?"Choose extracted Windows, Linux or macOS artifacts from one system. Keep the directory structure. Packet capture folders are also supported.":
     kind==="memory"?"Scan for Windows Firewall text. For RAM, optionally run Volatility 3 offline or attach CSVs.":
     "For split images, choose the first E01 or the VMDK descriptor.";
   $("sourcePath").value="";

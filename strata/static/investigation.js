@@ -10,6 +10,8 @@ function investigationPanel(cases){
     ["tcp","TCP endpoint","Address and port"],["task","Scheduled task","Full task name"],
     ["service","Service","Service name"],["registry","Registry","Registry key"],
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
+    ["linux","Linux · logins, services and cron","Exact user, host, IP or name (optional)"],
+    ["macos","macOS · launchd and quarantine","Exact label, user, agent or name (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
@@ -18,7 +20,7 @@ function investigationPanel(cases){
     ["memory-process","Memory · processes","PID (optional)"],["memory-region","Memory · flagged regions","PID (optional)"],
     ["memory","Memory · all observations","PID (optional)"]
   ];
-  root.innerHTML='<details><summary>Investigation · files, memory, directory and network</summary>'+
+  root.innerHTML='<details><summary>Investigation · files, systems, memory and network</summary>'+
     '<p>Use the cases above, including the current case. Timeline filters below apply separately.</p>'+
     '<form autocomplete="off"><label>Review<select id="traceMode"></select></label>'+
     '<label><span id="traceLabel"></span><input type="search" id="traceValue" maxlength="4096" spellcheck="false"></label>'+
@@ -62,7 +64,7 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=!/^(memory|directory|network|transfers|artifacts)/.test(mode.value);
+    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos)/.test(mode.value);
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -75,10 +77,13 @@ function investigationPanel(cases){
       esc(s)+' · '+num(c.stages[s] || 0)+'</span>').join("");
     return '<section><strong>'+letter(i)+' '+literal(c.title)+'</strong>'+
       (c.shadow?'<p>Shadow copy · '+reviewTime(c.shadow.created)+'<br>'+literal(c.shadow.id)+'</p>':"")+
-      '<p>'+num(c.direct)+(c.direct===1?' match':' matches')+' · '+num(c.related)+' by NTFS reference · '+num(c.undated)+' undated</p>'+
+      '<p>'+num(c.direct)+(c.direct===1?' match':' matches')+
+      (c.related?' · '+num(c.related)+' by NTFS reference':'')+' · '+num(c.undated)+' undated</p>'+
       (stages?'<div class="traceStages">'+stages+'</div>':"")+
-      (c.warnings || c.ambiguous?'<p class="warning">'+num(c.warnings)+' import issues · '+num(c.ambiguous)+
-        ' unusable metadata rows. Check Evidence coverage.</p>':"")+
+      (c.warnings || c.ambiguous?'<p class="warning">'+[
+        c.warnings && num(c.warnings)+(c.warnings===1?' import issue':' import issues'),
+        c.ambiguous && num(c.ambiguous)+(c.ambiguous===1?' unusable metadata row':' unusable metadata rows')
+      ].filter(Boolean).join(" · ")+'. Check Evidence coverage.</p>':"")+
       '<details><summary>Hosts and inputs</summary><p>Hosts in matches · '+
       (Object.keys(c.hosts).map(literal).join(", ") || "Unrecorded")+'</p><p>'+
       Object.entries(c.inputs).map(([k,n])=>literal(k)+" × "+num(n)).join(" · ")+'</p></details></section>';
@@ -91,6 +96,9 @@ function investigationPanel(cases){
     const info=process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
+      ["linux","macos"].includes(result.mode)?
+      [d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
+        d.Terminal,d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
       [r.stages.join(" · "),fields,packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
         packet && d["Transport payload bytes"]+" payload bytes",endpoints && endpoints!==r.path && endpoints,
         d.ServiceName,d["Transfer state"],d["Decode warning"]];

@@ -2,13 +2,43 @@
 
 **Digital Forensics Workbench** · Windows, Linux and macOS
 
-STRATA brings filesystem and browser history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Each case represents one NTFS volume.
+STRATA brings filesystem and browser history, Windows event logs, Registry artifacts, network activity and memory observations into a local timeline. Start with an E01, raw disk, VMDK, supported single-disk ZIP or extracted folder. Add Volatility CSV exports for memory analysis. Keep each source system and volume in a separate case.
 
 [Try the demo](#try-the-demo) · [Browser history](#follow-a-download-through-browser-history) · [Download origin](#check-the-origin-of-a-downloaded-file) · [Compare program evidence](#compare-program-evidence) · [Scheduled tasks](#compare-scheduled-tasks) · [Event coverage](#review-windows-log-coverage) · [Computer names](#review-computer-names) · [Boot activity](#check-boot-activity) · [Logon sessions](#review-logon-sessions) · [Clock changes](#check-clock-changes) · [Follow evidence across cases](#explore-relationships) · [Trace a process](#trace-a-process) · [PID history](#compare-pid-history) · [Compare remote sessions](#compare-remote-sessions) · [Read the Registry](#review-registry-configuration) · [Build from source](#first-time-setup-for-a-new-checkout)
 
 ![STRATA file history showing a spreadsheet renamed and later moved with its parent folder in the synthetic case](docs/workbench.png)
 
 This is an early investigative aid. Validate important findings against the original artifacts. Keep your evidence on read-only media, work from a verified copy and use an isolated environment for untrusted files. The parser process has the same permissions as the account running it.
+
+## Review Linux and macOS folders in the development checkout
+
+| Workflow | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron | Launch agents, daemons and quarantine |
+| Disk volumes | NTFS, optional historical views | ext4 pending | APFS pending |
+| Memory | Selected offline Volatility 3 outputs | Native outputs pending | Native outputs pending |
+| Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
+
+Tests use generated fixtures. The platform columns describe evidence formats. Running the workbench on a given operating system does not establish support for all its artifacts.
+
+Choose **New case → Artifact folder**. Preserve the paths below relative to the selected folder. Inspect **Evidence coverage** for hashes, unreadable records and omitted data. Select a source under **Case timeline** to see all its records. In **Combined timeline → Investigation**, choose Linux or macOS. Leave the value blank for the inventory or type the exact recorded value, including case. Expand **Source and verification** before saving a finding or exporting a lead.
+
+| Source | Indexed observations | Limits |
+| --- | --- | --- |
+| Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through seven fractional digits. An authentication result does not establish a session. |
+| Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
+| `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
+| `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
+| `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid and timestamp from LSQuarantineEvent | Immutable main database only. No WAL recovery, URLs or inferred execution. The clock counts seconds from 2001-01-01 UTC. |
+
+The text and database readers stop at 250,000 lines or rows per file. The accounting reader stops at 250,000 records. Text lines over 64 KiB and unsupported record types can be omitted. UTC ranges exclude undated rows. Search the exact account spelling for these sources. AI preview hides login names and configuration filenames by default. Explicit parser details can disclose accounts, hosts, identifiers and addresses.
+
+```sh
+python -m strata ingest ./linux-collection ./linux.sqlite
+python -m strata ingest ./mac-collection ./mac.sqlite
+python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
+python -m strata trace ./mac.sqlite --mode macos --format csv
+```
 
 ## What's new in 0.24.0
 

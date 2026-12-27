@@ -113,6 +113,16 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if kind in case.unix_artifacts.READERS:
+        if kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
+            return {}
+        if not key:
+            return {"Observation": action}
+        values = {"Name": name, "Source": row[10], **{k: data.get(k) for k in (
+            "Computer", "User", "Remote host", "SourceIp", "Label", "Agent", "Agent bundle ID")}}
+        return {role: v for role, v in values.items() if v == key}
+    if mode in case.unix_artifacts.PLATFORMS:
+        return {}
     if mode == "artifacts":
         if kind == case.EVENTS:
             if data.get("Category") not in ("WMI", "PowerShell", "BITS"):
@@ -178,6 +188,9 @@ def _record(index, row, data, roles, mode):
     if time is not None and evtx.clock_time(time) != time:
         raise ValueError("Noncanonical case time. Check the original record before combining cases.")
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
+    if kind in case.unix_artifacts.READERS:
+        details.update({k: str(v) for k, v in data.items()
+                        if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
     if kind in (case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
         for citation in report.source_citations(kind, data).values():
             for label, field in citation.items():
@@ -273,6 +286,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 key = ("ip", observables.key("ip", value))
             except ValueError:
                 key = ("filename", observables.key("filename", value))
+    elif mode in case.unix_artifacts.PLATFORMS:
+        key = value
     elif mode == "artifacts" or mode in DIRECTORY_MODES:
         key = observables.windows_key(value)
     elif mode in ("memory", "memory-process", "memory-region"):
@@ -375,6 +390,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     stages, limits = [], LIMITS
     if mode in FILE_TYPES:
         stages = list(STAGES)
+    if mode in case.unix_artifacts.PLATFORMS:
+        limits = ("Compare each source and host. UTC bounds exclude undated observations. " +
+                  ("Authentication alone does not prove a session. Cron and service settings do not prove execution."
+                   if mode == "linux" else
+                   "Quarantine records and launchd settings do not prove execution. Check the original database for WAL changes."))
     if mode in DIRECTORY_MODES:
         stages = ["Authentication", "Privileges", "Accounts", "Groups", "Directory objects"]
         limits += (" Compare the recorded computer and domain on each row. Account events can be local. "

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, memory, pca, prefetch, readers, srum, transfers, userassist
 from . import observables, registry_comparison, registry_recovery, registry_services, registry_startup
-from . import artifact_databases, device_history, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, visits, zone, zone_ntfs
+from . import artifact_databases, device_history, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
 from .paths import build_paths, _valid as valid_reference
 
@@ -50,7 +50,7 @@ HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat"
 HISTORY_SIDECARS = history_recovery.NAMES
 EXTRA = {**artifact_databases.READERS, packets.KIND: packets.read, device_history.BAGS: device_history.bags,
          device_history.SYSTEM: device_history.system, ntfs_history.LOG: ntfs_history.logfile,
-         ntfs_history.SHADOW: ntfs_history.shadows}
+         ntfs_history.SHADOW: ntfs_history.shadows, **unix_artifacts.READERS}
 NAMES = {**artifact_databases.NAMES, "usrclass.dat": device_history.BAGS, "$logfile": ntfs_history.LOG,
          "$logfile.bin": ntfs_history.LOG}
 READERS = {**EXTRA, "MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
@@ -335,7 +335,10 @@ def collect(root, *, check=lambda: None):
             p = Path(folder) / name
             if p.is_symlink() or not p.is_file() or (in_bin and name.casefold().startswith("$r")):
                 continue
-            if kind := identify(p):
+            relative = p.relative_to(root).parts
+            if kind := (unix_artifacts.identify(relative) or identify(p)):
+                if kind in unix_artifacts.READERS and _link(p):
+                    continue
                 if kind == ZONE and (not _regular(p.lstat()) or (os.name == "nt" and ":" in name)):
                     continue
                 if kind == BROWSER and p.parent != root and not _history_candidate(
@@ -756,6 +759,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["filename"] = ntpath.basename(label)
             if kind == MEMORY:
                 options.update(filename=label, provenance=provenance)
+            if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS):
+                options["filename"] = label.rsplit("/", 1)[-1]
             if kind == TASK_XML:
                 options["task_name"] = partner or _task_name(label.replace("/", "\\").split("\\"))
             if kind in ("MFT", "USN Journal", BROWSER, VISITS, EVENTS, MEMORY, PREFETCH, PCA, SRUM, USERASSIST, transfers.KIND,
@@ -1147,7 +1152,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         if not _link(sibling) and sibling.is_file():
                             companion = lambda: _open_regular(sibling)
                     ingest(db, kind, p.relative_to(root).as_posix(),
-                           lambda: _open_regular(p) if kind in (BROWSER, ZONE, TRANSCRIPTS, "MFT") else p.open("rb"),
+                           lambda: _open_regular(p) if kind in (BROWSER, ZONE, TRANSCRIPTS, "MFT", *unix_artifacts.READERS) else p.open("rb"),
                            partner, True, bin_content=companion, progress=progress, history_mode=history_mode, command_lines=command_lines,
                            transcript_offset=transcript_offset, transcript_zone=transcript_zone,
                            zones=zones if kind == "MFT" else None)

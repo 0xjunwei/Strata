@@ -185,7 +185,7 @@ class Manager:
                 raise ValueError("Select a directory containing extracted artifacts.")
             inputs = case.collect(path)
             if not inputs:
-                raise ValueError("No supported Windows artifacts found in this folder.")
+                raise ValueError("No supported artifacts found. Preserve the extracted directory structure.")
             parts = list(dict.fromkeys(p for _, p, _ in inputs))
             hives = {(p.parent, p.name.casefold()) for k, p, _ in inputs if k in case.HIVES}
             logs = _registry_stamp(hives)
