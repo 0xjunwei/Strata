@@ -1,0 +1,326 @@
+"""Read-only subset of the Apple File System Reference (June 2020).
+
+Only plain 4 KiB containers, linear checkpoint areas and current unsealed
+volume trees. Never open a keybag or interpret encrypted file contents.
+"""
+from collections import defaultdict, deque
+from datetime import datetime, timedelta
+import stat
+from struct import unpack_from
+from uuid import UUID
+
+from . import unix_artifacts
+
+KIND = unix_artifacts.APFS
+SCOPE = ("Current allocated APFS names only. Source hash covers the shared container partition. "
+         "No snapshots, sealed or encrypted volumes, "
+         "firmlink merging, symlink traversal, compressed content or deleted-file recovery. "
+         "Check the selected volume UUID and checkpoint before correlating paths.")
+BLOCK = 4096
+MAX_RECORDS = 500_000
+MAX_NODES = 100_000
+MAX_BYTES = 1 << 30
+_MASK = (1 << 60) - 1
+
+
+def _u32(data, pos):
+    return unpack_from("<I", data, pos)[0]
+
+
+def _u64(data, pos):
+    return unpack_from("<Q", data, pos)[0]
+
+
+def _uuid(data, pos):
+    return str(UUID(bytes=data[pos:pos+16]))
+
+
+def checksum(block):
+    """APFS object Fletcher-64, excluding the stored checksum."""
+    a = b = 0
+    for word in unpack_from("<1022I", block, 8):
+        a += word
+        b += a
+    mod = 0xffffffff
+    low = mod - (a+b) % mod
+    return low | ((mod - (a+low) % mod) << 32)
+
+
+class Reader:
+    def __init__(self, stream, check=lambda: None):
+        self.stream = stream
+        self.check = check
+        self.blocks = stream.seek(0, 2)//BLOCK
+        self.remaining = 65536
+        self.bytes_left = MAX_BYTES
+        base = self.block(0)
+        if base[32:36] != b"NXSB" or _u32(base, 36) != BLOCK or not 0 < _u64(base, 40) <= self.blocks:
+            raise ValueError("Invalid APFS container or unsupported block size")
+        self.blocks = _u64(base, 40)
+        count, start = _u32(base, 104), _u64(base, 112)
+        if not start or not 1 <= count <= 4096 or start+count > self.blocks:
+            raise ValueError("Unsupported APFS checkpoint descriptor area")
+        self.uuid = _uuid(base, 72)
+        self.sb = base
+        for i in range(start, start+count):
+            buf = self.block(i, verify=False)
+            if buf[32:36] != b"NXSB":
+                continue
+            if (_u64(buf, 0) != checksum(buf) or _uuid(buf, 72) != self.uuid
+                    or _u32(buf, 36) != BLOCK or _u64(buf, 40) != self.blocks):
+                raise ValueError("Invalid APFS checkpoint or inconsistent geometry")
+            if _u64(buf, 16) >= _u64(self.sb, 16):
+                self.sb = buf
+        self.xid = _u64(self.sb, 16)
+        if (not self.xid or _u32(self.sb, 24) != 0x80000001 or _u64(self.sb, 64) & ~3
+                or not 1 <= _u32(self.sb, 180) <= 100):
+            raise ValueError("Unsupported APFS container features or volume count")
+        self.mapping = self.omap(_u64(self.sb, 160), self.xid)
+
+    def block(self, address, verify=True):
+        self.check()
+        if not 0 <= address < self.blocks or self.remaining < 1:
+            raise ValueError("APFS metadata block outside container or read limit")
+        self.remaining -= 1
+        self.stream.seek(address*BLOCK)
+        buf = self.stream.read(BLOCK)
+        if len(buf) != BLOCK or (verify and _u64(buf, 0) != checksum(buf)):
+            raise ValueError("Short APFS metadata block or invalid checksum")
+        return buf
+
+    def tree(self, root, xid, mapping=None):
+        """Walk physical object maps or a virtual file tree with bounded descent."""
+        physical = mapping is None
+        pending = [(root, None)]
+        visited = set()
+        remaining = MAX_RECORDS
+        while pending:
+            oid, level = pending.pop()
+            address = oid if physical else mapping.get(oid)
+            if not address or address in visited:
+                raise ValueError("Missing or repeated APFS tree node")
+            visited.add(address)
+            node = self.block(address)
+            expected = (0x40000000 if physical else 0) | (2 if level is None else 3)
+            flags, height, n, table, length = unpack_from("<HHIHH", node, 32)
+            leaf = height == 0
+            if (_u32(node, 24) != expected or _u32(node, 28) != (11 if physical else 14)
+                    or _u64(node, 8) != oid or not 0 < _u64(node, 16) <= xid or height > 12
+                    or level is not None and level != height or bool(flags & 1) != (level is None)
+                    or bool(flags & 2) != leaf or bool(flags & 4) != physical or flags & ~7):
+                raise ValueError("Invalid or unsupported APFS tree node")
+            end = BLOCK - (40 if level is None else 0)
+            stride = 4 if physical else 8
+            keys = 56+table+length
+            if keys > end or n*stride > length or n > remaining or (not n and height):
+                raise ValueError("Invalid APFS node table or record limit exceeded")
+            remaining -= n
+            children = []
+            intervals = []
+            rows = []
+            for i in range(n):
+                entry = 56+table+i*stride
+                if physical:
+                    ko, vo = unpack_from("<HH", node, entry)
+                    kl, vl = 16, (16 if leaf else 8)
+                else:
+                    ko, kl, vo, vl = unpack_from("<4H", node, entry)
+                k, v = keys+ko, end-vo
+                if kl < 8 or not vl or not keys <= k < k+kl <= v < v+vl <= end:
+                    raise ValueError("Invalid APFS tree record bounds")
+                intervals.extend(((k, k+kl), (v, v+vl)))
+                if leaf:
+                    rows.append((node[k:k+kl], node[v:v+vl], address*BLOCK+v))
+                elif vl == 8:
+                    children.append((_u64(node, v), height-1))
+                else:
+                    raise ValueError("Unsupported APFS child pointer")
+            intervals.sort()
+            if any(a[1] > b[0] for a, b in zip(intervals, intervals[1:])):
+                raise ValueError("Overlapping APFS tree records")
+            pending.extend(reversed(children))
+            yield from rows
+
+    def omap(self, address, xid):
+        om = self.block(address)
+        if _u32(om, 24) != 0x4000000b or _u64(om, 8) != address or not 0 < _u64(om, 16) <= xid:
+            raise ValueError("Invalid APFS object map")
+        latest = {}
+        for key, value, _ in self.tree(_u64(om, 48), xid):
+            oid, version = unpack_from("<QQ", key)
+            flags, size, block = unpack_from("<IIQ", value)
+            if version > xid or latest.get(oid, (-1,))[0] > version:
+                continue
+            if oid in latest and version == latest[oid][0]:
+                raise ValueError("Conflicting APFS object versions")
+            # Deleted, encrypted, headerless or multi-block nodes cannot be dereferenced.
+            latest[oid] = (version, block if size == BLOCK and not flags & 0xd else None)
+        return {oid: pair[1] for oid, pair in latest.items()}
+
+    def volumes(self, warn):
+        seen = set()
+        for slot in range(_u32(self.sb, 180)):
+            oid = _u64(self.sb, 184+8*slot)
+            if not oid:
+                continue
+            try:
+                address = self.mapping.get(oid)
+                if not address:
+                    raise ValueError("Missing or unsupported volume mapping")
+                buf = self.block(address)
+                if (buf[32:36] != b"APSB" or _u32(buf, 24) != 13 or _u64(buf, 8) != oid
+                        or not 0 < _u64(buf, 16) <= self.xid or _u32(buf, 36) != slot):
+                    raise ValueError("Invalid volume superblock")
+                if not _u64(buf, 264) & 1:
+                    raise ValueError("Encrypted APFS volume omitted")
+                if _u64(buf, 56) & ~0xb or _u64(buf, 160) or _u64(buf, 168):
+                    raise ValueError("Sealed, reverting or unsupported APFS volume omitted")
+            except ValueError as exc:
+                warn(f"APFS slot {slot} · {exc}")
+                continue
+            uuid = _uuid(buf, 240)
+            if uuid in seen:
+                raise ValueError("Duplicate APFS volume UUID")
+            seen.add(uuid)
+            yield slot, uuid, buf
+
+    def contents(self, inode, runs):
+        # A regular file needs one inline dstream descriptor. No decmpfs,
+        # sparse ranges, missing extents or per-file encryption.
+        if _u32(inode, 68) & 0x20 or len(inode) < 96:
+            raise ValueError("Compressed file or missing APFS data stream")
+        count, used = unpack_from("<HH", inode, 92)
+        pos = 96+4*count
+        if pos+used > len(inode):
+            raise ValueError("Invalid APFS extended field table")
+        size = None
+        for i in range(count):
+            kind, _, length = unpack_from("<BBH", inode, 96+i*4)
+            if pos+length > len(inode):
+                raise ValueError("Truncated APFS extended field")
+            if kind == 8:
+                if size is not None or length != 40 or _u64(inode, pos+16):
+                    raise ValueError("Unsupported APFS data stream")
+                size = _u64(inode, pos)
+            pos += (length+7) & ~7
+        if size is None or size > min(64 << 20, self.bytes_left):
+            raise ValueError("Missing APFS length or file read limit exceeded")
+        self.bytes_left -= size
+        raw = bytearray()
+        for logical, flags_length, block, crypto in sorted(runs):
+            self.check()
+            if (logical != len(raw) or logical >= size or not block or crypto
+                    or not 0 < flags_length < (1 << 56) or flags_length % BLOCK
+                    or block+flags_length//BLOCK > self.blocks):
+                raise ValueError("Unsupported, encrypted or invalid APFS extent")
+            n = min(size-logical, flags_length)
+            self.stream.seek(block*BLOCK)
+            raw.extend(self.stream.read(n))
+            if len(raw) != logical+n:
+                raise ValueError("Short APFS file extent")
+        if len(raw) != size:
+            raise ValueError("Incomplete APFS file")
+        return raw
+
+
+def _clock(inode, offset):
+    stamp = unpack_from("<q", inode, offset)[0]
+    seconds, ns = divmod(stamp, 1_000_000_000)
+    prefix = (datetime(1970, 1, 1)+timedelta(seconds=seconds)).isoformat()
+    fields = {"Time basis": "APFS inode · Unix UTC", "Precision": "nanoseconds",
+              "Unix seconds": seconds, "Nanoseconds": ns, "Recorded timestamp": f"{prefix}.{ns:09d}Z"}
+    if ns % 100:
+        fields["Time status"] = "Finer than 100 ns"
+        return None, fields
+    return f"{prefix}.{ns//100:07d}Z", fields
+
+
+def _index(fs, volume, warn):
+    version = _u64(volume, 16)
+    hashed = _u64(volume, 56) & 9
+    mapping = fs.omap(_u64(volume, 128), version)
+    inodes, links, runs = {}, defaultdict(list), defaultdict(list)
+    names = set()
+    for key, val, pos in fs.tree(_u64(volume, 136), version, mapping):
+        oid = _u64(key, 0)
+        kind, num = oid >> 60, oid & _MASK
+        if kind == 3:
+            if len(key) != 8 or len(val) < 92 or num in inodes:
+                raise ValueError("Invalid or duplicate APFS inode")
+            inodes[num] = val, pos
+        elif kind == 9 and num != 1:
+            start = 12 if hashed else 10
+            if len(key) < start or len(val) < 18:
+                raise ValueError("Invalid APFS directory record")
+            length = _u32(key, 8) & 0x3ff if hashed else unpack_from("<H", key, 8)[0]
+            if len(key) != start+length or not 1 < length <= 1023 or key[-1]:
+                raise ValueError("Invalid APFS name length")
+            try:
+                name = key[start:-1].decode("utf-8")
+            except UnicodeError:
+                warn(f"Container byte {pos} · invalid UTF-8 name omitted")
+                continue
+            if name in (".", "..") or "/" in name or "\0" in name or (num, name) in names:
+                raise ValueError("Invalid or duplicate APFS name")
+            names.add((num, name))
+            links[num].append((name, _u64(val, 0), pos))
+        elif kind == 8:
+            if len(key) != 16 or len(val) != 24:
+                raise ValueError("Invalid APFS file extent record")
+            runs[num].append((_u64(key, 8), *unpack_from("<QQQ", val)))
+        if len(inodes) > MAX_NODES or len(names) > MAX_NODES:
+            raise ValueError("APFS name or inode limit exceeded")
+    return inodes, links, runs
+
+
+def read(stream, emit, warn, *, check, artifact, volume_uuid):
+    fs = Reader(stream, check)
+    selected = [v for _, uuid, v in fs.volumes(warn) if uuid == volume_uuid]
+    if len(selected) != 1:
+        raise ValueError("Selected APFS volume is missing or unsupported")
+    volume, = selected
+    inodes, links, runs = _index(fs, volume, warn)
+    queue = deque([(2, (), None, None)])
+    visited = set()
+    while queue:
+        check()
+        number, parts, parent, entry = queue.popleft()
+        if number not in inodes:
+            if not parts:
+                raise ValueError("Missing APFS root")
+            warn(f"Container byte {entry} · APFS inode unavailable")
+            continue
+        inode, pos = inodes[number]
+        mode = unpack_from("<H", inode, 80)[0]
+        directory = stat.S_ISDIR(mode)
+        if not parts and not directory:
+            raise ValueError("Invalid APFS root")
+        path = "/" + "/".join(parts)
+        meta = {"Filesystem UUID": volume_uuid, "Container UUID": fs.uuid, "Checkpoint XID": str(fs.xid),
+                "Volume XID": str(_u64(volume, 16)), "Inode": str(number), "Inode byte offset": pos,
+                "Mode": oct(mode), "Directory": directory}
+        if parts:
+            meta.update({"Parent inode": str(parent), "Directory entry offset": entry})
+        for field, base in (("creation", 16), ("modification", 24), ("metadata change", 32), ("access", 40)):
+            when, details = _clock(inode, base)
+            loc = f"Inode {number} · container byte {pos} · field +{base}"
+            emit(path, "APFS " + field + " time", loc, {**meta, **details}, identity=str(number), time=when)
+        if directory:
+            if number in visited or len(parts) >= 64:
+                warn(f"Inode {number} · repeated directory or depth limit")
+                continue
+            visited.add(number)
+            for name, child, offset in links[number]:
+                if len(path)+len(name) > 4095:
+                    warn(f"Container byte {offset} · oversized path omitted")
+                    continue
+                queue.append((child, (*parts, name), number, offset))
+        elif stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)) in unix_artifacts.MACOS:
+            try:
+                raw = fs.contents(inode, runs[_u64(inode, 8)])
+            except ValueError as exc:
+                warn(f"Inode {number} · {exc}")
+                continue
+            artifact(kind, path, raw, meta)
+    if links.keys()-visited:
+        warn("Some directory records were outside the reachable APFS root or omitted.")

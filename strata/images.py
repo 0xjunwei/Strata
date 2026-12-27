@@ -139,6 +139,8 @@ def _volume_at(stream, disk_size, number, offset, size, scheme):
     if offset < 0 or offset + 512 > disk_size:
         return None
     boot = _at(stream, offset, 512)
+    if boot[32:36] == b"NXSB" and offset+size <= disk_size and size >= 4096:
+        return Volume(number, offset, size, scheme, "", "APFS")
     if boot[3:11] != b"NTFS    ":
         if size >= 2048 and offset + size <= disk_size:
             from .ext4 import probe
@@ -187,6 +189,36 @@ def _volumes(stream, size):
                 raise ValueError("Ambiguous partition numbering. Supply a standalone volume")
             return volumes
     raise ValueError("No readable volumes found. Check for encryption or an unsupported partition layout")
+
+
+def _expand_apfs(image, check):
+    """Retain existing partition numbers and allocate additional selectors for sibling volumes."""
+    from .apfs import Reader
+    next_number = max(v.number for v in image.volumes)+1
+    volumes, warnings = [], []
+    containers = 0
+    for v in image.volumes:
+        if v.filesystem != "APFS":
+            volumes.append(v)
+            continue
+        containers += 1
+        if containers > 16:
+            raise ValueError("APFS container inspection limit exceeded")
+        try:
+            reader = Reader(RangeStream(image.stream, v.offset, v.size), check)
+            choices = list(reader.volumes(warnings.append))
+        except ValueError as exc:
+            warnings.append(f"APFS partition {v.number} omitted · {exc}")
+            continue
+        for i, (slot, uuid, _) in enumerate(choices):
+            scheme = f"{v.scheme} {v.number} · APFS slot {slot}"
+            volumes.append(Volume(next_number if i else v.number, v.offset, v.size, scheme, uuid, "APFS"))
+            if i:
+                next_number += 1
+    if not volumes:
+        raise ValueError(warnings[0] if warnings else "No readable APFS volumes")
+    image.warnings += tuple(warnings)
+    image.volumes = volumes
 
 
 def _fingerprint(path):
@@ -302,6 +334,8 @@ def open_image(path, fmt="auto", *, progress=None):
             image.verify_member(progress)
         try:
             image.volumes = _volumes(stream, size)
+            if any(v.filesystem == "APFS" for v in image.volumes):
+                _expand_apfs(image, getattr(progress, "check", lambda: None))
             if inferred and any(v.filesystem == "NTFS" and _at(stream, v.offset + 510, 2) != b"\x55\xaa"
                                 for v in image.volumes):
                 raise ValueError("Invalid NTFS boot signature in standalone flat VMDK")

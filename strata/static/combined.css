@@ -131,7 +131,9 @@
 #traceRows time {width:auto;max-width:100%;margin-inline-start:auto;font:12.5px/1.5 var(--mono);color:#34536e}
 #traceRows bdi,#traceCoverage bdi {white-space:pre-wrap;overflow-wrap:anywhere}
 #traceRows .traceTarget {font:13px/1.55 var(--mono);color:#203e5a}
-#traceRows summary {justify-content:start}
+#traceRows summary {justify-content:start;scroll-margin-top:72px}
+#traceRows .reviewSource dl {grid-template-columns:min(32%,210px) minmax(0,1fr);gap:10px 16px;align-items:baseline}
+#traceRows .reviewSource dd+dt {margin-top:0}
 @container (max-width:480px) {
   #investigation>details {padding-inline:9px}
   #traceCoverage section,#traceRows article {padding:10px}

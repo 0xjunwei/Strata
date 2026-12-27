@@ -86,6 +86,58 @@ class WorkbenchLayout(unittest.TestCase):
                 if width == 320:
                     page.click("#reset")
 
+    def test_inode_history_preserves_grouping(self):
+        from strata import sample_apfs, sample_ext4
+
+        for reader, path, label in ((sample_apfs, "/LaunchAgents/review.plist", "APFS inode 17"),
+                                    (sample_ext4, "/linked.log", "ext4 inode 11")):
+            image = self.case_file.parent / (reader.__name__ + ".raw")
+            image.write_bytes(reader.image())
+            dest = image.with_suffix(".sqlite")
+            case.build(image, dest)
+            with closing(self.browser.new_page(viewport={"width": 355, "height": 810})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base+self.app.register(dest))
+                self.navigate(page, "history")
+                page.fill("#search", path)
+                notice = page.locator("#detail .notice").filter(has_text=label)
+                notice.wait_for()
+                self.assertIn("Hard links", notice.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+
+    def test_apfs_sibling_selection(self):
+        from strata import sample_apfs
+
+        source = self.case_file.parent / "siblings.raw"
+        source.write_bytes(sample_apfs.image(second=True))
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 810})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base)
+                page.click("#libNew")
+                page.click("#typePath")
+                page.fill("#sourcePath", str(source))
+                page.press("#inspect", "Enter")
+                choices = page.locator("input[name=volume]")
+                choices.first.wait_for()
+                self.assertEqual(choices.count(), 2)
+                panel = page.locator("#volumes")
+                self.assertIn(sample_apfs.SECOND, panel.inner_text())
+                choices.first.press("Space")
+                choices.first.press("ArrowDown")
+                self.assertTrue(choices.last.is_checked())
+                self.assertTrue(page.is_hidden("#commandPanel"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#name", f"APFS {width}")
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                self.assertIn("4 records", page.locator("#jobMessage").inner_text())
+                if width == 320:
+                    page.click("#reset")
+
     def test_linux_and_mac_trace(self):
         from strata.sample_unix import fixtures
 
@@ -111,6 +163,10 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(expected, rows.inner_text())
                     self.assertNotIn("OMIT_TOKEN", rows.inner_text())
                     self.assertNotIn("NTFS reference", page.locator("#traceCoverage").inner_text())
+                    if width > 480:
+                        self.assertTrue(rows.locator("details[open] dl").first.evaluate("""dl =>
+                            [...dl.querySelectorAll('dt')].every(dt => Math.abs(dt.getBoundingClientRect().top -
+                            dt.nextElementSibling.getBoundingClientRect().top) <= 3)"""))
                     self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth"))
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
@@ -516,7 +572,7 @@ class WorkbenchLayout(unittest.TestCase):
             page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
             page.set_default_timeout(5000)
             page.goto(self.base + self.app.register(index) + "#record=1")
-            page.press("#pidPivot", "Enter")
+            page.press("#pidPivot:visible", "Enter")
             page.wait_for_selector(".pidChosen")
             self.assertIn("Possible PID reuse", page.locator("#pidNotices").inner_text())
             self.assertEqual(page.locator(".pidIdentity strong bdi").all_inner_texts(), [image] * 3)

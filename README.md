@@ -15,7 +15,7 @@ This is an early investigative aid. Validate important findings against the orig
 | Workflow | Windows | Linux | macOS |
 | --- | --- | --- | --- |
 | Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron | Launch agents, daemons and quarantine |
-| Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | APFS pending |
+| Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
 | Memory | Selected offline Volatility 3 outputs | Native outputs pending | Native outputs pending |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
 
@@ -53,6 +53,21 @@ python -m strata trace ./volume.sqlite --mode ext4 --value /var/log/auth.log
 The reader handles allocated names and extent-backed data on supported unencrypted 1, 2 and 4 KiB block layouts. It reads modification, inode change, access and available creation times as Unix UTC. A clock finer than 100 ns stays outside the UTC sequence with its recorded value intact. Check coverage for invalid names, unclean volumes and omissions. There is no journal replay, checksum validation, deleted-file recovery, symlink traversal, inline or encrypted content extraction. Review important results independently.
 
 Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of directory and selected file data. Each directory is limited to 16 MiB and each selected file to 64 MiB. Synthetic tests cover raw volumes, MBR, GPT and a single raw ZIP member. The 0.24.0 candidate packages do not include these development readers.
+
+### Inspect an APFS container
+
+Use **New case → Disk image**. Identify the container by partition and byte offset, then select a volume by its APFS slot and UUID. Use the volume number shown by `inspect` for the CLI. A container with several readable volumes has a separate selector for each one. The source size and SHA-256 cover the shared container partition. They can be identical across sibling cases. Verify the volume UUID, container UUID, checkpoint and volume transaction IDs (XIDs), inode and container-relative offsets under **Source and verification**. Launchd and quarantine files read from the tree have separate file hashes.
+
+```sh
+python -m strata inspect ./container.raw
+python -m strata ingest ./container.raw ./selected.sqlite --volume 1
+python -m strata trace ./selected.sqlite --mode apfs --value /LaunchAgents/review.plist
+python -m strata trace ./selected.sqlite --mode macos
+```
+
+This experimental reader checks metadata block checksums and reads current directory entries from the highest supported checkpoint on a 4 KiB layout with a contiguous descriptor area. The four inode clocks retain Unix nanoseconds. Use the undated filter for values finer than the timeline's 100 ns resolution. Exact investigation matches use recorded spelling, even on a case-insensitive volume.
+
+The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmlink merging, symlink targets, compressed and sparse file contents, and deleted files. It does not validate the complete container or replay transactions. Check import warnings for skipped volumes and files. Large or unsupported trees can stop import. Limits include 100,000 names and inodes each, 64 directory levels, 500,000 records per tree, 65,536 metadata block reads per pass, 64 MiB per selected file and 1 GiB of selected file contents. Tests use synthetic structures, including sibling volumes and GPT and MBR partitions. Independent validation on a populated production macOS filesystem is still needed.
 
 ## What's new in 0.24.0
 

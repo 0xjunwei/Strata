@@ -113,7 +113,7 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
-    if kind in case.unix_artifacts.READERS or kind == case.ext4.KIND:
+    if kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         if kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
             return {}
         if not key:
@@ -188,7 +188,7 @@ def _record(index, row, data, roles, mode):
     if time is not None and evtx.clock_time(time) != time:
         raise ValueError("Noncanonical case time. Check the original record before combining cases.")
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
-    if kind in case.unix_artifacts.READERS or kind == case.ext4.KIND:
+    if kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
     if kind in (case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
@@ -395,8 +395,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                   ("Authentication alone does not prove a session. Cron and service settings do not prove execution."
                    if mode == "linux" else
                    "Quarantine records and launchd settings do not prove execution. Check the original database for WAL changes."))
-    if mode == "ext4":
-        limits = case.ext4.SCOPE + " UTC bounds exclude unresolved clocks."
+    if mode in ("ext4", "apfs"):
+        limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
     if mode in DIRECTORY_MODES:
         stages = ["Authentication", "Privileges", "Accounts", "Groups", "Directory objects"]
         limits += (" Compare the recorded computer and domain on each row. Account events can be local. "

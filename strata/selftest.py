@@ -53,7 +53,7 @@ def _unix_folders(root):
         case.build(folder, output)
         paths.append(output)
     for mode, kinds in unix_artifacts.PLATFORMS.items():
-        if mode == "ext4":
+        if mode in ("ext4", "apfs"):
             continue
         records = investigation.scan(paths, mode)["records"]
         check({row["kind"] for row in records} == set(kinds) and
@@ -75,6 +75,19 @@ def _ext4(root):
               "ext4 artifact provenance")
 
 
+def _apfs(root):
+    from . import sample_apfs, unix_artifacts
+    path = root / "apfs.raw"
+    path.write_bytes(sample_apfs.image(second=True))
+    output = root / "apfs.sqlite"
+    summary = case.build(path, output, volume=1)
+    check(summary["image"]["serial"] == sample_apfs.UUID_TEXT, "APFS volume")
+    with closing(readonly(output)) as db:
+        item, = timeline.page(db, {"kind": unix_artifacts.LAUNCH})["records"]
+        check(item["source"] == "/LaunchAgents/review.plist" and json.loads(item["details"])["Inode"] == "17",
+              "APFS artifact provenance")
+
+
 def run():
     check(callable(open_vmdk), "VMDK reader")
     for filename, _ in [*HOME.values(), *VIEW.values()]:
@@ -84,6 +97,7 @@ def run():
         _transcript_zone(root)
         _unix_folders(root)
         _ext4(root)
+        _apfs(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)

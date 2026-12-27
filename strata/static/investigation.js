@@ -12,6 +12,7 @@ function investigationPanel(cases){
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
     ["linux","Linux · logins, services and cron","Exact user, host, IP or name (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
+    ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
     ["macos","macOS · launchd and quarantine","Exact label, user, agent or name (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
@@ -65,7 +66,7 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4)/.test(mode.value);
+    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs)/.test(mode.value);
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -97,7 +98,7 @@ function investigationPanel(cases){
     const info=process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
-      ["linux","macos","ext4"].includes(result.mode)?
+      ["linux","macos","ext4","apfs"].includes(result.mode)?
       [d.Inode && "Inode "+d.Inode,d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
         d.Terminal,d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
       [r.stages.join(" · "),fields,packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,

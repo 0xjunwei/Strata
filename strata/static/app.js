@@ -25,6 +25,8 @@ function exactRecordId(details,locator){
 }
 const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
 const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
+  /^(apfs|ext4):\d+:\d+$/.test(key) ? (key.startsWith("apfs:")?"APFS":"ext4")+" inode "+key.split(":")[2] :
+  key.startsWith("artifact:") ? "Source observation" :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
   key.startsWith("observation:") ? "Matching name in one source" :
   key.startsWith("visit:") ? "Same URL in one History view" :
@@ -44,6 +46,7 @@ const fileIcon = name => {
 };
 const hints = {
   "Linux ext4 metadata":"Allocated inode times from the selected volume. Verify hard links and clock precision. No journal replay or deleted file recovery.",
+  "macOS APFS metadata":"Current volume only. Check the UUID, checkpoint, inode and nanosecond precision. No snapshots or sealed volumes.",
   "Task definitions":"Task files show settings at collection. Check the event log to establish activity. Commands exclude arguments.",
   "Registry TaskCache":"Tree and Tasks keys map registered names to IDs. Check the same hive and its recovery status before interpreting differences.",
   "BAM/DAM":"Activity is associated with a SID. The recorded time can reflect a start or exit. Keep device paths and package identifiers separate from verified filenames.",
@@ -525,10 +528,13 @@ async function loadEvents(append=false){
   const start=append?events.length:0;
   events=append?events.concat(batch):batch;
   const ntfs=f.entity.startsWith("ntfs:"), memory=f.entity.startsWith("memory:");
+  const inode=/^(apfs|ext4):\d+:\d+$/.test(f.entity);
   const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const visit=f.entity.startsWith("visit:");
   const explanation=f.entity.startsWith("transcript:") && !related?hints["PowerShell transcripts"]:visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"These observations share a current or former name. Verify the path, volume and file reference before linking them.":
+    inode?esc(ident(f.entity))+" on one volume. Hard links may share these timestamps. Verify the path and source offsets.":
+    f.entity.startsWith("artifact:")?"One source observation. Check the original record and corroborate related activity.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("zone:")?hints["Zone.Identifier"]:
     f.entity.startsWith("registry:")?(hints[batch[0]?.kind] || "Check the original Registry key and corroborate activity independently."):

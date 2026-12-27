@@ -397,7 +397,7 @@ def _filter(db, args, *, times_only=False):
             # Match the name at this observation, not every alias for its file.
             db.create_function("fold_text", 1, str.casefold, deterministic=True)
             expr = "COALESCE(h.path,e.path)" if has_paths else "e.path"
-            posix = "/" in value and db.execute("SELECT 1 FROM sources WHERE kind=?", (case.ext4.KIND,)).fetchone()
+            posix = "/" in value and db.execute("SELECT 1 FROM sources WHERE kind IN (?,?)", case.unix_artifacts.DISKS).fetchone()
             needle = (value if posix else value.replace("/", "\\")).casefold()
             # Narrow by distinct paths before touching the journal. The final
             # condition below still checks each individual historical name.

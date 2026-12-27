@@ -272,7 +272,10 @@ function showVolumes(data) {
   if(data.volumes.some(v=>v.filesystem==="ext4")){
     notes.push("ext4 reads allocated directory entries and selected Linux artifacts. No journal replay, recovery of deleted files or symlink traversal.");
   }
-  if(data.volumes.length>1){
+  if(data.volumes.some(v=>v.filesystem==="APFS")){
+    notes.push("APFS volumes share container space. Confirm the slot and UUID. Size and hash cover the container partition. Snapshots, encrypted and sealed volumes are excluded.");
+  }
+  if(data.volumes.length>1 && data.volumes.some(v=>!v.filesystem || v.filesystem==="NTFS")){
     notes.push("Switching volumes clears the transcript time setting, command-line opt-in and memory CSV selections.");
   }
   if (data.member) notes.unshift("ZIP member · "+data.member+" · STRATA verifies the disk during import without extracting a copy.");
@@ -293,7 +296,7 @@ function showVolumes(data) {
       showStores(v);
       $("commandLines").checked=false;
       resetMemoryAttachment();
-      const unix=v.filesystem==="ext4";
+      const unix=["ext4","APFS"].includes(v.filesystem);
       hidden("commandPanel",unix);
       hidden("memoryPanel",unix);
       hidden("historyPanel",unix);
@@ -304,7 +307,7 @@ function showVolumes(data) {
     const copy=document.createElement("span");
     const caption=document.createElement("small");
     caption.textContent="Offset "+v.offset.toLocaleString("en-US")+" bytes · "+
-      (v.filesystem==="ext4"?"UUID ":"Serial ")+v.serial;
+      (["ext4","APFS"].includes(v.filesystem)?"UUID ":"Serial ")+v.serial;
     copy.append((v.filesystem||"NTFS")+" volume "+v.number+" · "+v.scheme,caption);
     const size=document.createElement("b");
     size.textContent=bytes(v.size);
@@ -340,7 +343,7 @@ async function inspectSource(path) {
     const capture=kind==="memory";
     firewall.reset(capture);
     const needsVolume=kind==="image" && result.volumes.length!==1;
-    const unix=result.volumes.length===1 && result.volumes[0].filesystem==="ext4";
+    const unix=result.volumes.length===1 && ["ext4","APFS"].includes(result.volumes[0].filesystem);
     transcript.reset(!capture && !needsVolume && !unix);
     hidden("historyPanel",capture || unix || kind==="folder" && !result.history_mains);
     hidden("registryPanel",capture || unix);

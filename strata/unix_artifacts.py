@@ -17,9 +17,11 @@ CRON = "Linux cron"
 LAUNCH = "macOS launchd"
 QUARANTINE = "macOS quarantine"
 EXT4 = "Linux ext4 metadata"
+APFS = "macOS APFS metadata"
+DISKS = (EXT4, APFS)
 LINUX = (AUTH, SESSIONS, SERVICE, CRON)
 MACOS = (LAUNCH, QUARANTINE)
-PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,)}
+PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,)}
 CONFIGS = (SERVICE, CRON, LAUNCH)
 FIELDS = frozenset((
     "Computer", "User", "Program", "SourceIp", "SourcePort", "Method", "Invalid user reported",
@@ -30,6 +32,7 @@ FIELDS = frozenset((
     "ProgramArguments present", "Database view", "Agent", "Agent bundle ID", "Quarantine type", "Event identifier",
     "Filesystem UUID", "Inode", "Inode generation", "Inode byte offset", "Size", "Mode", "Links",
     "Directory", "Parent inode", "Directory entry offset", "Nanoseconds", "Precision",
+    "Container UUID", "Checkpoint XID", "Volume XID",
 ))
 _LINE = 65536
 _MAX = 250_000

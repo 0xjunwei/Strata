@@ -82,7 +82,7 @@ def _record(row, args):
     result = {key: row[key] for key in ("id", "time", "kind", "action", "path_status")}
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
-    if row["kind"] in case.unix_artifacts.READERS or row["kind"] == case.ext4.KIND:
+    if row["kind"] in case.unix_artifacts.READERS or row["kind"] in case.unix_artifacts.DISKS:
         # Login rows use an account name in the local target column. Never
         # disclose it through a filename or path toggle.
         result.update(path="[" + row["kind"] + "]", entity="source observation")
