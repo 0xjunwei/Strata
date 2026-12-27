@@ -122,6 +122,53 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.locator("#aiJSON").text_content(), "")
                 self.assertTrue(page.is_disabled("#aiSubmit"))
 
+    def test_flat_capture_platform_and_review(self):
+        from strata import sample_tasks
+
+        for system, width in (("linux", 340), ("macos", 1366)):
+            source = self.case_file.parent / (system + ".raw")
+            source.write_bytes(sample_tasks.flat(system))
+            with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base)
+                for button in ("libNew", "memory", "typePath"):
+                    page.press("#"+button, "Enter")
+                page.fill("#sourcePath", str(source))
+                page.press("#inspect", "Enter")
+                page.fill("#firewallOffset", "+05:45")
+                page.press("#runVol", "Space")
+                page.press('input[name="memoryOS"][value="windows"]', "ArrowRight")
+                if system == "macos":
+                    page.keyboard.press("ArrowRight")
+                self.assertEqual(page.locator('input[name="memoryOS"]:checked').input_value(), system)
+                self.assertFalse(page.is_checked("#runVol"))
+                self.assertTrue(page.is_disabled("#firewallOffset"))
+                self.assertTrue(page.is_enabled("#attachMemory"))
+                self.assertIn("undated", page.inner_text("#captureHelp"))
+                self.assertTrue(page.locator("#capturePanel").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#name", "RAM "+system)
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                page.press("#view", "Enter")
+                page.locator("#caseTitle").filter(has_text="RAM "+system).wait_for()
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                source_card = page.locator(".clockSource").filter(has_text="Platform selected")
+                self.assertIn("1 undated", source_card.inner_text())
+                self.assertTrue(source_card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.get_by_role("option", name="Memory · kernel banners", exact=True).click()
+                page.press("#traceRun", "Enter")
+                page.locator("#traceRows summary").first.press("Enter")
+                panel = page.locator("#traceRows")
+                self.assertIn("File offset 4093", panel.inner_text())
+                self.assertIn("Banner SHA-256", panel.inner_text())
+                self.assertNotIn("OMIT_", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_memory_task_reviewer(self):
         from strata import sample_tasks
 

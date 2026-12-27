@@ -69,7 +69,7 @@ const hints = {
   "macOS quarantine":"Launch Services main database only. Check WAL coverage and corroborate file activity separately.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
-  "Memory observations":"Volatility CSVs. Check the recorded clock, UTC conversion and capture. Task names may be shortened or changed. Linux TIDs can differ from PIDs. Verify account context and PID reuse independently.",
+  "Memory observations":"Kernel banners can be cached copies. Verify the active kernel, capture, symbols and recorded clock. Task names may change. Linux TIDs can differ from PIDs. Verify PID reuse independently.",
   "USN Journal":"One change record can accumulate several reasons. Close alone does not establish a person opened the file.",
   "MFT":"Metadata reflects the record at acquisition. Its timestamps do not date a deletion.",
   "Recycle Bin":"The timestamp records movement to the bin. It does not date permanent deletion. Verify any $R match independently. Pairing uses names in one folder.",
@@ -457,6 +457,7 @@ function eventLabel(e, related) {
     if(a["User name"]) context.push("Account context "+esc(a["User name"]));
     if(a.Owner) context.push("Owner "+esc(a.Owner));
     if(a.State) context.push(esc(a.State));
+    if(a["File offset"]!=null) context.push("File offset "+esc(a["File offset"]));
     context.push(...memoryClockContext(a));
     context.push(esc(e.source));
   }
@@ -1073,7 +1074,8 @@ function coverageSource(s){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
-    const sourceClass=s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
+    const sourceClass=s.memory_run?"clockSource memorySource":
+      s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     return '<div class="'+sourceClass+'"><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
       ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+
       (s.memory_run?Object.entries(s.memory_run).map(([label,value])=>

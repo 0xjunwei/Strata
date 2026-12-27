@@ -97,18 +97,30 @@
             libvshadow-python. Some catalog entries may lack readable backing data.</p>
           <p id="shadowLabel" role="status"></p>
         </div>
-        <div id="firewallPanel" class="offsetPanel" hidden>
-          <label for="firewallOffset">Firewall log UTC offset <span>Optional</span></label>
-          <div class="offsetRow">
-            <input id="firewallOffset" type="text" dir="ltr" placeholder="±HH:MM" spellcheck="false"
-              aria-describedby="firewallHelp offsetStatus" autocomplete="off" disabled>
-            <p id="firewallHelp">Use the host’s UTC offset at the time, such as −07:00. One offset applies to all firewall rows. Check for daylight saving changes.</p>
+        <div id="capturePanel" hidden>
+          <fieldset id="captureSystem" aria-describedby="captureHelp">
+            <legend>Capture platform</legend>
+            <div class="historyModes">
+              <label><input type="radio" name="memoryOS" value="windows" checked>Windows</label>
+              <label><input type="radio" name="memoryOS" value="linux">Linux</label>
+              <label><input type="radio" name="memoryOS" value="macos">macOS</label>
+            </div>
+            <p id="captureHelp" role="status"></p>
+          </fieldset>
+          <div id="firewallPanel" class="offsetPanel" hidden>
+            <label for="firewallOffset">Firewall log UTC offset <span>Optional</span></label>
+            <div class="offsetRow">
+              <input id="firewallOffset" type="text" dir="ltr" placeholder="±HH:MM" spellcheck="false"
+                aria-describedby="firewallHelp offsetStatus" autocomplete="off" disabled>
+              <p id="firewallHelp">Use the host’s UTC offset at the time, such as −07:00. One offset applies to all firewall rows. Check for daylight saving changes.</p>
+            </div>
+            <p id="offsetStatus" role="status"></p>
           </div>
-          <p id="offsetStatus" role="status"></p>
-          <label class="volChoice"><input type="checkbox" id="runVol" aria-describedby="volHint">
-            Run Volatility 3 offline</label>
-          <p id="volHint">Windows flat RAM only. Requires STRATA_VOL_PYTHON and local symbols. Leave off for firewall logs
-            or attached CSVs. Review sensitive process, service, handle and network metadata before sharing.</p>
+          <div class="offsetPanel">
+            <label class="volChoice"><input type="checkbox" id="runVol" aria-describedby="volHint">
+              Run Volatility 3 offline</label>
+            <p id="volHint"></p>
+          </div>
         </div>
         <fieldset id="historyPanel" aria-describedby="historyHelp" hidden>
           <legend>Browser history <span id="historyCount"></span></legend>

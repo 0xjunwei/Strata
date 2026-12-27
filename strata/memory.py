@@ -5,7 +5,7 @@ import ntpath
 import re
 from datetime import datetime, timezone
 
-from . import instants
+from . import instants, raw_memory
 
 
 _HEADERS = {
@@ -353,9 +353,24 @@ def clock_citation(details):
     return fields
 
 
+def run_citation(details):
+    fields = {}
+    for key, pattern in (("Capture SHA-256", r"[0-9a-f]{64}"), ("Plugin", r"[a-zA-Z0-9_.]{1,80}"),
+                         ("Plugin version", r"[0-9.]{1,32}"), ("Volatility version", r"[0-9.]{1,32}"),
+                         ("Mode", "Offline")):
+        value = details.get(key)
+        if isinstance(value, str) and re.fullmatch(pattern, value):
+            fields[key] = value
+    return fields
+
+
 def citation(details):
     """Preserve the CSV field roles for a review without inferring an owner or peer."""
+    if "Banner SHA-256" in details:
+        return raw_memory.citation(details)
     fields = clock_citation(details)
+    provenance = run_citation(details)
+    fields.update(provenance)
     if "Kernel module" in details:
         for key in ("Platform", "Kernel module", "CSV method"):
             value = details.get(key)
@@ -364,7 +379,7 @@ def citation(details):
         size = details.get("Size (bytes)")
         if type(size) is int and 0 <= size < 2**32:
             fields["Size (bytes)"] = size
-        return {k: v for k, v in fields.items() if k in KERNEL_FIELDS}
+        return {k: v for k, v in fields.items() if k in KERNEL_FIELDS or k in provenance}
     if details.get("Platform") in ("Linux", "macOS"):
         for key in ("Platform", "Task name", "Context", "CSV method"):
             value = details.get(key)
@@ -428,7 +443,10 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
         method = re.split(r"[._ -]", ntpath.basename(filename).lower())[-2] if filename and supported(filename) else None
         expected = {"psscan": "pslist", "pstree": "pslist", "netscan": "network", "netstat": "network"}
         if kernel:
-            if set(fields) - {"treedepth"} != _MODULE_HEADERS[kernel]:
+            schema = set(fields) - {"treedepth"}
+            reduced = (kernel == "linux" and provenance and provenance.get("Plugin") == "linux.lsmod.Lsmod"
+                       and schema == {"offset", "modulename", "codesize"})
+            if schema != _MODULE_HEADERS[kernel] and not reduced:
                 warn("Kernel module filename and Volatility CSV schema disagree. Check the export.")
                 return
             method = "modules" if kernel == "windows" else "lsmod"

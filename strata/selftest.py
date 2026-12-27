@@ -102,6 +102,14 @@ def _task_exports(root):
     check(len(modules) == 3 and all(m["time"] is None for m in modules)
           and {m["details"]["Platform"] for m in modules} == {"Windows", "Linux", "macOS"},
           "Kernel module lists from three platforms")
+    for system in sample_tasks.BANNERS:
+        source = root / (system + ".mem")
+        source.write_bytes(sample_tasks.flat(system))
+        dest = root / (system + "-ram.sqlite")
+        case.build(source, dest, fmt="memory", memory_os=system)
+        banner, = investigation.scan([dest], "memory-banner")["records"]
+        check(banner["details"]["File offset"] == "4093" and banner["time"] is None
+              and banner["details"]["Capture SHA-256"] == banner["sha256"], "Flat RAM banner and hash")
 
 
 def run():

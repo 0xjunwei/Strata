@@ -16,7 +16,7 @@ _LIMITS = {
     "UserAssist": "Explorer activity in a profile. Check for corroborating process creation records.",
     "Prefetch": "Limited execution slots. A referenced path requires corroboration. A Prefetch hash is not a file digest.",
     "PCA launches": "Compatibility assistant path and time. Corroborate user context independently.",
-    "Memory observations": "Selected Volatility CSV fields. Verify capture time, host and PID reuse. "
+    "Memory observations": "A kernel banner may be a cached copy. Check Volatility symbols, capture time, host and PID reuse. "
                            "An endpoint alone cannot establish direction or completion.",
     "Windows events": "Selected Windows logs and event IDs only. Corroborate the host, session, account and logon type before attributing an action.",
     "USN Journal": "A record can combine several reasons. A close flag alone cannot establish user activity.",

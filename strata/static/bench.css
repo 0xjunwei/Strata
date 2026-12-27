@@ -323,6 +323,8 @@
 .ftShell .fieldFilter input{background:#f3f6f9;padding:10px 13px;font-size:14px;border:1px solid transparent}
 .recordGroup{margin:23px 24px 10px;scroll-margin-top:68px}
 .clockSource .warning{margin:10px 0 0}
+.clockSource.memorySource{align-items:stretch;gap:4px;text-align:left;line-height:1.55}
+.clockSource.memorySource code{overflow-wrap:anywhere;line-height:1.55;margin:0}
 .clockSource ul.warning{padding-inline-start:20px;line-height:1.55}
 .clockSource .warning li+li{margin-top:6px}
 .clockSource .clockBasis{margin:12px 0 4px;color:#304a63;line-height:1.55}

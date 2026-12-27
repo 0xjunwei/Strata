@@ -78,6 +78,9 @@ def main():
                              "also consider a pre-transaction rollback journal view (both), or "
                              "read only the main database (main). Recovery uses private copies.")
     ingest.add_argument("--shadow", help="Import one in-volume shadow store by UUID using libvshadow-python")
+    ingest.add_argument("--memory-os", choices=("windows", "linux", "macos"),
+                        help="Capture platform for --format memory. Defaults to Windows firewall text. "
+                             "Linux and macOS scan flat RAM for kernel banners.")
     ingest.add_argument("--volatility", action="store_true",
                         help="Run offline Volatility 3 via STRATA_VOL_PYTHON with --format memory")
     ingest.add_argument("--memory-dir", type=Path,
@@ -179,6 +182,7 @@ def main():
             args.memory_dir, args.memory_file = None, None
             args.firewall_offset = args.transcript_offset = args.transcript_zone = None
             args.command_lines = args.volatility = False
+            args.memory_os = None
             args.shadow = None
             args.registry_replay = True
             args.history_mode = "wal"
@@ -186,7 +190,7 @@ def main():
         if args.command != "view":
             summary = case.build(args.source, args.case, args.command == "demo", fmt=args.format,
                                  volume=args.volume, shadow=args.shadow, volatility=args.volatility, memory_dir=args.memory_dir, memory_files=args.memory_file,
-                                 firewall_offset=args.firewall_offset, command_lines=args.command_lines,
+                                 memory_os=args.memory_os, firewall_offset=args.firewall_offset, command_lines=args.command_lines,
                                  transcript_offset=args.transcript_offset, transcript_zone=args.transcript_zone,
                                  registry_replay=args.registry_replay, history_mode=args.history_mode,
                                  progress=lambda msg: print(msg, flush=True))

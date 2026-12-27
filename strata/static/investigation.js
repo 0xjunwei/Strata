@@ -20,6 +20,7 @@ function investigationPanel(cases){
     ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)"],
     ["directory-auth","Directory · authentication","Host, account, SID or IP (optional)"],
     ["memory-process","Memory · processes","PID (optional)"],["memory-region","Memory · flagged regions","PID (optional)"],
+    ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
     ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
     ["memory","Memory · all observations","PID (optional)"]
   ];
@@ -97,7 +98,9 @@ function investigationPanel(cases){
     const process=r.action==="Memory process observed";
     const endpoints=d.SourceIp && d.DestinationIp?d.SourceIp+" → "+d.DestinationIp:null;
     const packet=r.kind==="Packet capture";
-    const info=r.action==="Kernel module observed"?
+    const info=r.action==="Kernel banner observed"?
+      [d["XNU build"],d["Build target"],"File offset "+d["File offset"],d["Banner bytes"]+" bytes"]:
+      r.action==="Kernel module observed"?
       [d.Platform,d["CSV method"],d.Offset && "Offset "+d.Offset,d["Module base"] && "Base "+d["Module base"],
        d["Code size"] && "Code size "+d["Code size"],d["Module size"] && "Size "+d["Module size"],
        d["Size (bytes)"] && d["Size (bytes)"]+" bytes"]:

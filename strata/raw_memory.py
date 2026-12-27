@@ -1,0 +1,103 @@
+"""Bounded kernel banner observations from an explicitly selected flat RAM file."""
+import hashlib
+import re
+
+ACTION = "Kernel banner observed"
+PLATFORMS = {"linux": "Linux", "macos": "macOS"}
+FIELDS = ("Platform", "Kernel release", "XNU build", "Build target", "File offset",
+          "Banner bytes", "Banner SHA-256", "Capture SHA-256", "Context")
+LIMIT = 4096
+CHUNK = 1024 * 1024
+WIDTH = 512
+_PREFIX = {"linux": b"Linux version ", "macos": b"Darwin Kernel Version "}
+_RELEASE = r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}"
+_PATTERNS = {
+    "linux": re.compile(r"Linux version (" + _RELEASE + r"[A-Za-z0-9._+~-]{0,96}) "
+                        r"\([^()\r\n]{1,128}\) [ -~]{1,320}#[0-9]{1,10}[ -~]*"),
+    "macos": re.compile(r"Darwin Kernel Version (" + _RELEASE + r"): [ -~]{1,128}; "
+                        r"root:(xnu-[A-Za-z0-9._~-]{1,80})/((?:RELEASE|DEVELOPMENT|DEBUG)_[A-Z0-9_]{1,48})"),
+}
+
+
+def validate(system, capture, offset):
+    if system is None:
+        return
+    if not capture or not isinstance(system, str) or system not in ("windows", *PLATFORMS):
+        raise ValueError("Choose windows, linux or macos only for a memory capture.")
+    if system != "windows" and offset is not None:
+        raise ValueError("A firewall offset applies only to Windows memory or firewall logs.")
+
+
+def _blocks(stream, check):
+    """Keep enough lookahead to decide termination even across a read boundary."""
+    data = b""
+    offset = 0
+    while True:
+        check()
+        block = stream.read(CHUNK)
+        data += block
+        stop = max(0, len(data) - WIDTH) if block else len(data)
+        yield offset, data, stop
+        if not block:
+            break
+        offset += stop
+        data = data[stop:]
+
+
+def read(stream, emit, warn, *, system, digest, check):
+    """Only retain validated version fields, never compiler, user or host text."""
+    prefix = _PREFIX[system]
+    count = rejected = 0
+    releases = set()
+    for offset, data, stop in _blocks(stream, check):
+        start = 0
+        while 0 <= (index := data.find(prefix, start)) < stop:
+            start = index + len(prefix)
+            if (count + rejected) % 128 == 0:
+                check()
+            if count >= LIMIT or rejected >= LIMIT:
+                warn("Kernel banner scan stopped at the match or rejection limit. Coverage is partial.")
+                return
+            end = data.find(b"\0", start, index + WIDTH + 1)
+            raw = data[index:end] if end != -1 else b""
+            line = raw.removesuffix(b"\n")
+            match = _PATTERNS[system].fullmatch(line.decode("ascii")) if line.isascii() else None
+            if not match:
+                rejected += 1
+                continue
+            platform = PLATFORMS[system]
+            pos = offset + index
+            meta = {"Platform": platform, "Kernel release": match[1], "File offset": str(pos),
+                    "Banner bytes": len(raw), "Banner SHA-256": hashlib.sha256(raw).hexdigest(),
+                    "Capture SHA-256": digest,
+                    "Context": "String in flat memory. Copies, cached files and stale data can match. "
+                               "Verify the active kernel and symbols independently."}
+            if system == "macos":
+                meta.update({"XNU build": match[2], "Build target": match[3]})
+            releases.add(match.groups())
+            count += 1
+            emit(f"{platform} {match[1]}", ACTION, f"File offset {pos} · {len(raw)} bytes", meta)
+    if rejected:
+        warn(f"Skipped {rejected} incomplete or unsupported kernel banner candidates.")
+    if not count:
+        warn("No supported kernel banner found. Verify platform, capture layout and completeness.")
+    if len(releases) > 1:
+        warn("Different kernel versions found. Verify the running kernel independently.")
+
+
+def citation(details):
+    return {k: v for k in FIELDS if (
+        isinstance(v := details.get(k), str) and 0 < len(v) <= 256 and v.isprintable()
+        or k == "Banner bytes" and type(v) is int and 0 < v <= WIDTH)}
+
+
+def check_flat(path, opener):
+    # Reject common containers. A negative signature test cannot prove layout.
+    if str(path).startswith(("//", "\\\\")):
+        raise ValueError("Select a local flat capture.")
+    with opener(path) as stream:
+        header = stream.read(32)
+    if not header or header.startswith((b"\x7fELF", b"EMiL", b"\x1f\x8b", b"BZh", b"\xfd7zXZ",
+                                        b"PK\x03\x04", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
+                                        b"EVF\x09", b"PAGEDU64", b"PAGEDUMP")):
+        raise ValueError("Select nonempty, uncompressed flat RAM. Container and dump readers are unavailable here.")
