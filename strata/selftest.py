@@ -69,6 +69,9 @@ def _unix_folders(root):
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
     releases = investigation.scan(paths, "releases")["records"]
+    visit, = investigation.scan(paths, "domain", "review.example")["records"]
+    check(visit["kind"] == unix_artifacts.SAFARI and visit["time"] == "2025-01-01T00:00:00.1250000Z"
+          and "OMIT_TOKEN" not in json.dumps(visit), "Safari host, timestamp and URL exclusions")
     check(len(releases) == 2 and all(r["time"] is None for r in releases), "OS version declarations")
     packages = investigation.scan(paths, "packages")["records"]
     check(len(packages) == 3 and packages[0]["time"] == "2025-10-26T01:15:00.1250000Z"

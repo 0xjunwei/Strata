@@ -23,7 +23,7 @@ ACTIONS = {
     "delete": ("File deleted",),
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download",),
-    "visit": ("Browser visit",),
+    "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
     "zone": (zone.ACTION,),
     "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
                "BAM activity", "DAM activity"),
@@ -104,7 +104,7 @@ def _log_match(raw, source, key, needle, path, action):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
-    if source in indicator_fields.LINK_SOURCES or source == case.packets.KIND:
+    if source in indicator_fields.LINK_SOURCES or source in (case.packets.KIND, case.unix_artifacts.SAFARI):
         # Keep literal IP mentions consistent with the indicator sweep.
         # Arguments, working directories and display text aren't endpoints.
         if key != "ip":

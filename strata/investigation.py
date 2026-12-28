@@ -116,7 +116,8 @@ def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
-    if kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
+    safari_host = kind == case.unix_artifacts.SAFARI and mode in ("ip", "domain")
+    if not safari_host and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS):
         if mode != "packages" and kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
             return {}
         if not key:
@@ -453,6 +454,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == "packages":
         limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")
+    if any(r["kind"] == case.unix_artifacts.SAFARI for r in results):
+        limits += (" Safari history uses the main database only. A URL host is a mention. "
+                   "Verify load flags, synchronization and device of origin separately.")
     if mode in DIRECTORY_MODES:
         stages = ["Authentication", "Privileges", "Accounts", "Groups", "Directory objects"]
         limits += (" Compare the recorded computer and domain on each row. Account events can be local. "

@@ -68,6 +68,7 @@ const hints = {
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
   "Linux OS release":"Compare declarations in /etc and /usr/lib separately. Verify the booted OS and check for containers.",
   "macOS system version":"Compare the product and build versions. Check the original volume before attributing the running system.",
+  "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
   "macOS quarantine":"Launch Services main database only. Check WAL coverage and corroborate file activity separately.",
@@ -378,11 +379,19 @@ function srumContext(raw,action){
 function browserExportWarning(filters){
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
-  if(filters.activity==="visit" || filters.kind==="Browser visits") return " Includes full URLs and titles.";
+  if(filters.kind==="macOS Safari history") return " Host names can be sensitive. Main database only.";
+  if(filters.activity==="visit" || filters.kind==="Browser visits" || filters.kind==="Firefox Places")
+    return " Browser records may include sensitive hosts, URLs and titles.";
   return "";
 }
 function browserLabels(kind,data){
   const labels=[];
+  if(kind==="macOS Safari history"){
+    if(data["Host status"]) labels.push(esc(data["Host status"]));
+    if(data["Load successful flag"]===0) labels.push("Load flagged unsuccessful");
+    if(data["Synthesized flag"]===1) labels.push("Marked synthesized");
+    return labels;
+  }
   if(kind==="Browser downloads"){
     labels.push("Browser state · "+(data["Download state"] || "Unavailable"));
     if(data["Path field"]==="current_path") labels.push("Current path");
@@ -415,7 +424,7 @@ function eventLabel(e, related) {
     else if(data.ReferrerUrl) context.push("ReferrerUrl recorded");
     if(data["Attribute list SHA-256"]) context.push("Attribute list");
   }
-  if(browserKind(e.kind)) context.push(...browserLabels(e.kind,JSON.parse(e.details)));
+  if(browserKind(e.kind) || e.kind==="macOS Safari history") context.push(...browserLabels(e.kind,JSON.parse(e.details)));
   if(e.kind==="Windows events"){
     const a=JSON.parse(e.details);
     isLogon=securityLogon(a);
@@ -889,7 +898,8 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     program=details.Path;
   else if(e.kind==="Task definitions")
     program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
-  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || details.Category==="Task") program=null;
+  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" ||
+          details.Category==="Task") program=null;
   else if(e.kind==="Registry services" || e.kind==="Registry startup")
     program=details["Image path"] || details["Service DLL"];
   else if(!["Prefetch","PCA launches","UserAssist","BAM/DAM","Amcache"].includes(e.kind) &&
@@ -957,7 +967,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=!$("explorer").hidden && mode==="history";
+  $("pivot").hidden=e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";

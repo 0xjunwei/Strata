@@ -487,6 +487,12 @@ def _event(kinds, d, action):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None):
     """Read only fields with known semantics in each source's parser."""
+    if source_kind == case.unix_artifacts.SAFARI:
+        host = _text(details, "Web host")
+        if (action == case.unix_artifacts.SAFARI_VISIT and details.get("Scheme") in ("http", "https")
+                and host and host == path):
+            yield from _host(kinds, host, "Web host")
+        return
     if source_kind == case.transfers.KIND:
         if ("filename" in kinds and name == path and observables.windows_component(name, 255)
                 and action and case.transfers.client_action(details) == action):
