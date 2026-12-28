@@ -173,7 +173,11 @@ class _Progress:
 
     @contextmanager
     def database(self, staging):
-        with closing(sqlite3.connect(staging)) as db:
+        # Python 3.12+ can keep executescript() inside the import transaction.
+        # Otherwise each table/index can trigger its own durable commit on disk.
+        # Preserve legacy transaction handling on Python 3.11.
+        options = {"autocommit": False} if hasattr(sqlite3, "LEGACY_TRANSACTION_CONTROL") else {}
+        with closing(sqlite3.connect(staging, **options)) as db:
             if self.cancel is not None:
                 db.set_progress_handler(self.cancel.is_set, 10000)
             try:
