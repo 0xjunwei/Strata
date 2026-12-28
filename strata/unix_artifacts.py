@@ -12,6 +12,8 @@ from . import artifact_databases, downloads, install_history, instants, os_relea
 
 AUTH = "Linux authentication"
 SESSIONS = "Linux login accounting"
+CLOCK_READING = "Linux clock reading recorded"
+CLOCK_TYPES = {4: "OLD_TIME", 3: "NEW_TIME"}
 LASTLOG = "Linux lastlog"
 SERVICE = "Linux systemd services"
 CRON = "Linux cron"
@@ -35,6 +37,7 @@ FIELDS = frozenset((
     "Computer", "User", "Program", "SourceIp", "SourcePort", "Method", "Invalid user reported",
     "Log PID", "Session ID", "UID", "Time status", "Time basis", "Recorded timestamp", "UTC offset",
     "Record type", "Layout", "Terminal", "Remote host", "Unix seconds", "Microseconds", "Context",
+    "Clock marker", "Record number", "Byte offset",
     "ExecStart present", "Type", "Group", "Restart", "Schedule", "Label", "Encoding", "RunAtLoad",
     "Disabled", "KeepAlive", "StartInterval present", "StartCalendarInterval present", "Program present",
     "ProgramArguments present", "Database view", "Agent", "Agent bundle ID", "Quarantine type", "Event identifier",
@@ -201,6 +204,11 @@ def _text(value, maximum=255):
     return isinstance(value, str) and 0 < len(value) <= maximum and value.isprintable()
 
 
+def utmp_time(seconds, micros):
+    if 0 < seconds < 2**31 and 0 <= micros < 1_000_000:
+        return _utc(datetime(1970, 1, 1) + timedelta(seconds=seconds), f"{micros:06d}")
+
+
 def sessions(stream, emit, warn, *, check, filename):
     """Linux glibc little-endian 384-byte utmp records, including 32-bit timeval."""
     failed = filename.startswith("btmp")
@@ -214,22 +222,30 @@ def sessions(stream, emit, warn, *, check, filename):
             warn(loc + " · incomplete login record")
             return
         kind, pid = struct.unpack_from("<h2xi", block)
-        if kind in (0, 1, 3, 4, 5, 6, 9) and not failed:
+        if kind in (0, 1, 5, 6, 9) and not failed:
             continue
-        if kind not in ((6, 7) if failed else (2, 7, 8)) or pid < 0:
+        marker = None if failed else CLOCK_TYPES.get(kind)
+        if not marker and (kind not in ((6, 7) if failed else (2, 7, 8)) or pid < 0):
             warn(loc + " · unsupported login record or layout")
             continue
-        meta = {"Record type": kind, "Log PID": pid, "Layout": "Linux utmp · 384 bytes · little-endian"}
+        seconds, micros = struct.unpack_from("<ii", block, 340)
+        when = utmp_time(seconds, micros)
+        meta = {"Record type": kind, "Layout": "Linux utmp · 384 bytes · little-endian",
+                "Unix seconds": seconds, "Microseconds": micros, "Time basis": "ut_tv · Unix UTC"}
+        if marker:
+            meta.update({"Clock marker": marker, "Record number": i+1, "Byte offset": 384*i,
+                         "Precision": "Microseconds", "Context": "Clock reading only. Verify adjacent wtmp records."})
+            if when is None:
+                meta["Time status"] = "Invalid or unset clock reading"
+                warn(loc + " · unresolved " + marker + " reading")
+            emit(marker, CLOCK_READING, loc, meta, time=when)
+            continue
+        meta["Log PID"] = pid
         for label, raw in (("Terminal", block[8:40]), ("User", block[44:76]), ("Remote host", block[76:332])):
             value = raw.partition(b"\0")[0].decode("utf-8", "replace")
             if value and _text(value, 256) and "\ufffd" not in value:
                 meta[label] = value
-        seconds, micros = struct.unpack_from("<ii", block, 340)
-        meta.update({"Unix seconds": seconds, "Microseconds": micros, "Time basis": "ut_tv · Unix UTC"})
-        when = None
-        if seconds > 0 and 0 <= micros < 1_000_000:
-            when = _utc(datetime(1970, 1, 1) + timedelta(seconds=seconds), f"{micros:06d}")
-        else:
+        if when is None:
             meta["Time status"] = "Invalid or unset login clock"
             warn(loc + " · unresolved login time")
         action = "Failed login recorded" if failed else {

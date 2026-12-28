@@ -1,6 +1,14 @@
 #logWindows .clockLogHeading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:0 16px;overflow:visible;margin:0}
 #logWindows #clockFromLogs{padding:1px 0}
 #clockView{container-type:inline-size;font-size:13px;line-height:1.55;padding-bottom:32px;overflow-wrap:anywhere}
+.clockScopes{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 14px}
+#clockView .clockScopes button{border:1px solid #bfcddd;border-radius:6px;padding:7px 12px;color:#314f70;font-size:13px;min-height:36px}
+#clockView .clockScopes [aria-pressed=true]{background:#183957;color:white;border-color:#183957}
+@container (min-width:816px){
+  .clockGrid.wtmpGrid{grid-template-columns:minmax(152px,1fr) minmax(310px,2fr) minmax(194px,2fr)}
+  #clockView .wtmpGrid~.eventCitation>div{display:grid;grid-template-columns:180px minmax(0,1fr);gap:6px 14px;align-items:baseline}
+  #clockView .wtmpGrid~.eventCitation>div>*{margin:0}
+}
 #clockView .clockIntro{color:#38516b;margin:0 0 18px;font-size:14px}
 #clockView #fromClock{padding:0 3px;font-size:13px;font-weight:560;color:var(--green);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 #clockFilters{display:grid;grid-template-columns:minmax(158px,1.6fr) minmax(147px,1fr) minmax(126px,.94fr) minmax(159px,1fr) auto;

@@ -96,6 +96,7 @@ CREATE INDEX visit_locator ON events(source_id,locator) WHERE action='Browser vi
 CREATE INDEX visit_url ON events(source_id,entity,time,id) WHERE action='Browser visit';
 CREATE INDEX computer_changes ON events(id) WHERE action='Computer name change recorded';
 CREATE INDEX clock_changes ON events(id) WHERE action='System time change recorded';
+CREATE INDEX wtmp_clocks ON events(source_id,id) WHERE action='Linux clock reading recorded';
 CREATE INDEX {chronology} ON events(time IS NULL, {tick}, id);
 CREATE INDEX by_time ON events(time) WHERE time IS NOT NULL;
 CREATE TABLE files AS

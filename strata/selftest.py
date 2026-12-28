@@ -49,9 +49,17 @@ def _unix_folders(root):
     from . import investigation, sample_unix, unix_artifacts
     paths = []
     for folder in sample_unix.fixtures(root):
+        if folder.name == "linux":
+            sample_unix.put(folder, "var/log/wtmp.1", sample_unix.CLOCK_PAIR)
         output = root / (folder.name + ".sqlite")
         case.build(folder, output)
         paths.append(output)
+    with closing(readonly(paths[0])) as db:
+        change, = clock.page(db, {"scope": "wtmp"})["records"]
+        check(change["delta_seconds"] == "-300.000001" and change["current_id"] != change["previous_id"],
+              "Linux wtmp clock readings")
+        check(change["sha256"] and change["current_locator"] == "Record 2 · byte offset 384",
+              "Linux wtmp provenance")
     for mode, kinds in unix_artifacts.PLATFORMS.items():
         if mode in ("ext4", "apfs", "releases"):
             continue
