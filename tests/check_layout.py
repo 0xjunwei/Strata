@@ -93,6 +93,56 @@ class WorkbenchLayout(unittest.TestCase):
                 if width == 320:
                     page.click("#reset")
 
+    def test_combined_mcp_page(self):
+        for width in (340, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.fill("#combinedForm input[name=q]", "precision.txt")
+                page.press("#combinedRun:enabled", "Enter")
+                page.wait_for_selector("#combinedReview")
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#combinedReview", "Enter")
+                page.wait_for_selector("#aiRows .aiCombinedRow")
+                self.assertTrue(page.is_hidden("#aiProjection"))
+                self.assertTrue(page.is_hidden("#aiConfig"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                raw = page.locator("#aiJSON").text_content()
+                self.assertNotIn("precision.txt", raw)
+                self.assertNotIn("Second case", raw)
+                a, b = json.loads(raw)["records"]
+                self.assertEqual((a["case"], b["case"]), ("A", "B"))
+                self.assertEqual((a["id"], b["id"]), (self.record, self.record))
+                self.assertEqual((a["source_group"], b["source_group"]), ("S1", "S1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#aiConsent", "Space")
+                self.assertTrue(page.is_enabled("#aiSubmit"))
+                page.press("#aiSubmit", "Enter")
+                page.wait_for_selector("#endLink")
+                self.assertIn("Masked combined page", page.inner_text("#agentState"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                self.assertFalse(page.is_checked("#aiConsent"))
+                page.locator("#aiRows button").last.press("Enter")
+                opened = page.locator("#combinedRows details[open]")
+                opened.locator("button[data-open]").wait_for()
+                self.assertIn("Second case", opened.locator("summary").inner_text())
+                self.assertIn("Open record in case B", opened.inner_text())
+                self.assertTrue(opened.locator("summary").evaluate("e=>e===document.activeElement"))
+                page.press("#combinedControls summary", "Enter")
+                page.fill("#combinedForm input[name=q]", "other")
+                self.assertEqual(page.locator("#aiJSON").text_content(), "")
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertTrue(page.is_hidden("#combinedReview"))
+                self.assertTrue(page.is_visible("#endLink"))
+                page.press("#endLink", "Enter")
+                page.wait_for_selector("#endLink", state="hidden")
+                self.assertEqual(page.input_value("#aiURL"), "")
+
     def test_citations_only_preview(self):
         for width in (320, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
@@ -1347,7 +1397,15 @@ class WorkbenchLayout(unittest.TestCase):
                 self.navigate(page, tab)
                 if tab == "combined":
                     page.fill("#combinedPath", str(self.other))
+
+                    def move_during_add(route):
+                        page.focus("#combinedMore > summary")
+                        route.fallback()
+
+                    page.route("**/api/peer", move_during_add, times=1)
                     page.click("#combinedAdd")
+                    page.wait_for_selector("#combinedRun:enabled")
+                    self.assertTrue(page.locator("#combinedMore > summary").evaluate("e => e === document.activeElement"))
                 page.press(more + " summary", "Enter")
                 control = page.locator(form + " [name=time_scope] + .ftChoice")
                 control.press("Enter")

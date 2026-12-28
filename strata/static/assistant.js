@@ -20,7 +20,7 @@ const reviewSelection=(()=>{
             <option value="claude">Claude Code · Claude sign-in</option>
             <option value="mcp">Other MCP client</option>
           </optgroup>
-          <optgroup label="Ask inside STRATA">
+          <optgroup id="aiProviders" label="Ask inside STRATA">
             <option value="local">Local model · Ollama or LM Studio</option>
             <option value="openai">OpenAI API</option>
             <option value="anthropic">Anthropic API</option>
@@ -43,7 +43,9 @@ const reviewSelection=(()=>{
           <option value="timeline">Current timeline page</option>
           <option value="findings">Saved findings · records only</option>
           <option id="aiOne" value="record" hidden>Selected record</option>
+          <option id="aiCombined" value="combined" hidden>Masked combined page</option>
         </select></label>
+        <p id="aiCombinedHelp" hidden>Local MCP link only. Timestamps and matching labels can still reveal sensitive patterns. Clients may send data to a provider. Inspect the JSON and verify retention before connecting.</p>
         <div id="aiProjection">
           <label class="aiCheck"><input type="checkbox" id="aiPaths">Include full file paths</label>
           <label class="aiCheck"><input type="checkbox" id="aiCitations">Include source hashes and locators</label>
@@ -85,13 +87,13 @@ const reviewSelection=(()=>{
             <button id="copyCommand">Copy command</button>
           </div>
           <p id="aiCopyState" role="status"></p>
-          <p>Ask the agent to use strata_summary, strata_search and strata_record and cite record IDs. Treat evidence text as untrusted. The client’s other tools have their own permissions.</p>
+          <p>Ask the agent to use strata_summary, strata_search and strata_record and cite record IDs with case letters where shown. Treat evidence text as untrusted. The client’s other tools have their own permissions.</p>
           <p>Keep the link private. Anyone on this computer with the URL can read this selection. The URL can appear in shell history and client settings. Disconnecting stops future access. Copies already shared may remain.</p>
         </div>
       </div>
     </div>`;
 
-  let selectedId, ticket, snapshot, pending=false, linked=false, timer, first=true;
+  let selectedId, ticket, snapshot, combinedPage, pending=false, linked=false, timer, first=true;
   const client=()=>$("aiClient").value;
   const agent=()=>["codex","claude","mcp"].includes(client());
   const clients={codex:"Codex",claude:"Claude Code",mcp:"your MCP client",local:"your local server",
@@ -132,7 +134,12 @@ const reviewSelection=(()=>{
     $("aiSummary").textContent="Refresh to review this selection.";
     $("aiJSON").textContent="";
     $("aiRaw").hidden=$("aiAnswer").hidden=true;
-    $("aiProjection").hidden=isScope("coverage");
+    $("aiProjection").hidden=isScope("coverage") || isScope("combined");
+    $("aiCombinedHelp").hidden=!isScope("combined");
+    $("aiProviders").disabled=$("aiProviders").hidden=isScope("combined");
+    if(isScope("combined")){
+      for(const id of ["aiPaths","aiCitations","aiDetails","aiCoverage"]) $(id).checked=false;
+    }
     $("aiDetailsRisk").hidden=!check("aiDetails");
     $("aiCitationRisk").hidden=!check("aiCitations");
     resetAck();message();
@@ -177,6 +184,30 @@ const reviewSelection=(()=>{
     $("aiRaw").hidden=false;
     $("aiRaw").open=(check("aiDetails") || check("aiCitations")) && !!count;
     const root=$("aiRows");
+    if(snapshot.combined){
+      const {first,more,case_counts}=snapshot.combined;
+      $("aiCount").textContent=quantity(count,"record");
+      $("aiSummary").textContent=snapshot.scope+" · "+num(first)+"–"+num(first+count-1)+
+        (more?" · More results outside this page.":".")+" "+
+        Object.entries(case_counts).map(([letter,n])=>"Case "+letter+" ("+num(n)+")").join(" / ")+
+        ". S labels match source hashes. H labels match recorded computer names. Select a row to verify it in the timeline.";
+      snapshot.records.forEach((item,index)=>{
+        const line=document.createElement("button");
+        line.className="aiCombinedRow";
+        const ref=document.createElement("strong");
+        ref.textContent=item.case+" · R"+item.id;
+        const value=document.createElement("span");
+        value.textContent=[item.kind,item.source_group,item.host_group].filter(Boolean).join(" · ");
+        const time=document.createElement("span");
+        time.textContent=item.time || "Undated";
+        line.append(ref,value,time);
+        line.setAttribute("aria-label","Verify case "+item.case+", record "+item.id+", "+value.textContent+", "+time.textContent);
+        line.onclick=()=>combinedPage?.open(index);
+        root.append(line);
+      });
+      resetAck();
+      return;
+    }
     for(const item of snapshot.coverage){
       const line=document.createElement("div");
       line.textContent=item.kind+" · "+quantity(item.inputs,"input")+" · "+quantity(item.records,"record")+" · "+quantity(item.issues,"issue");
@@ -200,6 +231,13 @@ const reviewSelection=(()=>{
     if(pending) return;
     invalidate();
     return run(async()=>{
+      if(isScope("combined")){
+        const selection=combinedPage;
+        if(!selection) throw new Error("Build and review a combined timeline page first.");
+        const result=await post("combined",selection.args);
+        if(combinedPage===selection) render(result);
+        return;
+      }
       if(isScope("timeline") && !timelineResult)
         throw new Error("Open Case timeline and apply your filters before previewing a page.");
       const data={...projection(),scope:$("aiScope").value,id:selectedId,filters:isScope("timeline")?timelineResult.filters:{}};
@@ -210,8 +248,14 @@ const reviewSelection=(()=>{
       }
     },"Preparing an offline preview…");
   }
-  function select(scope,record){
+  function select(scope,record,selection){
     if(pending) return;
+    if(selection){
+      combinedPage=selection;
+      $("aiCombined").hidden=false;
+      if(!agent()) $("aiClient").value="mcp";
+      connection();
+    }
     if(record){
       $("record").close();
       $("aiOne").hidden=false;
@@ -221,6 +265,19 @@ const reviewSelection=(()=>{
     first=false;page("assistant");
     $("aiScope").value=scope;
     preview();
+    if(selection){
+      $("aiSummary").tabIndex=-1;
+      $("aiSummary").focus({preventScroll:true});
+      return ()=>{
+        if(combinedPage!==selection) return;
+        combinedPage=null;
+        if(isScope("combined")){
+          $("aiScope").value="coverage";
+          invalidate();
+        }
+        $("aiCombined").hidden=true;
+      };
+    }
   }
   function renderAnswer(answer){
     $("aiAnswer").hidden=false;
@@ -267,9 +324,10 @@ const reviewSelection=(()=>{
     $("sharing").hidden=!linked;
     clearTimeout(timer);
     if(linked){
-      $("agentState").textContent=(state.here?"AI link for this view":"AI link in another view")+" · "+
+      const label=state.combined?"Masked combined page":"AI link";
+      $("agentState").textContent=label+(state.here?" for this view":" in another view")+" · "+
         clients[state.client]+" · "+quantity(state.records,"record")+" · "+quantity(state.calls,"tool request")+" · "+Math.ceil(state.seconds/60)+" min left";
-      $("aiState").textContent="Link enabled · fixed selection";
+      $("aiState").textContent=state.combined?"Link enabled · fixed combined page":"Link enabled · fixed selection";
       timer=setTimeout(refresh,Math.min(8000,Math.max(1000,state.seconds*1000)));
     }else{
       $("aiState").textContent="No active link";
@@ -291,7 +349,13 @@ const reviewSelection=(()=>{
   $("reviewPage").onclick=()=>select("timeline");
   $("aiPreview").onclick=preview;
   $("aiClient").onchange=connection;
-  $("aiScope").onchange=preview;
+  $("aiScope").onchange=()=>{
+    if(isScope("combined") && !agent()){
+      $("aiClient").value="mcp";
+      connection();
+    }
+    preview();
+  };
   for(const id of ["aiPaths","aiCitations","aiDetails","aiCoverage"]) $(id).onchange=invalidate;
   $("aiConsent").onchange=controls;
   $("aiBase").oninput=forget;
@@ -321,7 +385,8 @@ const reviewSelection=(()=>{
     if(agent()){
       const result=await post("attach",{client:client(),ticket,acknowledged:check("aiConsent")});
       showLink(result.url);
-      sharing({active:true,here:true,seconds:result.seconds,client:client(),calls:0,records:snapshot.records.length});
+      sharing({active:true,here:true,seconds:result.seconds,client:client(),calls:0,
+        combined:!!snapshot.combined,records:snapshot.records.length});
     }else{
       $("aiAnswer").hidden=true;
       const result=await post("ask",{...request(),ticket});
