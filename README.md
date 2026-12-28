@@ -26,7 +26,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
 | Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
-| Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
+| Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
@@ -711,7 +711,21 @@ If your case predates 0.16, reimport the original logs into a new case. If the i
 
 ## Check clock changes
 
-When two records appear out of order, open **Clock changes** before drawing conclusions about their sequence. Each row separates the time Windows logged the event from the clock values before and after the change.
+When two records appear out of order, open **Clock changes** before drawing conclusions about their sequence. Choose **Windows events** or **Linux wtmp**. Neither view adjusts timeline timestamps.
+
+### Linux wtmp clock readings
+
+Import an extracted `wtmp` or uncompressed rotation, or a supported ext4 volume. Select **Linux wtmp**. Expand **Raw clocks and locations** to verify the original file hash, record numbers, byte offsets and signed seconds and microseconds in `ut_tv`. Open either case row to check its source or save a finding. In **Combined timeline → Investigation → Linux**, search for `OLD_TIME` or `NEW_TIME` to compare individual readings across cases.
+
+STRATA uses the [Linux utmp record types](https://man7.org/linux/man-pages/man5/utmp.5.html) for the supported little-endian 384-byte layout. It compares type 4 (`OLD_TIME`) immediately followed by type 3 (`NEW_TIME`) in physical file order. An intervening record, even an ignored one, breaks the pair. It never pairs across sources or uses `btmp` for clock changes. A negative difference means the new reading is earlier. Verify the layout and source independently. Adjacent records alone cannot establish the correct time, intent or drift between hosts.
+
+Each marker has its own timeline record. Nonpositive seconds and microseconds outside 0–999999 remain unresolved and undated. **Unknown** includes unpaired markers and pairs with unresolved times. Leave **Minimum size** blank to include them. **First reading UTC** orders by the old reading, falling back to the new reading when needed. **View interval in timeline** includes both whole seconds in either direction.
+
+CSV and JSON include the filtered comparisons across pages, with both case row IDs when available. The review scans up to 50,000 markers or 32 MiB before filtering. A warning indicates partial results, including possible pairs cut off at the limit. Older cases require importing the original collection into a new case.
+
+### Windows clock events
+
+Each row separates the time Windows logged the event from the clock values before and after the change.
 
 ![A synthetic clock adjustment recorded in two logs](docs/clock.png)
 

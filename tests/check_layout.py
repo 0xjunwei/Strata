@@ -1142,6 +1142,52 @@ class WorkbenchLayout(unittest.TestCase):
             page.press("#taskBack", "Enter")
             page.wait_for_selector("#taskRows [data-group]:focus")
 
+    def test_linux_clock_markers_and_interval(self):
+        from strata.sample_unix import CLOCK_PAIR, put, wtmp
+
+        folder = self.case_file.parent / "accounting"
+        put(folder, "var/log/wtmp.1", CLOCK_PAIR + wtmp(3, 0))
+        case_file = folder.with_suffix(".sqlite")
+        case.build(folder, case_file)
+        url = self.base + self.app.register(case_file)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                page.wait_for_selector("#caseTitle")
+                self.navigate(page, "clock")
+                rows = page.locator("#clockRows")
+                rows.locator(".clockEntry").nth(1).wait_for()
+                self.assertEqual(page.get_attribute("#clockLinux", "aria-pressed"), "true")
+                self.assertIn("Unpaired NEW_TIME", rows.inner_text())
+                self.assertIn("Unresolved", rows.inner_text())
+                self.assertIn("No marker", rows.inner_text())
+                self.assertIn("-300.000001", rows.inner_text())
+                self.assertIn("import warnings", page.inner_text("#clockNotices"))
+                page.fill("#clockMinimum", "300.000001")
+                page.wait_for_selector('#clockCSV[href*="minimum=300.000001"]')
+                self.assertIn("scope=wtmp", page.get_attribute("#clockJSON", "href"))
+                self.assertEqual(rows.locator(".clockEntry").count(), 1)
+                rows.locator("summary").press("Enter")
+                for marker in ("Record 2 · byte offset 384", "123455 µs", "SHA-256"):
+                    self.assertIn(marker, rows.inner_text())
+                self.assertTrue(page.locator("#clockView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                rows.locator('[data-clock-marker="current"]').press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("NEW_TIME", page.inner_text("#record"))
+                self.assertIn("byte offset 384", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                page.press("#clockWindows", "Enter")
+                page.wait_for_selector("#clockRows .clockEmpty")
+                self.assertNotIn("wtmp", page.get_attribute("#clockJSON", "href"))
+                page.press("#clockLinux", "Enter")
+                rows.locator("[data-clock-interval]").press("Enter")
+                page.wait_for_selector("#chronology")
+                start, end = [page.input_value("#filters [name="+key+"]") for key in ("start", "end")]
+                self.assertTrue(start and start < end)
+
     def test_clock_citations_are_keyboard_accessible_and_wrap(self):
         from strata import clock
 

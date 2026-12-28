@@ -6,6 +6,18 @@ from contextlib import closing
 from datetime import datetime
 
 
+def wtmp(kind, seconds, micros=0):
+    raw = bytearray(384)
+    struct.pack_into("<h", raw, 0, kind)
+    struct.pack_into("<ii", raw, 340, seconds, micros)
+    # Unrelated slots in clock records should stay out of the index.
+    raw[44:54] = b"OMIT_TOKEN"
+    return bytes(raw)
+
+
+CLOCK_PAIR = wtmp(4, 1735756204, 123456) + wtmp(3, 1735755904, 123455)
+
+
 DPKG = (b"2025-10-26 02:15:00 startup archives unpack\r\n"
         b"2025-10-26 02:15:00 upgrade example-tool:amd64 1:2.0-1 1:2.1~rc1-2\r\n"
         b"2025-10-26 02:15:00 status installed example-tool:amd64 1:2.1~rc1-2\r\n"
