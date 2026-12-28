@@ -16,7 +16,9 @@ def seal(raw, i):
     pack_into("<Q", part, 0, checksum(part))
 
 
-def image(second=False, *, hashed=False):
+def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.plist", payload=PLIST):
+    if len(payload) > BLOCK:
+        raise ValueError("Fixture exceeds its data block")
     data = bytearray(BLOCK*24)
 
     def obj(i, oid, kind, typ=0):
@@ -56,7 +58,7 @@ def image(second=False, *, hashed=False):
         pack_into("<6Q", buf, 0, parent, num, t, t+100, t+200, t+301)
         pack_into("<H", buf, 80, mode)
         if num == 17:
-            buf.extend(pack("<HHBBH5Q", 1, 40, 8, 0, 40, len(PLIST), BLOCK, 0, 0, 0))
+            buf.extend(pack("<HHBBH5Q", 1, 40, 8, 0, 40, len(payload), BLOCK, 0, 0, 0))
         return pack("<Q", (3 << 60) | num), buf
 
     def link(parent, num, name):
@@ -87,9 +89,9 @@ def image(second=False, *, hashed=False):
         omap(i+1, [(2000+slot, i+3)])
         rows = [inode(2, 1, 0o40755)]
         if slot == 0:
-            rows.extend([link(2, 16, "LaunchAgents"), inode(16, 2, 0o40755),
-                         link(16, 17, "review.plist"), inode(17, 16, 0o100600),
+            rows.extend([link(2, 16, directory), inode(16, 2, 0o40755),
+                         link(16, 17, name), inode(17, 16, 0o100600),
                          (pack("<QQ", (8 << 60) | 17, 0), pack("<QQQ", BLOCK, 8, 0))])
         tree(i+3, 2000+slot, rows)
-    data[8*BLOCK:8*BLOCK+len(PLIST)] = PLIST
+    data[8*BLOCK:8*BLOCK+len(payload)] = payload
     return data

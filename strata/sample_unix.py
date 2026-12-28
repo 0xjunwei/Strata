@@ -3,6 +3,17 @@ import plistlib
 import sqlite3
 import struct
 from contextlib import closing
+from datetime import datetime
+
+
+DPKG = (b"2025-10-26 02:15:00 startup archives unpack\r\n"
+        b"2025-10-26 02:15:00 upgrade example-tool:amd64 1:2.0-1 1:2.1~rc1-2\r\n"
+        b"2025-10-26 02:15:00 status installed example-tool:amd64 1:2.1~rc1-2\r\n"
+        b"2025-10-26 02:15:00 conffile OMIT_TOKEN keep\r\n")
+INSTALL = {"displayName": "Example Tools", "displayVersion": "2.1", "processName": "Installer",
+           "date": datetime(2025, 10, 26, 1, 15, 0, 125000),
+           "packageIdentifiers": ["org.example.tools", "org.example.helper"], "Other": "OMIT_TOKEN"}
+HISTORY = plistlib.dumps([INSTALL], fmt=plistlib.FMT_BINARY)
 
 
 def put(root, name, data):
@@ -14,6 +25,8 @@ def put(root, name, data):
 
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
+    put(linux, "var/log/dpkg.log.1", DPKG)
+    put(mac, "Library/Receipts/InstallHistory.plist", HISTORY)
     put(linux, "var/log/auth.log", (
         b"2025-01-02T00:15:01.1234567+05:45 lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2: OMIT_TOKEN\r\n"
         b"Feb  3 13:12:11 lab sshd[11]: pam_unix(sshd:session): session opened for user River(uid=1001) by (uid=0)\n"

@@ -7,7 +7,9 @@ UUID_TEXT = "00000000-0000-4000-8000-000000000024"
 AUTH = b"2025-01-02T01:01:01Z test sshd[5]: Failed password for Demo from 192.0.2.7 port 22 ssh2\r\n"
 
 
-def image():
+def image(*, payload=AUTH, name=b"auth.log"):
+    if len(name) > 8 or len(payload) > BLOCK:
+        raise ValueError("Fixture exceeds its directory entry or data block")
     data = bytearray(32 * BLOCK)
 
     def put(offset, fmt, *values):
@@ -36,12 +38,12 @@ def image():
         put(offset+144, "II", 1719999999, 0)
 
     inode(2, 0o40755, BLOCK, 5)
-    inode(11, 0o100600, len(AUTH), 6)
+    inode(11, 0o100600, len(payload), 6)
     pos = BLOCK*5
     for ino, name, length, kind in ((2, b".", 12, 2), (2, b"..", 12, 2),
-                                    (11, b"auth.log", 16, 1), (11, b"linked.log", BLOCK-40, 1)):
+                                    (11, name, 16, 1), (11, b"linked.log", BLOCK-40, 1)):
         put(pos, "IHBB", ino, length, len(name), kind)
         data[pos+8:pos+8+len(name)] = name
         pos += length
-    data[BLOCK*6:BLOCK*6+len(AUTH)] = AUTH
+    data[BLOCK*6:BLOCK*6+len(payload)] = payload
     return data

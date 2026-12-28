@@ -114,11 +114,22 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
+        return {}
     if kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
-        if kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
+        if mode != "packages" and kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
             return {}
         if not key:
             return {"Observation": action}
+        if kind in case.unix_artifacts.PACKAGES:
+            identifiers = data.get("Package identifiers")
+            if isinstance(identifiers, str) and key in identifiers.split(", "):
+                return {"Package identifier": key}
+            for label in ("Package", "Display name", "Display version", "Installed version", "Available version"):
+                if data.get(label) == key:
+                    return {label: key}
+            if mode == "packages":
+                return {"Package and architecture": key} if key == path else {}
         values = {"Name": name, "Source": row[10], "Target": path, **{k: data.get(k) for k in (
             "Computer", "User", "Remote host", "SourceIp", "Label", "Agent", "Agent bundle ID")}}
         return {role: v for role, v in values.items() if v == key}
@@ -306,7 +317,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 key = ("ip", observables.key("ip", value))
             except ValueError:
                 key = ("filename", observables.key("filename", value))
-    elif mode in case.unix_artifacts.PLATFORMS:
+    elif mode == "packages" or mode in case.unix_artifacts.PLATFORMS:
         key = value
     elif mode == "artifacts" or mode in DIRECTORY_MODES:
         key = observables.windows_key(value)
@@ -433,6 +444,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    "Quarantine records and launchd settings do not prove execution. Check the original database for WAL changes."))
     if mode in ("ext4", "apfs"):
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
+    if mode == "packages":
+        limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
+                  "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")
     if mode in DIRECTORY_MODES:
         stages = ["Authentication", "Privileges", "Accounts", "Groups", "Directory objects"]
         limits += (" Compare the recorded computer and domain on each row. Account events can be local. "
