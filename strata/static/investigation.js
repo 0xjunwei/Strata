@@ -16,7 +16,7 @@ function investigationPanel(cases){
     ["macos","macOS · Safari, launchd and system records","Exact web host, label, agent or name (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Linux and macOS","Exact name, version, ID or build (optional)"],
-    ["hostnames","Configured names · Linux and macOS","Exact configured name, including case (optional)"],
+    ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
@@ -117,7 +117,7 @@ function investigationPanel(cases){
       process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
-      d["Name role"]?[d["Name role"],d.Setting]:
+      d["Name role"]?[d["Name role"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
       release?
       [d["Distribution ID"] && "ID "+d["Distribution ID"],version && "Version "+version,d["Version extra"],
        (d["Build ID"] || d["Build version"]) && "Build "+(d["Build ID"] || d["Build version"])]:

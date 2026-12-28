@@ -84,7 +84,8 @@ def _record(row, args):
         result.update({k: row[k] for k in ("sha256", "locator")})
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
-    if row["kind"] in case.unix_artifacts.READERS or row["kind"] in case.unix_artifacts.DISKS:
+    if (row["kind"] in case.unix_artifacts.READERS or row["kind"] in case.unix_artifacts.DISKS
+            or row["kind"] == case.configured_names.WINDOWS):
         # Login rows use an account name in the local target column. Never
         # disclose it through a filename or path toggle.
         result.update(path="[" + row["kind"] + "]", entity="source observation")
@@ -94,6 +95,9 @@ def _record(row, args):
             if isinstance(data, dict):
                 result["details"] = {key: val for key, val in data.items()
                                      if key in case.unix_artifacts.FIELDS and type(val) in (str, int, bool)}
+                if row["kind"] == case.configured_names.WINDOWS:
+                    from .report import system_hive_fields
+                    result["details"].update(system_hive_fields(data))
         return result
     if row["kind"] == case.MEMORY and row["action"] == case.raw_memory.ACTION:
         result.update(path="[kernel banner]", entity="source observation")

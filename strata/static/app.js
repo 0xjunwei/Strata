@@ -68,6 +68,7 @@ const hints = {
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
   "Linux OS release":"Compare declarations in /etc and /usr/lib separately. Verify the booted OS and check for containers.",
   "Linux hostname":"Static file setting. Question marks are unexpanded template characters. Check for overrides and containers.",
+  "Windows computer names":"Check Select\\Current and the SYSTEM hive view. A shared key timestamp cannot date a rename. Verify the active name independently.",
   "macOS computer names":"Compare display, host and local host names separately. Confirm the active device with independent evidence.",
   "macOS system version":"Compare the product and build versions. Check the original volume before attributing the running system.",
   "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
@@ -210,10 +211,11 @@ function registryLogFields(logs){
 }
 function reviewSource(row){
   const label=row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
-    row.kind==="Registry services"?"Main hive SHA-256":
+    ["Registry services","Windows computer names"].includes(row.kind)?"Main hive SHA-256":
     row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
-  const service=row.kind==="Registry services"?Object.entries(row.service || {}).flatMap(([key,value])=>
-    key==="Applied Registry logs" && Array.isArray(value)?registryLogFields(value):[[key,value]]):[];
+  const fields={...row.event,...(row.kind==="Registry services"?row.service:{})};
+  const details=Object.entries(fields).flatMap(([key,value])=>
+    key==="Applied Registry logs" && Array.isArray(value)?registryLogFields(value):[[key,value]]);
   const clock=row.kind==="PowerShell transcripts"?Object.entries(row.clock || {}).map(([key,value])=>
     [key,evidenceValue(row.kind,key,value)]):[];
   const extra=row.kind==="Firewall records"?row.firewall:row.kind==="Memory observations"?row.memory:
@@ -222,7 +224,7 @@ function reviewSource(row){
     key==="Year evidence" && Array.isArray(value)?value.map((v,i)=>[key+" "+(i+1),v]):[[key,value]]):[];
   const module=row.kind==="Memory observations" && row.action==="Memory module observed";
   const entries=[["Observed value",row.observed],["Module path or name",module?row.path:null],
-    ...Object.entries(row.event || {}),...clock,...transfer,...service,
+    ...details,...clock,...transfer,
     ...Object.entries(extra || {}),
     ["Source",row.source],["Record locator",row.locator],
     [label,row.sha256 || "Unavailable"],...Object.entries(row.history || {})];
@@ -784,7 +786,10 @@ function evidenceDetails(container, row, data, caseLabel) {
       }
     }
   }
-  const subject = transcript ? [] : registry ? [
+  const subject = transcript ? [] : row.kind==="Windows computer names" ? [
+    ["Configured name",row.path],["Name role",data["Name role"]],["Control set",data["Control set"]],
+    ["Registry key",data["Registry key"]],["Value name",data.Setting]
+  ] : registry ? [
     ["Recorded target",["BAM/DAM","Amcache"].includes(row.kind)?row.path:null],
     ["Manager",data.Manager],["User SID",data["User SID"]],["Target type",data["Target type"]],
     ["Amcache SHA-1",data["Amcache SHA-1"]],["Hash scope",data["Hash scope"]],
@@ -848,7 +853,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Source and verification",[
       ["Source",row.source], ["Record locator",row.locator],
       [browser?"Main database SHA-256":zone?"Stream SHA-256":
-        row.kind==="Registry services"?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
+        ["Registry services","Windows computer names"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
   container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+
@@ -892,7 +897,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const configuredName=e.kind==="Linux hostname" || e.kind==="macOS computer names";
+  const configuredName=["Windows computer names","Linux hostname","macOS computer names"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || configuredName?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
     program=details.NewProcessName || details.Image;

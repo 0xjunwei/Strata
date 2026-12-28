@@ -6,6 +6,9 @@ from dissect.regf.regf import Error, RegistryHive
 
 from .readers import _filetime
 
+MALFORMED = (Error, EOFError, ValueError, OverflowError, IndexError, AttributeError,
+             TypeError, struct.error, NotImplementedError, RecursionError)
+
 
 class _BoundedHive(RegistryHive):
     def _cell_data(self, offset):

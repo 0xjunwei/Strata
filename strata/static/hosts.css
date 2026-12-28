@@ -26,6 +26,7 @@
 .hostGrid strong{display:block;color:var(--ink);font-size:13.5px;font-weight:590}
 .hostGrid small,.hostMissing{color:#536a80;font-size:12px}
 .hostSettingPath code{display:block;font-size:12px;margin-top:4px;overflow-wrap:anywhere}
+.hostSetting .hostRole,.hostSettingPath{min-width:0;overflow-wrap:anywhere}
 .hostGrid button{display:block;color:var(--green);font-weight:560;line-height:1.75;text-align:left;
   text-decoration:underline;text-underline-offset:3px;white-space:normal;overflow-wrap:anywhere}
 .hostComputer small,.hostLogged small{display:none}

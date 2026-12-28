@@ -2,9 +2,9 @@
 import re
 import struct
 
-from dissect.regf.regf import REG_DWORD, REG_EXPAND_SZ, REG_SZ, Error, RegistryKeyNotFoundError
+from dissect.regf.regf import REG_DWORD, REG_EXPAND_SZ, REG_SZ, RegistryKeyNotFoundError
 
-from .registry_common import key_time_fields, open_hive, program
+from .registry_common import MALFORMED, key_time_fields, open_hive, program
 
 
 START = {0: "Boot", 1: "System", 2: "Automatic", 3: "Manual", 4: "Disabled"}
@@ -15,8 +15,6 @@ TYPES = {
     0x200: "Packaged service",
 }
 ACCOUNT = re.compile(r"(?:[\w .@$'-]{1,96}\\)?[\w .@$'-]{1,128}")
-MALFORMED = (Error, EOFError, ValueError, OverflowError, IndexError, AttributeError,
-             TypeError, struct.error, NotImplementedError, RecursionError)
 
 
 def _values(key, wanted, check):

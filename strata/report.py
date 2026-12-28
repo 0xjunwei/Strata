@@ -6,6 +6,8 @@ from html import escape
 
 
 _LIMITS = {
+    "Windows computer names": "A SYSTEM key timestamp can reflect other changes. Verify the hive view, "
+                              "the active name and any rename independently.",
     "BAM/DAM": "SID-associated activity can reflect process start or exit. A package identifier cannot establish a file path.",
     "Task definitions": "The task file describes configuration at collection. A separate event is needed to establish a start.",
     "Registry services": "Configuration only. The key last write can reflect any change to the key. "
@@ -38,7 +40,7 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
-    if kind == "Registry services":
+    if kind in ("Registry services", "Windows computer names"):
         return "Main hive SHA-256"
     return "Zone.Identifier stream SHA-256" if kind == "Zone.Identifier" else "Source SHA-256"
 
@@ -232,8 +234,16 @@ def service_configuration(kind, details):
             and all(part in (*TYPES.values(), "Unknown flags", "Unknown", "Not recorded")
                     for part in label.split(" + "))):
         fields["Service type"] = label
+    fields.update(system_hive_fields(details))
+    fields["Interpretation"] = _LIMITS[kind]
+    return fields
+
+
+def system_hive_fields(details):
+    """Verify key clocks and replay references shared by offline SYSTEM readers."""
+    fields = {}
     for key, pattern in (
-        ("Control set", r"ControlSet[0-9]{3}"),
+        ("Control set", r"(?ai:ControlSet)[0-9]{3}"),
         ("Key last write (UTC)", r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{7}Z"),
         ("Key last write FILETIME", r"[0-9]{1,20}"),
         ("Key last write FILETIME status", "Outside supported UTC range"),
@@ -265,7 +275,6 @@ def service_configuration(kind, details):
             fields["Replay warning"] = "Incomplete replay references. Verify the original hive and transaction logs."
     else:
         fields["Registry view"] = "Unrecognized. Verify the hive and transaction logs."
-    fields["Interpretation"] = _LIMITS[kind]
     return fields
 
 

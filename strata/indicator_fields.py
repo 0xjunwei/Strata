@@ -487,7 +487,7 @@ def _event(kinds, d, action):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None):
     """Read only fields with known semantics in each source's parser."""
-    if source_kind in case.unix_artifacts.HOSTNAMES:
+    if source_kind in case.configured_names.KINDS:
         # A configured label is neither a file nor an observed network endpoint.
         return
     if source_kind == case.unix_artifacts.SAFARI:

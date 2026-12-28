@@ -184,6 +184,10 @@ def run():
         recovery = next(s["registry"] for s in info["sources"] if s["kind"] == case.SERVICES)
         check(recovery["state"] == "replayed" and recovery["applied"] == 1
               and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")
+        with closing(readonly(out)) as db:
+            name, = hosts.page(db, {"scope": "configured"})["records"]
+        check(name["system_hive"]["Registry view"] == "Replayed" and name["name"] == "DEMO"
+              and name["system_hive"]["Control set"] == "ControlSet001", "Selected SYSTEM computer name")
         required = set(case.READERS) - {case.SRUM, case.firewall.KIND, *case.EXTRA}
         check({s["kind"] for s in info["sources"] if s["n"]} == required
               and all(not s["issues"] and (s["n"] or s["kind"] in case.EXTRA) for s in info["sources"]),

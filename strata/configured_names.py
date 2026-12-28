@@ -7,6 +7,13 @@ from . import plist_fields
 
 LINUX = "Linux hostname"
 MACOS = "macOS computer names"
+WINDOWS = "Windows computer names"
+KINDS = (LINUX, MACOS, WINDOWS)
+WINDOWS_KEYS = {
+    r"Control\ComputerName\ComputerName": {"ComputerName": "ComputerName setting"},
+    r"Control\ComputerName\ActiveComputerName": {"ComputerName": "ActiveComputerName setting"},
+    r"Services\Tcpip\Parameters": {"Hostname": "TCP/IP Hostname", "NV Hostname": "TCP/IP NV Hostname"},
+}
 ACTION = "Computer name configured"
 FIELDS = ("Configured name", "Name role", "Setting")
 CONTEXT = ("Configuration only. Names can be reused or overridden. "
@@ -41,17 +48,43 @@ def _emit(emit, value, label, key, encoding, locator):
                                  "Encoding": encoding, "Time status": "Undated", "Context": CONTEXT})
 
 
+def windows_role(control, key, setting, value):
+    if not all(isinstance(v, str) and v.isascii() for v in (control, key, setting, value)):
+        return None
+    if not re.fullmatch(r"ControlSet[0-9]{3}", control, re.I) or control.endswith("000"):
+        return None
+    for suffix, fields in WINDOWS_KEYS.items():
+        if key.lower() != (control + "\\" + suffix).lower():
+            continue
+        for name, label in fields.items():
+            if name.lower() != setting.lower():
+                continue
+            if name == "ComputerName":
+                if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,14}", value):
+                    return label
+            elif _LABEL.fullmatch(value):
+                return label
+
+
 def verified_role(kind, action, time, locator, path, data):
     """Require the same field, label and location in case review and cross-case traces."""
     key = data.get("Setting")
-    label = role(kind, key, path)
+    if kind == WINDOWS:
+        control = data.get("Control set")
+        registry_key = data.get("Registry key")
+        label = windows_role(control, registry_key, key, path)
+        if (not label or type(data.get("Select Current")) is not int
+                or data["Select Current"] != int(control[-3:]) or locator != registry_key + " · " + key):
+            return None
+    else:
+        label = role(kind, key, path)
     if (not label or label != data.get("Name role") or path != data.get("Configured name") or "Computer" in data
             or action != ACTION or time is not None or not isinstance(locator, str)):
         return None
     if kind == LINUX:
         if not re.fullmatch(r"Line [1-9][0-9]{0,4} · byte offset [0-9]{1,5}", locator):
             return None
-    elif locator != key:
+    elif kind == MACOS and locator != key:
         return None
     return label
 

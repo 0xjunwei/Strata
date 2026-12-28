@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 
 from .review import distinct_fields, json_rows
-from . import __version__, case, configured_names, evtx, log_coverage, timeline
+from . import __version__, case, configured_names, evtx, log_coverage, report, timeline
 
 PAGE_SIZE = 40
 MAX_ROWS = 50_000
@@ -16,12 +16,13 @@ LIMITATION = ("Names come from the Computer field in each log. Windows can recor
               "cannot establish a shared machine. Verify each source and any reported change.")
 _COMMON = ("computer", "source_id", "source", "sha256")
 _FIELDS = {"names": (*_COMMON, "decoded", "indexed", "first", "last", "min_record", "max_record"),
-           "configured": ("name", "role", "setting", "kind", "id", "source_id", "source", "locator", "sha256"),
+           "configured": ("name", "role", "setting", "kind", "id", "source_id", "source", "locator", "sha256",
+                          "system_hive"),
            "changes": (*_COMMON, "previous", "current", "time", "record_id", "id")}
 _CONFIGURED = """SELECT s.id, s.path, s.sha256, s.kind, e.id, e.action, e.time, e.locator, e.path,
                         CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END
                  FROM sources s CROSS JOIN events e ON e.source_id=s.id
-                 WHERE s.kind IN (?,?) ORDER BY s.id,e.id LIMIT ?"""
+                 WHERE s.kind IN (?,?,?) ORDER BY s.id,e.id LIMIT ?"""
 _OBSERVED = """SELECT c.source_id, s.path, s.sha256, c.computer, c.decoded, c.indexed, c.first,
                       c.last, c.min_record, c.max_record
                FROM log_computers c JOIN sources s ON c.source_id=s.id
@@ -89,8 +90,12 @@ def _configured(values):
     role = configured_names.verified_role(kind, action, when, locator, name, data)
     if not role:
         raise ValueError
+    hive = None
+    if kind == configured_names.WINDOWS:
+        hive = report.system_hive_fields(data)
+        hive["Select Current"] = data["Select Current"]
     return dict(_source(sid, path, sha), id=key, name=name, role=role, kind=kind, locator=locator,
-                setting=data["Setting"])
+                setting=data["Setting"], system_hive=hive)
 
 
 def _scan(db, sql, parse, notices, label, params=(case.EVENTS,)):
@@ -152,15 +157,15 @@ def _selection(db, args):
     if unknown:
         notices.append(f"{unknown:,} decoded events have missing, unusable or excess computer names across all logs.")
     configured, config_notices = [], []
-    count, warnings = db.execute("SELECT count(*),sum(issues) FROM sources WHERE kind IN (?,?)",
-                                 case.unix_artifacts.HOSTNAMES).fetchone()
+    count, warnings = db.execute("SELECT count(*),sum(issues) FROM sources WHERE kind IN (?,?,?)",
+                                 configured_names.KINDS).fetchone()
     if count:
         configured = [r for r in _scan(db, _CONFIGURED, _configured, config_notices, "configured name",
-                                      case.unix_artifacts.HOSTNAMES) if needle in r["name"].lower()]
+                                      configured_names.KINDS) if needle in r["name"].lower()]
         if warnings:
             config_notices.append(f"Configuration files have {warnings:,} import warnings. Check Evidence coverage.")
     else:
-        config_notices.append("No Linux hostname or macOS SystemConfiguration files indexed in this case.")
+        config_notices.append("No supported name settings indexed. Import the original files into a new case.")
     if scope == "configured":
         notices = config_notices
     items = {"names": names, "changes": changes, "configured": configured}[scope]
@@ -206,6 +211,6 @@ def _csv(data, rows):
     for row in rows:
         buf.seek(0)
         buf.truncate()
-        values = [timeline._spreadsheet(row[k]) for k in fields]
+        values = [json.dumps(row[k]) if isinstance(row[k], dict) else timeline._spreadsheet(row[k]) for k in fields]
         writer.writerow((*values, data["limitation"], " ".join(data["notices"])))
         yield buf.getvalue().encode()

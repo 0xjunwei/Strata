@@ -240,7 +240,7 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. A fresh demo contains 82 synthetic timeline records, including 26 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 83 synthetic timeline records, including 26 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
@@ -674,7 +674,7 @@ The breakdown covers the entire source. The investigation window above it only c
 
 ## Review computer names
 
-A case can contain several computer names. Open **Computer names → Recorded names** to see which Windows logs recorded each spelling. Open **Name changes** to review [System EventLog 6011](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/netevent.h#L1773-L1779). STRATA keeps both reported labels separate from the event header. Use **Configured names** for Linux and macOS file settings.
+A case can contain several computer names. Open **Computer names → Recorded names** to see which Windows logs recorded each spelling. Open **Name changes** to review [System EventLog 6011](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/netevent.h#L1773-L1779). STRATA keeps both reported labels separate from the event header. Use **Configured names** for Windows, Linux and macOS settings.
 
 ![Recorded computer names and log coverage in a synthetic case](docs/hosts.png)
 
@@ -688,9 +688,21 @@ Import the original sources into a new case for these views. Each Windows log re
 
 ### Compare configured names
 
-1. Import a folder preserving the paths above or a supported ext4 or APFS volume. Select **Computer names → Configured names**. Search for part of a name, expand **Source** to verify the file and SHA-256, then open **Case record** to inspect the setting or add a note. CSV and JSON include every matching row across pages.
-2. In **Case timeline**, choose **Activity → Configured computer names**. Keep UTC bounds clear. The settings are undated. A file modification time cannot establish when a name took effect.
-3. For separate cases, open **Combined timeline → Investigation → Configured names · Linux and macOS**. Leave the search blank to compare all settings or enter an exact, case-sensitive name. For example, run `python -m strata trace ./linux.sqlite ./mac.sqlite --mode hostnames --value lab-node.example`.
+1. Open a fresh demo or import a folder or a supported NTFS, ext4 or APFS volume. Select **Computer names → Configured names**. Search for part of a name, expand **Source** to verify the file and SHA-256, then open **Case record** to inspect the setting or add a note. CSV and JSON include every matching row across pages.
+2. In **Case timeline**, choose **Activity → Configured computer names**. Keep UTC bounds clear. The settings are undated. A file modification time or a Registry key last write cannot establish when a name took effect.
+3. For separate cases, open **Combined timeline → Investigation → Configured names · Windows, Linux and macOS**. Leave the search blank to compare all settings or enter an exact, case-sensitive name. For example, run `python -m strata trace ./windows.sqlite ./linux.sqlite ./mac.sqlite --mode hostnames --value DEMO`.
+
+In the demo, expand the source for `DEMO`. Check the main SYSTEM hash, control set, shared key last write (UTC and raw FILETIME), recovered hive hash and applied log sequence and hash. Open **Case record** for any differences between the main and replayed settings. Configured-name exports keep the main hash in `sha256` and Windows verification fields in `system_hive` (a JSON object in the CSV cell). Keep the original hive with its matching logs. [Review recovery](#compare-the-main-hive-and-transaction-logs) before interpreting a difference.
+
+The Windows reader follows only a unique `Select\Current` DWORD from 1 to 999 in the selected hive view. Under that control set it reads these literal REG_SZ settings separately, including when their values agree.
+
+| Registry key | Value | Supported labels |
+| --- | --- | --- |
+| `Control\ComputerName\ComputerName` | `ComputerName` | 1–15 ASCII letters, digits, underscores or hyphens, without a leading hyphen |
+| `Control\ComputerName\ActiveComputerName` | `ComputerName` | Same limits, only when present in the offline hive |
+| `Services\Tcpip\Parameters` | `Hostname` and `NV Hostname` | One DNS-style ASCII label of up to 63 characters each |
+
+[Windows can store different names in these keys](https://learn.microsoft.com/en-us/troubleshoot/windows-client/networking/lanmanworkstation-service-doesnt-start-error-2250). A difference alone cannot establish a pending rename, a reboot or the name in use. Missing optional settings produce no row. Check **Evidence coverage** for invalid values or incomplete or ambiguous lists. The reader checks at most 65,536 subkeys or 4,096 values per list. Older cases stay unchanged. Import the original evidence into a new case to include the new reader.
 
 The [Linux hostname reader](https://man7.org/linux/man-pages/man5/hostname.5.html) accepts one ASCII name of up to 64 characters with DNS-style labels or question marks. Blank lines and lines starting with `#` are ignored. STRATA keeps `?` characters literal and never reads a machine ID to expand them. Other template syntax and multiple name lines are unsupported.
 
@@ -1125,6 +1137,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Windows minidump | Virtual ranges, descriptor offsets, file offsets and coverage | Explicit memory mode. One supported list. No payload scan or timeline records. |
 | Volatility 3 CSV | pslist, psscan, pstree, handles, svcscan, malfind, dlllist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
 | `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. RecentDocs preserves the raw key FILETIME and all seven UTC fractional digits when available. A key write cannot date an individual reference. |
+| SYSTEM | [Configured computer names](#compare-configured-names) and TCP/IP name settings in the selected control set | Undated. A shared key last write cannot date a rename. |
 | SYSTEM | Services and drivers in the selected control set, start mode, service type, account and supported image or DLL paths | No guessing when Select\\Current is missing or ambiguous. |
 | SOFTWARE | Machine Run and RunOnce entries and ProfileList SID mappings | Includes supported 32-bit startup keys and optional transaction replay. |
 | SYSTEM, BAM and DAM | Classic and State UserSettings in the selected control set, SID, device path or identifier and UTC activity time | Supports 24-byte records. Activity alone cannot establish a precise start time or a complete launch history. |

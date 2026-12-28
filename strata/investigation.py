@@ -117,11 +117,12 @@ def _match(mode, key, row, data):
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
     safari_host = kind == case.unix_artifacts.SAFARI and mode in ("ip", "domain")
-    if not safari_host and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS):
+    if not safari_host and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
+                            or kind == case.configured_names.WINDOWS):
         if mode != "packages" and kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
             return {}
-        if kind in case.unix_artifacts.HOSTNAMES:
-            names = case.unix_artifacts.configured_names
+        if kind in case.configured_names.KINDS:
+            names = case.configured_names
             role = names.verified_role(kind, action, row[5], row[6], path, data)
             if not role or (key and key != path):
                 return {}
@@ -218,6 +219,9 @@ def _record(index, row, data, roles, mode):
     if time is not None and not instants.canonical(time):
         raise ValueError("Noncanonical case time. Check the original record before combining cases.")
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
+    if kind == case.configured_names.WINDOWS:
+        details.update({k: str(data[k]) for k in (*case.configured_names.FIELDS, "Select Current")})
+        details.update(report.system_hive_fields(data))
     if kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
@@ -460,7 +464,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == "hostnames":
         limits = ("Clear UTC bounds to include undated settings. Compare each name and role separately. "
                   "Display names, local host names and templates may differ from the active host name. "
-                  "Matching names alone cannot identify a device.")
+                  "Windows key timestamps cannot date individual values. Matching names alone cannot identify a device.")
     if mode == "packages":
         limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")
