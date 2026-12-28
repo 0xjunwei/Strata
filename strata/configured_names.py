@@ -1,0 +1,130 @@
+"""Undated machine name settings. Never resolve a name or expand a machine ID."""
+import re
+import struct
+from xml.etree import ElementTree as ET
+
+from . import plist_fields
+
+LINUX = "Linux hostname"
+MACOS = "macOS computer names"
+ACTION = "Computer name configured"
+FIELDS = ("Configured name", "Name role", "Setting")
+CONTEXT = ("Configuration only. Names can be reused or overridden. "
+           "Verify the running system and device independently.")
+_MAC = {
+    "System/System/ComputerName": "Display name",
+    "System/System/HostName": "Host name",
+    "System/Network/HostNames/LocalHostName": "Local host name",
+}
+_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def _dns(value):
+    return len(value) <= 254 and all(_LABEL.fullmatch(label) for label in value.removesuffix(".").split("."))
+
+
+def role(kind, key, value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 255 or value != value.strip() or not value.isprintable():
+        return None
+    if kind == LINUX and key == "hostname" and len(value) <= 64 and _dns(value.replace("?", "0")):
+        return "Host name template" if "?" in value else "Static host name"
+    if kind == MACOS and isinstance(key, str) and key in _MAC:
+        if key.endswith("/LocalHostName") and not _LABEL.fullmatch(value):
+            return None
+        if key.endswith("/HostName") and not _dns(value):
+            return None
+        return _MAC[key]
+
+
+def _emit(emit, value, label, key, encoding, locator):
+    emit(value, ACTION, locator, {"Configured name": value, "Name role": label, "Setting": key,
+                                 "Encoding": encoding, "Time status": "Undated", "Context": CONTEXT})
+
+
+def verified_role(kind, action, time, locator, path, data):
+    """Require the same field, label and location in case review and cross-case traces."""
+    key = data.get("Setting")
+    label = role(kind, key, path)
+    if (not label or label != data.get("Name role") or path != data.get("Configured name") or "Computer" in data
+            or action != ACTION or time is not None or not isinstance(locator, str)):
+        return None
+    if kind == LINUX:
+        if not re.fullmatch(r"Line [1-9][0-9]{0,4} · byte offset [0-9]{1,5}", locator):
+            return None
+    elif locator != key:
+        return None
+    return label
+
+
+def linux(stream, emit, warn, *, check):
+    check()
+    data = stream.read(65537)
+    if len(data) > 65536 or b"\0" in data:
+        raise ValueError("Oversized or binary hostname file")
+    offset, result = 0, None
+    for number, line in enumerate(data.split(b"\n"), 1):
+        check()
+        start = offset
+        offset += len(line) + 1
+        text = line.removesuffix(b"\r").strip(b" \t")
+        if not text or text.startswith(b"#"):
+            continue
+        if result:
+            raise ValueError("Multiple hostname lines. Check the original file")
+        value = text.decode("ascii", errors="replace")
+        label = role(LINUX, "hostname", value)
+        if not label:
+            raise ValueError(f"Unsupported hostname at line {number}")
+        result = (value, label, f"Line {number} · byte offset {start + line.index(text)}")
+    if not result:
+        raise ValueError("No configured hostname found")
+    value, label, locator = result
+    _emit(emit, value, label, "hostname", "ASCII", locator)
+
+
+def macos(stream, emit, warn, *, check):
+    check()
+    limit = 2 << 20
+    data = stream.read(limit+1)
+    if len(data) > limit:
+        raise ValueError("SystemConfiguration preferences exceed 2 MiB")
+    binary = data.startswith(b"bplist00")
+    try:
+        if binary:
+            reader = plist_fields.Binary(data, 2*limit)
+            root, pairs, string = reader.root, reader.pairs, reader.string
+        else:
+            root = plist_fields.xml_root(data)
+            pairs, string = plist_fields.xml_pairs, plist_fields.xml_string
+        # Cache only dictionaries on the three documented paths. Check for cycles and
+        # duplicate keys before emitting anything from a malformed dictionary.
+        cache, found = {}, []
+        for path in _MAC:
+            check()
+            parts = path.split("/")
+            node, seen = root, set()
+            for key in parts:
+                if node in seen:
+                    raise ValueError
+                seen.add(node)
+                if node not in cache:
+                    cache[node] = dict(pairs(node))
+                if key not in cache[node]:
+                    break
+                node = cache[node][key]
+            else:
+                try:
+                    value = string(node)
+                    label = role(MACOS, path, value)
+                except ValueError:
+                    label = None
+                if not label:
+                    warn("Unsupported value at " + path)
+                    continue
+                found.append((value, label, path))
+    except (ET.ParseError, ValueError, struct.error, LookupError):
+        raise ValueError("Malformed or unsupported SystemConfiguration preferences") from None
+    if not found:
+        warn("No supported configured computer names found")
+    for value, label, path in found:
+        _emit(emit, value, label, path, "Binary plist" if binary else "XML plist", path)

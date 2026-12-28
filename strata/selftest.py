@@ -61,7 +61,7 @@ def _unix_folders(root):
         check(change["sha256"] and change["current_locator"] == "Record 2 · byte offset 384",
               "Linux wtmp provenance")
     for mode, kinds in unix_artifacts.PLATFORMS.items():
-        if mode in ("ext4", "apfs", "releases"):
+        if mode in ("ext4", "apfs", "releases", "hostnames"):
             continue
         records = investigation.scan(paths, mode)["records"]
         check({row["kind"] for row in records} == set(kinds) and
@@ -69,6 +69,9 @@ def _unix_folders(root):
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
     releases = investigation.scan(paths, "releases")["records"]
+    settings = investigation.scan(paths, "hostnames", "lab-node.example")["records"]
+    check({r["kind"] for r in settings} == set(unix_artifacts.HOSTNAMES)
+          and all(not r["host"] and r["time"] is None for r in settings), "Separate name declarations")
     visit, = investigation.scan(paths, "domain", "review.example")["records"]
     check(visit["kind"] == unix_artifacts.SAFARI and visit["time"] == "2025-01-01T00:00:00.1250000Z"
           and "OMIT_TOKEN" not in json.dumps(visit), "Safari host, timestamp and URL exclusions")

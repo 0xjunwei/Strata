@@ -6,11 +6,12 @@
     '<div class="heading"><h1>Computer names</h1><div class="exports" id="hostExports" hidden>'+
       '<a id="hostCSV" download>Export CSV</a><a id="hostJSON" download>Export JSON</a></div></div>'+
     '<div class="hostTools"><form id="hostFilter" autocomplete="off">'+
-      '<input type="search" aria-label="Search recorded, previous or new name" id="hostSearch" placeholder="Find a name…" spellcheck="false" autocapitalize="none">'+
+      '<input type="search" aria-label="Search computer names" id="hostSearch" placeholder="Find a name…" spellcheck="false" autocapitalize="none">'+
       '<button type="reset" id="hostReset">Reset</button></form>'+
       '<div class="hostScopes" role="group" aria-label="View and export">'+
         '<button id="hostNames" aria-pressed="true">Recorded names <span id="hostNamesTotal"></span></button>'+
-        '<button id="hostChanges" aria-pressed="false">Name changes <span id="hostChangesTotal"></span></button></div></div>'+
+        '<button id="hostChanges" aria-pressed="false">Name changes <span id="hostChangesTotal"></span></button>'+
+        '<button id="hostConfigured" aria-pressed="false">Configured names <span id="hostConfiguredTotal"></span></button></div></div>'+
     '<p id="hostHelp"></p><div id="hostNotices" hidden></div><p id="hostError" role="alert"></p>'+
     '<div class="hostSummary" role="status"><strong id="hostStatus" tabindex="-1"></strong><span id="hostCounts"></span></div>'+
     '<div id="hostRows"></div><div class="pager" id="hostPager" hidden>'+
@@ -28,7 +29,7 @@
   function source(row){
     const file=row.source.split(/[\\/]/).pop();
     return '<details class="hostSource"><summary title="'+esc(row.source)+'">Source '+esc(row.source_id)+
-      ' · <bdi>'+esc(file)+'</bdi></summary><div><bdi>'+esc(row.source)+'</bdi>'+
+      ' · <bdi>'+esc(file)+'</bdi></summary><div><bdi>'+esc(row.source).replaceAll("/","/<wbr>")+'</bdi>'+
       '<span>SHA-256</span><code>'+esc(row.sha256||"Unavailable")+'</code></div></details>';
   }
   function nameField(value){
@@ -56,22 +57,37 @@
       '<div class="hostLog"><button type="button" data-host-record="'+index+'">Record '+esc(row.record_id)+
         ' ›</button>'+source(row)+'</div></div>';
   }
+  function setting(row,index){
+    return '<div class="hostGrid hostRow hostSetting">'+
+      '<div class="hostComputer"><small>Configured name</small>'+nameField(row.name)+'</div>'+
+      '<div class="hostRole">'+esc(row.role)+'</div>'+
+      '<div class="hostSettingPath">'+esc(row.kind)+' · Undated<code>'+esc(row.locator)+'</code></div>'+
+      '<div class="hostLog"><button type="button" data-host-record="'+index+'">Case record '+esc(String(row.id))+
+        ' ›</button>'+source(row)+'</div></div>';
+  }
   function render(data,args){
     const {total,offset,limit,source_count,name_count}=data;
-    const names=scope==="names";
+    const names=scope==="names", configured=scope==="configured";
     $("hostNamesTotal").textContent=num(data.names_total);
     $("hostChangesTotal").textContent=num(data.changes_total);
-    status.textContent=names?num(name_count)+(name_count===1?" distinct name":" distinct names"):
+    $("hostConfiguredTotal").textContent=num(data.configured_total);
+    status.textContent=configured?num(total)+(total===1?" name setting":" name settings"):
+      names?num(name_count)+(name_count===1?" distinct name":" distinct names"):
       num(total)+(total===1?" name change event":" name change events");
-    $("hostCounts").textContent=num(source_count)+(source_count===1?" Windows log in case":" Windows logs in case");
+    $("hostCounts").textContent=configured?
+      num(data.configuration_files)+(data.configuration_files===1?" configuration file":" configuration files"):
+      num(source_count)+(source_count===1?" Windows log in case":" Windows logs in case");
     notices.innerHTML=data.notices.map(message=>'<p>'+esc(message)+'</p>').join("");
     notices.hidden=!data.notices.length;
     $("hostLimit").textContent=data.limitation;
-    const header=names?
+    const header=configured?
+      '<div class="hostGrid hostHead" aria-hidden="true"><span>Configured name</span><span>Role</span><span>Source and location</span><span>Verification</span></div>':
+      names?
       '<div class="hostGrid hostHead" aria-hidden="true"><span>Recorded Computer</span><span>Events</span><span>Observed · UTC</span><span>Record numbers and log</span></div>':
       '<div class="hostGrid hostHead hostChange" aria-hidden="true"><span>Recorded Computer</span><span>Reported change</span><span>Logged · UTC</span><span>EventLog 6011</span></div>';
-    rows.innerHTML=total?header+data.records.map(names?observation:change).join(""):
+    rows.innerHTML=total?header+data.records.map(configured?setting:names?observation:change).join(""):
       '<p class="hostEmpty">'+(args.q?"No matches in this view. Try a shorter name or reset the search.":
+        configured?"No supported name settings available.":
         names?"No recorded computer names available.":"No indexed EventLog 6011 records available.")+'</p>';
     pager.hidden=total<=limit;
     $("hostRange").textContent=num(offset+1)+"–"+num(Math.min(offset+limit,total))+" of "+num(total);
@@ -81,7 +97,7 @@
     for(const format of ["csv","json"]){
       const link=$("host"+format.toUpperCase());
       link.href="hosts."+format+"?"+params;
-      link.download=(names?"computer-names":"computer-name-changes")+"."+format;
+      link.download=(configured?"configured-names":names?"computer-names":"computer-name-changes")+"."+format;
     }
     downloads.hidden=false;
   }
@@ -91,9 +107,9 @@
     ++lookup;
     response=null;
     notices.hidden=pager.hidden=downloads.hidden=true;
-    status.textContent="Reading Windows logs…";
+    status.textContent="Reading computer names…";
     error.textContent=$("hostCounts").textContent=$("hostLimit").textContent="";
-    $("hostNamesTotal").textContent=$("hostChangesTotal").textContent="";
+    $("hostNamesTotal").textContent=$("hostChangesTotal").textContent=$("hostConfiguredTotal").textContent="";
     rows.replaceChildren();
     rows.setAttribute("aria-busy","true");
   }
@@ -101,8 +117,11 @@
     invalidate();
     const request=version, names=scope==="names", args={scope,q:search.value.trim()};
     $("hostNames").setAttribute("aria-pressed",String(names));
-    $("hostChanges").setAttribute("aria-pressed",String(!names));
-    $("hostHelp").textContent=(names?
+    $("hostChanges").setAttribute("aria-pressed",String(scope==="changes"));
+    $("hostConfigured").setAttribute("aria-pressed",String(scope==="configured"));
+    $("hostHelp").textContent=scope==="configured"?
+      "Each row shows one Linux or macOS file setting. Question marks in Linux templates stay literal. Open a case record to verify the source or add a note.":
+      (names?
       "Each row shows one Computer name in one log. ":
       "EventLog 6011 reports the previous and new names separately from the Computer field. Search checks all three names. ")+
       "View timeline opens indexed Windows events with the exact recorded Computer name across all logs.";
@@ -148,10 +167,18 @@
   $("hostNext").onclick=()=>move(1);
   $("hostNames").onclick=()=>{scope="names";load();};
   $("hostChanges").onclick=()=>{scope="changes";load();};
+  $("hostConfigured").onclick=()=>{scope="configured";load();};
   $("hostFilter").onsubmit=event=>{event.preventDefault();load();};
   $("hostFilter").onreset=event=>{event.preventDefault();search.value="";load();};
   search.oninput=()=>{invalidate();timer=setTimeout(()=>load(),300);};
-  $("hosts").onclick=()=>{page("hosts");if(!response) load();};
+  $("hosts").onclick=()=>{
+    page("hosts");
+    if(!response){
+      if(!version && info?.sources.some(s=>["Linux hostname","macOS computer names"].includes(s.kind)) &&
+         !info.sources.some(s=>s.kind==="Windows events")) scope="configured";
+      load();
+    }
+  };
   $("fromClock").onclick=()=>{
     page("hosts");
     search.value=$("clockHost").value;

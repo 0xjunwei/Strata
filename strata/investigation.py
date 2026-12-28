@@ -120,6 +120,12 @@ def _match(mode, key, row, data):
     if not safari_host and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS):
         if mode != "packages" and kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
             return {}
+        if kind in case.unix_artifacts.HOSTNAMES:
+            names = case.unix_artifacts.configured_names
+            role = names.verified_role(kind, action, row[5], row[6], path, data)
+            if not role or (key and key != path):
+                return {}
+            return {role: path}
         if not key:
             return {"Observation": action}
         if kind in case.unix_artifacts.RELEASES:
@@ -451,6 +457,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == "releases":
         limits = ("Clear UTC bounds to see undated version declarations. Compare each file separately. "
                   "Verify the booted system and host independently. Containers and alternate volumes may differ.")
+    if mode == "hostnames":
+        limits = ("Clear UTC bounds to include undated settings. Compare each name and role separately. "
+                  "Display names, local host names and templates may differ from the active host name. "
+                  "Matching names alone cannot identify a device.")
     if mode == "packages":
         limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")

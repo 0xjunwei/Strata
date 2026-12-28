@@ -67,6 +67,8 @@ const hints = {
   "Linux cron":"System cron entries. A configured schedule does not prove a run.",
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
   "Linux OS release":"Compare declarations in /etc and /usr/lib separately. Verify the booted OS and check for containers.",
+  "Linux hostname":"Static file setting. Question marks are unexpanded template characters. Check for overrides and containers.",
+  "macOS computer names":"Compare display, host and local host names separately. Confirm the active device with independent evidence.",
   "macOS system version":"Compare the product and build versions. Check the original volume before attributing the running system.",
   "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
@@ -890,7 +892,8 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  let program=e.action==="Shortcut icon reference"?null:e.path;
+  const configuredName=e.kind==="Linux hostname" || e.kind==="macOS computer names";
+  let program=e.action==="Shortcut icon reference" || configuredName?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
     program=details.NewProcessName || details.Image;
   else if(e.kind==="Windows events" && e.action==="Task process created" && details["Event ID"]===129 &&
@@ -967,7 +970,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
+  $("pivot").hidden=configuredName || e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";

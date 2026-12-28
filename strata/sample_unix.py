@@ -54,6 +54,11 @@ def safari(path):
 
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
+    put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")
+    put(mac, "Library/Preferences/SystemConfiguration/preferences.plist", plistlib.dumps({
+        "System": {"System": {"ComputerName": "Lab Desk", "HostName": "lab-node.example"},
+                   "Network": {"HostNames": {"LocalHostName": "Lab-Desk"}}},
+        "NetworkServices": {"Ignored": "OMIT_TOKEN"}}, fmt=plistlib.FMT_BINARY))
     safari(mac / "Library/Safari/History.db")
     put(linux, "usr/lib/os-release", b'NAME="Example Linux"\r\nID=example\r\nVERSION_ID="12.1"\r\n')
     put(mac, "System/Library/CoreServices/SystemVersion.plist", plistlib.dumps(

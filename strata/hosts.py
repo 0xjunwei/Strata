@@ -1,4 +1,4 @@
-"""Compare recorded Windows computer names and explicit name-change events."""
+"""Review recorded computer names, explicit changes and independent configuration files."""
 import csv
 import io
 import json
@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 
 from .review import distinct_fields, json_rows
-from . import __version__, case, evtx, log_coverage, timeline
+from . import __version__, case, configured_names, evtx, log_coverage, timeline
 
 PAGE_SIZE = 40
 MAX_ROWS = 50_000
@@ -16,7 +16,12 @@ LIMITATION = ("Names come from the Computer field in each log. Windows can recor
               "cannot establish a shared machine. Verify each source and any reported change.")
 _COMMON = ("computer", "source_id", "source", "sha256")
 _FIELDS = {"names": (*_COMMON, "decoded", "indexed", "first", "last", "min_record", "max_record"),
+           "configured": ("name", "role", "setting", "kind", "id", "source_id", "source", "locator", "sha256"),
            "changes": (*_COMMON, "previous", "current", "time", "record_id", "id")}
+_CONFIGURED = """SELECT s.id, s.path, s.sha256, s.kind, e.id, e.action, e.time, e.locator, e.path,
+                        CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END
+                 FROM sources s CROSS JOIN events e ON e.source_id=s.id
+                 WHERE s.kind IN (?,?) ORDER BY s.id,e.id LIMIT ?"""
 _OBSERVED = """SELECT c.source_id, s.path, s.sha256, c.computer, c.decoded, c.indexed, c.first,
                       c.last, c.min_record, c.max_record
                FROM log_computers c JOIN sources s ON c.source_id=s.id
@@ -74,9 +79,23 @@ def _change(values):
                 previous=previous, current=current)
 
 
-def _scan(db, sql, parse, notices, label):
+def _configured(values):
+    sid, path, sha, kind, key, action, when, locator, name, raw = values
+    if type(key) is not int or not 0 < key < 2**53 or not isinstance(raw, str):
+        raise ValueError
+    data = json.loads(raw, object_pairs_hook=distinct_fields)
+    if not isinstance(data, dict):
+        raise ValueError
+    role = configured_names.verified_role(kind, action, when, locator, name, data)
+    if not role:
+        raise ValueError
+    return dict(_source(sid, path, sha), id=key, name=name, role=role, kind=kind, locator=locator,
+                setting=data["Setting"])
+
+
+def _scan(db, sql, parse, notices, label, params=(case.EVENTS,)):
     size = skipped = 0
-    for n, values in enumerate(db.execute(sql, (case.EVENTS, MAX_ROWS+1))):
+    for n, values in enumerate(db.execute(sql, (*params, MAX_ROWS+1))):
         size += sum(len(v.encode()) for v in values if isinstance(v, str))
         if n >= MAX_ROWS or size > MAX_BYTES:
             notices.append(f"Partial {label} results. The scan limit was reached before filtering. "
@@ -87,12 +106,12 @@ def _scan(db, sql, parse, notices, label):
         except (ValueError, RecursionError):
             skipped += 1
     if skipped:
-        notices.append(f"Skipped {skipped:,} invalid {label} rows. Check the original logs.")
+        notices.append(f"Skipped {skipped:,} invalid {label} rows. Check the original sources.")
 
 
 def _selection(db, args):
     scope, q, offset = args.get("scope", "names"), args.get("q", ""), args.get("offset", 0)
-    if set(args) - {"scope", "q", "offset"} or scope not in ("names", "changes"):
+    if set(args) - {"scope", "q", "offset"} or scope not in ("names", "changes", "configured"):
         raise ValueError("Unknown computer name filter.")
     if not isinstance(q, str) or not q.isprintable() or len(q) > 255:
         raise ValueError("Check the computer name.")
@@ -132,16 +151,32 @@ def _selection(db, args):
         notices.append(f"Windows logs have {issues:,} import warnings across this case. Check Evidence coverage.")
     if unknown:
         notices.append(f"{unknown:,} decoded events have missing, unusable or excess computer names across all logs.")
-    items = names if scope == "names" else changes
+    configured, config_notices = [], []
+    count, warnings = db.execute("SELECT count(*),sum(issues) FROM sources WHERE kind IN (?,?)",
+                                 case.unix_artifacts.HOSTNAMES).fetchone()
+    if count:
+        configured = [r for r in _scan(db, _CONFIGURED, _configured, config_notices, "configured name",
+                                      case.unix_artifacts.HOSTNAMES) if needle in r["name"].lower()]
+        if warnings:
+            config_notices.append(f"Configuration files have {warnings:,} import warnings. Check Evidence coverage.")
+    else:
+        config_notices.append("No Linux hostname or macOS SystemConfiguration files indexed in this case.")
+    if scope == "configured":
+        notices = config_notices
+    items = {"names": names, "changes": changes, "configured": configured}[scope]
     if any(r["sha256"] is None for r in items):
         notices.append("Some source hashes are missing or invalid. Verify the evidence separately.")
     if scope == "names":
         items.sort(key=lambda r: (log_coverage.computer_key(r["computer"]), r["source_id"]))
+    elif scope == "configured":
+        items.sort(key=lambda r: (r["name"].lower(), r["source_id"], r["id"]))
     else:
         items.sort(key=lambda r: (r["time"] is None, r["time"], r["id"]))
     data = dict(scope=scope, total=len(items), source_count=sources, names_total=len(names),
                 name_count=len({log_coverage.computer_key(r["computer"]) for r in names}),
-                changes_total=len(changes), unknown=unknown, notices=notices, limitation=LIMITATION,
+                changes_total=len(changes), configured_total=len(configured), configuration_files=count,
+                unknown=unknown, notices=notices,
+                limitation=configured_names.CONTEXT if scope == "configured" else LIMITATION,
                 filters={"scope": scope, "q": q.strip()})
     return data, items, offset
 
@@ -172,5 +207,5 @@ def _csv(data, rows):
         buf.seek(0)
         buf.truncate()
         values = [timeline._spreadsheet(row[k]) for k in fields]
-        writer.writerow((*values, LIMITATION, " ".join(data["notices"])))
+        writer.writerow((*values, data["limitation"], " ".join(data["notices"])))
         yield buf.getvalue().encode()

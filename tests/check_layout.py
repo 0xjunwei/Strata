@@ -511,6 +511,67 @@ class WorkbenchLayout(unittest.TestCase):
                 if width == 320:
                     page.click("#reset")
 
+    def test_configured_names_keyboard_and_cross_case(self):
+        from strata.sample_unix import fixtures
+
+        linux, mac = fixtures(self.case_file.parent)
+        for folder in (linux, mac):
+            case.build(folder, folder.with_suffix(".sqlite"))
+        url = self.base + self.app.register(mac.with_suffix(".sqlite"))
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                page.locator("#caseTitle").wait_for()
+                self.navigate(page, "hosts")
+                panel = page.locator("#hostView")
+                rows = panel.locator(".hostSetting")
+                rows.nth(2).wait_for()
+                self.assertEqual(page.get_attribute("#hostConfigured", "aria-pressed"), "true")
+                for marker in ("Display name", "Local host name", "System/System/HostName", "Undated"):
+                    self.assertIn(marker, panel.inner_text())
+                page.press("#hostChanges", "Enter")
+                page.locator("#hostStatus").filter(has_text="0 name change events").wait_for()
+                page.press("#hostConfigured", "Enter")
+                page.fill("#hostSearch", "NODE")
+                page.press("#hostSearch", "Enter")
+                page.wait_for_selector('#hostJSON[href*="scope=configured"][href*="q=NODE"]')
+                self.assertEqual(rows.count(), 1)
+                rows.locator("summary").press("Enter")
+                self.assertIn("SHA-256", rows.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        page.press("#host"+fmt, "Enter")
+                    exported = event.value.path().read_bytes()
+                    self.assertIn(b"lab-node.example", exported)
+                    self.assertNotIn(b"Lab Desk", exported)
+                rows.locator("button").press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("System/System/HostName", page.inner_text("#record"))
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(linux.with_suffix(".sqlite")))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("c")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "hostnames")
+                page.fill("#traceValue", "lab-node.example")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows")
+                hits.locator("article").nth(1).wait_for()
+                self.assertEqual(hits.locator("article").count(), 2)
+                for marker in ("Static host name", "Host name", "Configuration only", "etc/hostname"):
+                    self.assertIn(marker, hits.inner_text())
+                self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_release_inventory_trace(self):
         from strata.sample_unix import fixtures
 

@@ -24,6 +24,7 @@ ACTIONS = {
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download",),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
+    "configured-name": (case.unix_artifacts.configured_names.ACTION,),
     "zone": (zone.ACTION,),
     "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
                "BAM activity", "DAM activity"),
