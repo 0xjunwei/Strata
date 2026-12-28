@@ -191,7 +191,8 @@
       picking=false;
       selection();
       if(failure) pick.textContent=failure;
-      else $("combinedRun").focus();
+      // Disabling Add releases focus. Respect a reviewer who moved on during the lookup.
+      else if(document.activeElement===document.body && !panel.hidden) $("combinedRun").focus();
     }
   };
   path.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("combinedAdd").click();}};

@@ -1397,7 +1397,15 @@ class WorkbenchLayout(unittest.TestCase):
                 self.navigate(page, tab)
                 if tab == "combined":
                     page.fill("#combinedPath", str(self.other))
+
+                    def move_during_add(route):
+                        page.focus("#combinedMore > summary")
+                        route.fallback()
+
+                    page.route("**/api/peer", move_during_add, times=1)
                     page.click("#combinedAdd")
+                    page.wait_for_selector("#combinedRun:enabled")
+                    self.assertTrue(page.locator("#combinedMore > summary").evaluate("e => e === document.activeElement"))
                 page.press(more + " summary", "Enter")
                 control = page.locator(form + " [name=time_scope] + .ftChoice")
                 control.press("Enter")
