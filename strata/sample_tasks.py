@@ -1,4 +1,4 @@
-"""Generated Volatility 3 pslist CSVs. Keep exact line endings across platforms."""
+"""Generated memory captures and Volatility 3 CSVs. Keep exact line endings across platforms."""
 LINUX = (b"TreeDepth,OFFSET (V),PID,TID,PPID,COMM,UID,GID,EUID,EGID,CREATION TIME,File output,Args\r\n"
          b"0,0xffffab1000001111,73,81,1,worker/2:0,1001,1002,0,0,2025-04-02 01:02:03.123456 UTC,OMIT_DUMP,OMIT_ARGS\r\n")
 MAC = (b"TreeDepth,OFFSET,NAME,PID,UID,GID,Start Time,PPID,Args\r\n"
@@ -31,6 +31,19 @@ def modules(root):
         folder.mkdir()
         (folder / name).write_bytes(raw)
         yield folder
+
+
+SOCKETS = {
+    "linux.sockstat.Sockstat.csv": (
+        b"TreeDepth,NetNS,Process Name,PID,TID,FD,Sock Offset,Family,Type,Proto,Source Addr,Source Port,"
+        b"Destination Addr,Destination Port,State,Filter\r\n"
+        b'0,4026531993,worker/2,73,81,5,0xffff800000000007,AF_INET6,STREAM,TCP,2001:db8::1,45000,'
+        b'2001:db8::2,443,ESTABLISHED,"OMIT_FILTER,OMIT_VALUE"\r\n'),
+    "mac.netstat.Netstat.csv": (
+        b"Offset,Proto,Local IP,Local Port,Remote IP,Remote Port,State,Process\r\n"
+        b"0xffff800000000009,UDP,192.0.2.44,53000,192.0.2.45,53,,Example Worker/73\r\n"
+        b"0xffff800000000010,UNIX,OMIT_PATH,0,,0,,OMIT_LABEL/85\r\n"),
+}
 
 # Exact input bytes for the symbol-independent scanners. No capture required.
 BANNERS = {

@@ -266,6 +266,36 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertNotIn("OMIT_", panel.inner_text())
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_memory_socket_reviewer(self):
+        from strata import sample_tasks
+
+        for width, (name, data) in zip((340, 1366), sample_tasks.SOCKETS.items()):
+            folder = self.case_file.parent / name.split(".")[0]
+            folder.mkdir()
+            (folder/name).write_bytes(data)
+            path = folder.with_suffix(".sqlite")
+            case.build(folder, path)
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(self.base+self.app.register(path))
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("n")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "network")
+                page.fill("#traceValue", "2001:db8::2" if width == 340 else "192.0.2.45")
+                page.press("#traceRun", "Enter")
+                panel = page.locator("#traceRows")
+                panel.locator("article").first.wait_for()
+                self.assertIn("Direction unrecorded", panel.inner_text())
+                self.assertIn("NetNS 4026531993" if width == 340 else "Example Worker", panel.inner_text())
+                panel.locator("summary").first.press("Enter")
+                self.assertIn("CSV row 2", panel.inner_text())
+                self.assertNotIn("OMIT_", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_memory_task_reviewer(self):
         from strata import sample_tasks
 

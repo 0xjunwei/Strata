@@ -102,6 +102,15 @@ def _task_exports(root):
     check(len(modules) == 3 and all(m["time"] is None for m in modules)
           and {m["details"]["Platform"] for m in modules} == {"Windows", "Linux", "macOS"},
           "Kernel module lists from three platforms")
+    for name, data in sample_tasks.SOCKETS.items():
+        folder = root / (name.split(".")[0] + "-sockets")
+        folder.mkdir()
+        (folder / name).write_bytes(data)
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest)
+        socket, = investigation.scan([dest], "network")["records"]
+        check(socket["time"] is None and socket["details"]["Direction"] == "Not recorded"
+              and socket["details"]["PID"] == "73", "Volatility socket endpoints")
     for system in sample_tasks.BANNERS:
         source = root / (system + ".mem")
         source.write_bytes(sample_tasks.flat(system))

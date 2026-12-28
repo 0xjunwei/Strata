@@ -16,7 +16,7 @@ This is an early investigative aid. Validate important findings against the orig
 | --- | --- | --- | --- |
 | Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron | Launch agents, daemons and quarantine |
 | Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
-| Memory | Selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1 and ELF64 core banners, optional Linux pslist and lsmod or their CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod or their CSVs |
+| Memory | Selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1 and ELF64 core banners, optional Linux pslist and lsmod, sockstat CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod, netstat CSVs |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
 
 Tests use generated fixtures. The platform columns describe evidence formats. Running the workbench on a given operating system does not establish support for all its artifacts.
@@ -74,7 +74,7 @@ The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmli
 
 New imports preserve up to nine fractional digits for ext4, APFS, Linux ISO authentication logs, macOS quarantine and explicitly zoned Linux and Mac task exports. Precision does not establish clock accuracy. SQLite floating-point quarantine values may already have lost precision. Inspect the recorded clock and time basis. Seven digits remain the normal representation for 100 ns ticks. Two more digits appear when needed, without rounding. UTC bounds in the workbench include the whole second. Clear them to see undated records. Existing cases stay unchanged. Reimport into a separate case to apply new interpretations.
 
-### Compare memory tasks and kernel modules in the development checkout
+### Compare memory tasks, sockets and kernel modules in the development checkout
 
 Use a separate **Artifact folder** per host and capture. Alternatively, inspect an image, select the correct volume and check **Add Volatility CSVs from the same host**. Select each CSV explicitly. A disk and an export in one case still need independent host and acquisition verification. For a raw file, use **Memory capture** and choose the captured system as described below.
 
@@ -82,6 +82,15 @@ Use a separate **Artifact folder** per host and capture. Alternatively, inspect 
 | --- | --- | --- |
 | [linux.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/linux/pslist.py) | `linux.pslist.csv` or `linux.pslist.PsList.csv` with OFFSET (V), PID, TID, PPID, COMM, UID, GID, EUID, EGID and CREATION TIME | A task can be a thread. PID filters do not match TID or PPID. Check namespaces and capture context. |
 | [mac.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/pslist.py) | `mac.pslist.csv` or `mac.pslist.PsList.csv` with OFFSET, NAME, PID, UID, GID, Start Time and PPID | A zone-free Start Time remains undated. Verify the exporting tool's time handling independently. |
+
+To review sockets, import original Volatility 3 CSVs in an **Artifact folder**. These two plugins are CSV-only in STRATA. Keep the listed columns, with optional TreeDepth. A host prefix separated by a dot, space, underscore or hyphen is allowed. Limits are 128 MiB per file, 250,000 data rows and 64 KiB per logical row.
+
+| Export | Required columns | Interpretation |
+| --- | --- | --- |
+| [linux.sockstat.Sockstat](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/linux/sockstat.py) · `linux.sockstat.csv` or `linux.sockstat.Sockstat.csv` | NetNS, Process Name, PID, TID, FD, Sock Offset, Family, Type, Proto, Source Addr, Source Port, Destination Addr, Destination Port, State, Filter | Source is the local socket end. Destination is the foreign end. Compare the network namespace and task context. Shared descriptors may recur. Filter contents are omitted. |
+| [mac.netstat.Netstat](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/netstat.py) · `mac.netstat.csv` or `mac.netstat.Netstat.csv` | Offset, Proto, Local IP, Local Port, Remote IP, Remote Port, State, Process | Remote is the foreign end. The last slash in Process separates the reported label from the PID. Unix socket paths are excluded. |
+
+Open **Combined timeline → Investigation → Network · connections and DNS**. Clear both UTC bounds and leave the search empty or enter an IP address. **TCP endpoint** matches an address and port, for example `[2001:db8::2]:443`. Use **Memory · all observations** for a PID. Check **Source and verification** for the CSV row, hash and socket offset. These TCP and UDP rows stay undated. Check Evidence coverage for skipped rows. A socket and a task label alone cannot establish traffic, initiation, ownership or process identity. The default AI preview masks endpoint labels. Enabling details may expose addresses, names and numeric IDs.
 
 For **Memory · kernel modules**, import one of the following Volatility 3 CSV layouts. The renderer's TreeDepth column is optional. Use the listed filename or include the class suffix before `.csv` (for example `windows.modules.Modules.csv`). An optional host prefix with a separator is allowed. Keep the original header. Extra columns or a platform mismatch reject the layout.
 
