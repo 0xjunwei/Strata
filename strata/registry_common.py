@@ -2,7 +2,7 @@
 import re
 import struct
 
-from dissect.regf.regf import Error, RegistryHive
+from dissect.regf.regf import KEY, VALUE, REG_SZ, Error, RegistryHive
 
 from .readers import _filetime
 
@@ -56,6 +56,42 @@ def key_time_fields(key, location, warn, *, include_missing=False):
     if written or include_missing:
         fields["Key last write (UTC)"] = written
     return fields
+
+
+def selected_entries(key, wanted, check, *, children=False):
+    """Only use unique literal ASCII matches from a complete, bounded list."""
+    limit = 65536 if children else 4096
+    count = key.cell.SubKeyCounts[0] if children else key.cell.ValueList.Count
+    if count > limit:
+        raise ValueError
+    selected = {name.lower(): None for name in wanted}
+    entries = key.subkeys() if children else key.values()
+    n = 0
+    for n, item in enumerate(entries, 1):
+        check()
+        if n > count:
+            raise ValueError
+        name = item.name
+        if not isinstance(name, str):
+            raise ValueError
+        if name.isascii() and name.lower() in selected:
+            # The decoder can ignore an odd trailing byte in a wide name.
+            compressed = (KEY if children else VALUE).COMP_NAME in item.cell.Flags
+            if item.cell.NameLength != len(name) * (1 if compressed else 2) or selected[name.lower()] is not None:
+                raise ValueError
+            selected[name.lower()] = item
+    if n != count:
+        raise ValueError
+    return selected
+
+
+def literal_sz(value, limit):
+    if value.type != REG_SZ or not 2 <= value.size <= limit or value.size % 2:
+        raise ValueError
+    raw = value.data
+    if len(raw) != value.size:
+        raise ValueError
+    return raw.decode("utf-16-le").removesuffix("\0")
 
 
 def program(text):

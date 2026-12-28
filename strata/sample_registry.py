@@ -121,11 +121,15 @@ def amcache():
     }, timestamp=_time(9, 15, 0))
 
 
-def software(*, tasks=False):
+def software(*, tasks=False, version=False):
     keys = {
         PROFILE: {"ProfileImagePath": r"C:\Users\Casey"},
         RUN: {"ExampleMonitor": EXAMPLE},
     }
+    if version:
+        keys[r"Microsoft\Windows NT\CurrentVersion"] = {
+            "ProductName": "Example Windows", "EditionID": "Professional", "InstallationType": "Client",
+            "DisplayVersion": "24H2", "CurrentBuild": "26100", "CurrentBuildNumber": "26100", "UBR": 1234}
     if tasks:
         cache = r"Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache"
         guid = "{D3425C13-15BA-46F3-8840-3D33A5821EB9}"

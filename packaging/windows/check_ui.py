@@ -117,6 +117,11 @@ def check(exe, root, manager, url):
         if json.load(response)["records"][0]["delta_seconds"] != "-0.0210000":
             raise RuntimeError("Incorrect PID comparison interval.")
     check_transcripts(client, base, child, task)
+    with client.open(base + "timeline.json?activity=os-version", timeout=15) as response:
+        version, = json.load(response)["records"]
+        if (version["time"] is not None or version["details"]["CurrentBuild"] != "26100"
+                or version["details"]["UBR"] != 1234 or version["name"] != "Example Windows"):
+            raise RuntimeError("Incorrect SOFTWARE version export.")
     with client.open(base + "hosts.json?scope=configured", timeout=15) as response:
         setting, = json.load(response)["records"]
         hive = setting["system_hive"]
@@ -168,13 +173,13 @@ def check(exe, root, manager, url):
     anchor = check_links(client, base)
     target = base + "#record="
     render(exe, root / "process-inspector", target + str(child["id"]),
-           (b'id="sessionQuery"', b'id="pidForm"', b"83 records", b'<strong dir="auto">Northwind</strong>',
+           (b'id="sessionQuery"', b'id="pidForm"', b"84 records", b'<strong dir="auto">Northwind</strong>',
             b'<input name="pid"', b'<option value="transcript">',
             b'<dialog id="record" open', b'<button id="pidPivot">', b'NewProcessId', b'0xcd0'))
     render(exe, root / "shortcut-inspector", target + str(anchor),
            (b'<dialog id="record" open', b'Budget Q1.xlsx', b'data-link-compare',
             b'Find related links', b'Shell Link tracker', b'LAB-DESK', b'Tracker file ID'))
-    print(f"{exe.name} rendered the 83-record demo. Session, PID, transcript, SYSTEM name, Defender, browser history, "
+    print(f"{exe.name} rendered the 84-record demo. Session, PID, transcript, SYSTEM name, Defender, browser history, "
           "stream and shortcut checks passed.")
 
 

@@ -306,3 +306,14 @@ test("Map lookup handles exact physical and virtual addresses without rounding",
   map.segments.push(map.segments[0]);
   assert.match(lookup("offset","9007199254740995"),/Ambiguous/);
 });
+
+test("OS version labels preserve conflicts, zero revisions and untrusted text", () => {
+  const row=(kind,fields)=>page.eventLabel({kind,path:"Demo",action:"Declared",details:JSON.stringify(fields)});
+  const windows=row("Windows OS version",{DisplayVersion:"<b>demo</b>",CurrentBuild:"01234",
+    CurrentBuildNumber:"1235",UBR:0});
+  for(const marker of ["Build values differ","CurrentBuild 01234","CurrentBuildNumber 1235","UBR 0","&lt;b&gt;"])
+    assert.ok(windows.includes(marker),marker);
+  assert.ok(!windows.includes("<b>") && !windows.includes("1235.0"));
+  assert.match(row("macOS system version",{"Product version":"14.2","Build version":"23X001"}),/Version 14\.2 · Build 23X001/);
+  assert.match(row("Linux OS release",{"Distribution ID":"example","Version ID":"02.5"}),/ID example · Version 02\.5/);
+});

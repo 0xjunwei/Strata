@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
-from . import artifact_databases, configured_names, downloads, install_history, instants, os_release
+from . import artifact_databases, configured_names, downloads, install_history, instants, os_release, registry_version
 
 AUTH = "Linux authentication"
 SESSIONS = "Linux login accounting"
@@ -31,7 +31,7 @@ DISKS = (EXT4, APFS)
 LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
 MACOS = (LAUNCH, QUARANTINE, INSTALL, SYSTEM_VERSION, SAFARI, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
-RELEASES = (RELEASE, SYSTEM_VERSION)
+RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,),
              "releases": RELEASES, "hostnames": configured_names.KINDS}

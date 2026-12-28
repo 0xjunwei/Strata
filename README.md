@@ -56,17 +56,22 @@ Use **Combined timeline → Investigation → Host or domain** or **IP address**
 
 ### Compare declared operating system versions
 
-In **Combined timeline → Investigation**, select **OS versions · Linux and macOS** and clear UTC bounds. Leave the value blank to list files across cases, or enter an exact, case-sensitive name, ID, version, codename or build. Open **Source and verification** for the original file, SHA-256 and field locations.
+In a fresh demo, open **Case timeline → Activity → OS versions** and apply the filter. Open the undated Windows record to see each value and the source key. For a comparison across cases, open **Combined timeline → Investigation**, choose **OS versions · Windows, Linux and macOS** and clear UTC bounds. Leave the value blank to list files across cases, or enter an exact, case-sensitive name, ID, version, codename or build. Open **Source and verification** for the original file, SHA-256 and field locations.
 
 | Collection-relative file | Retained fields and limits |
 | --- | --- |
+| Windows `SOFTWARE` | Reads `Microsoft\Windows NT\CurrentVersion` in the selected hive view. Keeps literal `ProductName`, `EditionID`, `InstallationType`, `DisplayVersion`, `CurrentBuild` and `CurrentBuildNumber` strings and the unsigned DWORD update build revision (`UBR`). Excludes registered owner, organization, product ID and installation times. |
 | Linux `etc/os-release` or `usr/lib/os-release` | Records the name, distribution ID, version ID, build ID, variant ID and version codename when present. Each retained assignment has a line and byte offset. Duplicate selected keys raise a warning and the last assignment takes precedence. Supports single-line UTF-8 assignments, including quoted values. No shell evaluation. |
 | macOS `System/Library/CoreServices/SystemVersion.plist` | Reads the product version and optional product name, build, version extra and user-visible version by [root dictionary key](https://github.com/apple-oss-distributions/CF/blob/main/CFUtilities.c). Accepts binary and UTF-8 XML plists. Check volume coverage for sealed or encrypted systems. |
 
-Files are limited to 128 KiB. Import regular files in an extracted collection or on a supported volume. STRATA leaves links alone. The [Linux specification](https://www.freedesktop.org/software/systemd/man/latest/os-release.html) gives the `/etc` copy precedence. STRATA preserves both files separately when collected. Declarations stay undated. Check for containers, alternate volumes and copied files before drawing conclusions about the running system. Default AI previews mask version fields.
+Windows product labels can be stale. Compare each build field with the [Microsoft release information](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information) and verify the booted volume independently. STRATA preserves conflicting build numbers, flags a disagreement and never infers an edition, patch status or installation date. Look up `26100` and `1234` separately in the demo. The key last write applies to the whole key. Keep matching logs with the [original SOFTWARE hive](#compare-the-main-hive-and-transaction-logs) to compare replayed values. The source hash identifies the main hive.
+
+The Windows reader requires a product name or build number. It accepts printable REG_SZ text up to 128 characters, numeric builds of 1–10 ASCII digits and a four-byte UBR. Duplicate selected names, unreadable lists or lists exceeding 65,536 subkeys or 4,096 values stop the version read. Unsupported individual values are omitted with warnings. Existing cases stay unchanged. Import into a new case to add Windows version records.
+
+The Linux and macOS version files are limited to 128 KiB. Import regular files in an extracted collection or on a supported volume. STRATA leaves links alone. The [Linux specification](https://www.freedesktop.org/software/systemd/man/latest/os-release.html) gives the `/etc` copy precedence. STRATA preserves both files separately when collected. Declarations stay undated. Check for containers, alternate volumes and copied files before drawing conclusions about the running system. Default AI previews mask version fields.
 
 ```sh
-python -m strata trace ./linux.sqlite ./mac.sqlite --mode releases
+python -m strata trace ./windows.sqlite ./linux.sqlite ./mac.sqlite --mode releases
 ```
 
 ### Compare software history on Linux and macOS
@@ -240,7 +245,7 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. A fresh demo contains 83 synthetic timeline records, including 26 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 84 synthetic timeline records, including 26 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
@@ -1139,6 +1144,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. RecentDocs preserves the raw key FILETIME and all seven UTC fractional digits when available. A key write cannot date an individual reference. |
 | SYSTEM | [Configured computer names](#compare-configured-names) and TCP/IP name settings in the selected control set | Undated. A shared key last write cannot date a rename. |
 | SYSTEM | Services and drivers in the selected control set, start mode, service type, account and supported image or DLL paths | No guessing when Select\\Current is missing or ambiguous. |
+| SOFTWARE | [Windows version](#compare-declared-operating-system-versions) from CurrentVersion | Undated product and build declaration. Verify the booted volume separately. |
 | SOFTWARE | Machine Run and RunOnce entries and ProfileList SID mappings | Includes supported 32-bit startup keys and optional transaction replay. |
 | SYSTEM, BAM and DAM | Classic and State UserSettings in the selected control set, SID, device path or identifier and UTC activity time | Supports 24-byte records. Activity alone cannot establish a precise start time or a complete launch history. |
 | Amcache.hve | Modern InventoryApplicationFile entries with recorded path, available metadata and supported FileId SHA-1 | Inventory stays undated in Programs. The key timestamp and PE link date cannot establish a launch. Older layouts are unsupported. |

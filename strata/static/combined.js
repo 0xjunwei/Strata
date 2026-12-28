@@ -233,9 +233,10 @@
       }catch{return "";}
     }
     const browser=browserKind(r.kind) || r.kind==="macOS Safari history";
-    if(browser || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
+    if(browser || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
       try{
-        const context=browser?browserLabels(r.kind,JSON.parse(r.details)):
+        const context=versionKind(r.kind)?versionLabels(r.kind,JSON.parse(r.details)).map(esc):
+          browser?browserLabels(r.kind,JSON.parse(r.details)):
           r.kind==="SRUM network usage"?srumContext(r.details,r.action):transcriptContext(JSON.parse(r.details));
         return context.length?'<span class="mergeContext">'+context.join(" · ")+'</span>':"";
       }

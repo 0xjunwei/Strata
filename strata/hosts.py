@@ -92,7 +92,7 @@ def _configured(values):
         raise ValueError
     hive = None
     if kind == configured_names.WINDOWS:
-        hive = report.system_hive_fields(data)
+        hive = report.hive_fields(data, "SYSTEM")
         hive["Select Current"] = data["Select Current"]
     return dict(_source(sid, path, sha), id=key, name=name, role=role, kind=kind, locator=locator,
                 setting=data["Setting"], system_hive=hive)
