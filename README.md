@@ -26,10 +26,12 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
 | Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
+| Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
+| macOS `Library/Preferences/SystemConfiguration/preferences.plist` | [Configured names](#compare-configured-names) and their individual plist keys | Binary or XML plist up to 2 MiB. Network service settings are excluded. |
 | `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid and timestamp from LSQuarantineEvent | Immutable main database only. No WAL recovery, URLs or inferred execution. The clock counts seconds from 2001-01-01 UTC. |
 | `Safari/History.db` or `Safari/Profiles/<UUID>/History.db` | [Safari visits](#review-safari-visits), web hosts, visit and item IDs, optional load and synthesis flags | Main database only. Missing items and unsupported URLs keep the visit without a host. |
 
@@ -672,7 +674,7 @@ The breakdown covers the entire source. The investigation window above it only c
 
 ## Review computer names
 
-A case can contain several computer names. Start with **Computer names** to see which logs recorded each spelling. Open **Name changes** to review [System EventLog 6011](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/netevent.h#L1773-L1779). STRATA keeps both reported labels separate from the event header.
+A case can contain several computer names. Open **Computer names → Recorded names** to see which Windows logs recorded each spelling. Open **Name changes** to review [System EventLog 6011](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/netevent.h#L1773-L1779). STRATA keeps both reported labels separate from the event header. Use **Configured names** for Linux and macOS file settings.
 
 ![Recorded computer names and log coverage in a synthetic case](docs/hosts.png)
 
@@ -682,7 +684,19 @@ A case can contain several computer names. Start with **Computer names** to see 
 
 Verify a proposed identity link with acquisition records and independent host artifacts. A computer name can be reused or abbreviated. STRATA never joins two names by prefix. It retains both payload labels only when a two-position array contains valid single labels. Inspect the original event if either is unavailable.
 
-Import the original logs into a new case for this view. Each log retains up to 1,024 distinct computer names, with missing and excess names counted separately from the displayed rows. Each view scans up to 50,000 rows or 32 MiB before filtering. Check any warnings before interpreting empty or partial results.
+Import the original sources into a new case for these views. Each Windows log retains up to 1,024 distinct computer names, with missing and excess names counted separately from the displayed rows. Each view scans up to 50,000 rows or 32 MiB before filtering. Check any warnings before interpreting empty or partial results.
+
+### Compare configured names
+
+1. Import a folder preserving the paths above or a supported ext4 or APFS volume. Select **Computer names → Configured names**. Search for part of a name, expand **Source** to verify the file and SHA-256, then open **Case record** to inspect the setting or add a note. CSV and JSON include every matching row across pages.
+2. In **Case timeline**, choose **Activity → Configured computer names**. Keep UTC bounds clear. The settings are undated. A file modification time cannot establish when a name took effect.
+3. For separate cases, open **Combined timeline → Investigation → Configured names · Linux and macOS**. Leave the search blank to compare all settings or enter an exact, case-sensitive name. For example, run `python -m strata trace ./linux.sqlite ./mac.sqlite --mode hostnames --value lab-node.example`.
+
+The [Linux hostname reader](https://man7.org/linux/man-pages/man5/hostname.5.html) accepts one ASCII name of up to 64 characters with DNS-style labels or question marks. Blank lines and lines starting with `#` are ignored. STRATA keeps `?` characters literal and never reads a machine ID to expand them. Other template syntax and multiple name lines are unsupported.
+
+For [macOS SystemConfiguration](https://github.com/apple-oss-distributions/configd/blob/main/SystemConfiguration.fproj/SCDHostName.c), compare `System/System/ComputerName` (display), `System/System/HostName` (host) and `System/Network/HostNames/LocalHostName` (local host) separately. STRATA keeps each supported value as recorded without appending a domain or deriving missing names.
+
+Treat a matching name as a lead. Names can be reused, overridden or specific to containers and alternate volumes. These settings never assign a computer to other records. AI previews mask the values by default. Parser details and exports can disclose names.
 
 ## Check boot activity
 

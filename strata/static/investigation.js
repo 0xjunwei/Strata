@@ -16,6 +16,7 @@ function investigationPanel(cases){
     ["macos","macOS · Safari, launchd and system records","Exact web host, label, agent or name (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Linux and macOS","Exact name, version, ID or build (optional)"],
+    ["hostnames","Configured names · Linux and macOS","Exact configured name, including case (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
@@ -70,7 +71,7 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases)/.test(mode.value);
+    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|hostnames)/.test(mode.value);
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -116,6 +117,7 @@ function investigationPanel(cases){
       process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
+      d["Name role"]?[d["Name role"],d.Setting]:
       release?
       [d["Distribution ID"] && "ID "+d["Distribution ID"],version && "Version "+version,d["Version extra"],
        (d["Build ID"] || d["Build version"]) && "Build "+(d["Build ID"] || d["Build version"])]:
@@ -140,10 +142,10 @@ function investigationPanel(cases){
       "Historical path":r.historical_path,"Path status":r.path_status,...r.matches,...d};
     return '<article><div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
       '<time>'+reviewTime(r.time)+'</time></div>'+
-      '<p>'+esc(r.kind)+' · '+literal(r.host || "Source computer unrecorded")+'</p>'+
+      '<p>'+esc(r.kind)+' · '+literal(d["Name role"]?"Configuration only":r.host || "Source computer unrecorded")+'</p>'+
       '<div class="traceTarget">'+literal(r.historical_path || r.path)+'</div>'+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(" · ")+'</p>':"")+
-      (release?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
+      (release || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
       reviewSource({...r,observed:r.path,event})+'</article>';
   }

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
-from . import artifact_databases, downloads, install_history, instants, os_release
+from . import artifact_databases, configured_names, downloads, install_history, instants, os_release
 
 AUTH = "Linux authentication"
 SESSIONS = "Linux login accounting"
@@ -28,14 +28,16 @@ SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON, DPKG, RELEASE)
-MACOS = (LAUNCH, QUARANTINE, INSTALL, SYSTEM_VERSION, SAFARI)
+LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
+MACOS = (LAUNCH, QUARANTINE, INSTALL, SYSTEM_VERSION, SAFARI, configured_names.MACOS)
+HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION)
 PACKAGES = (DPKG, INSTALL)
-PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,), "releases": RELEASES}
+PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,),
+             "releases": RELEASES, "hostnames": HOSTNAMES}
 CONFIGS = (SERVICE, CRON, LAUNCH)
 FIELDS = frozenset((
-    *os_release.FIELDS,
+    *os_release.FIELDS, *configured_names.FIELDS,
     "Computer", "User", "Program", "SourceIp", "SourcePort", "Method", "Invalid user reported",
     "Log PID", "Session ID", "UID", "Time status", "Time basis", "Recorded timestamp", "UTC offset",
     "Record type", "Layout", "Terminal", "Remote host", "Unix seconds", "Microseconds", "Context",
@@ -58,6 +60,10 @@ _ACCOUNT = r"[A-Za-z0-9_.][A-Za-z0-9_.$@+-]{0,254}"
 def identify(parts):
     """Use collection-relative components, never a directory above the chosen root."""
     name = parts[-1]
+    if tuple(parts[-2:]) == ("etc", "hostname"):
+        return configured_names.LINUX
+    if tuple(parts[-4:]) == ("Library", "Preferences", "SystemConfiguration", "preferences.plist"):
+        return configured_names.MACOS
     if tuple(parts[-2:]) == ("etc", "os-release") or tuple(parts[-3:]) == ("usr", "lib", "os-release"):
         return RELEASE
     if tuple(parts[-4:]) == ("System", "Library", "CoreServices", "SystemVersion.plist"):
@@ -564,6 +570,7 @@ def safari(stream, emit, warn, *, check):
 
 
 READERS = {AUTH: auth, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+           configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

@@ -3,7 +3,7 @@
 .hostTools,.hostScopes,#hostFilter,.hostSummary{display:flex;align-items:center;gap:12px}
 .hostTools,.hostSummary{flex-wrap:wrap;justify-content:space-between}
 .hostTools{border-bottom:1px solid var(--line);align-items:end}
-#hostFilter{min-width:0;flex:1;max-width:375px;order:2;padding-bottom:10px}
+#hostFilter{min-width:0;flex:1 1 230px;max-width:375px;order:2;padding-bottom:10px}
 #hostSearch{min-width:0;width:100%;height:36px;border:1px solid #becbd8;border-radius:6px;color:var(--ink);padding:7px 10px;background:white}
 #hostSearch:focus{outline:2px solid #286599;outline-offset:1px}
 #hostReset{white-space:nowrap;flex:none;min-height:36px;padding:5px;color:var(--green);font-weight:560}
@@ -25,6 +25,7 @@
 .hostRow:hover{background:#f8fafc}
 .hostGrid strong{display:block;color:var(--ink);font-size:13.5px;font-weight:590}
 .hostGrid small,.hostMissing{color:#536a80;font-size:12px}
+.hostSettingPath code{display:block;font-size:12px;margin-top:4px;overflow-wrap:anywhere}
 .hostGrid button{display:block;color:var(--green);font-weight:560;line-height:1.75;text-align:left;
   text-decoration:underline;text-underline-offset:3px;white-space:normal;overflow-wrap:anywhere}
 .hostComputer small,.hostLogged small{display:none}
@@ -60,20 +61,22 @@
 @container (max-width:650px){
   .hostTools{display:block}
   #hostFilter{max-width:none;padding:0}
-  .hostScopes{gap:18px}
+  .hostScopes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   #hostView .hostScopes button{font-size:13px}
   .hostTimes{grid-column:1/-1}
   .hostLog{grid-area:3/1/4/-1}
   .hostGrid{padding:15px 3px;gap:6px 12px}
   .hostPayload,.hostLogged,.hostChange .hostLog{grid-area:auto;grid-column:1/-1}
   .hostChange .hostComputer{grid-column:1/-1}
+  .hostSetting>div{grid-area:auto;grid-column:1/-1}
+  .hostSetting .hostRole{color:#536a80}
   .hostLogged,.hostTimes>div{display:grid;align-items:baseline;grid-template-columns:83px minmax(0,1fr)}
   .hostPayload>div{grid-template-columns:83px minmax(0,1fr)}
   .hostEvents{text-align:right}
   .hostSource summary{font-size:13px}
 }
 @container (max-width:360px){
-  .hostScopes{gap:12px}
+  .hostScopes{gap:4px}
   .hostLogged,.hostTimes>div{grid-template-columns:70px minmax(0,1fr)}
   .hostGrid time{font-size:12px}
 }
