@@ -1,0 +1,158 @@
+"""Synthetic combined timeline selections, isolated from all model providers."""
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from strata import assistant, bridge, case, combined, notebook, timeline
+from tests.test_bridge import request
+
+
+DATED = (b"2025-01-02T00:15:01.123456789+05:45 labhost sshd[11]: Accepted publickey "
+         b"for River from 192.0.2.9 port 2134 ssh2: OMIT_TOKEN\r\n")
+UNDATED = (b"Feb  3 13:12:11 labhost sshd[11]: pam_unix(sshd:session): "
+           b"session opened for user River(uid=1001) by (uid=0)\n")
+
+
+class CombinedMCP(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.app = assistant.Assistant()
+        self.notes = notebook.Notebook(self.root / "library")
+        self.paths = [self.build(name, DATED + UNDATED) for name in ("one", "two")]
+
+    def build(self, name, data):
+        folder = self.root / name
+        folder.mkdir()
+        (folder / "auth.log").write_bytes(data)
+        db = self.root / (name + ".sqlite")
+        case.build(folder, db, title="OMIT_TITLE " + name)
+        return db
+
+    def book(self, path):
+        self.assertIn(path, self.paths)
+        return self.notes
+
+    def review(self, **options):
+        page = combined.page(self.paths, options, self.book)
+        return {"filters": dict(options, reviewed=page["fingerprint"], offset=page["offset"]),
+                "peers": ["other"], "rows": [[r["case_index"], r["id"]] for r in page["records"]]}
+
+    def preview(self, args):
+        return assistant.combined_preview(self.paths, self.book, args)
+
+    def action(self, name, view="local", **args):
+        return self.app.action(view, self.paths[0], self.notes, name, args)
+
+    def call(self, token, name="strata_search", error=False, **args):
+        payload = request("tools/call", name=name, arguments=args)
+        with patch.object(combined, "page", side_effect=AssertionError("Rebuilt case page")), \
+                patch.object(assistant, "readonly", side_effect=AssertionError("Reopened case")):
+            status, body = bridge.dispatch(payload, self.app.access(token, called=True))
+        self.assertEqual(status, 200)
+        self.assertEqual(body["result"]["isError"], error)
+        if not error:
+            return json.loads(body["result"]["content"][0]["text"])
+
+    def test_masked_groups_and_case_local_ids(self):
+        snap = self.preview(self.review())
+        digest = hashlib.sha256(DATED + UNDATED).hexdigest()
+        for hidden in ("labhost", "River", "192.0.2.9", "auth.log", "OMIT", "ssh", digest,
+                       str(self.root), "locator", "fingerprint", "details", "action"):
+            self.assertNotIn(hidden, json.dumps(snap))
+        self.assertEqual(snap["combined"]["case_counts"], {"A": 2, "B": 2})
+        self.assertEqual([(r["case"], r["id"]) for r in snap["records"]],
+                         [("A", 1), ("B", 1), ("A", 2), ("B", 2)])
+        for row in snap["records"]:
+            self.assertEqual(set(row), {"case", "id", "kind", "time", "source_group", "host_group"})
+            self.assertEqual((row["source_group"], row["host_group"]), ("S1", "H1"))
+        ticket = self.app.remember("local", snap)["ticket"]
+        token = self.action("attach", client="mcp", acknowledged=True, ticket=ticket)["token"]
+        self.assertTrue(self.action("status")["combined"])
+        self.assertEqual(self.call(token, "strata_summary")["combined"], snap["combined"])
+        self.call(token, "strata_record", error=True, id=1)
+        self.call(token, "strata_record", error=True, id=1, case="C")
+        self.call(token, error=True, case="a")
+        self.call(token, error=True, source_group="H1")
+        self.call(token, error=True, host_group="H01")
+        self.assertEqual(self.call(token, "strata_record", id=1, case="B"), snap["records"][1])
+        result = self.call(token, case="B", host_group="H1", source_group="S1", start="2025-01-01T18:30:01.123456789Z",
+                           citations=True)
+        self.assertEqual(result["records"], [snap["records"][1]])
+        self.assertEqual(result["records"][0]["time"], "2025-01-01T18:30:01.123456789Z")
+        self.assertEqual(self.call(token, time_scope="undated")["records"], snap["records"][2:])
+        for hidden in (dict(query="River"), dict(reference="1:2"), dict(memory_pid=11),
+                       dict(inode="1"), dict(source_sha256=digest)):
+            self.assertEqual(self.call(token, **hidden)["total"], 0)
+
+    def test_only_reviewed_findings_and_frozen_access(self):
+        self.notes.save(self.paths[1], 1, "OMIT_NOTE")
+        reviewed = self.review(scope="findings", time_scope="dated")
+        snap = self.preview(reviewed)
+        self.assertEqual(snap["combined"]["case_counts"], {"A": 0, "B": 1})
+        self.assertEqual(set(snap["records"][0]), {"case", "id", "kind", "time"})
+        self.assertNotIn("OMIT", json.dumps(snap))
+        ticket = self.app.remember("local", snap)["ticket"]
+        approval = dict(client="mcp", acknowledged=True, ticket=ticket)
+        with self.assertRaises(ValueError):
+            self.action("attach", ticket=ticket, client="mcp")
+        with self.assertRaises(ValueError):
+            self.action("attach", view="other", **approval)
+        with patch.object(assistant.providers, "complete", side_effect=AssertionError("Sent data")):
+            with self.assertRaisesRegex(ValueError, "local MCP"):
+                self.action("ask", question="What happened?", **approval)
+        token = self.action("attach", **approval)["token"]
+        self.notes.save(self.paths[0], 1, "Another finding")
+        with self.assertRaises(ValueError):
+            self.preview(reviewed)
+        self.assertEqual(self.call(token)["records"], snap["records"])
+        self.action("disconnect")
+        with self.assertRaises(PermissionError):
+            self.app.access(token)
+        with self.assertRaises(ValueError):
+            self.action("attach", **approval)
+
+    def test_scope_and_row_binding(self):
+        args = self.review()
+        for altered in (dict(args, paths=True), dict(args, filters={"offset": 0}),
+                        dict(args, filters=dict(args["filters"], offset=1)),
+                        dict(args, filters=dict(args["filters"], q="River")),
+                        dict(args, rows=args["rows"][::-1]), dict(args, rows=[[False, 1]]),
+                        dict(args, rows=[]), dict(args, rows=args["rows"] * 20)):
+            with self.assertRaises(ValueError):
+                self.preview(altered)
+        self.paths.reverse()
+        with self.assertRaises(ValueError):
+            self.preview(args)
+
+    def test_page_boundary_and_expiry(self):
+        self.paths[1] = self.build("many", DATED * (timeline.PAGE_SIZE + 2))
+        first = self.preview(self.review(time_scope="dated"))
+        self.assertTrue(first["combined"]["more"])
+        self.assertEqual(len(first["records"]), timeline.PAGE_SIZE)
+        self.assertTrue(all(r["host_group"] == "H1" and "source_group" not in r for r in first["records"]))
+        later = self.preview(self.review(time_scope="dated", offset=timeline.PAGE_SIZE))
+        self.assertEqual(later["combined"]["first"], timeline.PAGE_SIZE + 1)
+        self.assertFalse(later["combined"]["more"])
+        self.assertEqual(len(later["records"]), 3)
+        self.assertTrue(all(r["case"] == "B" and "host_group" not in r for r in later["records"]))
+        ticket = self.app.remember("local", first)["ticket"]
+        token = self.action("attach", client="mcp", acknowledged=True, ticket=ticket)["token"]
+        self.call(token, "strata_record", case="B", id=later["records"][0]["id"], error=True)
+        with patch.object(assistant.time, "monotonic", return_value=self.app.active["deadline"]):
+            with self.assertRaises(PermissionError):
+                self.app.access(token)
+            with self.assertRaises(ValueError):
+                self.action("attach", client="mcp", acknowledged=True, ticket=ticket)
+
+    def test_only_unambiguous_recorded_computer_fields(self):
+        def host(details, kind=case.EVENTS):
+            return assistant._host(dict(details=details, kind=kind))
+        self.assertEqual(host('{"Computer":"Lab.01"}'), "Lab.01")
+        self.assertEqual(host('{"Machine":"Lab.01"}', case.TRANSCRIPTS), "Lab.01")
+        self.assertIsNone(host('{"Computer":"Lab.01"}', case.TRANSCRIPTS))
+        for details in ('{"Computer":"A","Computer":"B"}', '{"Computer":"localhost"}',
+                        '{"Computer":22}', '{"Computer":"test host"}', '{"Target":"Lab.01"}', '[]'):
+            self.assertIsNone(host(details))

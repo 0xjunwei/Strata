@@ -915,6 +915,18 @@ The local `strata_search` tool can combine these optional arguments with existin
 | `inode` | Match a decimal inode string in approved filesystem details. Verify generation, volume and hard links. |
 | `memory_pid` | Match the primary numeric PID in approved memory details. Corroborate each lifetime independently. |
 
+### Compare one masked combined timeline page
+
+In **Combined timeline**, select two to eight cases and filter events or saved findings. Review the results and choose **Preview masked page for MCP**. Select a preview row to verify its source, locator and clock in the combined timeline. Inspect the exact JSON and check retention before creating a link. This scope supports local MCP clients only. A client can still send data to a provider or keep a copy.
+
+The preview contains only the current page (up to 75 records and 96 KiB). Each record carries its case letter, local record ID, artifact family, UTC time or an undated value, and any matching labels. Counts describe this page. Case titles, paths, notes, query text, actions, raw clocks, details, hashes and locators stay outside the link. Timing and matching patterns can still be sensitive.
+
+* Use `strata_record` with `{"case":"B","id":12}`. IDs can repeat across cases, so cite both values.
+* Use `strata_search` with `{"case":"A","source_group":"S1"}` to check an exact source SHA-256 match. Copies and multiple volumes can share the same hash.
+* Use `{"host_group":"H1"}` to find an exact, case-sensitive computer name match from supported Windows events, PowerShell transcripts or Linux authentication logs. Verify host identity independently.
+
+Labels appear only for values shared across cases on this page. They are leads and can change with each selection. A missing label cannot rule out a match elsewhere. Changing the page clears approval for a new preview. An existing link keeps its frozen selection until disconnected or its 15 minutes expire.
+
 ### Use an existing Codex or Claude Code login
 
 Choose **Codex**, **Claude Code** or **Other MCP client** and create a 15-minute link. STRATA serves a frozen read-only selection through the [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) on the same computer. STRATA never handles your subscription token. You ask questions inside your signed-in client, subject to that client’s account permissions and usage limits.

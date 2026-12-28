@@ -5,6 +5,8 @@
 #combinedView button {padding:7px 12px;min-height:36px;font-size:13px;font-weight:540;color:var(--accent)}
 #combinedView button:disabled {opacity:.52;cursor:default}
 #combinedView button:is(#combinedAdd,#combinedPrev,#combinedNext) {border:1px solid var(--field)}
+#combinedView #combinedReview {background:#edf4fb;color:#184877;border:1px solid #b9ccdf}
+#combinedRows [data-result] {scroll-margin-top:76px}
 #combinedView button#combinedRun {background:var(--green);color:white}
 #combinedView button#combinedRun:hover:enabled {background:#183d60}
 #combinedCases,#combinedCases>div,.mergePick,.mergeRun,.mergeBar,#combinedPager,.mergeCase {display:flex;align-items:center;gap:8px}

@@ -56,6 +56,7 @@
     </details>
     <div class="mergeBar">
       <span id="combinedStatus" tabindex="-1" role="status"></span>
+      <button id="combinedReview" type="button" hidden>Preview masked page for MCP</button>
       <div id="combinedPager" hidden>
         <button id="combinedPrev" type="button">← Previous</button>
         <button id="combinedNext" type="button">Next →</button>
@@ -66,7 +67,7 @@
   const form=$("combinedForm"), recent=$("combinedRecent"), path=$("combinedPath");
   const status=$("combinedStatus"), controls=$("combinedControls"), pick=$("combinedPickMessage");
   const cases=[], titles=new Map(), limit=8;
-  let reviewed=null, revision=0, picking=false, loaded=false;
+  let reviewed=null, revision=0, picking=false, loaded=false, discardPreview;
   for(const key of ["activity","family","time_scope"]){
     const options=$("filters").elements[key].options;
     form.elements[key].replaceChildren(...Array.from(options,o=>new Option(o.text,o.value)));
@@ -100,6 +101,10 @@
   }
   function clear(message=""){
     ++revision;
+    discardPreview?.();
+    discardPreview=null;
+    $("combinedReview").hidden=true;
+    $("combinedReview").onclick=null;
     reviewed=null;
     $("combinedRun").disabled=cases.length<2 || picking;
     $("combinedExports").hidden=$("combinedPager").hidden=$("combinedNotice").hidden=true;
@@ -352,6 +357,25 @@
         return;
       }
       rows(data);
+      $("combinedReview").hidden=false;
+      $("combinedReview").onclick=()=>{
+        if(reviewed!==data) return;
+        const filters=Object.fromEntries(query);
+        delete filters.peer;
+        filters.reviewed=data.fingerprint;
+        const args={filters,peers:cases.slice(1).map(c=>c.token),rows:data.records.map(r=>[r.case_index,r.id])};
+        const open=index=>{
+          if(reviewed!==data) return;
+          const row=$("combinedRows").querySelector('[data-result="'+index+'"]');
+          page("combined");
+          row.open=true;
+          row.querySelector("summary").focus({preventScroll:true});
+          row.scrollIntoView({block:"start"});
+        };
+        const discard=reviewSelection("combined",null,{args,open});
+        if(discard) discardPreview=discard;
+        else status.textContent="Wait for the current AI review request to finish.";
+      };
       $("combinedSummary").textContent=describe();
       // Keep a filter visible if the reviewer moved there during the request.
       if(!controls.contains(document.activeElement)) controls.open=false;

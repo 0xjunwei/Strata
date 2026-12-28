@@ -461,6 +461,15 @@ def server(path=None, port=0, *, manager=None):
                         if args["action"] == "remove":
                             return self.respond(book(source).remove(source, args["id"]))
                         raise ValueError("Unknown findings action.")
+                    if operation == "assistant/combined":
+                        from .assistant import combined_preview
+                        peers = args.get("peers")
+                        if (not isinstance(peers, list) or not 1 <= len(peers) <= 7
+                                or not all(isinstance(t, str) and t for t in peers)):
+                            raise ValueError("Choose one to seven additional cases.")
+                        with manager.lock:
+                            paths = [source] + [manager.views[token] for token in peers]
+                        return self.respond(assistant.remember(view, combined_preview(paths, book, args)))
                     result = assistant.action(view, source, book(source), operation.split("/")[1], args)
                     if "token" in result:
                         result["url"] = f"http://127.0.0.1:{self.server.server_port}/mcp/" + result.pop("token")

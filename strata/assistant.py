@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import closing
 
-from . import case, notebook, providers, timeline
+from . import case, combined, notebook, providers, review, timeline
 from .manager import readonly
 
 TTL = 900
@@ -217,6 +217,70 @@ def preview(path, book, args):
     return snapshot
 
 
+def _host(row):
+    """Only recorded computer fields, never a remote endpoint, title or inferred host."""
+    field = {case.EVENTS: "Computer", case.TRANSCRIPTS: "Machine",
+             case.unix_artifacts.AUTH: "Computer"}.get(row["kind"])
+    if field:
+        value = (review.unique_metadata(row["details"]) or {}).get(field)
+        if (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,254}", value)
+                and value.casefold() not in {"unknown", "localhost", "none", "null"}):
+            return value
+
+
+def _groups(records, values, field, prefix):
+    """Allocate fresh page-local labels only for values shared by distinct cases."""
+    groups = {}
+    for item, value in zip(records, values):
+        if value:
+            groups.setdefault(value, []).append(item)
+    n = 0
+    for rows in groups.values():
+        if len({item["case"] for item in rows}) > 1:
+            n += 1
+            for item in rows:
+                item[field] = prefix + str(n)
+
+
+def combined_preview(paths, book, args):
+    """Rebuild one reviewed page locally. No client-provided evidence or arbitrary projection."""
+    if set(args) != {"peers", "filters", "rows"}:
+        raise ValueError("Preview one combined page without additional fields.")
+    filters, expected = args["filters"], args["rows"]
+    if (not isinstance(filters, dict) or not isinstance(filters.get("reviewed"), str)
+            or "offset" not in filters or not isinstance(expected, list)
+            or not 1 <= len(expected) <= timeline.PAGE_SIZE
+            or any(not isinstance(pair, list) or len(pair) != 2 or any(type(v) is not int for v in pair)
+                   for pair in expected)):
+        raise ValueError("Review a combined timeline page first.")
+    page = combined.page(paths, filters, book)
+    rows = page["records"]
+    if [[r["case_index"], r["id"]] for r in rows] != expected:
+        raise ValueError("Records changed. Rebuild the combined timeline.")
+    records = []
+    counts = {chr(65+i): 0 for i in range(len(paths))}
+    for row in rows:
+        if (row["kind"] not in case.READERS or type(row["id"]) is not int or not 1 <= row["id"] < 2**53):
+            raise ValueError("Unrecognized source family or unsupported record ID.")
+        letter = chr(65 + row["case_index"])
+        counts[letter] += 1
+        records.append({"case": letter, "id": row["id"], "kind": row["kind"], "time": row["time"]})
+    digests = [r["sha256"].lower() if isinstance(r["sha256"], str)
+               and re.fullmatch("[0-9a-fA-F]{64}", r["sha256"]) else None for r in rows]
+    _groups(records, digests, "source_group", "S")
+    _groups(records, map(_host, rows), "host_group", "H")
+    snapshot = {
+        "scope": "Masked combined " + page["scope"] + " page", "matched": len(records),
+        "coverage": [], "records": records,
+        "combined": {"first": page["offset"]+1, "more": page["more"], "case_counts": counts,
+                     "limits": "Cite case letter and row ID together. Groups mark exact source hash or recorded "
+                               "computer text shared across cases on this page only. They cannot prove host "
+                               "identity, independent evidence or causation. Check original clocks."}}
+    if len(json.dumps(snapshot).encode()) > MAX_BYTES:
+        raise ValueError("Selection exceeds 96 KiB. Narrow the combined timeline.")
+    return snapshot
+
+
 class Assistant:
     """One active MCP capability per running app, independent of its manager token."""
 
@@ -242,16 +306,18 @@ class Assistant:
                 self.active["calls"] += 1
             return self.active["snapshot"]
 
+    def remember(self, view, snapshot):
+        ticket = secrets.token_urlsafe(24)
+        with self.lock:
+            self._expire()
+            if len(self.selections) >= 16:
+                del self.selections[next(iter(self.selections))]
+            self.selections[ticket] = (time.monotonic() + TTL, view, snapshot)
+        return {"ticket": ticket, "snapshot": snapshot}
+
     def action(self, view, path, book, action, args):
         if action == "preview":
-            snapshot = preview(path, book, args)
-            ticket = secrets.token_urlsafe(24)
-            with self.lock:
-                self._expire()
-                if len(self.selections) >= 16:
-                    del self.selections[next(iter(self.selections))]
-                self.selections[ticket] = (time.monotonic() + TTL, view, snapshot)
-            return {"ticket": ticket, "snapshot": snapshot}
+            return self.remember(view, preview(path, book, args))
         if action in ("disconnect", "status"):
             with self.lock:
                 self._expire()
@@ -262,6 +328,7 @@ class Assistant:
                 if not link:
                     return {"active": False}
                 return {"active": True, "here": view == link["view"], "client": link["client"],
+                        **({"combined": True} if "combined" in link["snapshot"] else {}),
                         "seconds": max(0, int(link["deadline"] - time.monotonic())),
                         "calls": link["calls"], "records": len(link["snapshot"]["records"])}
         if args.get("acknowledged") is not True:
@@ -279,6 +346,8 @@ class Assistant:
             if not item or item[1] != view:
                 raise ValueError("Evidence preview expired. Review the selection again.")
             snapshot = item[2]
+            if "combined" in snapshot and action != "attach":
+                raise ValueError("A combined preview is available only through the local MCP link.")
             if action == "attach":
                 client = args.get("client")
                 if client not in ("codex", "claude", "mcp"):
