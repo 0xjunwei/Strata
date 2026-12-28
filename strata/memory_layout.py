@@ -6,6 +6,8 @@ import json
 import re
 import struct
 
+from .review import unique_metadata
+
 LIMIT = 4096
 MAX_COMMAND_BYTES = 16 << 20
 PAGE = 25
@@ -283,6 +285,39 @@ def save(db, sid, layout):
                    ((r.index, sid, json.dumps(r.row())) for r in layout.ranges))
 
 
+def _number(raw):
+    if not isinstance(raw, str) or not re.fullmatch(r"(?:0[xX][a-fA-F0-9]{1,16}|[0-9]{1,20})", raw):
+        raise ValueError("Enter an unsigned decimal or 0x hexadecimal integer.")
+    value = int(raw, 16 if raw[:2].lower() == "0x" else 10)
+    if value >= 1 << 64:
+        raise ValueError("Value exceeds 64 bits.")
+    return value
+
+
+def _stored_range(raw, index, size, name):
+    """Validate the indexed coordinates before using them in either direction."""
+    row = unique_metadata(raw) or {}
+    base, last = (_number(row.get(k)) for k in ("address_start", "address_end"))
+    length, header = (_number(row.get(k)) for k in ("file_bytes", "header_offset"))
+    file = _number(row.get("file_offset")) if length else 0
+    high = row.get("high_vm")
+    if (type(row.get("segment")) is not int or type(high) is not bool or header >= size or last < base
+            or file + length > size or length > last - base + 1
+            or high and not name.startswith("Mach-O core")
+            or (name == "LiME v1" or name.startswith("Minidump")) and length != last - base + 1):
+        raise ValueError("Inconsistent segment bounds. Verify the case.")
+    physical = permissions = None
+    if name.startswith("ELF64 core"):
+        physical = _number(row.get("p_paddr"))
+        permissions = row.get("permissions")
+        if not isinstance(permissions, str) or not re.fullmatch("[r-][w-][x-]", permissions):
+            raise ValueError("Invalid ELF permissions in segment map.")
+    region = Range(index, header, file, length, base, last - base + 1, high, physical, permissions)
+    if row != region.row():
+        raise ValueError("Inconsistent segment map. Verify the case.")
+    return region
+
+
 def page(db, offset=0, limit=PAGE):
     if not 0 <= offset < LIMIT or not 1 <= limit <= LIMIT:
         raise ValueError("Invalid memory map page.")
@@ -290,21 +325,43 @@ def page(db, offset=0, limit=PAGE):
         raise ValueError("No segmented memory map in this case.")
     sid, total, linked, last = db.execute(
         "SELECT min(source_id),count(*),count(source_id),max(source_id) FROM memory_segments").fetchone()
-    if not 1 <= total <= LIMIT or total != linked or sid != last:
+    if not 1 <= total <= LIMIT or total != linked or type(sid) is not int or sid != last:
         raise ValueError("Invalid segment inventory.")
     source_row = db.execute(
-        "SELECT s.path,s.sha256,s.bytes,m.report FROM sources s JOIN memory_runs m ON m.source_id=s.id WHERE s.id=?",
+        """SELECT s.path,s.sha256,s.bytes,m.report FROM sources s JOIN memory_runs m ON m.source_id=s.id
+           WHERE s.id=? AND s.kind='Memory observations' AND length(CAST(m.report AS BLOB))<=65536
+           AND length(CAST(s.path AS BLOB)) BETWEEN 1 AND 4096 AND length(s.sha256)=64""",
         (sid,)).fetchone()
     if not source_row:
         raise ValueError("Missing memory map source.")
     source, digest, size, report = source_row
-    coverage = json.loads(report)
-    if not isinstance(coverage, dict) or coverage.get("Segments") != total:
+    coverage = unique_metadata(report) or {}
+    name = coverage.get("Layout")
+    role = "Physical address" if name == "LiME v1" else "Virtual address"
+    if (name not in ("LiME v1", "Mach-O core · arm64", "Mach-O core · x86_64",
+                     "ELF64 core · x86_64", "ELF64 core · AArch64",
+                     "Minidump · MemoryListStream", "Minidump · Memory64ListStream")
+            or not isinstance(source, str) or coverage.get("Address role") != role
+            or type(size) is not int or size <= 0 or type(coverage.get("Segments")) is not int
+            or coverage["Segments"] != total or not isinstance(digest, str)
+            or not re.fullmatch("[0-9a-fA-F]{64}", digest)):
         raise ValueError("Incomplete memory map.")
-    rows = db.execute("SELECT fields FROM memory_segments WHERE source_id=? ORDER BY id LIMIT ? OFFSET ?",
-                      (sid, limit, offset))
+    # Check the complete bounded inventory before presenting even one page.
+    # A conflicting mapping can occur on a different page or in a different order.
+    rows = db.execute("""SELECT id,CASE WHEN length(CAST(fields AS BLOB))<=2048 THEN fields END
+                         FROM memory_segments WHERE source_id=? ORDER BY id LIMIT ?""", (sid, LIMIT))
+    regions = []
+    for i, (key, raw) in enumerate(rows, 1):
+        if key != i:
+            raise ValueError("Incomplete segment inventory.")
+        regions.append(_stored_range(raw, i, size, name))
+    _disjoint((r.base, r.size) for r in regions)
+    _disjoint((r.file, r.length) for r in regions if r.length)
+    summary = Layout("", name, role, tuple(regions), size).summary()
+    if any(coverage.get(k) != v for k, v in summary.items()):
+        raise ValueError("Inconsistent memory coverage. Verify the case.")
     return dict(source=source, sha256=digest, file_size=str(size), coverage=coverage, offset=offset, total=total,
-                segments=[json.loads(row[0]) for row in rows])
+                segments=[r.row() for r in regions[offset:offset+limit]])
 
 
 def export(db, fmt):
@@ -331,39 +388,104 @@ def export(db, fmt):
     return out.getvalue().encode("utf-8-sig")
 
 
-def lookup(db, *, address=None, file_offset=None):
-    """Translate a byte using the indexed map only. Never open the capture."""
+def _intervals(rows, address, size):
+    """Generate disjoint half-open intervals on the requested axis, in query order."""
+    for row in sorted(rows, key=lambda r: int(r["address_start"], 16) if address else int(r["file_offset"] or 0)):
+        length = int(row["file_bytes"])
+        if not address:
+            if length:
+                start = int(row["file_offset"])
+                yield start, start + length, "File-backed", row
+            continue
+        start, stop = int(row["address_start"], 16), int(row["address_end"], 16) + 1
+        backed = int(row["mapped_start"], 16) if length else start
+        if backed > start:
+            yield start, backed, "Unbacked", row
+        if length:
+            yield backed, backed + length, "File-backed", row
+        if backed + length < stop:
+            yield backed + length, stop, "Unbacked", row
+    if not address:
+        yield size, 1 << 64, "Outside capture", None
+
+
+def _parts(rows, address, size, start, stop):
+    gap = "Outside declared ranges" if address else "Outside file-backed segments"
+
+    def part(lo, hi, status, row=None):
+        count = hi - lo
+        addr, file = (lo, None) if address else (None, lo)
+        if status == "File-backed":
+            base, pos = int(row["mapped_start"], 16), int(row["file_offset"])
+            delta = lo - (base if address else pos)
+            addr, file = base + delta, pos + delta
+        return dict(status=status, bytes=str(count),
+                    address_start=hex(addr) if addr is not None else None,
+                    address_end=hex(addr + count - 1) if addr is not None else None,
+                    file_offset=str(file) if file is not None else None,
+                    file_end=str(file + count - 1) if file is not None else None,
+                    **{k: row.get(k) if row else None for k in _CITATION})
+
+    cursor = start
+    for low, high, status, row in _intervals(rows, address, size):
+        if high <= start:
+            continue
+        if low >= stop:
+            break
+        if cursor < low:
+            yield part(cursor, low, gap)
+        cursor = min(high, stop)
+        yield part(max(start, low), cursor, status, row)
+        if cursor == stop:
+            return
+    if cursor < stop:
+        yield part(cursor, stop, gap)
+
+
+_CITATION = ("segment", "header_offset", "high_vm", "p_paddr", "permissions")
+
+
+def lookup(db, *, address=None, file_offset=None, length=None):
+    """Translate an indexed byte or partition a range. Never open the capture."""
     if (address is None) == (file_offset is None):
         raise ValueError("Choose one address or file offset.")
-    raw = address if address is not None else file_offset
-    if not isinstance(raw, str) or not re.fullmatch(r"(?:0[xX][a-fA-F0-9]{1,16}|[0-9]{1,20})", raw):
-        raise ValueError("Enter an unsigned decimal or 0x hexadecimal integer.")
-    value = int(raw, 16 if raw[:2].lower() == "0x" else 10)
-    if value >= 1 << 64:
-        raise ValueError("Value exceeds 64 bits.")
+    by_address = address is not None
+    start = _number(address if by_address else file_offset)
+    count = 1 if length is None else _number(length)
+    stop = start + count
+    if not count or stop > 1 << 64:
+        raise ValueError("Enter a positive byte count that stays within 64 bits.")
     result = page(db, limit=LIMIT)
     segments = result.pop("segments")
     result.pop("offset")
-    by_address = address is not None
-    match = dict(address=hex(value) if by_address else None, file_offset=None if by_address else str(value),
-                 status="Outside declared ranges" if by_address else "Outside file-backed segments")
-    if not by_address and value >= int(result["file_size"]):
-        match["status"] = "Outside capture"
-    found = []
-    for r in segments:
-        if by_address and not int(r["address_start"], 16) <= value <= int(r["address_end"], 16):
-            continue
-        length = int(r["file_bytes"])
-        if length:
-            start, offset = int(r["mapped_start"], 16), int(r["file_offset"])
-            delta = value - (start if by_address else offset)
-            if 0 <= delta < length:
-                match.update(status="File-backed", address=hex(start + delta), file_offset=str(offset + delta))
-                found.append(r)
-                continue
-        if by_address:
-            match["status"] = "Unbacked"
-            found.append(r)
-    if len(found) > 1:
-        raise ValueError("Ambiguous segment map. Verify the case.")
-    return dict(result, lookup=match, segment=found[0] if found else None)
+    parts = list(_parts(segments, by_address, int(result["file_size"]), start, stop))
+    if length is None:
+        # Preserve the original single-byte JSON contract.
+        item, = parts
+        match = dict(status=item["status"], address=item["address_start"], file_offset=item["file_offset"])
+        return dict(result, lookup=match, segment=segments[item["segment"]-1] if item["segment"] else None)
+    fmt = hex if by_address else str
+    stored = sum(int(p["bytes"]) for p in parts if p["status"] == "File-backed")
+    selection = dict(axis="address" if by_address else "file_offset", start=fmt(start), end=fmt(stop-1),
+                     requested_bytes=str(count), file_backed_bytes=str(stored))
+    return dict(result, selection=selection, parts=parts)
+
+
+def export_range(result, fmt):
+    """Export only the selected intervals, including holes, with the source citation."""
+    from .timeline import _spreadsheet
+
+    if fmt == "json":
+        return json.dumps(result, indent=2).encode() + b"\n"
+    if fmt != "csv":
+        raise ValueError("Choose CSV or JSON.")
+    coverage = result["coverage"]
+    common = {k: result[k] for k in ("source", "sha256", "file_size")}
+    common.update(layout=coverage["Layout"], address_role=coverage["Address role"], **result["selection"])
+    out = StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow([*common, *result["parts"][0]])
+    for row in result["parts"]:
+        writer.writerow(_spreadsheet(str(v).lower() if isinstance(v, bool) else v)
+                        for v in (*common.values(), *row.values()))
+    return out.getvalue().encode("utf-8-sig")

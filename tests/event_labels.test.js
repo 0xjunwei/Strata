@@ -13,6 +13,7 @@ const page = {
   fetch: () => new Promise(() => {})  // Hold initialization at the summary request.
 };
 runInNewContext(readFileSync(join(__dirname, "../strata/static/app.js"), "utf8"), page);
+runInNewContext(readFileSync(join(__dirname, "../strata/static/memory-map.js"), "utf8"), page);
 
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
@@ -316,4 +317,23 @@ test("OS version labels preserve conflicts, zero revisions and untrusted text", 
   assert.ok(!windows.includes("<b>") && !windows.includes("1235.0"));
   assert.match(row("macOS system version",{"Product version":"14.2","Build version":"23X001"}),/Version 14\.2 · Build 23X001/);
   assert.match(row("Linux OS release",{"Distribution ID":"example","Version ID":"02.5"}),/ID example · Version 02\.5/);
+});
+
+test("Memory ranges keep unmapped bytes separate and exact above 2^53", () => {
+  const map={source:'=a,"b"',file_size:"9007199254740997",coverage:{"Address role":"Virtual address"},
+    segments:[{segment:1,address_start:"0xfffffffffffffff8",address_end:"0xffffffffffffffff",
+      high_vm:true,mapped_start:"0xfffffffffffffffc",file_offset:"9007199254740993",file_bytes:"4"}]};
+  const result=page.memoryRange(map,"address","0xfffffffffffffff6","10");
+  assert.equal(result.selection.end,"0xffffffffffffffff");
+  assert.equal(result.selection.file_backed_bytes,"4");
+  assert.deepEqual(Array.from(result.parts,p=>p.status),["Outside declared ranges","Unbacked","File-backed"]);
+  assert.equal(result.parts[1].file_offset,null);
+  assert.equal(result.parts[2].file_end,"9007199254740996");
+  const reverse=page.memoryRange(map,"offset","9007199254740992","0x6");
+  assert.deepEqual(Array.from(reverse.parts,p=>p.status),["Outside file-backed segments","File-backed","Outside capture"]);
+  assert.equal(reverse.parts[1].address_end,result.selection.end);
+  assert.match(page.memoryRangeCSV(reverse),/"'=a,""b"""/);
+  assert.throws(()=>page.memoryRange(map,"address",result.selection.end,"2"),/64 bits/);
+  for(const n of ["0","0x0","", "1.5"," 9","123\n","0x10000000000000000"])
+    assert.throws(()=>page.memoryRange(map,"address","0",n));
 });

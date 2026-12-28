@@ -329,9 +329,23 @@ The reader hashes the entire file and indexes the map without scanning minidump 
 
 For ELF, verify Linux provenance separately. STRATA uses p_vaddr for virtual addresses and preserves p_paddr as recorded. The [Linux process core writer](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c) sets p_paddr to zero. Permission flags alone cannot establish execution. STRATA skips note contents, including registers and process arguments. A user process core may have no matching Linux kernel banner. Support for these layouts does not establish support for arbitrary kernel crash dumps.
 
-Under **Review segments → Locate a byte**, choose the address type shown or **File offset**. Enter an unsigned decimal number or hexadecimal with a `0x` prefix. Lookup uses the indexed map without reopening the capture. An unbacked address belongs to a declared range with no corresponding byte in the file. An offset in a header or padding can be inside the file but outside all stored segments. The CLI examples below use a synthetic address and its corresponding offset. Substitute values from your map.
+### Check a memory range
 
-**Export all segments** includes the entire map across pages, even after a byte lookup. CSV and JSON include the source name, SHA-256, coverage and segment offsets. Treat names and addresses as sensitive. Prefer JSON or import CSV columns as text to preserve long numbers. CLI byte lookups return JSON only.
+Open **Evidence coverage → Memory observations → Review segments**. Under **Locate a byte or range**, choose the recorded address type or **File offset**. Enter a start and, optionally, a byte count in decimal or hexadecimal with a `0x` prefix. Leave the count blank for the original single-byte lookup. Both inputs must fit unsigned 64-bit integers. Range counts must be positive and the final byte cannot exceed `0xffffffffffffffff`.
+
+STRATA checks the indexed segment map without reopening the capture. In the GUI, the lookup values stay in the browser. The result shows how many requested bytes have file backing. Each part lists inclusive ends, with addresses in hexadecimal and file offsets in decimal. Check the segment and header or descriptor offset before relying on a translation. Adjacent file bytes can belong to distant addresses. Adjacent addresses can map to separate file regions.
+
+| Result | Interpretation |
+| --- | --- |
+| File-backed | The declared segment maps these addresses to file offsets. Verify the original acquisition independently. |
+| Unbacked | The segment declares addresses without stored bytes. Their contents are unknown. |
+| Outside declared ranges | The requested addresses are absent from this map. |
+| Outside file-backed segments | File offsets lie inside the capture but outside the mapped bytes, for example in a header, note or padding. |
+| Outside capture | The requested offsets reach or exceed the file size. |
+
+**Export selected range** saves all parts of the current query, including gaps, across pages. **Export all segments** always saves the full inventory. CSV and JSON include the source name, SHA-256, address role and segment references. JSON also retains the complete coverage summary. The exports contain no capture payload. Treat names and addresses as sensitive. Prefer JSON or import CSV columns as text to preserve long numbers.
+
+In the CLI, use `--length` with `--address` or `--file-offset` for CSV or JSON range results. Without a length, a lookup returns the original single-byte JSON format. For a synthetic minidump with six stored bytes at `0x4000`, starting at `0x3fff` with a count of eight shows one unmapped byte on either side. Substitute the coordinates from your map.
 
 Direct offline Volatility runs are disabled for these containers. Use independently verified exports if available. These tests use generated structures. They do not establish compatibility with all acquisition tools or kernel layers.
 
@@ -339,12 +353,13 @@ Direct offline Volatility runs are disabled for these containers. Use independen
 python -m strata ingest ./example.dmp ./dump.sqlite --format memory --memory-os windows
 python -m strata memory-map ./dump.sqlite --format csv
 python -m strata memory-map ./dump.sqlite --address 0x4001
+python -m strata memory-map ./dump.sqlite --address 0x3fff --length 8
 python -m strata ingest ./linux.lime ./linux-segments.sqlite --format memory --memory-os linux
 python -m strata ingest ./mac.core ./mac-segments.sqlite --format memory --memory-os macos
 python -m strata memory-map ./linux-segments.sqlite
 python -m strata ingest ./linux.core ./elf.sqlite --format memory --memory-os linux
 python -m strata memory-map ./elf.sqlite --address 0xffff800000001003
-python -m strata memory-map ./elf.sqlite --file-offset 4099
+python -m strata memory-map ./elf.sqlite --file-offset 4099 --length 0x100 --format csv
 python -m strata trace ./linux-segments.sqlite ./mac-segments.sqlite --mode memory-banner
 python -m unittest tests.test_memory_layout tests.test_minidump
 ```

@@ -224,6 +224,72 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(field.is_hidden())
                 self.assertEqual(field.input_value(), "")
 
+    def test_memory_range_coverage(self):
+        from strata import memory_layout, sample_tasks
+
+        linux = sample_tasks.lime([(i, b"x") for i in range(26)])
+        fixtures = [("linux", linux, "0", "26", 320),
+                    ("macos", sample_tasks.core(), "0xffff80000000003e", "0x5", 1366),
+                    ("linux", sample_tasks.elf(), "0xffff800000000ffe", "0x1100", 320),
+                    ("windows", sample_tasks.minidump(), "255", "0x15", 1366)]
+        for i, (system, raw, start, count, width) in enumerate(fixtures):
+            src = self.case_file.parent / f"range{i}.mem"
+            dest = src.with_suffix(".sqlite")
+            src.write_bytes(raw)
+            case.build(src, dest, fmt="memory", memory_os=system)
+            src.rename(src.with_suffix(".offline"))
+            with closing(manager.readonly(dest)) as db:
+                axis = "file_offset" if system == "windows" else "address"
+                expected = memory_layout.lookup(db, **{axis: start}, length=count)
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                requests = []
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.on("request", lambda r: requests.append((r.method, r.url)))
+                page.set_default_timeout(8500)
+                page.goto(self.base + self.app.register(dest))
+                self.navigate(page, "coverage")
+                panel = page.locator(".memoryMap")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                toggle = panel.get_by_role("button", name="Review segments")
+                toggle.press("Enter")
+                field = panel.get_by_role("textbox", name="Start")
+                field.wait_for()
+                if axis == "file_offset":
+                    panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
+                field.fill(start)
+                length = panel.get_by_role("textbox", name="Byte count")
+                length.fill(count)
+                length.press("Enter")
+                result = panel.locator(".mapSelection")
+                result.wait_for()
+                self.assertIn(expected["selection"]["file_backed_bytes"]+" of "+str(int(count, 0)),
+                              panel.locator("output").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                if len(expected["parts"]) > 10:
+                    result.get_by_role("button", name="Next parts").press("Enter")
+                    self.assertIn("Parts 11–20 of 26", result.inner_text())
+                    self.assertTrue(result.locator("[tabindex]").evaluate("e=>e===document.activeElement"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as event:
+                        result.get_by_role("button", name="Export selected range as "+fmt.upper()).press("Enter")
+                    self.assertEqual(event.value.suggested_filename, "STRATA-memory-range."+fmt)
+                    payload = event.value.path().read_bytes()
+                    self.assertNotIn(b"OMIT_", payload)
+                    if fmt == "json":
+                        self.assertEqual(json.loads(payload), expected)
+                    else:
+                        self.assertEqual(payload, memory_layout.export_range(expected, fmt))
+                self.assertEqual([(m, u.split("?")[-1]) for m, u in requests if "memory-map?" in u],
+                                 [("GET", "offset=0"), ("GET", "all=1")])
+                length.fill("0")
+                self.assertTrue(result.is_hidden())
+                length.press("Enter")
+                panel.locator("output").filter(has_text="positive byte count").wait_for()
+                toggle.press("Enter")
+                self.assertEqual(panel.locator("input[name=count]").input_value(), "")
+
     def test_minidump_map_only(self):
         from strata import sample_tasks
 

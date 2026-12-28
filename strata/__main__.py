@@ -122,14 +122,21 @@ def main():
     ranges = commands.add_parser("memory-map", help="List declared capture ranges and file coverage")
     ranges.add_argument("case", type=Path)
     ranges.add_argument("--format", choices=("csv", "json"), default="json",
-                        help="Export the complete map. Individual byte lookups use JSON only.")
+                        help="Export the complete map or a selected range. Single-byte lookups without --length use JSON only.")
     target = ranges.add_mutually_exclusive_group()
     target.add_argument("--address", help="Declared address in decimal or 0x hexadecimal")
     target.add_argument("--file-offset", help="Capture file offset in decimal or 0x hexadecimal")
+    ranges.add_argument("--length", help="Check a range starting at --address or --file-offset. "
+                        "Enter a positive decimal or 0x hexadecimal byte count.")
     args = parser.parse_args()
     if args.command == "memory-map":
         from .manager import readonly
         with closing(readonly(args.case)) as db:
+            if args.length is not None:
+                result = case.memory_layout.lookup(db, address=args.address, file_offset=args.file_offset,
+                                                   length=args.length)
+                sys.stdout.buffer.write(case.memory_layout.export_range(result, args.format))
+                return
             if args.address is None and args.file_offset is None:
                 sys.stdout.buffer.write(case.memory_layout.export(db, args.format))
                 return
