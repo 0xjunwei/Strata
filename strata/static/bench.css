@@ -340,9 +340,19 @@
 .mapLookup legend{color:#153d65;font-weight:650;font-size:14px;padding:0}
 .mapLookup fieldset label{display:inline-flex;align-items:center;gap:6px;margin:3px 16px 6px 0;min-height:32px;cursor:pointer}
 .mapLookup input[type=radio]{width:16px;height:16px;accent-color:#245988;margin:0}
-.mapLookup>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mapLookup>div{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.mapLookup>div label{display:grid;gap:4px;flex:1 1 184px;max-width:300px;min-width:0;color:#304a63;font-weight:600}
+.mapLookup>div label+label{flex-basis:138px;max-width:214px}
+.mapLookup>div input{width:100%;min-width:0;font:13px var(--mono);height:38px;padding:0 8px;scroll-margin:100px;
+  background:#fff;color:#163c5e;border:1px solid #829bb5;border-radius:5px}
+.mapLookup>div input:focus-visible{outline:2px solid #2866a6;outline-offset:1px}
+.mapLookup>p{margin:8px 0 0;color:#425d76}
 .memoryMap .mapLookup button{background:#194973;color:#fff;min-height:38px;margin:0}
-.mapLookup input[name=byte]{flex:1 1 185px;min-width:0;max-width:300px;font:13px var(--mono);height:38px;padding:0 8px;scroll-margin:100px}
+.mapLookup .mapSelection button{background:white;border:1px solid #b9cddf;color:#194973}
+.memoryMap .mapSelection>button{margin:0 6px 8px 0}
+.mapSelection article:last-child,.mapSelection article p{padding-bottom:0;margin-bottom:0}
+.mapSelection [tabindex]{scroll-margin-top:80px}
+.mapSelection strong{color:#153d65}
 .mapLookup output:not(:empty){display:block;margin-top:10px;font:13px/1.6 var(--mono);color:#163c5e;overflow-wrap:anywhere}
 .clockSource .warning{margin:10px 0 0}
 .clockSource.memorySource{align-items:stretch;gap:4px;text-align:left;line-height:1.55}

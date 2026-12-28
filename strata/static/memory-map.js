@@ -1,0 +1,226 @@
+"use strict";
+
+$("families").addEventListener("click",async event=>{
+  const button=event.target.closest("button[data-map]");
+  if(!button) return;
+  const panel=button.closest(".memoryMap"), toggle=panel.firstElementChild, rows=panel.lastElementChild;
+  const form=panel.querySelector(".mapLookup");
+  if(button===toggle && !rows.hidden){
+    toggle.setAttribute("aria-expanded","false");
+    form.hidden=true;
+    form.reset();
+    clearMemoryRange(form);
+    rows.hidden=true;
+    return;
+  }
+  if(panel.hasAttribute("aria-busy")) return;
+  panel.setAttribute("aria-busy","true");
+  try {
+    const {segments,total,offset,coverage}=await api("memory-map",{offset:button.dataset.map});
+    const header=coverage["Directory entry offset"]!=null?"Descriptor offset":"Header offset";
+    const end=offset+segments.length;
+    const page=(label,start)=>'<button type="button" data-map="'+start+'">'+label+'</button>';
+    const count=segments.length===1?"Segment "+num(end):"Segments "+num(offset+1)+"–"+num(end);
+    rows.innerHTML='<p tabindex="-1" role="status">'+count+" of "+num(total)+
+      ' · Address ends are inclusive. File offsets are decimal.</p>'+
+      '<div class="mapExports"><span>Export all segments</span>'+
+      '<a download href="memory-map.csv" aria-label="Export all segments as CSV">CSV</a>'+
+      '<a download href="memory-map.json" aria-label="Export all segments as JSON">JSON</a></div>'+
+      (offset?page("Previous",Math.max(0,offset-25)):"")+(end<total?page("Next",end):"")+
+      segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
+        '<code>'+esc(r.address_start)+' – '+esc(r.address_end)+'</code>'+
+        (r.permissions?'<code>ELF flags '+esc(r.permissions)+' · p_paddr '+esc(r.p_paddr)+' (recorded only)</code>':"")+
+        '<p>'+header+' '+esc(r.header_offset)+' · '+esc(r.missing_bytes)+' unbacked bytes</p>'+
+        (r.file_offset==null?'<p>No bytes in file</p>':
+         '<p>File offset '+esc(r.file_offset)+' · '+esc(r.file_bytes)+(r.file_bytes==="1"?' byte':' bytes')+'</p>'+
+         '<code>Starts at '+esc(r.mapped_start)+(r.high_vm?' · SG_HIGHVM':'')+'</code>')+
+        '</article>').join("");
+  } catch {
+    rows.innerHTML='<p role="alert" tabindex="-1">Unable to read the segment map. Verify the case.</p>';
+  } finally {
+    panel.removeAttribute("aria-busy");
+    toggle.setAttribute("aria-expanded","true");
+    rows.hidden=false;
+    form.hidden=false;
+    if(button===toggle) form.elements.byte.focus();
+    else rows.firstElementChild.focus();
+  }
+});
+
+function memoryMapControls(role){
+  return '<section class="memoryMap"><button type="button" aria-expanded="false" data-map="0">Review segments</button>'+
+    '<form class="mapLookup" hidden autocomplete="off"><fieldset><legend>Locate a byte or range</legend>'+
+    '<label><input type="radio" name="by" value="address" checked> '+esc(role)+'</label>'+
+    '<label><input type="radio" name="by" value="offset"> File offset</label></fieldset>'+
+    '<div><label>Start<input name="byte" required maxlength="20" spellcheck="false" placeholder="Decimal or 0x hex"></label>'+
+    '<label>Byte count<input name="count" maxlength="20" spellcheck="false" placeholder="1"></label>'+
+    '<button type="submit">Locate</button></div><p>Leave the count blank for a single byte. Ends are inclusive.</p>'+
+    '<output role="status"></output><section class="mapSelection" hidden aria-label="Range coverage"></section>'+
+    '</form><div hidden></div></section>';
+}
+
+function memoryNumber(raw){
+  if(typeof raw!=="string" || !/^(?:0[xX][0-9a-fA-F]{1,16}|[0-9]{1,20})$/.test(raw))
+    throw new RangeError("Enter a decimal number or hexadecimal with 0x.");
+  const value=BigInt(raw);
+  if(value>=1n<<64n) throw new RangeError("Value exceeds 64 bits.");
+  return value;
+}
+
+// Mirror memory_layout.lookup locally. Split at boundaries without visiting individual bytes.
+function memoryRange(map,by,raw,count){
+  const address=by==="address", start=memoryNumber(raw), stop=start+memoryNumber(count);
+  if(stop<=start || stop>1n<<64n) throw new RangeError("Enter a positive byte count that stays within 64 bits.");
+  const intervals=[], parts=[], gap=address?"Outside declared ranges":"Outside file-backed segments";
+  const hex=n=>"0x"+n.toString(16);
+  function include(lo,hi,status,row){
+    if(hi>lo && lo<stop && hi>start) intervals.push({lo:lo<start?start:lo,hi:hi>stop?stop:hi,status,row});
+  }
+  for(const row of map.segments){
+    const n=BigInt(row.file_bytes);
+    if(!address){
+      if(n) include(BigInt(row.file_offset),BigInt(row.file_offset)+n,"File-backed",row);
+      continue;
+    }
+    const lo=BigInt(row.address_start), hi=BigInt(row.address_end)+1n;
+    const base=n?BigInt(row.mapped_start):lo;
+    include(lo,base,"Unbacked",row);
+    include(base,base+n,"File-backed",row);
+    include(base+n,hi,"Unbacked",row);
+  }
+  if(!address) include(BigInt(map.file_size),1n<<64n,"Outside capture");
+  let cursor=start, stored=0n;
+  function append(end,status,row){
+    const n=end-cursor;
+    let addr=address?cursor:null, file=address?null:cursor;
+    if(status==="File-backed"){
+      const base=BigInt(row.mapped_start), pos=BigInt(row.file_offset);
+      const delta=cursor-(address?base:pos);
+      addr=base+delta;
+      file=pos+delta;
+      stored+=n;
+    }
+    parts.push({status,bytes:String(n),address_start:addr==null?null:hex(addr),
+      address_end:addr==null?null:hex(addr+n-1n),file_offset:file==null?null:String(file),
+      file_end:file==null?null:String(file+n-1n),segment:row?.segment??null,
+      header_offset:row?.header_offset??null,high_vm:row?.high_vm??null,
+      p_paddr:row?.p_paddr??null,permissions:row?.permissions??null});
+    cursor=end;
+  }
+  intervals.sort((a,b)=>a.lo<b.lo?-1:a.lo>b.lo?1:0);
+  for(const {lo,hi,status,row} of intervals){
+    if(lo<cursor) throw new RangeError("Ambiguous segment map. Verify the case.");
+    if(lo>cursor) append(lo,gap);
+    append(hi,status,row);
+  }
+  if(cursor<stop) append(stop,gap);
+  const format=address?hex:String;
+  return {source:map.source,sha256:map.sha256,file_size:map.file_size,coverage:map.coverage,total:map.total,
+    selection:{axis:address?"address":"file_offset",start:format(start),end:format(stop-1n),
+      requested_bytes:String(stop-start),file_backed_bytes:String(stored)},parts};
+}
+
+function memoryByte(map,by,raw){
+  try {
+    const [p]=memoryRange(map,by,raw,"1").parts, label="Segment "+p.segment+" · ";
+    if(p.status==="File-backed")
+      return label+map.coverage["Address role"]+" "+p.address_start+" · File offset "+p.file_offset;
+    return p.status==="Unbacked"?label+"Unbacked. No file offset for this address.":p.status+".";
+  } catch(error){
+    if(error instanceof RangeError) return error.message;
+    throw error;
+  }
+}
+
+function memoryRangeCSV(data){
+  const common={source:data.source,sha256:data.sha256,file_size:data.file_size,layout:data.coverage.Layout,
+    address_role:data.coverage["Address role"],...data.selection};
+  const cell=value=>{
+    let s=String(value??"");
+    if(/^\s*[=+@-]|^[\t\r\n]/.test(s)) s="'"+s;
+    return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;
+  };
+  const lines=[Object.keys({...common,...data.parts[0]}).join(",")];
+  for(const part of data.parts) lines.push(Object.values({...common,...part}).map(cell).join(","));
+  return "\ufeff"+lines.join("\r\n")+"\r\n";
+}
+
+function downloadMemoryRange(data,format){
+  const csv=format==="csv", text=csv?memoryRangeCSV(data):JSON.stringify(data,null,2)+"\n";
+  const url=URL.createObjectURL(new Blob([text],{type:csv?"text/csv;charset=utf-8":"application/json"}));
+  const link=document.createElement("a");
+  link.download="STRATA-memory-range."+format;
+  link.href=url;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+function showMemoryRange(panel,data,offset=0){
+  const {parts,coverage}=data, end=Math.min(offset+10,parts.length);
+  const header=coverage["Directory entry offset"]!=null?"Descriptor offset":"Header offset";
+  const button=(text,index)=>'<button type="button" data-part="'+index+'">'+text+'</button>';
+  const line=(label,start,last)=>start==null?"":'<code>'+esc(label)+" "+esc(start)+(last===start?"":" – "+esc(last))+'</code>';
+  panel.hidden=false;
+  panel.innerHTML='<div class="mapExports"><span>Export selected range</span>'+
+    '<button type="button" data-format="csv" aria-label="Export selected range as CSV">CSV</button>'+
+    '<button type="button" data-format="json" aria-label="Export selected range as JSON">JSON</button></div>'+
+    '<p tabindex="-1" role="status">Parts '+num(offset+1)+"–"+num(end)+" of "+num(parts.length)+'</p>'+
+    (offset?button("Previous parts",offset-10):"")+(end<parts.length?button("Next parts",end):"")+
+    parts.slice(offset,end).map(p=>'<article><strong>'+esc(p.status)+'</strong> · '+esc(p.bytes)+
+      (p.bytes==="1"?" byte":" bytes")+line(coverage["Address role"],p.address_start,p.address_end)+
+      line("File offset",p.file_offset,p.file_end)+
+      (p.segment?'<p>Segment '+esc(p.segment)+' · '+header+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+
+      (p.permissions?'<code>ELF flags '+esc(p.permissions)+' · p_paddr '+esc(p.p_paddr)+' (recorded only)</code>':"")+
+      '</article>').join("");
+  panel.onclick=event=>{
+    const b=event.target.closest("button");
+    if(!b) return;
+    if(b.dataset.format) downloadMemoryRange(data,b.dataset.format);
+    if(b.dataset.part!=null){
+      showMemoryRange(panel,data,Number(b.dataset.part));
+      panel.querySelector("[tabindex]").focus();
+    }
+  };
+}
+
+function clearMemoryRange(form){
+  form.revision=(form.revision||0)+1;
+  const panel=form.querySelector(".mapSelection");
+  form.querySelector("output").textContent="";
+  panel.hidden=true;
+  panel.onclick=null;
+  panel.replaceChildren();
+}
+
+$("families").addEventListener("input",event=>{
+  const form=event.target.closest(".mapLookup");
+  if(form) clearMemoryRange(form);
+});
+$("families").addEventListener("submit",async event=>{
+  const form=event.target;
+  if(!form.matches(".mapLookup")) return;
+  event.preventDefault();
+  clearMemoryRange(form);
+  const result=form.querySelector("output"), revision=form.revision;
+  const by=form.elements.by.value, raw=form.elements.byte.value, count=form.elements.count.value;
+  result.textContent="Checking segments…";
+  try {
+    // Fetch only the bounded map. Never send the analyst's lookup values.
+    const map=await (form.inventory ??= api("memory-map",{all:"1"}));
+    if(revision!==form.revision) return;
+    if(!count){
+      result.textContent=memoryByte(map,by,raw);
+      return;
+    }
+    const data=memoryRange(map,by,raw,count), s=data.selection;
+    result.textContent="File-backed bytes · "+s.file_backed_bytes+" of "+s.requested_bytes;
+    showMemoryRange(form.querySelector(".mapSelection"),data);
+  } catch(error){
+    if(revision!==form.revision) return;
+    if(error instanceof RangeError) result.textContent=error.message;
+    else {
+      form.inventory=null;
+      result.textContent="Unable to read the segment map. Verify the case.";
+    }
+  }
+});

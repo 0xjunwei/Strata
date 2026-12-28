@@ -163,6 +163,10 @@ def _task_exports(root):
         summary = case.build(source, dest, fmt="memory", memory_os="windows")
         with closing(readonly(dest)) as db:
             byte = case.memory_layout.lookup(db, address="0x4001")["lookup"]
+            span = case.memory_layout.lookup(db, address="0x3fff", length="8")
+            check(span["selection"]["file_backed_bytes"] == "6"
+                  and [part["bytes"] for part in span["parts"]] == ["1", "6", "1"],
+                  "Minidump range coverage with two gaps")
         check(byte["file_offset"] == ("270" if wide else "209") and summary["sources"][0]["n"] == 0,
               "Windows minidump address mapping without payload observations")
 

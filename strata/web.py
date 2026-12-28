@@ -19,6 +19,7 @@ STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json",
                         "pids", "pids.csv", "pids.json", "navigation", "origins", "zone-groups", "link-groups")
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
+        "memory-map.js": ("memory-map.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
         "bench.css": ("bench.css", "text/css"),
         "choices.js": ("choices.js", "text/javascript"),
