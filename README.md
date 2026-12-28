@@ -274,6 +274,16 @@ New imports use the same conservative Unicode comparison when grouping paths for
 
 For **Recycle Bin** metadata, check **Paired $R in folder**. STRATA compares the suffixes after `$I` and `$R` within one folder. A unique name match gives a candidate for review. Multiple matching entries leave the pair unresolved and add a source warning. Verify contents independently.
 
+### Compare two recorded times
+
+In **Combined timeline**, build a timeline of **All records** or **Saved findings**. Expand a row and choose **Compare time**. Expand another row and choose **Compare with first time**. You can turn pages or compare different cases. Changing filters or the case selection clears the pair.
+
+STRATA subtracts the first indexed UTC reading from the second. **Swap order** reverses the sign. Nine decimal places preserve differences down to a nanosecond. The original clock may have much coarser precision. Expand **Clock and source** to check available raw readings, time basis, host labels, source hash and locator. If either row is undated, the difference stays unavailable. A repeated transcript time keeps both candidates. A Sysmon payload time stays separate from event creation.
+
+Check for repeated evidence, clock changes and differences in timestamp meaning. Equal times cannot establish order. The difference alone cannot establish elapsed time, clock skew or causation. No case or timestamp is changed.
+
+**Export these readings** saves a local CSV or JSON with just the two citations, clock fields, warnings and signed difference. Treat case titles, source names, locators and computer names as sensitive. The pair omits finding notes and target fields. JSON keeps Unix nanoseconds and the difference as decimal strings. Import CSV columns as text to avoid spreadsheet rounding. The timeline's main export still covers all matching rows.
+
 ## Review an investigation
 
 Open **Combined timeline → Investigation** in the desktop case manager. Run a trace on the current case alone, or use **Add case** for up to seven other closed cases. Each letter identifies a case throughout that selection. **Hosts and inputs** shows computer names on matching rows and input families indexed in that case. Unrecorded hosts stay unassigned. Keep separate disk, memory and capture cases for each computer. Verify which computers they cover before drawing a connection.

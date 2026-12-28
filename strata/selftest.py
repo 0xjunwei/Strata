@@ -216,6 +216,10 @@ def run():
         merged = combined.page([out, fragment], {"activity": "uploaded"}, None)
         check(len(merged["records"]) == 1 and merged["records"][0]["case_index"] == 0,
               "combined timeline transfer filter")
+        readings = combined.page([root / "clock.sqlite", fragment], {}, None)["clocks"]
+        check(len(readings) == 5 and sum(r["unix_ns"] is not None for r in readings) == 3
+              and any(r["unix_ns"] is None and "UTC candidate 2" in r["fields"] for r in readings),
+              "combined timeline keeps unresolved clocks separate")
         with closing(readonly(out)) as db:
             check(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "database integrity")
             item, = case.search(db, r"Planning\Budget")
