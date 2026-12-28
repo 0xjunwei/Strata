@@ -1086,15 +1086,16 @@ function sourceClockCoverage(s){
 function coverageSource(s){
   if(s.memory_run || ["PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
-    const counts=Number.isInteger(s.undated)?
+    const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
     const sourceClass=s.memory_run?"clockSource memorySource":
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
-    return '<div class="'+sourceClass+'"><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
-      ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+
-      (s.memory_run?Object.entries(s.memory_run).map(([label,value])=>
-        '<code>'+esc(label)+' · '+esc(String(value))+'</code>').join(""):sourceClockCoverage(s))+
-      (s.memory_run?.Segments?memoryMapControls(s.memory_run["Address role"]):"")+
+    const map=s.memory_run?.Segments;
+    const report=s.memory_run?Object.entries(s.memory_run).map(([label,value])=>
+      '<code>'+esc(label)+' · '+esc(String(value))+'</code>').join(""):sourceClockCoverage(s);
+    return '<div class="'+sourceClass+'"><span><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
+      ' bytes</span><code>SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+
+      (map?memoryMapControls(s.memory_run["Address role"])+'<div class="mapMetrics">'+report+'</div>':report)+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
         (s.issues>warnings.length?' · first '+num(warnings.length)+' shown':'')+'</p>'+
         '<ul class="warning">'+warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>':"")+'</div>';
@@ -1179,17 +1180,21 @@ $("families").addEventListener("click",async event=>{
   if(panel.hasAttribute("aria-busy")) return;
   panel.setAttribute("aria-busy","true");
   try {
-    const {segments,total,offset}=await api("memory-map",{offset:button.dataset.map});
+    const {segments,total,offset,coverage}=await api("memory-map",{offset:button.dataset.map});
+    const header=coverage["Directory entry offset"]!=null?"Descriptor offset":"Header offset";
     const end=offset+segments.length;
     const page=(label,start)=>'<button type="button" data-map="'+start+'">'+label+'</button>';
     const count=segments.length===1?"Segment "+num(end):"Segments "+num(offset+1)+"–"+num(end);
     rows.innerHTML='<p tabindex="-1" role="status">'+count+" of "+num(total)+
       ' · Address ends are inclusive. File offsets are decimal.</p>'+
+      '<div class="mapExports"><span>Export all segments</span>'+
+      '<a download href="memory-map.csv" aria-label="Export all segments as CSV">CSV</a>'+
+      '<a download href="memory-map.json" aria-label="Export all segments as JSON">JSON</a></div>'+
       (offset?page("Previous",Math.max(0,offset-25)):"")+(end<total?page("Next",end):"")+
       segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
         '<code>'+esc(r.address_start)+' – '+esc(r.address_end)+'</code>'+
         (r.permissions?'<code>ELF flags '+esc(r.permissions)+' · p_paddr '+esc(r.p_paddr)+' (recorded only)</code>':"")+
-        '<p>Header offset '+esc(r.header_offset)+' · '+esc(r.missing_bytes)+' unbacked bytes</p>'+
+        '<p>'+header+' '+esc(r.header_offset)+' · '+esc(r.missing_bytes)+' unbacked bytes</p>'+
         (r.file_offset==null?'<p>No bytes in file</p>':
          '<p>File offset '+esc(r.file_offset)+' · '+esc(r.file_bytes)+(r.file_bytes==="1"?' byte':' bytes')+'</p>'+
          '<code>Starts at '+esc(r.mapped_start)+(r.high_vm?' · SG_HIGHVM':'')+'</code>')+
@@ -1241,22 +1246,27 @@ function coverage(){
   const loaded=info.sources, kinds=info.kinds;
   imageDetails(info.image);
   pathReport(info.path_counts);
-  $("source-stats").textContent=kinds.filter(k=>loaded.some(s=>s.kind===k&&s.n)).length+
-    " of "+kinds.length+" sources with records";
+  const hasMap=loaded.some(s=>s.memory_run?.Segments);
+  $("source-stats").textContent=kinds.filter(k=>loaded.some(s=>s.kind===k&&(s.n || s.memory_run?.Segments))).length+
+    " of "+kinds.length+" sources with records"+(hasMap?" or a map":"");
   $("families").innerHTML=kinds.map(k=>{
     const sources=loaded.filter(s=>s.kind===k);
     const n=sources.reduce((a,s)=>a+s.n,0), errors=sources.reduce((a,s)=>a+s.issues,0);
-    const label=!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":"No records";
+    const mapped=sources.find(s=>s.memory_run?.Segments)?.memory_run;
+    const label=!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":mapped?"Mapped":"No records";
+    const hint=mapped && !n?"Review the declared ranges below. Gaps may contain memory omitted from the file.":hints[k];
     const dates=sources.filter(s=>s.first);
     // The terminal Z sorts after digits. Compare only the UTC digits so
     // a seven-digit tick sorts before its nanosecond successors.
     const compareUTC=(a,b)=>a.slice(0,-1)<b.slice(0,-1)?-1:a===b?0:1;
     const range=dates.length?"<time>"+reviewTime(dates.map(s=>s.first).sort(compareUTC)[0])+"</time> → <time>"+
       reviewTime(dates.map(s=>s.last).sort(compareUTC).pop())+"</time>":
-      n?"Snapshot or undated reference":"No dated records";
-    return '<details><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
-      '<span class="total">'+num(n)+(n===1?' record':' records')+'</span><span class="badge '+(label==="Parsed"?"ok":"")+'">'+label+
-      '</span></summary><div class="sources'+(browserKind(k)?' historySources':'')+'"><p>'+esc(hints[k])+'</p>'+
+      n?"Snapshot or undated reference":mapped?esc(mapped.Layout):"No dated records";
+    const total=mapped && !n?num(mapped.Segments)+(mapped.Segments===1?" segment":" segments"):
+      num(n)+(n===1?" record":" records");
+    return '<details'+(mapped?' class="mappedFamily"':'')+'><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
+      '<span class="total">'+total+'</span><span class="badge '+(["Parsed","Mapped"].includes(label)?"ok":"")+'">'+label+
+      '</span></summary><div class="sources'+(browserKind(k)?' historySources':'')+'"><p>'+esc(hint)+'</p>'+
       (n && shortcutKind(k)?'<div class="originTop"><button type="button" data-link-review="'+esc(k)+'" aria-label="Review in timeline · '+esc(k)+'">Review in timeline ›</button></div>':"")+
       (sources.length?(k==="Zone.Identifier"?zoneInventory(sources,n):sources.map(coverageSource).join("")):
         '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
@@ -1369,6 +1379,15 @@ async function init(){
   $("caseTitle").onclick=()=>$("caseName").showModal();
   $("stats").textContent=num(info.files)+" groups · "+num(info.sources.reduce((a,s)=>a+s.n,0))+" records";
   coverage();
+  if(!info.files && !location.hash && $("history").classList.contains("active")){
+    const map=$("families").querySelector(".memoryMap");
+    if(map){
+      page("coverage");
+      const family=map.closest("details");
+      family.open=true;
+      family.scrollIntoView({block:"start"});
+    }
+  }
   await loadFiles();
   const linked=/^#record=(\d+)$/.exec(location.hash);
   if(linked && !$("cases").hidden){

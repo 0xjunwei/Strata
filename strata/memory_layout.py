@@ -1,5 +1,7 @@
-"""File-backed ranges for Linux LiME v1, ELF64 and 64-bit Mach-O cores."""
+"""File-backed ranges for Windows minidumps, Linux LiME v1, ELF64 and Mach-O cores."""
+import csv
 from dataclasses import dataclass
+from io import StringIO
 import json
 import re
 import struct
@@ -12,7 +14,7 @@ ELF = struct.Struct("<16sHHIQQQIHHHHHH")
 PROGRAM = struct.Struct("<II6Q")
 MACH = struct.Struct("<8I")
 SEGMENT = struct.Struct("<II16s4Q4I")
-UNSUPPORTED = (b"LiME", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
+UNSUPPORTED = (b"PMDM", b"LiME", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
                b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf", b"\xbe\xba\xfe\xca", b"\xbf\xba\xfe\xca")
 
 
@@ -194,13 +196,83 @@ def _mach(stream, size, check):
     return Layout("macos", "Mach-O core · " + arch, "Virtual address", tuple(ranges), size)
 
 
+@dataclass(frozen=True)
+class Minidump(Layout):
+    directory_entry: int
+    stream_offset: int
+    stream_count: int
+    version: int
+    timestamp: int
+    flags: int
+
+    def summary(self):
+        return {**super().summary(), "Directory entries": self.stream_count,
+                "Directory entry offset": str(self.directory_entry), "List offset": str(self.stream_offset),
+                "Version field": hex(self.version), "Flags": hex(self.flags),
+                "TimeDateStamp / Reserved (raw)": str(self.timestamp)}
+
+
+def _minidump(stream, size, check):
+    """Read just the directory and one explicit memory list. Never traverse nested streams."""
+    _, version, count, table, _, timestamp, flags = struct.unpack("<6IQ", _read(stream, 0, 32))
+    if version & 0xffff != 42899 or not 1 <= count <= LIMIT or table < 32 or table + count * 12 > size:
+        raise ValueError("Unsupported minidump version or invalid stream directory.")
+    spans = [(0, 32), (table, count * 12)]
+    lists = []
+    for i in range(count):
+        check()
+        entry = table + i * 12
+        tag, width, pos = struct.unpack("<III", _read(stream, entry, 12))
+        if pos + width > size:
+            raise ValueError("Truncated minidump stream.")
+        if width:
+            spans.append((pos, width))
+        if tag in (5, 9):
+            lists.append((entry, tag, width, pos))
+    _disjoint(spans)
+    if len(lists) != 1:
+        raise ValueError("Expected exactly one MemoryListStream or Memory64ListStream in the minidump.")
+    entry, tag, width, pos = lists[0]
+    prefix = 4 if tag == 5 else 16
+    if width < prefix:
+        raise ValueError("Short minidump memory list.")
+    if tag == 5:
+        name = "MemoryListStream"
+        total, = struct.unpack("<I", _read(stream, pos, prefix))
+    else:
+        name = "Memory64ListStream"
+        total, cursor = struct.unpack("<QQ", _read(stream, pos, prefix))
+    if not 1 <= total <= LIMIT or width != prefix + 16 * total:
+        raise ValueError("Invalid or excessive minidump memory descriptors.")
+    ranges = []
+    for i in range(total):
+        check()
+        header = pos + prefix + 16 * i
+        descriptor = _read(stream, header, 16)
+        if tag == 5:
+            base, length, file = struct.unpack("<QII", descriptor)
+        else:
+            # BaseRva advances by each payload size in descriptor order, never by address order.
+            base, length = struct.unpack("<QQ", descriptor)
+            file = cursor
+            cursor += length
+        if not length or file + length > size or base + length > 1 << 64:
+            raise ValueError("Empty, truncated or overflowing minidump memory range.")
+        spans.append((file, length))
+        ranges.append(Range(i+1, header, file, length, base, length))
+    _disjoint(spans)
+    _disjoint((r.base, r.size) for r in ranges)
+    return Minidump("windows", "Minidump · " + name, "Virtual address", tuple(ranges), size,
+                    entry, pos, count, version, timestamp, flags)
+
+
 def inspect(stream, check=lambda: None):
     """Never fall back to a flat scan on a recognized malformed layout."""
     stream.seek(0)
     magic = stream.read(4)
     if magic in UNSUPPORTED:
         raise ValueError("Unsupported byte order or memory container. Check the original capture format.")
-    reader = {b"EMiL": _lime, b"\xcf\xfa\xed\xfe": _mach, b"\x7fELF": _elf}.get(magic)
+    reader = {b"MDMP": _minidump, b"EMiL": _lime, b"\xcf\xfa\xed\xfe": _mach, b"\x7fELF": _elf}.get(magic)
     if reader:
         return reader(stream, stream.seek(0, 2), check)
 
@@ -216,16 +288,47 @@ def page(db, offset=0, limit=PAGE):
         raise ValueError("Invalid memory map page.")
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_segments'").fetchone():
         raise ValueError("No segmented memory map in this case.")
-    sid, total = db.execute("SELECT min(source_id),count(*) FROM memory_segments").fetchone()
-    if not 1 <= total <= LIMIT:
+    sid, total, linked, last = db.execute(
+        "SELECT min(source_id),count(*),count(source_id),max(source_id) FROM memory_segments").fetchone()
+    if not 1 <= total <= LIMIT or total != linked or sid != last:
         raise ValueError("Invalid segment inventory.")
-    source, digest, size, report = db.execute(
+    source_row = db.execute(
         "SELECT s.path,s.sha256,s.bytes,m.report FROM sources s JOIN memory_runs m ON m.source_id=s.id WHERE s.id=?",
         (sid,)).fetchone()
+    if not source_row:
+        raise ValueError("Missing memory map source.")
+    source, digest, size, report = source_row
+    coverage = json.loads(report)
+    if not isinstance(coverage, dict) or coverage.get("Segments") != total:
+        raise ValueError("Incomplete memory map.")
     rows = db.execute("SELECT fields FROM memory_segments WHERE source_id=? ORDER BY id LIMIT ? OFFSET ?",
                       (sid, limit, offset))
-    return dict(source=source, sha256=digest, file_size=str(size), coverage=json.loads(report), offset=offset, total=total,
+    return dict(source=source, sha256=digest, file_size=str(size), coverage=coverage, offset=offset, total=total,
                 segments=[json.loads(row[0]) for row in rows])
+
+
+def export(db, fmt):
+    """Export the complete indexed map. Never include bytes from the capture."""
+    from .timeline import _spreadsheet
+
+    data = page(db, limit=LIMIT)
+    if len(data["segments"]) != data["total"]:
+        raise ValueError("Incomplete memory map.")
+    if fmt == "json":
+        return json.dumps(data, indent=2).encode() + b"\n"
+    if fmt != "csv":
+        raise ValueError("Choose CSV or JSON.")
+    out = StringIO(newline="")
+    writer = csv.writer(out)
+    fields = ("segment", "header_offset", "address_start", "address_end", "file_offset", "file_bytes",
+              "mapped_start", "missing_bytes", "high_vm", "p_paddr", "permissions")
+    writer.writerow(["source", "sha256", "file_size", "layout", "address_role", *fields, "coverage_json"])
+    report = data["coverage"]
+    context = [data["source"], data["sha256"], data["file_size"], report["Layout"], report["Address role"]]
+    coverage = json.dumps(report, ensure_ascii=False)
+    for row in data["segments"]:
+        writer.writerow(_spreadsheet(v) for v in (*context, *(row.get(k) for k in fields), coverage))
+    return out.getvalue().encode("utf-8-sig")
 
 
 def lookup(db, *, address=None, file_offset=None):

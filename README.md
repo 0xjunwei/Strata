@@ -16,7 +16,7 @@ This is an early investigative aid. Validate important findings against the orig
 | --- | --- | --- | --- |
 | Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron and dpkg history | Safari visits, launch agents, daemons, quarantine and install history |
 | Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
-| Memory | Selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1 and ELF64 core banners, optional Linux pslist and lsmod, sockstat CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod, netstat CSVs |
+| Memory | Minidump range maps, selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1 and ELF64 core banners, optional Linux pslist and lsmod, sockstat CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod, netstat CSVs |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
 
 Tests use generated fixtures. The platform columns describe evidence formats. Running the workbench on a given operating system does not establish support for all its artifacts.
@@ -305,23 +305,33 @@ The flat reader expects contiguous RAM. The development checkout also recognizes
 
 ### Segmented memory in the development checkout
 
-Inspect the original file in **Memory capture**. STRATA checks the layout before import. Select Linux for LiME v1 or ELF64 cores and macOS for a Mach-O core. Open **Evidence coverage → Memory observations → Review segments** to see ranges in header order, 25 per page. The map remains available without banner matches. Compare the whole capture SHA-256 and decimal file offset against the original bytes. Hex address ends are inclusive. The count of gaps excludes space before and after the declared ranges.
+Select **New case → Memory capture** and inspect the file. Choose Windows for a minidump, Linux for LiME v1 or ELF64 cores, or macOS for a Mach-O core. Open **Evidence coverage → Memory observations → Review segments** to see ranges in header order, 25 per page. A case with only a map opens in Evidence coverage. Compare the whole capture SHA-256 and decimal file offset against the original bytes. Hex address ends are inclusive. The count of gaps excludes space before and after the declared ranges.
 
 | Input | Address meaning and coverage |
 | --- | --- |
+| Windows [minidump](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_header) | Little-endian MDMP, format version 42899. Maps virtual ranges from exactly one [MemoryListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_list) or [Memory64ListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory64_list). Range metadata only. |
 | [Linux LiME v1](https://github.com/504ensicsLabs/LiME/blob/master/src/lime.h) | Little-endian, 32-byte headers with zero reserved bytes. The recorded range includes the final physical byte. Ranges must be ordered and disjoint. Gaps are left unknown. |
 | [ELF64 ET_CORE](https://gabi.xinuos.com/elf/07-pheader.html) | Little-endian x86_64 or AArch64 with System V or Linux OS ABI, standard headers and no section table or extended numbering. Accepts up to 4,096 PT_LOAD, PT_NOTE or PT_NULL headers. Load ranges must be ordered by virtual address and disjoint. Only the first p_filesz bytes of each range are backed. Remaining bytes up to p_memsz are unknown. |
 | [Mach-O MH_CORE](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h) | Little-endian x86_64 or arm64, with sectionless LC_SEGMENT_64 commands. Addresses are declared virtual addresses in this core. SG_HIGHVM places stored bytes at the high end of the range. Unbacked bytes have no file offset. A process core need not include kernel memory. |
 
-Only file-backed bytes are scanned. Header bytes, notes, padding outside segments and thread state are excluded. The scan never joins a banner across segments or fills gaps. Segment metadata describes declared coverage, even if the banner scan hits its limit. Unsupported flags, overlapping mappings, malformed tables and short data reject the import. Mach-O support allows ordinary, SG_HIGHVM and SG_NORELOC segments plus bounded opaque thread and note commands. Limits are 4,096 LiME ranges or Mach-O commands and a 16 MiB command table. Validate architecture, address role and acquisition scope separately.
+**Windows minidumps.** Check the directory entry, list and descriptor offsets. MemoryListStream supplies each file offset directly. Memory64ListStream starts at BaseRva and advances by each stored byte count in descriptor order. STRATA accepts up to 4,096 directory entries and 4,096 nonempty ranges. It rejects conflicting lists, overlapping ranges, overlap with the directory or top-level streams, malformed counts and truncation. The list may omit memory. Other streams and nested references are outside scope.
+
+The reader hashes the entire file and indexes the map without scanning minidump contents for firewall rows, strings or process data. The header field shared by TimeDateStamp and Reserved stays raw. The map contributes no timeline records or findings. Verify the originating system, capture clock and process independently. Windows kernel crash dumps are outside this reader's scope.
+
+**Linux and macOS.** Only file-backed bytes are scanned. Header bytes, notes, padding outside segments and thread state are excluded. The scan never joins a banner across segments or fills gaps. Segment metadata describes declared coverage, even if the banner scan hits its limit. Unsupported flags, overlapping mappings, malformed tables and short data reject the import. Mach-O support allows ordinary, SG_HIGHVM and SG_NORELOC segments plus bounded opaque thread and note commands. Limits are 4,096 LiME ranges or Mach-O commands and a 16 MiB command table. Validate architecture, address role and acquisition scope separately.
 
 For ELF, verify Linux provenance separately. STRATA uses p_vaddr for virtual addresses and preserves p_paddr as recorded. The [Linux process core writer](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c) sets p_paddr to zero. Permission flags alone cannot establish execution. STRATA skips note contents, including registers and process arguments. A user process core may have no matching Linux kernel banner. Support for these layouts does not establish support for arbitrary kernel crash dumps.
 
 Under **Review segments → Locate a byte**, choose the address type shown or **File offset**. Enter an unsigned decimal number or hexadecimal with a `0x` prefix. Lookup uses the indexed map without reopening the capture. An unbacked address belongs to a declared range with no corresponding byte in the file. An offset in a header or padding can be inside the file but outside all stored segments. The CLI examples below use a synthetic address and its corresponding offset. Substitute values from your map.
 
+**Export all segments** includes the entire map across pages, even after a byte lookup. CSV and JSON include the source name, SHA-256, coverage and segment offsets. Treat names and addresses as sensitive. Prefer JSON or import CSV columns as text to preserve long numbers. CLI byte lookups return JSON only.
+
 Direct offline Volatility runs are disabled for these containers. Use independently verified exports if available. These tests use generated structures. They do not establish compatibility with all acquisition tools or kernel layers.
 
 ```sh
+python -m strata ingest ./example.dmp ./dump.sqlite --format memory --memory-os windows
+python -m strata memory-map ./dump.sqlite --format csv
+python -m strata memory-map ./dump.sqlite --address 0x4001
 python -m strata ingest ./linux.lime ./linux-segments.sqlite --format memory --memory-os linux
 python -m strata ingest ./mac.core ./mac-segments.sqlite --format memory --memory-os macos
 python -m strata memory-map ./linux-segments.sqlite
@@ -329,7 +339,7 @@ python -m strata ingest ./linux.core ./elf.sqlite --format memory --memory-os li
 python -m strata memory-map ./elf.sqlite --address 0xffff800000001003
 python -m strata memory-map ./elf.sqlite --file-offset 4099
 python -m strata trace ./linux-segments.sqlite ./mac-segments.sqlite --mode memory-banner
-python -m unittest tests.test_memory_layout
+python -m unittest tests.test_memory_layout tests.test_minidump
 ```
 
 ## Optional offline memory analysis
@@ -1098,6 +1108,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |
 | MEGAsync.log | File transfer events and supporting dates | Selected plaintext formats only. Verify inferred time and file identity. |
 | Memory capture or firewall log | Complete Windows Firewall TCP and UDP text rows | Explicit memory mode. Fixed offset optional. No process reconstruction from fragments. |
+| Windows minidump | Virtual ranges, descriptor offsets, file offsets and coverage | Explicit memory mode. One supported list. No payload scan or timeline records. |
 | Volatility 3 CSV | pslist, psscan, pstree, handles, svcscan, malfind, dlllist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
 | `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. RecentDocs preserves the raw key FILETIME and all seven UTC fractional digits when available. A key write cannot date an individual reference. |
 | SYSTEM | Services and drivers in the selected control set, start mode, service type, account and supported image or DLL paths | No guessing when Select\\Current is missing or ambiguous. |

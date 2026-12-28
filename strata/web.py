@@ -349,7 +349,7 @@ def server(path=None, port=0, *, manager=None):
                     body = report.render(data) if route.endswith(".html") else json.dumps(data, indent=2).encode()
                     return self.download((body,), route)
                 if not source or route not in ("summary", "memory-map", "files", "history", "related", "timeline", "lineage", "file", "record",
-                                               "timeline.csv", "timeline.json", "histogram",
+                                               "memory-map.csv", "memory-map.json", "timeline.csv", "timeline.json", "histogram",
                                                "programs", "programs.csv", "programs.json",
                                                "tasks", "tasks.csv", "tasks.json", "task-process",
                                                "clock", "clock.csv", "clock.json",
@@ -370,6 +370,10 @@ def server(path=None, port=0, *, manager=None):
                         if v[0] or k in ("log_source", "history_source", "history_change", "zone_id",
                                         "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer")}
                 with closing(readonly(source)) as db:
+                    if route in ("memory-map.csv", "memory-map.json"):
+                        if values:
+                            raise ValueError("Memory map exports include all segments. Remove filters.")
+                        return self.download((case.memory_layout.export(db, route.split(".")[1]),), route)
                     if route in ("pids.csv", "pids.json"):
                         from . import pids
                         return self.download(pids.export(db, args, route.split(".")[1]), route)

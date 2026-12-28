@@ -312,8 +312,10 @@ class Manager:
             capture = data["format"] == "Memory capture"
             case.raw_memory.validate(memory_os, capture, firewall_offset)
             if capture and data.get("layout"):
-                if memory_os != data["layout"]["system"]:
+                if (memory_os or "windows") != data["layout"]["system"]:
                     raise ValueError("Choose the matching capture platform for this segmented file.")
+                if firewall_offset is not None:
+                    raise ValueError("A firewall offset does not apply to segmented memory.")
                 if volatility:
                     raise ValueError("Disable Volatility for segmented memory.")
             case.transcripts.validate_clock(transcript_offset, transcript_zone)
@@ -409,6 +411,9 @@ class Manager:
             outcome = {"state": "done", "url": target,
                        "issues": sum(s["issues"] for s in result["sources"]),
                        "records": sum(s["n"] for s in result["sources"])}
+            for source in result["sources"]:
+                if segments := source.get("memory_run", {}).get("Segments"):
+                    outcome["segments"] = segments
         except case.ImportCancelled:
             outcome = {"state": "cancelled", "message": "Import cancelled."}
         except Exception as exc:

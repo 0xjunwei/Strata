@@ -327,6 +327,14 @@
 .memoryMap :focus-visible{outline:2px solid #2866a6;outline-offset:2px;scroll-margin:80px}
 .memoryMap article{padding:10px 0;border-top:1px solid #d9e3ed}
 .memoryMap p{margin:4px 0 8px}
+.mapExports{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:8px 0 12px}
+@container families (max-width:370px){.mapExports span{flex-basis:100%}}
+.mapExports a{display:inline-block;padding:9px 11px;border:1px solid #c8d6e5;border-radius:5px;color:#153d65;font-weight:600}
+.mappedFamily{scroll-margin-top:68px}
+.mappedFamily>.sources{max-height:none;overflow:visible}
+.mapMetrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px 20px;border-top:1px solid #d9e3ed}
+.mapMetrics code{min-width:0}
+.mapMetrics code:nth-child(3){grid-column:1/-1}
 .mapLookup{background:#f0f5fa;padding:12px;border-radius:6px;margin:6px 0 12px}
 .mapLookup fieldset{border:0;padding:0;min-width:0;margin:0}
 .mapLookup legend{color:#153d65;font-weight:650;font-size:14px;padding:0}
