@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import closing
 
-from . import case, combined, notebook, providers, review, timeline
+from . import case, combined, notebook, providers, report, review, timeline
 from .manager import readonly
 
 TTL = 900
@@ -85,7 +85,7 @@ def _record(row, args):
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
     if (row["kind"] in case.unix_artifacts.READERS or row["kind"] in case.unix_artifacts.DISKS
-            or row["kind"] == case.configured_names.WINDOWS):
+            or row["kind"] in (case.configured_names.WINDOWS, case.registry_version.KIND)):
         # Login rows use an account name in the local target column. Never
         # disclose it through a filename or path toggle.
         result.update(path="[" + row["kind"] + "]", entity="source observation")
@@ -93,11 +93,17 @@ def _record(row, args):
             result.update({k: row[k] for k in ("locator", "sha256")})
             data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
             if isinstance(data, dict):
-                result["details"] = {key: val for key, val in data.items()
-                                     if key in case.unix_artifacts.FIELDS and type(val) in (str, int, bool)}
-                if row["kind"] == case.configured_names.WINDOWS:
-                    from .report import system_hive_fields
-                    result["details"].update(system_hive_fields(data))
+                if row["kind"] == case.registry_version.KIND:
+                    fields = case.registry_version.verified_fields(row["action"], row["time"], row["locator"],
+                                                                   row["path"], data)
+                    if fields:
+                        result["details"] = {**fields, "Value names": data["Value names"],
+                                             **report.hive_fields(data, "SOFTWARE")}
+                else:
+                    result["details"] = {key: val for key, val in data.items()
+                                         if key in case.unix_artifacts.FIELDS and type(val) in (str, int, bool)}
+                    if row["kind"] == case.configured_names.WINDOWS:
+                        result["details"].update(report.hive_fields(data, "SYSTEM"))
         return result
     if row["kind"] == case.MEMORY and row["action"] == case.raw_memory.ACTION:
         result.update(path="[kernel banner]", entity="source observation")

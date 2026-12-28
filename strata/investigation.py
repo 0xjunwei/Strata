@@ -118,9 +118,14 @@ def _match(mode, key, row, data):
         return {}
     safari_host = kind == case.unix_artifacts.SAFARI and mode in ("ip", "domain")
     if not safari_host and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
-                            or kind == case.configured_names.WINDOWS):
+                            or kind in (case.configured_names.WINDOWS, case.registry_version.KIND)):
         if mode != "packages" and kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
             return {}
+        if kind == case.registry_version.KIND:
+            fields = case.registry_version.verified_fields(action, row[5], row[6], path, data)
+            if not key:
+                return {"Observation": action} if fields else {}
+            return {label: str(value) for label, value in fields.items() if str(value) == key}
         if kind in case.configured_names.KINDS:
             names = case.configured_names
             role = names.verified_role(kind, action, row[5], row[6], path, data)
@@ -221,7 +226,12 @@ def _record(index, row, data, roles, mode):
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
     if kind == case.configured_names.WINDOWS:
         details.update({k: str(data[k]) for k in (*case.configured_names.FIELDS, "Select Current")})
-        details.update(report.system_hive_fields(data))
+        details.update(report.hive_fields(data, "SYSTEM"))
+    if kind == case.registry_version.KIND:
+        details = {k: data[k] for k in (*case.registry_version.VALUES, "Registry key", "Value names", "Time status")
+                   if k in data}
+        details["Context"] = case.registry_version.CONTEXT
+        details.update(report.hive_fields(data, "SOFTWARE"))
     if kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
@@ -460,6 +470,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
     if mode == "releases":
         limits = ("Clear UTC bounds to see undated version declarations. Compare each file separately. "
+                  "Windows labels can be stale. Check build values independently. Key timestamps cannot date installation. "
                   "Verify the booted system and host independently. Containers and alternate volumes may differ.")
     if mode == "hostnames":
         limits = ("Clear UTC bounds to include undated settings. Compare each name and role separately. "

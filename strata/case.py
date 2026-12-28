@@ -15,7 +15,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, memory, pca, prefetch, readers, srum, transfers, userassist
-from . import configured_names, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup
+from . import configured_names, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
 from . import instants, memory_layout, raw_memory
@@ -42,9 +42,9 @@ SERVICES = "Registry services"
 STARTUP = "Registry startup"
 PROFILES = "Registry profiles"
 REGISTRY = (STARTUP, SERVICES, PROFILES)
-REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE, TASK_CACHE, configured_names.WINDOWS)
+REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE, TASK_CACHE, configured_names.WINDOWS, registry_version.KIND)
 # One physical hive can support several independent artifact inventories.
-HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP, TASK_CACHE),
+HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP, TASK_CACHE, registry_version.KIND),
                 SERVICES: (BAM, configured_names.WINDOWS)}
 HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
@@ -62,7 +62,7 @@ READERS = {**EXTRA, "MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin
            TRANSCRIPTS: transcripts.read,
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
-           configured_names.WINDOWS: registry_names.read,
+           configured_names.WINDOWS: registry_names.read, registry_version.KIND: registry_version.read,
            PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read,
            TASK_CACHE: task_cache.read, TASK_XML: task_xml.read}
 

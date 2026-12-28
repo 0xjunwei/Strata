@@ -66,6 +66,7 @@ const hints = {
   "Linux systemd services":"Service file metadata only. Drop-ins, enabled state and execution are not inferred.",
   "Linux cron":"System cron entries. A configured schedule does not prove a run.",
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
+  "Windows OS version":"Windows product labels can be stale. Verify the build numbers and UBR separately. A key timestamp cannot date installation.",
   "Linux OS release":"Compare declarations in /etc and /usr/lib separately. Verify the booted OS and check for containers.",
   "Linux hostname":"Static file setting. Question marks are unexpanded template characters. Check for overrides and containers.",
   "Windows computer names":"Check Select\\Current and the SYSTEM hive view. A shared key timestamp cannot date a rename. Verify the active name independently.",
@@ -211,7 +212,7 @@ function registryLogFields(logs){
 }
 function reviewSource(row){
   const label=row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
-    ["Registry services","Windows computer names"].includes(row.kind)?"Main hive SHA-256":
+    ["Registry services","Windows computer names","Windows OS version"].includes(row.kind)?"Main hive SHA-256":
     row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
   const fields={...row.event,...(row.kind==="Registry services"?row.service:{})};
   const details=Object.entries(fields).flatMap(([key,value])=>
@@ -403,11 +404,27 @@ function browserLabels(kind,data){
   }
   return [...labels,data["History view"],data["History comparison"]].filter(Boolean).map(esc);
 }
+function versionKind(kind){
+  return ["Windows OS version","Linux OS release","macOS system version"].includes(kind);
+}
+function versionLabels(kind,d){
+  if(kind==="Windows OS version"){
+    const conflict=d.CurrentBuild && d.CurrentBuildNumber && d.CurrentBuild!==d.CurrentBuildNumber;
+    return [d.DisplayVersion && "Version "+d.DisplayVersion,d.EditionID,d.InstallationType,
+      conflict && "Build values differ",d.CurrentBuild && "CurrentBuild "+d.CurrentBuild,
+      d.CurrentBuildNumber && "CurrentBuildNumber "+d.CurrentBuildNumber,
+      d.UBR!=null && "UBR "+d.UBR,d["Registry view"],d["Hive comparison"]].filter(Boolean);
+  }
+  const version=d["Version ID"] || d["Product version"],build=d["Build ID"] || d["Build version"];
+  return [d["Distribution ID"] && "ID "+d["Distribution ID"],version && "Version "+version,
+    d["Version extra"],build && "Build "+build].filter(Boolean);
+}
 function eventLabel(e, related) {
   const status = pathLabels.get(e.path_status);
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "", isLogon = false;
+  if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
   if(e.kind==="PowerShell transcripts") context.push(...transcriptContext(JSON.parse(e.details)));
   if(shortcutKind(e.kind)){
@@ -786,7 +803,9 @@ function evidenceDetails(container, row, data, caseLabel) {
       }
     }
   }
-  const subject = transcript ? [] : row.kind==="Windows computer names" ? [
+  const subject = transcript ? [] : row.kind==="Windows OS version" ?
+    ["ProductName","DisplayVersion","EditionID","InstallationType","CurrentBuild","CurrentBuildNumber","UBR",
+      "Registry key","Value names"].map(key=>[key,data[key]]) : row.kind==="Windows computer names" ? [
     ["Configured name",row.path],["Name role",data["Name role"]],["Control set",data["Control set"]],
     ["Registry key",data["Registry key"]],["Value name",data.Setting]
   ] : registry ? [
@@ -818,6 +837,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
+  if(row.kind==="Windows OS version") subject.forEach(([key])=>shown.add(key));
   const combined=row.case_index!=null;
   const groups=[
     ["Main hive and replay",differences],
@@ -853,7 +873,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Source and verification",[
       ["Source",row.source], ["Record locator",row.locator],
       [browser?"Main database SHA-256":zone?"Stream SHA-256":
-        ["Registry services","Windows computer names"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
+        ["Registry services","Windows computer names","Windows OS version"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
   container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+
@@ -897,8 +917,8 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const configuredName=["Windows computer names","Linux hostname","macOS computer names"].includes(e.kind);
-  let program=e.action==="Shortcut icon reference" || configuredName?null:e.path;
+  const declaration=versionKind(e.kind) || ["Windows computer names","Linux hostname","macOS computer names"].includes(e.kind);
+  let program=e.action==="Shortcut icon reference" || declaration?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
     program=details.NewProcessName || details.Image;
   else if(e.kind==="Windows events" && e.action==="Task process created" && details["Event ID"]===129 &&
@@ -975,7 +995,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=configuredName || e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
+  $("pivot").hidden=declaration || e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";

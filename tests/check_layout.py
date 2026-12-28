@@ -610,6 +610,65 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(marker, hits.inner_text())
                 self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_windows_version_review(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("o")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "os-version")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=os-version"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 1)
+                for marker in ("Example Windows", "24H2", "CurrentBuild 26100", "UBR 1234"):
+                    self.assertIn(marker, rows.first.inner_text())
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for text in ("Main hive SHA-256", "Key last write FILETIME", "Undated snapshot",
+                             "CurrentBuildNumber", "26100", "24H2", "UBR", "1234", "cannot date installation"):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("o")
+                page.keyboard.press("Enter")
+                page.fill("#traceValue", "26100")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                for text in ("Version declaration", "Main hive SHA-256", "CurrentBuild 26100",
+                             "UBR 1234", "Key last write FILETIME", "No replay recorded"):
+                    self.assertIn(text, hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedForm [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("o")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#combinedForm [name=activity]"), "os-version")
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details")
+                merged.nth(1).wait_for()
+                self.assertEqual(merged.count(), 2)
+                self.assertIn("UBR 1234", merged.first.inner_text())
+                merged.first.locator("summary").first.press("Enter")
+                merged.first.locator(".mergeEvidence").wait_for()
+                self.assertIn("Main hive SHA-256", merged.first.inner_text())
+                self.assertTrue(merged.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_release_inventory_trace(self):
         from strata.sample_unix import fixtures
 

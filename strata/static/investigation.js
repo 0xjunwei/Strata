@@ -15,7 +15,7 @@ function investigationPanel(cases){
     ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
     ["macos","macOS · Safari, launchd and system records","Exact web host, label, agent or name (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
-    ["releases","OS versions · Linux and macOS","Exact name, version, ID or build (optional)"],
+    ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
     ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
@@ -101,8 +101,7 @@ function investigationPanel(cases){
     const process=r.action==="Memory process observed";
     const endpoints=d.SourceIp && d.DestinationIp?d.SourceIp+" → "+d.DestinationIp:null;
     const packet=r.kind==="Packet capture";
-    const release=r.kind==="Linux OS release" || r.kind==="macOS system version";
-    const version=d["Version ID"] || d["Product version"];
+    const release=versionKind(r.kind);
     const info=r.action==="Kernel banner observed"?
       [d["XNU build"],d["Build target"],"File offset "+d["File offset"],d["Banner bytes"]+" bytes",
        d.Segment && "Segment "+d.Segment,d["Recorded address"] && d["Address role"]+" "+d["Recorded address"]]:
@@ -118,9 +117,7 @@ function investigationPanel(cases){
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
       d["Name role"]?[d["Name role"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
-      release?
-      [d["Distribution ID"] && "ID "+d["Distribution ID"],version && "Version "+version,d["Version extra"],
-       (d["Build ID"] || d["Build version"]) && "Build "+(d["Build ID"] || d["Build version"])]:
+      release?versionLabels(r.kind,d):
       r.kind==="macOS Safari history"?
       ["Visit "+d["Visit ID"],d.Scheme,d["Host status"],
        d["Load successful flag"]==="0" && "Load flagged unsuccessful",
@@ -142,7 +139,7 @@ function investigationPanel(cases){
       "Historical path":r.historical_path,"Path status":r.path_status,...r.matches,...d};
     return '<article><div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
       '<time>'+reviewTime(r.time)+'</time></div>'+
-      '<p>'+esc(r.kind)+' · '+literal(d["Name role"]?"Configuration only":r.host || "Source computer unrecorded")+'</p>'+
+      '<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":d["Name role"]?"Configuration only":r.host || "Source computer unrecorded")+'</p>'+
       '<div class="traceTarget">'+literal(r.historical_path || r.path)+'</div>'+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(" · ")+'</p>':"")+
       (release || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+

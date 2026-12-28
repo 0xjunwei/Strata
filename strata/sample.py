@@ -338,7 +338,7 @@ def generate(root):
     system, log = sample_registry.pending_service()
     (config / "SYSTEM").write_bytes(system)
     (config / "SYSTEM.LOG1").write_bytes(log)
-    (config / "SOFTWARE").write_bytes(sample_registry.software(tasks=True))
+    (config / "SOFTWARE").write_bytes(sample_registry.software(tasks=True, version=True))
     inventory = root / "Windows" / "appcompat" / "Programs"
     inventory.mkdir(parents=True)
     (inventory / "Amcache.hve").write_bytes(sample_registry.amcache())

@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, lead_report, leads, log_coverage,
+from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, investigation, lead_report, leads, log_coverage,
                navigation, observables, origins, pids, programs, relationship_report, relationships, sample, sessions,
                task_process, tasks, timeline, zone_groups)
 from .manager import readonly
@@ -46,7 +46,7 @@ def _transcript_zone(root):
 
 
 def _unix_folders(root):
-    from . import investigation, sample_unix, unix_artifacts
+    from . import sample_unix, unix_artifacts
     paths = []
     for folder in sample_unix.fixtures(root):
         if folder.name == "linux":
@@ -108,7 +108,7 @@ def _apfs(root):
 
 
 def _task_exports(root):
-    from . import investigation, sample_tasks
+    from . import sample_tasks
     paths = []
     for folder in (*sample_tasks.folders(root), *sample_tasks.modules(root)):
         dest = folder.with_suffix(".sqlite")
@@ -181,6 +181,9 @@ def run():
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)
+        versions = investigation.scan([out], "releases", "26100")["records"]
+        check(len(versions) == 1 and versions[0]["time"] is None and versions[0]["details"]["UBR"] == 1234
+              and versions[0]["locator"] == case.registry_version.KEY, "Windows SOFTWARE version declaration")
         recovery = next(s["registry"] for s in info["sources"] if s["kind"] == case.SERVICES)
         check(recovery["state"] == "replayed" and recovery["applied"] == 1
               and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")

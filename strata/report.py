@@ -6,6 +6,8 @@ from html import escape
 
 
 _LIMITS = {
+    "Windows OS version": "A Windows product label can be stale. Check the build values and hive view. "
+                          "The shared key last write cannot date installation.",
     "Windows computer names": "A SYSTEM key timestamp can reflect other changes. Verify the hive view, "
                               "the active name and any rename independently.",
     "BAM/DAM": "SID-associated activity can reflect process start or exit. A package identifier cannot establish a file path.",
@@ -40,7 +42,7 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
-    if kind in ("Registry services", "Windows computer names"):
+    if kind in ("Registry services", "Windows computer names", "Windows OS version"):
         return "Main hive SHA-256"
     return "Zone.Identifier stream SHA-256" if kind == "Zone.Identifier" else "Source SHA-256"
 
@@ -234,13 +236,13 @@ def service_configuration(kind, details):
             and all(part in (*TYPES.values(), "Unknown flags", "Unknown", "Not recorded")
                     for part in label.split(" + "))):
         fields["Service type"] = label
-    fields.update(system_hive_fields(details))
+    fields.update(hive_fields(details, "SYSTEM"))
     fields["Interpretation"] = _LIMITS[kind]
     return fields
 
 
-def system_hive_fields(details):
-    """Verify key clocks and replay references shared by offline SYSTEM readers."""
+def hive_fields(details, hive):
+    """Verify key clocks and replay references for one offline hive."""
     fields = {}
     for key, pattern in (
         ("Control set", r"(?ai:ControlSet)[0-9]{3}"),
@@ -248,6 +250,8 @@ def system_hive_fields(details):
         ("Key last write FILETIME", r"[0-9]{1,20}"),
         ("Key last write FILETIME status", "Outside supported UTC range"),
     ):
+        if key == "Control set" and hive != "SYSTEM":
+            continue
         value = details.get(key)
         if isinstance(value, str) and re.fullmatch(pattern, value):
             fields[key] = value
@@ -268,7 +272,7 @@ def system_hive_fields(details):
         if isinstance(digest, str) and re.fullmatch("[0-9A-Fa-f]{64}", digest):
             fields["Recovered hive SHA-256"] = digest
         logs = details.get("Applied Registry logs")
-        if isinstance(logs, list) and 1 <= len(logs) <= 2 and all(_service_log(log) for log in logs):
+        if isinstance(logs, list) and 1 <= len(logs) <= 2 and all(_hive_log(log, hive) for log in logs):
             fields["Applied Registry logs"] = [
                 {k: log[k] for k in ("name", "first", "last", "entries", "sha256")} for log in logs]
         if "Recovered hive SHA-256" not in fields or "Applied Registry logs" not in fields:
@@ -278,9 +282,9 @@ def system_hive_fields(details):
     return fields
 
 
-def _service_log(log):
+def _hive_log(log, hive):
     return (isinstance(log, dict) and isinstance(log.get("name"), str)
-            and re.fullmatch(r"system\.log[12]?", log["name"], re.I | re.ASCII)
+            and re.fullmatch(re.escape(hive) + r"\.log[12]?", log["name"], re.I | re.ASCII)
             and isinstance(log.get("sha256"), str) and re.fullmatch("[0-9A-Fa-f]{64}", log["sha256"])
             and all(type(log.get(k)) is int and 0 <= log[k] <= 0xffffffff for k in ("first", "last", "entries"))
             and log["entries"] > 0)
