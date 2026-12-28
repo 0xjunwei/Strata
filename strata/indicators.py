@@ -154,7 +154,8 @@ def _search(db, wanted, progress, stopped):
     if sources.get(case.BAM) and kinds.intersection(("registry", "account", "path", "filename")):
         warnings.append("BAM/DAM activity is associated with a SID. It cannot identify the person who "
                         "initiated the activity or establish a process start time.")
-    if sources.get(case.VISITS) and kinds.intersection(("ip", "domain")):
+    if (any(sources.get(k) for k in (case.VISITS, case.artifact_databases.FIREFOX, case.unix_artifacts.SAFARI))
+            and kinds.intersection(("ip", "domain"))):
         warnings.append("A host in browser history may come from a redirect, sync or import. "
                         "Corroborate local network activity independently.")
     if sources.get(case.ZONE) and kinds.intersection(("ip", "domain", "filename", "path", "sha256")):

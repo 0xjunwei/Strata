@@ -13,7 +13,7 @@ function investigationPanel(cases){
     ["linux","Linux · logins, services and cron","Exact user, UID 42, host, IP or name (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
-    ["macos","macOS · launchd and quarantine","Exact label, user, agent or name (optional)"],
+    ["macos","macOS · Safari, launchd and system records","Exact web host, label, agent or name (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Linux and macOS","Exact name, version, ID or build (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
@@ -119,6 +119,10 @@ function investigationPanel(cases){
       release?
       [d["Distribution ID"] && "ID "+d["Distribution ID"],version && "Version "+version,d["Version extra"],
        (d["Build ID"] || d["Build version"]) && "Build "+(d["Build ID"] || d["Build version"])]:
+      r.kind==="macOS Safari history"?
+      ["Visit "+d["Visit ID"],d.Scheme,d["Host status"],
+       d["Load successful flag"]==="0" && "Load flagged unsuccessful",
+       d["Synthesized flag"]==="1" && "Marked synthesized","Main database only"]:
       r.kind==="Linux dpkg history"?
       [d["Package state"] && "State "+d["Package state"],
        d["Installed version"] && (d["Package state"]?"Version ":"Installed ")+d["Installed version"],
@@ -136,7 +140,7 @@ function investigationPanel(cases){
       "Historical path":r.historical_path,"Path status":r.path_status,...r.matches,...d};
     return '<article><div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
       '<time>'+reviewTime(r.time)+'</time></div>'+
-      '<p>'+esc(r.kind)+' · '+literal(r.host || "Host unrecorded")+'</p>'+
+      '<p>'+esc(r.kind)+' · '+literal(r.host || "Source computer unrecorded")+'</p>'+
       '<div class="traceTarget">'+literal(r.historical_path || r.path)+'</div>'+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(" · ")+'</p>':"")+
       (release?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+

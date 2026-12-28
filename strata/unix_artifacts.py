@@ -23,11 +23,13 @@ RELEASE = "Linux OS release"
 SYSTEM_VERSION = "macOS system version"
 LAUNCH = "macOS launchd"
 QUARANTINE = "macOS quarantine"
+SAFARI = "macOS Safari history"
+SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
 LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON, DPKG, RELEASE)
-MACOS = (LAUNCH, QUARANTINE, INSTALL, SYSTEM_VERSION)
+MACOS = (LAUNCH, QUARANTINE, INSTALL, SYSTEM_VERSION, SAFARI)
 RELEASES = (RELEASE, SYSTEM_VERSION)
 PACKAGES = (DPKG, INSTALL)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,), "releases": RELEASES}
@@ -41,6 +43,7 @@ FIELDS = frozenset((
     "ExecStart present", "Type", "Group", "Restart", "Schedule", "Label", "Encoding", "RunAtLoad",
     "Disabled", "KeepAlive", "StartInterval present", "StartCalendarInterval present", "Program present",
     "ProgramArguments present", "Database view", "Agent", "Agent bundle ID", "Quarantine type", "Event identifier",
+    "Visit ID", "History item ID", "Web host", "Host status", "Scheme", "Load successful flag", "Synthesized flag",
     "Filesystem UUID", "Inode", "Inode generation", "Inode byte offset", "Size", "Mode", "Links",
     "Directory", "Parent inode", "Directory entry offset", "Nanoseconds", "Precision",
     "Container UUID", "Checkpoint XID", "Volume XID",
@@ -78,6 +81,10 @@ def identify(parts):
         return INSTALL
     if name == "com.apple.LaunchServices.QuarantineEventsV2":
         return QUARANTINE
+    if name == "History.db" and (tuple(parts[-2:-1]) == ("Safari",) or (
+            tuple(parts[-4:-2]) == ("Safari", "Profiles")
+            and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", parts[-2]))):
+        return SAFARI
 
 
 def _lines(stream, warn, check):
@@ -435,6 +442,20 @@ def launch(stream, emit, warn, *, check, filename):
     emit(filename, "launchd job configured", "Root dictionary · Label", meta)
 
 
+def _apple_time(raw, meta):
+    """Preserve the SQLite number and convert its round-trip decimal without rounding."""
+    if type(raw) not in (int, float) or not math.isfinite(raw):
+        return None
+    meta["Recorded timestamp"] = str(raw)
+    if -63113904000 <= raw < 252423993600:
+        ticks = Decimal(str(raw)) * 1_000_000_000
+        if ticks == int(ticks):
+            seconds, fraction = divmod(int(ticks), 1_000_000_000)
+            instant = datetime(2001, 1, 1) + timedelta(seconds=seconds)
+            if instant.year >= 1601:
+                return _utc(instant, f"{fraction:09d}")
+
+
 def _events(db, warn, check):
     columns = downloads._columns(db, "LSQuarantineEvent")
     names = ("LSQuarantineTimeStamp", "LSQuarantineEventIdentifier", "LSQuarantineAgentName",
@@ -457,19 +478,7 @@ def _events(db, warn, check):
                 meta[key] = value
         if type(category) is int:
             meta["Quarantine type"] = category
-        when = None
-        if type(raw) in (int, float) and math.isfinite(raw):
-            meta["Recorded timestamp"] = str(raw)
-            if -63113904000 <= raw < 252423993600:
-                ticks = Decimal(str(raw)) * 1_000_000_000
-                if ticks == int(ticks):
-                    seconds, fraction = divmod(int(ticks), 1_000_000_000)
-                    try:
-                        instant = datetime(2001, 1, 1) + timedelta(seconds=seconds)
-                        if instant.year >= 1601:
-                            when = _utc(instant, f"{fraction:09d}")
-                    except OverflowError:
-                        pass
+        when = _apple_time(raw, meta)
         if not when:
             meta["Time status"] = "Missing, outside range, invalid or finer than 1 ns"
             warn(loc + " · unresolved quarantine timestamp")
@@ -480,6 +489,81 @@ def quarantine(stream, emit, warn, *, check):
     artifact_databases._database(stream, emit, warn, check, _events)
 
 
+def _safari_columns(db, table, required):
+    columns = downloads._columns(db, table)
+    # A single integer rowid alias gives an unambiguous locator and bounded item lookup.
+    primary = [(name.lower(), kind.upper()) for _, name, kind, _, _, pk, _ in
+               db.execute(f"PRAGMA main.table_xinfo({table})") if pk and isinstance(kind, str)]
+    if (not required <= columns or primary != [("id", "INTEGER")]
+            or any(row[3] == "pk" for row in db.execute(f"PRAGMA main.index_list({table})"))):
+        raise ValueError("Unsupported Safari " + table + " schema or ambiguous primary key")
+    return columns
+
+
+def _safari_rows(db, warn, check):
+    from .indicator_fields import url_host
+
+    visits = _safari_columns(db, "history_visits", {"id", "history_item", "visit_time"})
+    _safari_columns(db, "history_items", {"id", "url"})
+    flags = {"load_successful": "Load successful flag", "synthesized": "Synthesized flag"}
+    optional = ", ".join(
+        f"CASE WHEN typeof(v.{name}) IN ('integer','null') THEN v.{name} ELSE -1 END"
+        if name in visits else "NULL" for name in flags)
+    query = f"""SELECT v.id, CASE WHEN typeof(v.history_item)='integer' THEN v.history_item END,
+                       CASE WHEN typeof(v.visit_time) IN ('integer','real') THEN v.visit_time END, i.id,
+                       CASE WHEN length(CAST(i.url AS BLOB))<=65536 THEN i.url END, {optional}
+                FROM main.history_visits v LEFT JOIN main.history_items i
+                ON typeof(v.history_item)='integer' AND i.id=v.history_item
+                ORDER BY v.id LIMIT ?"""
+    for index, (visit, reference, raw, item, url, *values) in enumerate(db.execute(query, (_MAX+1,))):
+        check()
+        if index == _MAX:
+            warn("Safari visit limit reached. Remaining rows omitted.")
+            break
+        loc = f"history_visits.id={visit}"
+        meta = {"Visit ID": str(visit), "Database view": "Main database only · WAL excluded",
+                "Time basis": "visit_time · seconds since 2001-01-01 UTC",
+                "Context": "A history row alone cannot establish interaction, a connection or the device of origin."}
+        if type(reference) is int:
+            meta["History item ID"] = str(reference)
+        host = None
+        if type(reference) is not int or reference != item:
+            meta["Host status"] = "Unresolved history item"
+            warn(loc + " · unresolved history item")
+        else:
+            loc += f" · history_items.id={item}"
+            if not isinstance(url, str) or not url or not url.isprintable():
+                meta["Host status"] = "Missing, invalid or oversized URL"
+            elif not re.match(r"https?://", url, re.I | re.ASCII):
+                meta["Host status"] = "Outside HTTP and HTTPS scope"
+            else:
+                meta["Scheme"] = url.partition(":")[0].lower()
+                host = url_host(url)
+                if host:
+                    meta["Web host"] = host
+                else:
+                    meta["Host status"] = "Invalid HTTP or HTTPS host"
+            if not host and meta["Host status"] != "Outside HTTP and HTTPS scope":
+                warn(loc + " · " + meta["Host status"])
+        for label, value in zip(flags.values(), values):
+            if type(value) is int and value in (0, 1):
+                meta[label] = value
+            elif value is not None:
+                warn(loc + " · invalid " + label)
+        when = _apple_time(raw, meta)
+        if type(raw) is float:
+            meta["Date bits"] = struct.pack(">d", raw).hex()
+        if not when:
+            meta["Time status"] = "Missing, outside range, invalid or finer than 1 ns"
+            warn(loc + " · unresolved Safari timestamp")
+        yield host or f"Safari visit {visit}", SAFARI_VISIT, loc, meta, when
+
+
+def safari(stream, emit, warn, *, check):
+    artifact_databases._database(stream, emit, warn, check, _safari_rows)
+
+
 READERS = {AUTH: auth, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+           SAFARI: safari,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

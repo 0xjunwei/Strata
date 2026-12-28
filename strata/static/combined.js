@@ -232,9 +232,10 @@
         return clock.length?'<span class="mergeContext">'+clock.join(" · ")+'</span>':"";
       }catch{return "";}
     }
-    if(browserKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
+    const browser=browserKind(r.kind) || r.kind==="macOS Safari history";
+    if(browser || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
       try{
-        const context=browserKind(r.kind)?browserLabels(r.kind,JSON.parse(r.details)):
+        const context=browser?browserLabels(r.kind,JSON.parse(r.details)):
           r.kind==="SRUM network usage"?srumContext(r.details,r.action):transcriptContext(JSON.parse(r.details));
         return context.length?'<span class="mergeContext">'+context.join(" · ")+'</span>':"";
       }

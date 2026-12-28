@@ -35,8 +35,26 @@ def put(root, name, data):
     return path
 
 
+def safari(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            PRAGMA page_size=512;
+            CREATE TABLE history_items(id INTEGER PRIMARY KEY, url TEXT);
+            CREATE TABLE history_visits(id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL,
+                                        title TEXT, load_successful INTEGER, synthesized INTEGER);
+            INSERT INTO history_items VALUES
+                (6,'https://OMIT_TOKEN@Review.Example:8443/OMIT_TOKEN?q=192.0.2.17#OMIT_TOKEN'),
+                (8,'http://[2001:db8::10]/OMIT_TOKEN');
+            INSERT INTO history_visits VALUES
+                (11,6,757382400.125,'OMIT_TOKEN',1,0),
+                (12,8,0.123456789,'OMIT_TOKEN',0,1);
+            """)
+
+
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
+    safari(mac / "Library/Safari/History.db")
     put(linux, "usr/lib/os-release", b'NAME="Example Linux"\r\nID=example\r\nVERSION_ID="12.1"\r\n')
     put(mac, "System/Library/CoreServices/SystemVersion.plist", plistlib.dumps(
         {"ProductName": "Example OS", "ProductVersion": "14.2", "ProductBuildVersion": "23X001"},

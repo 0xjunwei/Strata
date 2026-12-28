@@ -530,11 +530,70 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth+1"))
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
+    def test_safari_history_keyboard_and_host(self):
+        from strata.sample_unix import safari
+
+        folder = self.case_file.parent / "safari-inputs"
+        safari(folder / "Library/Safari/History.db")
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                remote = []
+                def offline(route):
+                    if route.request.url.startswith(self.base):
+                        route.continue_()
+                    else:
+                        remote.append(route.request.resource_type)
+                        route.abort()
+                page.route("**/*", offline)
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                for key in ("b", "ArrowDown", "Enter"):
+                    page.keyboard.press(key)
+                self.assertEqual(page.input_value("#filters [name=activity]"), "visit")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=visit"]')
+                results = page.locator("#results")
+                self.assertEqual(results.locator("button.event").count(), 2)
+                for label in ("Load flagged unsuccessful", "Marked synthesized", "2001:db8::10", "Review.Example"):
+                    self.assertIn(label, results.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                results.locator("button.event").first.press("Enter")
+                page.wait_for_selector("#record[open]")
+                record = page.locator("#record")
+                for field in ("history_visits.id=12", "history_items.id=8", "WAL excluded", "0.123456789"):
+                    self.assertIn(field, record.inner_text())
+                self.assertNotIn("OMIT_TOKEN", record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("h")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "domain")
+                page.fill("#traceValue", "review.example")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                for field in ("Review.Example", "Web host", "Source computer unrecorded",
+                              "history_visits.id=11", "Source SHA-256"):
+                    self.assertIn(field, hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                self.assertEqual(remote, [])
+
     def test_linux_and_mac_trace(self):
         from strata.sample_unix import fixtures
 
         for folder, option, target, expected in zip(fixtures(self.case_file.parent),
-                ("Linux · logins, services and cron", "macOS · launchd and quarantine"), ("River", "org.example.demo"),
+                ("Linux · logins, services and cron", "macOS · Safari, launchd and system records"), ("River", "org.example.demo"),
                 ("SSH authentication accepted", "launchd job configured")):
             path = folder.with_suffix(".sqlite")
             case.build(folder, path)

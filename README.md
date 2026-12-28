@@ -14,7 +14,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 | Workflow | Windows | Linux | macOS |
 | --- | --- | --- | --- |
-| Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron and dpkg history | Launch agents, daemons, quarantine and install history |
+| Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron and dpkg history | Safari visits, launch agents, daemons, quarantine and install history |
 | Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
 | Memory | Selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1 and ELF64 core banners, optional Linux pslist and lsmod, sockstat CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod, netstat CSVs |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
@@ -31,6 +31,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid and timestamp from LSQuarantineEvent | Immutable main database only. No WAL recovery, URLs or inferred execution. The clock counts seconds from 2001-01-01 UTC. |
+| `Safari/History.db` or `Safari/Profiles/<UUID>/History.db` | [Safari visits](#review-safari-visits), web hosts, visit and item IDs, optional load and synthesis flags | Main database only. Missing items and unsupported URLs keep the visit without a host. |
 
 The text and database readers stop at 250,000 lines or rows per file. The accounting readers stop at 250,000 records or slots, including empty lastlog slots. Empty slots are skipped. Nonempty slots with an unset clock stay undated. Partial lastlog layouts are rejected. Search for an exact label such as `UID 42`. Text lines over 64 KiB and unsupported record types can be omitted. UTC ranges exclude undated rows. Search the exact account spelling for these sources. AI preview hides login names and configuration filenames by default. Explicit parser details can disclose accounts, hosts, identifiers and addresses.
 
@@ -40,6 +41,16 @@ python -m strata ingest ./mac-collection ./mac.sqlite
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
+
+### Review Safari visits
+
+Import a folder that contains the Safari directory, or a supported APFS image. In **Case timeline**, select **Activity → Browser visits** to review Safari, Chromium and Firefox visits together. Firefox download transitions remain separate. Select **Artifact → macOS Safari history** to isolate Safari. Open a record to check its source SHA-256, visit ID and matching history item ID. Clear UTC bounds to include unresolved clocks.
+
+Use **Combined timeline → Investigation → Host or domain** or **IP address** for exact host matches across cases. The CLI equivalent is `python -m strata trace ./mac.sqlite --mode domain --value review.example`. Compare the load and synthesis flags before saving a finding. Redirects, sync and imports can leave history rows. Verify the device of origin, user action and any network connection independently.
+
+* STRATA reads [Safari history tables](https://github.com/ydkhatri/mac_apt/blob/master/plugins/safari.py) with integer primary keys. It joins `history_visits.history_item` to `history_items.id`. The limit is 250,000 visits per main database of up to 1 GiB. Changes in the write-ahead log (WAL) are excluded.
+* The reader interprets `visit_time` as [seconds since 2001-01-01 UTC](https://developer.apple.com/documentation/CoreFoundation/CFAbsoluteTime). Check **Recorded timestamp** for the numeric value and **Date bits** for a floating-point value in big-endian hexadecimal. Missing, invalid, out-of-range or sub-nanosecond times stay undated.
+* Safari indexes only the scheme and host from supported HTTP and HTTPS URLs up to 64 KiB. It omits titles, user information, ports, paths, queries and fragments. Hosts can still be sensitive. AI previews mask them unless parser details are included. Other browser readers can retain full URLs and titles.
 
 ### Compare declared operating system versions
 
