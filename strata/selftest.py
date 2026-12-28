@@ -153,6 +153,15 @@ def _task_exports(root):
     with closing(readonly(dest)) as db:
         byte = case.memory_layout.lookup(db, address="0xffff800000001003")["lookup"]
     check(hit["details"]["File offset"] == byte["file_offset"] == "4099", "ELF64 virtual mapping")
+    for wide in (False, True):
+        source = root / "synthetic.dmp"
+        source.write_bytes(sample_tasks.minidump(wide=wide))
+        dest = root / ("wide.sqlite" if wide else "list.sqlite")
+        summary = case.build(source, dest, fmt="memory", memory_os="windows")
+        with closing(readonly(dest)) as db:
+            byte = case.memory_layout.lookup(db, address="0x4001")["lookup"]
+        check(byte["file_offset"] == ("270" if wide else "209") and summary["sources"][0]["n"] == 0,
+              "Windows minidump address mapping without payload observations")
 
 
 def run():

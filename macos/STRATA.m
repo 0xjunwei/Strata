@@ -5,7 +5,7 @@
 
 static NSOpenPanel *picker(NSString *mode) {
     NSDictionary *titles = @{@"image": @"Choose a disk image",
-                             @"memory": @"Choose a flat memory capture or firewall log",
+                             @"memory": @"Choose a memory capture or firewall log",
                              @"case": @"Open a STRATA case",
                              @"directory": @"Choose where to save the case",
                              @"folder": @"Choose an extracted evidence folder"};

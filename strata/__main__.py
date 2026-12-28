@@ -80,7 +80,8 @@ def main():
                              "read only the main database (main). Recovery uses private copies.")
     ingest.add_argument("--shadow", help="Import one in-volume shadow store by UUID using libvshadow-python")
     ingest.add_argument("--memory-os", choices=("windows", "linux", "macos"),
-                        help="Capture platform for --format memory. Defaults to Windows firewall text. "
+                        help="Capture platform for --format memory. Windows (default) maps minidump ranges "
+                             "or scans flat RAM and logs for firewall text. "
                              "Scan flat RAM, Linux LiME v1, ELF64 cores or macOS Mach-O cores for kernel banners.")
     ingest.add_argument("--volatility", action="store_true",
                         help="Run offline Volatility 3 via STRATA_VOL_PYTHON with --format memory")
@@ -118,8 +119,10 @@ def main():
     demo = commands.add_parser("demo", help="Parse synthetic raw artifacts and view the result")
     for cmd in (demo, view):
         cmd.add_argument("--port", type=int, default=0, help="Loopback port (default automatic)")
-    ranges = commands.add_parser("memory-map", help="List declared capture ranges and file coverage as JSON")
+    ranges = commands.add_parser("memory-map", help="List declared capture ranges and file coverage")
     ranges.add_argument("case", type=Path)
+    ranges.add_argument("--format", choices=("csv", "json"), default="json",
+                        help="Export the complete map. Individual byte lookups use JSON only.")
     target = ranges.add_mutually_exclusive_group()
     target.add_argument("--address", help="Declared address in decimal or 0x hexadecimal")
     target.add_argument("--file-offset", help="Capture file offset in decimal or 0x hexadecimal")
@@ -128,9 +131,11 @@ def main():
         from .manager import readonly
         with closing(readonly(args.case)) as db:
             if args.address is None and args.file_offset is None:
-                result = case.memory_layout.page(db, limit=case.memory_layout.LIMIT)
-            else:
-                result = case.memory_layout.lookup(db, address=args.address, file_offset=args.file_offset)
+                sys.stdout.buffer.write(case.memory_layout.export(db, args.format))
+                return
+            if args.format != "json":
+                raise ValueError("Use JSON for byte lookups. CSV is for the complete map.")
+            result = case.memory_layout.lookup(db, address=args.address, file_offset=args.file_offset)
             print(json.dumps(result, indent=2))
         return
     if args.command == "selftest":
@@ -215,6 +220,9 @@ def main():
                 sources = [s for s in summary["sources"] if s["kind"] == kind]
                 print(f"{kind:14} {len(sources)} inputs, {sum(s['n'] for s in sources)} records, "
                       f"{sum(s['issues'] for s in sources)} issues")
+                for source in sources:
+                    if segments := source.get("memory_run", {}).get("Segments"):
+                        print(f"Memory map · {segments} segments. Use memory-map to review ranges.")
             if args.command == "ingest":
                 print(f"View with {sys.executable} -m strata view {str(args.case)!r}")
                 return

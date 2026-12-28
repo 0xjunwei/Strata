@@ -224,6 +224,58 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(field.is_hidden())
                 self.assertEqual(field.input_value(), "")
 
+    def test_minidump_map_only(self):
+        from strata import sample_tasks
+
+        for wide, width in ((False, 320), (True, 1366)):
+            source = self.case_file.parent / "synthetic.dmp"
+            source.write_bytes(sample_tasks.minidump(wide=wide))
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(self.base)
+                for button in ("libNew", "memory", "typePath"):
+                    page.press("#"+button, "Enter")
+                page.fill("#sourcePath", str(source))
+                page.press("#inspect", "Enter")
+                page.wait_for_selector("#capturePanel")
+                self.assertIn("No payload scan", page.inner_text("#captureHelp"))
+                self.assertTrue(page.is_disabled("#firewallOffset"))
+                self.assertTrue(page.is_disabled("#runVol"))
+                page.fill("#name", "Minidump "+str(width))
+                page.press('input[name="memoryOS"][value="windows"]', "ArrowRight")
+                self.assertIn("Select Windows", page.inner_text("#captureHelp"))
+                self.assertTrue(page.is_disabled("#create"))
+                page.keyboard.press("ArrowLeft")
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                self.assertIn("2 memory segments mapped", page.inner_text("#jobMessage"))
+                page.press("#view", "Enter")
+                panel = page.locator(".memoryMap")
+                panel.wait_for()
+                summary = page.locator("#families details[open] summary")
+                self.assertIn("Mapped", summary.inner_text())
+                self.assertGreaterEqual(summary.bounding_box()["y"], 47)
+                self.assertLess(panel.bounding_box()["y"], 800)
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                field = panel.locator("input[name=byte]")
+                field.fill("0x4001")
+                field.press("Enter")
+                panel.locator("output").filter(has_text="File offset "+("270" if wide else "209")).wait_for()
+                self.assertIn("Descriptor offset "+("112" if wide else "100"), panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as event:
+                        panel.get_by_role("link", name="Export all segments as "+fmt.upper()).press("Enter")
+                    download = event.value
+                    self.assertEqual(download.suggested_filename, "STRATA-memory-map."+fmt)
+                    data = download.path().read_bytes()
+                    self.assertIn(b"0xffff800000002000", data)
+                    self.assertIn(b"0x4000", data)
+                    self.assertNotIn(b"OMIT_", data)
+
     def test_segmented_capture_coverage(self):
         from strata import sample_tasks
 
@@ -253,8 +305,9 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#view", "Enter")
                 page.locator("#caseTitle").filter(has_text="Segments "+system).wait_for()
                 self.navigate(page, "coverage")
-                page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
                 panel = page.locator(".memoryMap")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
                 panel.get_by_role("button", name="Review segments").press("Enter")
                 panel.locator("article").first.wait_for()
                 if system == "linux":

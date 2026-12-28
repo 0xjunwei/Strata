@@ -824,7 +824,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if browser:
                 first = db.execute("SELECT COALESCE(MAX(id), 0)+1 FROM events").fetchone()[0]
                 prior_issues = issues
-            reader(data, emit, warn, **options)
+            # Minidumps contribute a hashed segment map only. No content parser or timeline events.
+            if not isinstance(layout, memory_layout.Minidump):
+                reader(data, emit, warn, **options)
             if browser:
                 browser_report["comparison"] = history_recovery.compare(
                     db, sid, first, browser, kind == VISITS, issues != prior_issues, progress.check)
@@ -1130,7 +1132,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
         raise ValueError("Run Volatility on a memory capture without attached CSVs.")
     if fmt == "memory":
         if not root.is_file() or volume is not None:
-            raise ValueError("Select one flat memory capture or firewall log without a disk volume.")
+            raise ValueError("Select one memory capture or firewall log without a disk volume.")
         if transcript_offset is not None or transcript_zone is not None:
             raise ValueError("A transcript offset or zone only applies to disk images or artifact folders.")
         firewall.validate_offset(firewall_offset)
@@ -1182,25 +1184,34 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                     if layout:
                         if system != layout.system:
                             raise ValueError("Choose the matching capture platform for this segmented file.")
+                        if firewall_offset is not None:
+                            raise ValueError("A firewall offset does not apply to segmented memory.")
                         if volatility:
                             raise ValueError("Disable Volatility for segmented memory. Analyze a verified layer separately.")
                     elif unix:
                         raw_memory.check_flat(root, _open_regular)
-                    sid = ingest(db, MEMORY if unix else firewall.KIND, root.name, lambda: _open_regular(root),
+                    kind = MEMORY if unix or layout else firewall.KIND
+                    sid = ingest(db, kind, root.name, lambda: _open_regular(root),
                                  local=True, progress=progress, firewall_offset=firewall_offset,
-                                 raw_system=system if unix else None, layout=layout)
+                                 raw_system=system if kind == MEMORY else None, layout=layout)
                     if before != _memory_stamp(root.lstat()):
                         raise ValueError("Capture changed during analysis. Results discarded.")
                     digest, = db.execute("SELECT sha256 FROM sources WHERE id=?", (sid,)).fetchone()
                     if not digest:
                         raise ValueError("Cannot verify the selected memory capture.")
-                    if unix:
+                    if kind == MEMORY:
                         db.execute("CREATE TABLE memory_runs(source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)")
-                        info = {"Platform selected": raw_memory.PLATFORMS[system], "Mode": "Flat RAM · kernel banners",
-                                "Scope": "Undated strings only. Verify active kernel and symbols separately."}
+                        if isinstance(layout, memory_layout.Minidump):
+                            info = {"Platform selected": "Windows", "Mode": "Minidump · range metadata only",
+                                    "Scope": "Only the declared memory list is mapped. No payload scan or timeline "
+                                             "events. Verify origin and completeness separately."}
+                        else:
+                            info = {"Platform selected": raw_memory.PLATFORMS[system],
+                                    "Mode": ("Segmented memory" if layout else "Flat RAM") + " · kernel banners",
+                                    "Scope": "Undated strings only. Verify active kernel and symbols separately."}
                         if layout:
                             memory_layout.save(db, sid, layout)
-                            info.update(layout.summary(), Mode="Segmented memory · kernel banners")
+                            info.update(layout.summary())
                         db.execute("INSERT INTO memory_runs VALUES (?,?)", (sid, json.dumps(info)))
                     if volatility:
                         from .volatility import analyze

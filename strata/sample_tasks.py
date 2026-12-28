@@ -93,3 +93,22 @@ def elf(machine=62):
                + struct.pack("<II6Q", 1, 6, 4096, 0x400000, 0, 0, 4096, 4096)
                + struct.pack("<II6Q", 1, 5, 4096, 0xffff800000001000, 0, len(payload), 4096, 4096))
     return ((header+entries).ljust(256, b"\0")+note).ljust(4096, b"\0")+payload
+
+
+def minidump(*, wide=True):
+    """Synthetic memory list with two disjoint virtual ranges in descending order."""
+    import struct
+
+    first, second = b"OMIT_PAYLOAD!", b"ABC\r\nZ"
+    high = 0xffff800000002000
+    header = struct.pack("<4s5IQ", b"MDMP", 0x5678a793, 3, 32, 0, 1700000000, 2 if wide else 0)
+    if wide:
+        records = struct.pack("<6Q", 2, 256, high, len(first), 0x4000, len(second))
+    else:
+        records = struct.pack("<IQIIQII", 2, high, len(first), 256, 0x4000, len(second), 208)
+    directory = struct.pack("<9I", 10, 13, 160, 0, 0, 0, 9 if wide else 5, len(records), 96)
+    data = (header + directory).ljust(96, b"\0") + records
+    data = data.ljust(160, b"\0") + b"OMIT_COMMENT\0"
+    if not wide:
+        data = data.ljust(208, b"\0") + second
+    return data.ljust(256, b"\0") + first + (second if wide else b"")
