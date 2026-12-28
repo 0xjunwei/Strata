@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
-from . import artifact_databases, downloads, install_history, instants
+from . import artifact_databases, downloads, install_history, instants, os_release
 
 AUTH = "Linux authentication"
 SESSIONS = "Linux login accounting"
@@ -17,17 +17,21 @@ SERVICE = "Linux systemd services"
 CRON = "Linux cron"
 DPKG = "Linux dpkg history"
 INSTALL = "macOS install history"
+RELEASE = "Linux OS release"
+SYSTEM_VERSION = "macOS system version"
 LAUNCH = "macOS launchd"
 QUARANTINE = "macOS quarantine"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON, DPKG)
-MACOS = (LAUNCH, QUARANTINE, INSTALL)
+LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON, DPKG, RELEASE)
+MACOS = (LAUNCH, QUARANTINE, INSTALL, SYSTEM_VERSION)
+RELEASES = (RELEASE, SYSTEM_VERSION)
 PACKAGES = (DPKG, INSTALL)
-PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,)}
+PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,), "releases": RELEASES}
 CONFIGS = (SERVICE, CRON, LAUNCH)
 FIELDS = frozenset((
+    *os_release.FIELDS,
     "Computer", "User", "Program", "SourceIp", "SourcePort", "Method", "Invalid user reported",
     "Log PID", "Session ID", "UID", "Time status", "Time basis", "Recorded timestamp", "UTC offset",
     "Record type", "Layout", "Terminal", "Remote host", "Unix seconds", "Microseconds", "Context",
@@ -48,6 +52,10 @@ _ACCOUNT = r"[A-Za-z0-9_.][A-Za-z0-9_.$@+-]{0,254}"
 def identify(parts):
     """Use collection-relative components, never a directory above the chosen root."""
     name = parts[-1]
+    if tuple(parts[-2:]) == ("etc", "os-release") or tuple(parts[-3:]) == ("usr", "lib", "os-release"):
+        return RELEASE
+    if tuple(parts[-4:]) == ("System", "Library", "CoreServices", "SystemVersion.plist"):
+        return SYSTEM_VERSION
     if tuple(parts[-3:]) == ("var", "log", "lastlog"):
         return LASTLOG
     if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", name):
@@ -457,4 +465,5 @@ def quarantine(stream, emit, warn, *, check):
 
 
 READERS = {AUTH: auth, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+           RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

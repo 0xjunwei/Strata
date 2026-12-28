@@ -458,6 +458,45 @@ class WorkbenchLayout(unittest.TestCase):
                 if width == 320:
                     page.click("#reset")
 
+    def test_release_inventory_trace(self):
+        from strata.sample_unix import fixtures
+
+        cases = []
+        for folder in fixtures(self.case_file.parent):
+            dest = folder.with_suffix(".sqlite")
+            case.build(folder, dest)
+            cases.append(dest)
+        url = self.base + self.app.register(cases[0])
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(cases[1]))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("o")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "releases")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows")
+                rows.locator("article").nth(1).wait_for()
+                self.assertEqual(rows.locator("article").count(), 2)
+                for marker in ("Example Linux", "12.1", "Example OS", "14.2", "Build 23X001"):
+                    self.assertIn(marker, rows.inner_text())
+                rows.locator("summary").last.press("Enter")
+                self.assertIn("Source SHA-256", rows.inner_text())
+                self.assertIn("Root dictionary", rows.inner_text())
+                self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                page.fill("#traceValue", "23X001")
+                page.press("#traceRun", "Enter")
+                rows.locator("article").filter(has_text="Build 23X001").wait_for()
+                self.assertEqual(rows.locator("article").count(), 1)
+
     def test_package_history_trace(self):
         from strata.sample_unix import fixtures
 

@@ -89,7 +89,11 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
         omap(i+1, [(2000+slot, i+3)])
         rows = [inode(2, 1, 0o40755)]
         if slot == 0:
-            rows.extend([link(2, 16, directory), inode(16, 2, 0o40755),
+            parent = 2
+            for num, component in enumerate(directory.split("/")[:-1], 12):
+                rows.extend([link(parent, num, component), inode(num, parent, 0o40755)])
+                parent = num
+            rows.extend([link(parent, 16, directory.split("/")[-1]), inode(16, parent, 0o40755),
                          link(16, 17, name), inode(17, 16, 0o100600),
                          (pack("<QQ", (8 << 60) | 17, 0), pack("<QQQ", BLOCK, 8, 0))])
         tree(i+3, 2000+slot, rows)

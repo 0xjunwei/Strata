@@ -15,6 +15,7 @@ function investigationPanel(cases){
     ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
     ["macos","macOS · launchd and quarantine","Exact label, user, agent or name (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
+    ["releases","OS versions · Linux and macOS","Exact name, version, ID or build (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
@@ -69,7 +70,7 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages)/.test(mode.value);
+    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases)/.test(mode.value);
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -99,6 +100,8 @@ function investigationPanel(cases){
     const process=r.action==="Memory process observed";
     const endpoints=d.SourceIp && d.DestinationIp?d.SourceIp+" → "+d.DestinationIp:null;
     const packet=r.kind==="Packet capture";
+    const release=r.kind==="Linux OS release" || r.kind==="macOS system version";
+    const version=d["Version ID"] || d["Product version"];
     const info=r.action==="Kernel banner observed"?
       [d["XNU build"],d["Build target"],"File offset "+d["File offset"],d["Banner bytes"]+" bytes",
        d.Segment && "Segment "+d.Segment,d["Recorded address"] && d["Address role"]+" "+d["Recorded address"]]:
@@ -113,6 +116,9 @@ function investigationPanel(cases){
       process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
+      release?
+      [d["Distribution ID"] && "ID "+d["Distribution ID"],version && "Version "+version,d["Version extra"],
+       (d["Build ID"] || d["Build version"]) && "Build "+(d["Build ID"] || d["Build version"])]:
       r.kind==="Linux dpkg history"?
       [d["Package state"] && "State "+d["Package state"],
        d["Installed version"] && (d["Package state"]?"Version ":"Installed ")+d["Installed version"],
@@ -132,7 +138,8 @@ function investigationPanel(cases){
       '<time>'+reviewTime(r.time)+'</time></div>'+
       '<p>'+esc(r.kind)+' · '+literal(r.host || "Host unrecorded")+'</p>'+
       '<div class="traceTarget">'+literal(r.historical_path || r.path)+'</div>'+
-      '<p>'+info.filter(Boolean).map(literal).join(" · ")+'</p>'+
+      (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(" · ")+'</p>':"")+
+      (release?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
       reviewSource({...r,observed:r.path,event})+'</article>';
   }
