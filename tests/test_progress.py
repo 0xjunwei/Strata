@@ -86,6 +86,21 @@ class ImportProgressTests(unittest.TestCase):
             with case._Progress().database(":memory:") as db:
                 db.execute("SELECT * FROM missing_table")
 
+    @unittest.skipUnless(hasattr(sqlite3, "LEGACY_TRANSACTION_CONTROL"), "Requires Python 3.12 transaction control")
+    def test_staging_scripts_share_the_import_transaction(self):
+        stage = self.root / "staging.sqlite"
+        with case._Progress().database(stage) as db:
+            db.executescript("CREATE TABLE example(n INTEGER);")
+            db.execute("INSERT INTO example VALUES (1)")
+            db.executescript("CREATE INDEX by_n ON example(n);")
+            db.rollback()
+            self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='example'").fetchone())
+            db.executescript("CREATE TABLE example(n INTEGER); INSERT INTO example VALUES (2);")
+            db.commit()
+        with case._Progress().database(stage) as db:
+            self.assertEqual(db.execute("SELECT n FROM example").fetchall(), [(2,)])
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+
     def test_cancelled_copy_to_removable_media(self):
         stage = self.root / "staging.sqlite"
         stage.write_bytes(bytes(512))

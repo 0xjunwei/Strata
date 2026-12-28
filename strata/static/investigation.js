@@ -14,6 +14,7 @@ function investigationPanel(cases){
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
     ["macos","macOS · launchd and quarantine","Exact label, user, agent or name (optional)"],
+    ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
@@ -68,7 +69,7 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs)/.test(mode.value);
+    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages)/.test(mode.value);
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -112,6 +113,13 @@ function investigationPanel(cases){
       process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
+      r.kind==="Linux dpkg history"?
+      [d["Package state"] && "State "+d["Package state"],
+       d["Installed version"] && (d["Package state"]?"Version ":"Installed ")+d["Installed version"],
+       d["Available version"] && "Available "+d["Available version"]]:
+      r.kind==="macOS install history"?
+      [d["Display version"] && "Version "+d["Display version"],d["Installer label"],d["Time status"],
+       r.matches["Package identifier"]]:
       ["linux","macos","ext4","apfs"].includes(result.mode)?
       [d.Inode && "Inode "+d.Inode,d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
         d.Terminal,d["Remote host"],d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
@@ -125,6 +133,7 @@ function investigationPanel(cases){
       '<p>'+esc(r.kind)+' · '+literal(r.host || "Host unrecorded")+'</p>'+
       '<div class="traceTarget">'+literal(r.historical_path || r.path)+'</div>'+
       '<p>'+info.filter(Boolean).map(literal).join(" · ")+'</p>'+
+      (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
       reviewSource({...r,observed:r.path,event})+'</article>';
   }
   function renderPage(n,focus=false){

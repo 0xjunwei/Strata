@@ -14,7 +14,7 @@ This is an early investigative aid. Validate important findings against the orig
 
 | Workflow | Windows | Linux | macOS |
 | --- | --- | --- | --- |
-| Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron | Launch agents, daemons and quarantine |
+| Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron and dpkg history | Launch agents, daemons, quarantine and install history |
 | Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
 | Memory | Selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1 and ELF64 core banners, optional Linux pslist and lsmod, sockstat CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod, netstat CSVs |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
@@ -39,6 +39,26 @@ python -m strata ingest ./linux-collection ./linux.sqlite
 python -m strata ingest ./mac-collection ./mac.sqlite
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
+```
+
+### Compare software history on Linux and macOS
+
+Choose **New case → Artifact folder** for a collection or **Disk image** for a supported ext4 or APFS volume. Use one case per host. In **Combined timeline → Investigation**, choose **Packages · Linux and macOS**. Leave the value blank for all package records or enter an exact, case-sensitive name, package identifier or version. For example, `example-tool` matches all architectures and `example-tool:amd64` selects one. macOS identifier searches match individual entries in the package list. Expand **Source and verification** to check the hash, locator and recorded clock.
+
+| Input | Observations | Time and scope |
+| --- | --- | --- |
+| [Debian dpkg log](https://manpages.debian.org/bookworm/dpkg/dpkg.1.en.html) · `dpkg.log` or uncompressed numbered rotations such as `dpkg.log.1` | Install, upgrade, configure, trigger processing, disappear, remove, purge and package status records. The line and byte offset identify the record. Startup commands and configuration file decisions are excluded. | Local wall time to seconds. The log supplies no UTC offset. Clear UTC bounds to see these rows. Review the reported state separately from each action. An available version may never have been installed. |
+| macOS `Library/Receipts/InstallHistory.plist` | One observation per supported entry, with display name, version, installer label and package identifiers when present. The locator is the zero-based index in the root array. | UTF-8 XML dates ending in Z retain up to nine fractional digits. [Binary plist](https://github.com/apple-oss-distributions/CF/blob/main/CFBinaryPList.c) dates retain the original eight bytes in hex. Conversion uses the shortest round-trip decimal value in seconds since 2001-01-01 UTC. Missing, invalid, out-of-range and finer-than-nanosecond dates stay undated. |
+
+Verify the collection path independently. An extracted file can be identified by basename alone. Package history cannot establish who initiated an installation, whether software is still present or whether it ran. Similar names across hosts are leads. The default AI preview masks software labels. Explicit details may disclose names, versions, identifiers and clocks.
+
+The dpkg reader checks up to 250,000 lines of at most 64 KiB each. The install history reader accepts up to 8 MiB, 250,000 objects, 20,000 entries, 64 fields per entry, 128 identifiers per entry and 255 characters per selected string. XML depth is limited to 32 and entity declarations are rejected. Binary reference expansion is bounded. Check **Evidence coverage** for omissions and unresolved dates.
+
+```sh
+python -m strata trace ./linux.sqlite ./mac.sqlite --mode packages
+python -m strata trace ./linux.sqlite --mode packages --value example-tool --format csv
+python -m strata trace ./mac.sqlite --mode packages --value org.example.helper
+python -m unittest tests.test_package_history
 ```
 
 ### Inspect an ext4 volume

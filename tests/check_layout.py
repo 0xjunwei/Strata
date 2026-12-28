@@ -408,6 +408,39 @@ class WorkbenchLayout(unittest.TestCase):
                 if width == 320:
                     page.click("#reset")
 
+    def test_package_history_trace(self):
+        from strata.sample_unix import fixtures
+
+        for folder, term, expected in zip(fixtures(self.case_file.parent), ("example-tool", "org.example.helper"),
+                                           ("Offset unknown", "Version 2.1")):
+            dest = folder.with_suffix(".sqlite")
+            case.build(folder, dest)
+            url = self.base + self.app.register(dest)
+            for width in (340, 1366):
+                with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                    page.set_default_timeout(9000)
+                    page.goto(url)
+                    self.navigate(page, "combined")
+                    page.locator("#investigation summary").first.press("Enter")
+                    page.locator("#investigation .ftChoice").first.press("Enter")
+                    page.keyboard.press("p")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value("#traceMode"), "packages")
+                    self.assertFalse(page.locator("#traceValue").evaluate("e=>e.required"))
+                    page.fill("#traceValue", term)
+                    page.press("#traceRun", "Enter")
+                    rows = page.locator("#traceRows")
+                    rows.locator("article").first.wait_for()
+                    self.assertIn(expected, rows.inner_text())
+                    self.assertEqual(rows.locator("article").count(), 2 if folder.name == "linux" else 1)
+                    rows.locator("summary").first.press("Enter")
+                    self.assertIn("Source SHA-256", rows.inner_text())
+                    self.assertIn("byte offset" if folder.name == "linux" else "Root array", rows.inner_text())
+                    self.assertNotIn("OMIT_TOKEN", rows.inner_text())
+                    self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth+1"))
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
     def test_linux_and_mac_trace(self):
         from strata.sample_unix import fixtures
 

@@ -60,6 +60,9 @@ def _unix_folders(root):
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    packages = investigation.scan(paths, "packages")["records"]
+    check(len(packages) == 3 and packages[0]["time"] == "2025-10-26T01:15:00.1250000Z"
+          and all(r["time"] is None for r in packages[1:]), "Package history clocks")
 
 
 def _ext4(root):

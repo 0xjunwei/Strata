@@ -8,20 +8,23 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
-from . import artifact_databases, downloads, instants
+from . import artifact_databases, downloads, install_history, instants
 
 AUTH = "Linux authentication"
 SESSIONS = "Linux login accounting"
 LASTLOG = "Linux lastlog"
 SERVICE = "Linux systemd services"
 CRON = "Linux cron"
+DPKG = "Linux dpkg history"
+INSTALL = "macOS install history"
 LAUNCH = "macOS launchd"
 QUARANTINE = "macOS quarantine"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON)
-MACOS = (LAUNCH, QUARANTINE)
+LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON, DPKG)
+MACOS = (LAUNCH, QUARANTINE, INSTALL)
+PACKAGES = (DPKG, INSTALL)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,)}
 CONFIGS = (SERVICE, CRON, LAUNCH)
 FIELDS = frozenset((
@@ -34,6 +37,8 @@ FIELDS = frozenset((
     "Filesystem UUID", "Inode", "Inode generation", "Inode byte offset", "Size", "Mode", "Links",
     "Directory", "Parent inode", "Directory entry offset", "Nanoseconds", "Precision",
     "Container UUID", "Checkpoint XID", "Volume XID",
+    "Package", "Architecture", "Installed version", "Available version", "Package state",
+    "Display name", "Display version", "Package identifiers", "Installer label", "Date bits",
 ))
 _LINE = 65536
 _MAX = 250_000
@@ -47,6 +52,8 @@ def identify(parts):
         return LASTLOG
     if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", name):
         return AUTH
+    if re.fullmatch(r"dpkg\.log(?:\.[0-9]+)?", name):
+        return DPKG
     if re.fullmatch(r"[wb]tmp(?:\.[0-9]+|-[0-9]{8})?", name):
         return SESSIONS
     if name.endswith(".service") and tuple(parts[-3:-1]) in (("systemd", "system"), ("systemd", "user")):
@@ -56,6 +63,8 @@ def identify(parts):
         return CRON
     if name.endswith(".plist") and len(parts) > 1 and parts[-2] in ("LaunchAgents", "LaunchDaemons"):
         return LAUNCH
+    if name == "InstallHistory.plist":
+        return INSTALL
     if name == "com.apple.LaunchServices.QuarantineEventsV2":
         return QUARANTINE
 
@@ -322,6 +331,51 @@ def cron(stream, emit, warn, *, check, filename):
              {**_CONFIG, "Schedule": " ".join(fields[:width]), "User": fields[width]})
 
 
+_DPKG_ACTIONS = {"install", "upgrade", "configure", "trigproc", "disappear", "remove", "purge", "status"}
+_DPKG_STATES = {"not-installed", "config-files", "half-installed", "unpacked", "half-configured",
+                "triggers-awaited", "triggers-pending", "installed"}
+_PACKAGE = re.compile(r"([a-z0-9][a-z0-9+.-]{1,254})(?::([a-z0-9][a-z0-9-]{0,62}))?")
+_VERSION = re.compile(r"(?:<none>|[0-9][A-Za-z0-9.+:~-]{0,254})")
+
+
+def dpkg(stream, emit, warn, *, check):
+    """Keep dpkg action and status rows separate, including identical local clocks."""
+    for loc, text in _lines(stream, warn, check):
+        parts = text.split(" ", 5)
+        if not text or len(parts) >= 3 and parts[2] in ("startup", "conffile"):
+            continue
+        if len(parts) != 6 or parts[2] not in _DPKG_ACTIONS:
+            warn(loc + " · unsupported dpkg record")
+            continue
+        date, clock, action, a, b, c = parts
+        status = action == "status"
+        pkg = _PACKAGE.fullmatch(b if status else a)
+        if (not pkg or status and a not in _DPKG_STATES or not _VERSION.fullmatch(c)
+                or not status and not _VERSION.fullmatch(b)):
+            warn(loc + " · invalid dpkg fields")
+            continue
+        stamp = date + " " + clock
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}", stamp):
+            warn(loc + " · unsupported dpkg timestamp")
+            continue
+        meta = {"Package": pkg[1], "Installed version": c if status else b,
+                "Recorded timestamp": stamp, "Time basis": "dpkg local wall time", "Precision": "Seconds",
+                "Time status": "Offset unknown",
+                "Context": "Actions and reported states are distinct. Verify completion and execution separately."}
+        try:
+            datetime.fromisoformat(stamp)
+        except ValueError:
+            meta["Time status"] = "Invalid timestamp"
+            warn(loc + " · invalid dpkg timestamp")
+        if pkg[2]:
+            meta["Architecture"] = pkg[2]
+        if status:
+            meta["Package state"] = a
+        else:
+            meta["Available version"] = c
+        emit(pkg[0], "dpkg " + action + " recorded", loc, meta)
+
+
 class _Unique(dict):
     def __setitem__(self, key, value):
         if not isinstance(key, str) or key in self:
@@ -403,4 +457,4 @@ def quarantine(stream, emit, warn, *, check):
 
 
 READERS = {AUTH: auth, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
-           LAUNCH: launch, QUARANTINE: quarantine}
+           LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}
