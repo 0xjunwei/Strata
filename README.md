@@ -41,6 +41,21 @@ python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
 
+### Compare declared operating system versions
+
+In **Combined timeline → Investigation**, select **OS versions · Linux and macOS** and clear UTC bounds. Leave the value blank to list files across cases, or enter an exact, case-sensitive name, ID, version, codename or build. Open **Source and verification** for the original file, SHA-256 and field locations.
+
+| Collection-relative file | Retained fields and limits |
+| --- | --- |
+| Linux `etc/os-release` or `usr/lib/os-release` | Records the name, distribution ID, version ID, build ID, variant ID and version codename when present. Each retained assignment has a line and byte offset. Duplicate selected keys raise a warning and the last assignment takes precedence. Supports single-line UTF-8 assignments, including quoted values. No shell evaluation. |
+| macOS `System/Library/CoreServices/SystemVersion.plist` | Reads the product version and optional product name, build, version extra and user-visible version by [root dictionary key](https://github.com/apple-oss-distributions/CF/blob/main/CFUtilities.c). Accepts binary and UTF-8 XML plists. Check volume coverage for sealed or encrypted systems. |
+
+Files are limited to 128 KiB. Import regular files in an extracted collection or on a supported volume. STRATA leaves links alone. The [Linux specification](https://www.freedesktop.org/software/systemd/man/latest/os-release.html) gives the `/etc` copy precedence. STRATA preserves both files separately when collected. Declarations stay undated. Check for containers, alternate volumes and copied files before drawing conclusions about the running system. Default AI previews mask version fields.
+
+```sh
+python -m strata trace ./linux.sqlite ./mac.sqlite --mode releases
+```
+
 ### Compare software history on Linux and macOS
 
 Choose **New case → Artifact folder** for a collection or **Disk image** for a supported ext4 or APFS volume. Use one case per host. In **Combined timeline → Investigation**, choose **Packages · Linux and macOS**. Leave the value blank for all package records or enter an exact, case-sensitive name, package identifier or version. For example, `example-tool` matches all architectures and `example-tool:amd64` selects one. macOS identifier searches match individual entries in the package list. Expand **Source and verification** to check the hash, locator and recorded clock.
@@ -152,7 +167,7 @@ Use these public references to plan independent checks. The development readers 
 - Import PowerShell transcript clocks using an explicit IANA zone. Repeated local times keep both possible UTC instants. Skipped and unresolved times remain outside the UTC sequence.
 - Review packet metadata, directory changes, additional Windows artifacts and Recycle Bin companion hashes. Historical NTFS imports and offline Volatility 3 processing require separate optional installations. Neither engine is included in the standalone downloads.
 
-Windows, Linux and macOS are supported **examiner systems**. This version reads NTFS disk volumes and selected extracted artifacts. It does not open ext4 or APFS volumes directly. Existing cases require no conversion. To index additional artifacts or reinterpret a transcript clock, import the source into a new case.
+Windows, Linux and macOS are supported **examiner systems**. The 0.24.0 release reads NTFS disk volumes and selected extracted artifacts. For the additional ext4 and APFS readers, see [the development checkout](#review-linux-and-macos-evidence-in-the-development-checkout). Existing cases require no conversion. To index additional artifacts or reinterpret a transcript clock, import the source into a new case.
 
 ## Run the standalone app
 

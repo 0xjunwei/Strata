@@ -53,13 +53,15 @@ def _unix_folders(root):
         case.build(folder, output)
         paths.append(output)
     for mode, kinds in unix_artifacts.PLATFORMS.items():
-        if mode in ("ext4", "apfs"):
+        if mode in ("ext4", "apfs", "releases"):
             continue
         records = investigation.scan(paths, mode)["records"]
         check({row["kind"] for row in records} == set(kinds) and
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    releases = investigation.scan(paths, "releases")["records"]
+    check(len(releases) == 2 and all(r["time"] is None for r in releases), "OS version declarations")
     packages = investigation.scan(paths, "packages")["records"]
     check(len(packages) == 3 and packages[0]["time"] == "2025-10-26T01:15:00.1250000Z"
           and all(r["time"] is None for r in packages[1:]), "Package history clocks")

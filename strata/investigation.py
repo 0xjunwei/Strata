@@ -121,6 +121,9 @@ def _match(mode, key, row, data):
             return {}
         if not key:
             return {"Observation": action}
+        if kind in case.unix_artifacts.RELEASES:
+            return {label: value for label, value in data.items()
+                    if label in case.unix_artifacts.os_release.FIELDS and value == key}
         if kind in case.unix_artifacts.PACKAGES:
             identifiers = data.get("Package identifiers")
             if isinstance(identifiers, str) and key in identifiers.split(", "):
@@ -444,6 +447,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    "Quarantine records and launchd settings do not prove execution. Check the original database for WAL changes."))
     if mode in ("ext4", "apfs"):
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
+    if mode == "releases":
+        limits = ("Clear UTC bounds to see undated version declarations. Compare each file separately. "
+                  "Verify the booted system and host independently. Containers and alternate volumes may differ.")
     if mode == "packages":
         limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")

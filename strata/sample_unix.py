@@ -25,6 +25,10 @@ def put(root, name, data):
 
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
+    put(linux, "usr/lib/os-release", b'NAME="Example Linux"\r\nID=example\r\nVERSION_ID="12.1"\r\n')
+    put(mac, "System/Library/CoreServices/SystemVersion.plist", plistlib.dumps(
+        {"ProductName": "Example OS", "ProductVersion": "14.2", "ProductBuildVersion": "23X001"},
+        fmt=plistlib.FMT_BINARY))
     put(linux, "var/log/dpkg.log.1", DPKG)
     put(mac, "Library/Receipts/InstallHistory.plist", HISTORY)
     put(linux, "var/log/auth.log", (
