@@ -104,6 +104,7 @@ def system(start=2, *, activity=False):
                   "Start": start, "Type": 16, "ObjectName": "LocalSystem"},
     }
     if activity:
+        keys[r"ControlSet001\Control\ComputerName\ComputerName"] = {"ComputerName": "DEMO"}
         keys[r"ControlSet001\Services\bam\State\UserSettings" + "\\" + SID] = {
             r"\Device\HarddiskVolume3\Tools\example.exe": pack("<Q16x", _time(9, 10, 4)),
         }

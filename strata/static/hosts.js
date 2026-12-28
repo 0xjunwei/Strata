@@ -28,9 +28,14 @@
   }
   function source(row){
     const file=row.source.split(/[\\/]/).pop();
+    const hive=row.system_hive;
+    const detail=(key,value)=>value==null?"":'<span>'+esc(key)+'</span><code>'+esc(String(value))+'</code>';
+    const replay=hive?Object.entries(hive).map(([key,value])=>
+      key==="Applied Registry logs" && Array.isArray(value)?
+        registryLogFields(value).map(([label,text])=>detail(label,text)).join(""):detail(key,value)).join(""):"";
     return '<details class="hostSource"><summary title="'+esc(row.source)+'">Source '+esc(row.source_id)+
       ' · <bdi>'+esc(file)+'</bdi></summary><div><bdi>'+esc(row.source).replaceAll("/","/<wbr>")+'</bdi>'+
-      '<span>SHA-256</span><code>'+esc(row.sha256||"Unavailable")+'</code></div></details>';
+      detail(hive?"Main hive SHA-256":"SHA-256",row.sha256||"Unavailable")+replay+'</div></details>';
   }
   function nameField(value){
     return value?'<strong><bdi>'+esc(value)+'</bdi></strong>':'<span class="hostMissing">Unavailable</span>';
@@ -61,7 +66,9 @@
     return '<div class="hostGrid hostRow hostSetting">'+
       '<div class="hostComputer"><small>Configured name</small>'+nameField(row.name)+'</div>'+
       '<div class="hostRole">'+esc(row.role)+'</div>'+
-      '<div class="hostSettingPath">'+esc(row.kind)+' · Undated<code>'+esc(row.locator)+'</code></div>'+
+      '<div class="hostSettingPath">'+esc(row.kind)+' · Undated'+
+      (row.system_hive?' · '+esc(row.system_hive["Registry view"]):'')+
+      '<code>'+esc(row.locator).replaceAll("\\","\\<wbr>")+'</code></div>'+
       '<div class="hostLog"><button type="button" data-host-record="'+index+'">Case record '+esc(String(row.id))+
         ' ›</button>'+source(row)+'</div></div>';
   }
@@ -120,7 +127,7 @@
     $("hostChanges").setAttribute("aria-pressed",String(scope==="changes"));
     $("hostConfigured").setAttribute("aria-pressed",String(scope==="configured"));
     $("hostHelp").textContent=scope==="configured"?
-      "Each row shows one Linux or macOS file setting. Question marks in Linux templates stay literal. Open a case record to verify the source or add a note.":
+      "Each row shows one setting. Windows key timestamps cannot date a rename. Linux templates stay literal. Open a case record to verify the source or add a note.":
       (names?
       "Each row shows one Computer name in one log. ":
       "EventLog 6011 reports the previous and new names separately from the Computer field. Search checks all three names. ")+
@@ -174,7 +181,7 @@
   $("hosts").onclick=()=>{
     page("hosts");
     if(!response){
-      if(!version && info?.sources.some(s=>["Linux hostname","macOS computer names"].includes(s.kind)) &&
+      if(!version && info?.sources.some(s=>["Windows computer names","Linux hostname","macOS computer names"].includes(s.kind)) &&
          !info.sources.some(s=>s.kind==="Windows events")) scope="configured";
       load();
     }

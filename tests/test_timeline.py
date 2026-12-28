@@ -193,7 +193,9 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(report["strata"], __version__)
         self.assertEqual(report["filters"], {"reference": "8:3", "activity": "rename"})
         sources = report["case"]["sources"]
-        self.assertEqual(sum(s["kind"] not in case.EXTRA for s in sources), 29)
+        self.assertEqual(sum(s["kind"] not in case.EXTRA for s in sources), 30)
+        names, = [s for s in sources if s["kind"] == case.configured_names.WINDOWS]
+        self.assertEqual(names["n"], 1)
         self.assertCountEqual([s["kind"] for s in sources if s["kind"] in case.EXTRA],
                               [case.device_history.BAGS, case.device_history.SYSTEM])
         a, b = report["records"]

@@ -34,7 +34,7 @@ HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION)
 PACKAGES = (DPKG, INSTALL)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,),
-             "releases": RELEASES, "hostnames": HOSTNAMES}
+             "releases": RELEASES, "hostnames": configured_names.KINDS}
 CONFIGS = (SERVICE, CRON, LAUNCH)
 FIELDS = frozenset((
     *os_release.FIELDS, *configured_names.FIELDS,

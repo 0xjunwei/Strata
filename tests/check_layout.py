@@ -511,6 +511,44 @@ class WorkbenchLayout(unittest.TestCase):
                 if width == 320:
                     page.click("#reset")
 
+    def test_windows_configured_name_replay(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.url)
+                self.navigate(page, "hosts")
+                page.press("#hostConfigured", "Enter")
+                row = page.locator(".hostSetting")
+                row.wait_for()
+                self.assertEqual(row.count(), 1)
+                row.locator("summary").press("Enter")
+                for marker in ("DEMO", "ControlSet001", "Key last write FILETIME", "Replayed",
+                               "Main hive SHA-256", "Recovered hive SHA-256", "SYSTEM.LOG1", "Log SHA-256"):
+                    self.assertIn(marker, row.inner_text())
+                self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                row.locator("button").press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                for marker in ("DEMO", "Registry reconstruction", "Main hive SHA-256", "Undated snapshot"):
+                    self.assertIn(marker, page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("c")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "hostnames")
+                page.fill("#traceValue", "DEMO")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                for field in ("ControlSet001", "Replayed", "Main hive SHA-256", "SYSTEM.LOG1", "Log SHA-256"):
+                    self.assertIn(field, hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_configured_names_keyboard_and_cross_case(self):
         from strata.sample_unix import fixtures
 
