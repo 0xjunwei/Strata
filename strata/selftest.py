@@ -226,6 +226,8 @@ def _task_exports(root):
         byte = case.memory_layout.lookup(db, file_offset="4099")
         end = case.memory_layout.lookup(db, address="0xffffffff")
     check(hit["details"]["Recorded address"] == byte["lookup"]["address"] == "0xfffff003"
+          and hit["details"]["ELF program header index"] == "2" and byte["segment"]["p_align"] == "4096"
+          and end["segment"]["program_header_index"] == 2 and end["lookup"]["file_offset"] is None
           and byte["segment"]["p_paddr"] == "0x13570000" and end["lookup"]["status"] == "Unbacked",
           "ELF32 ARM address provenance and final virtual byte")
     source = root / "linux.core"

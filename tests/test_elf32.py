@@ -129,6 +129,11 @@ class ELF32(unittest.TestCase):
             self.assertEqual(row["details"]["Recorded address"], addr)
             self.assertEqual(row["details"]["Capture SHA-256"], sha256(raw).hexdigest())
             self.assertEqual(row["details"]["File offset"], "4099")
+            self.assertEqual(row["details"]["ELF program header index"], "2")
+            self.assertEqual(row["details"]["ELF entry bytes"], "32" if bits == 32 else "56")
+            self.assertEqual(row["details"]["ELF table offset"], "52" if bits == 32 else "64")
+            self.assertEqual(row["details"]["ELF p_offset"], "4096")
+            self.assertEqual(row["details"]["ELF p_align"], "4096")
             with closing(readonly(path)) as db:
                 self.assertEqual(timeline.page(db, {"time_scope": "dated"})["total"], 0)
                 self.assertEqual(timeline.page(db, {"time_scope": "undated"})["total"], 1)
@@ -141,7 +146,8 @@ class ELF32(unittest.TestCase):
         self.assertEqual(len(result["records"]), 2)
         for fmt in ("csv", "json"):
             data = b"".join(combined.export(paths, query, lambda _: self.notes, fmt, result["fingerprint"]))
-            for term in (b"0xfffff003", b"0xffff800000001003", b"Compare header", b"ELF flags", b"File offset 4099"):
+            for term in (b"0xfffff003", b"0xffff800000001003", b"Compare header", b"ELF flags",
+                         b"ELF p_offset", b"ELF p_align", b"ELF program header index", b"File offset 4099"):
                 self.assertIn(term, data)
             self.assertNotIn(b"OMIT_", data)
 

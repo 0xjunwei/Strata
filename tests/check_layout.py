@@ -543,6 +543,12 @@ class WorkbenchLayout(unittest.TestCase):
                     field.press("Enter")
                     panel.locator("output").filter(has_text=expected).wait_for()
                 self.assertIn("ELF flags r-x", panel.inner_text())
+                self.assertIn("Header index 2", panel.locator("output").inner_text())
+                self.assertIn("ELF header indices start at 0", panel.inner_text())
+                first = panel.locator("article").first.inner_text()
+                for label in ("Segment 1", "PT_LOAD · Header index 1", "Recorded p_offset 4096", "p_align 4096",
+                              "No bytes in file"):
+                    self.assertIn(label, first)
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
                 self.assertEqual(panel.locator("output").text_content(), "")
@@ -618,6 +624,10 @@ class WorkbenchLayout(unittest.TestCase):
                             self.assertEqual(event.value.path().read_bytes(), memory_layout.export(db, fmt))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                if raw.startswith(b"\x7fELF"):
+                    self.assertIn("PT_LOAD · Header index 2", result.inner_text())
+                    self.assertIn("Recorded p_offset 4096", result.inner_text())
+                    self.assertIn("p_align 4096", result.inner_text())
                 if len(expected["parts"]) > 10:
                     result.get_by_role("button", name="Next parts").press("Enter")
                     self.assertIn("Parts 11–20 of 26", result.inner_text())

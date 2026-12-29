@@ -535,3 +535,26 @@ test("profile event labels escape stored text and retain code zero and exact rec
   assert.doesNotMatch(html,/<host>|<bad>/);
   assert.equal(page.profileEventLabels({...details, Category:"Service"}).length,0);
 });
+
+test("ELF load citations keep slot zero, exact alignment and an unmapped p_offset separate", () => {
+  const map={file_size:"8192",coverage:{Layout:"ELF64 core · x86_64","ELF table offset":"64"},segments:[
+    {segment:1,program_header_index:0,header_offset:"64",address_start:"0x1000",address_end:"0x1fff",
+     file_bytes:"0",mapped_start:null,file_offset:null,p_offset:"4096",p_align:"9223372036854775808"},
+    {segment:2,program_header_index:2,header_offset:"176",address_start:"0x3000",address_end:"0x3fff",
+     file_bytes:"4096",mapped_start:"0x3000",file_offset:"4096",p_offset:"4096",p_align:"1"}
+  ]};
+  const result=page.memoryRange(map,"address","0xfff","0x3001");
+  const [gap,empty,,backed]=result.parts;
+  assert.equal(gap.program_header_index,null);
+  assert.equal(empty.file_offset,null);
+  assert.equal(empty.p_offset,"4096");
+  assert.equal(backed.program_header_index,2);
+  assert.match(page.elfLoadLines(empty),/Header index 0/);
+  assert.match(page.elfLoadLines(empty),/9223372036854775808/);
+  assert.match(page.memoryRangeCSV(result),/program_header_index,p_offset,p_align/);
+  assert.match(page.memoryByte(map,"address","4096"),/Header index 0 · Unbacked/);
+  assert.match(page.memoryByte(map,"offset","4096"),/Header index 2/);
+  assert.match(page.elfLoadNote({Layout:map.coverage.Layout}),/not indexed/);
+  assert.equal(page.elfLoadLines({}),"");
+  assert.doesNotMatch(page.elfLoadLines({...empty,p_offset:"<untrusted>"}),/<untrusted>/);
+});

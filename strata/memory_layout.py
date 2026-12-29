@@ -111,6 +111,39 @@ class Layout:
                    if region.paddr is not None else {}), **fields}
 
 
+_ELF_LOAD_FIELDS = ("program_header_index", "p_offset", "p_align")
+_ELF_TABLE_FIELDS = ("ELF table offset", "ELF entry bytes", "ELF program headers", "PT_NOTE headers", "PT_NULL headers")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ELFLoad(Range):
+    slot: int
+    alignment: int
+
+    def row(self):
+        # p_offset is a header value even if no byte in this segment is stored.
+        return {**super().row(), "program_header_index": self.slot,
+                "p_offset": str(self.file), "p_align": str(self.alignment)}
+
+
+@dataclass(frozen=True)
+class ELFCore(Layout):
+    table: int
+    width: int
+    notes: int
+    nulls: int
+
+    def summary(self):
+        return {**super().summary(), "ELF table offset": str(self.table), "ELF entry bytes": self.width,
+                "ELF program headers": len(self.ranges) + self.notes + self.nulls,
+                "PT_NOTE headers": self.notes, "PT_NULL headers": self.nulls}
+
+    def locate(self, region, offset):
+        return {**super().locate(region, offset), "ELF program header index": str(region.slot),
+                "ELF table offset": str(self.table), "ELF entry bytes": str(self.width),
+                "ELF p_offset": str(region.file), "ELF p_align": str(region.alignment)}
+
+
 def _read(stream, offset, length):
     stream.seek(offset)
     data = stream.read(length)
@@ -171,6 +204,7 @@ def _elf(stream, size, check):
         raise ValueError("Invalid, truncated or excessive ELF program header table.")
     spans = [(0, table + count * width)]
     ranges = []
+    notes = nulls = 0
     for i in range(count):
         check()
         pos = table + i * width
@@ -181,12 +215,14 @@ def _elf(stream, size, check):
         else:
             tag, flags, file, base, physical, backed, extent, align = fields
         if tag == 0:  # PT_NULL
+            nulls += 1
             continue
         if tag not in (1, 4) or file + backed > min(size, address_limit):
             raise ValueError("Unsupported ELF program header or truncated data.")
         if backed:
             spans.append((file, backed))
         if tag == 4:  # PT_NOTE can contain registers and arguments.
+            notes += 1
             continue
         if not extent or backed > extent or base + extent > address_limit or flags & ~7:
             raise ValueError("Invalid ELF load range or unsupported permissions.")
@@ -197,11 +233,13 @@ def _elf(stream, size, check):
         perms = "".join(letter if flags & bit else "-" for bit, letter in ((4, "r"), (2, "w"), (1, "x")))
         # The Linux process core writer sets p_paddr to zero. Preserve it as
         # a segment field and never use it for physical address translation.
-        ranges.append(Range(len(ranges)+1, pos, file, backed, base, extent, paddr=physical, permissions=perms))
+        ranges.append(ELFLoad(len(ranges)+1, pos, file, backed, base, extent, paddr=physical,
+                              permissions=perms, slot=i, alignment=align))
     if not any(r.length for r in ranges):
         raise ValueError("No file-backed ELF load ranges.")
     _disjoint(spans)
-    return Layout("linux", f"ELF{bits} core · {arch}", "Virtual address", tuple(ranges), size)
+    return ELFCore("linux", f"ELF{bits} core · {arch}", "Virtual address", tuple(ranges), size,
+                   table, width, notes, nulls)
 
 
 def _mach(stream, size, check):
@@ -401,6 +439,12 @@ def _stored_range(raw, index, size, name, *, mach=False):
         if max(protections) >= 1 << 32:
             raise ValueError("Invalid Mach-O protection value in segment map.")
     region = Range(index, header, file, length, base, last - base + 1, high, physical, permissions, protections)
+    if name in ELF_LAYOUTS and any(k in row for k in _ELF_LOAD_FIELDS):
+        slot = row.get("program_header_index")
+        if type(slot) is not int or not 0 <= slot < LIMIT:
+            raise ValueError("Invalid ELF program header index.")
+        region = ELFLoad(index, header, _number(row.get("p_offset")), length, base, last - base + 1,
+                         paddr=physical, permissions=permissions, slot=slot, alignment=_number(row.get("p_align")))
     if row != region.row():
         raise ValueError("Inconsistent segment map. Verify the case.")
     return region
@@ -447,18 +491,37 @@ def _validate_system_info(coverage, regions, size):
         raise ValueError("Inconsistent minidump system information.")
 
 
-def _check_elf_map(regions, bits, size):
+def _check_elf_map(regions, bits, size, coverage):
     """Validate persisted ELF load order, field widths and program header positions."""
     elf, program = (ELF32, PROGRAM32) if bits == 32 else (ELF64, PROGRAM64)
     limit = 1 << bits
-    first = regions[0].header
-    end = regions[-1].header + program.size
+    # Older maps retained only the load header offsets. Never guess where
+    # the table started or how many non-load headers were present.
+    indexed = any(k in coverage for k in _ELF_TABLE_FIELDS)
+    if indexed:
+        first = _number(coverage.get("ELF table offset"))
+        width, count, notes, nulls = (coverage.get(k) for k in _ELF_TABLE_FIELDS[1:])
+        if (any(type(n) is not int or n < 0 for n in (width, count, notes, nulls))
+                or width != program.size or count != len(regions) + notes + nulls or count > LIMIT
+                or str(first) != coverage["ELF table offset"]):
+            raise ValueError("Inconsistent ELF program header inventory.")
+        end = first + count * width
+    else:
+        first = regions[0].header
+        end = regions[-1].header + program.size
     if (first < elf.size or first % (bits // 8) or end > min(size, limit)
             or end - first > LIMIT * program.size or not any(r.length for r in regions)):
         raise ValueError("Inconsistent ELF program headers. Verify the case.")
     previous = -1
     address = 0
     for r in regions:
+        if indexed != isinstance(r, ELFLoad):
+            raise ValueError("Incomplete ELF load citations.")
+        if indexed:
+            a = r.alignment
+            if (r.slot >= count or first + r.slot * width != r.header or r.file >= limit or r.file > size
+                    or a >= limit or a > 1 and (a & (a - 1) or (r.base - r.file) % a)):
+                raise ValueError("Inconsistent ELF load citation. Verify the case.")
         # PT_NOTE and PT_NULL may occupy slots between load headers.
         if (r.header <= previous or (r.header - first) % program.size or r.base < address
                 or r.size >= limit or r.base + r.size > limit or r.paddr >= limit
@@ -511,7 +574,9 @@ def page(db, offset=0, limit=PAGE):
             raise ValueError("Incomplete segment inventory.")
         regions.append(_stored_range(raw, i, size, name, mach=mach))
     if name in ELF_LAYOUTS:
-        _check_elf_map(regions, ELF_LAYOUTS[name], size)
+        _check_elf_map(regions, ELF_LAYOUTS[name], size, coverage)
+    elif any(k in coverage for k in _ELF_TABLE_FIELDS):
+        raise ValueError("Unexpected ELF program header inventory.")
     _disjoint((r.base, r.size) for r in regions)
     _disjoint((r.file, r.length) for r in regions if r.length)
     _validate_system_info(coverage, regions, size)
@@ -539,6 +604,8 @@ def export(db, fmt):
               "mapped_start", "missing_bytes", "high_vm", "p_paddr", "permissions")
     if "Mach-O protections" in data["coverage"]:
         fields += _MACH_FIELDS
+    if "program_header_index" in data["segments"][0]:
+        fields += _ELF_LOAD_FIELDS
     writer.writerow(["source", "sha256", "file_size", "layout", "address_role", *fields, "coverage_json"])
     report = data["coverage"]
     context = [data["source"], data["sha256"], data["file_size"], report["Layout"], report["Address role"]]
@@ -572,6 +639,9 @@ def _intervals(rows, address, size):
 def _parts(rows, address, size, start, stop):
     gap = "Outside declared ranges" if address else "Outside file-backed segments"
     keys = _CITATION + (_MACH_FIELDS if "initprot" in rows[0] else ())
+
+    if "program_header_index" in rows[0]:
+        keys += _ELF_LOAD_FIELDS
 
     def part(lo, hi, status, row=None):
         count = hi - lo

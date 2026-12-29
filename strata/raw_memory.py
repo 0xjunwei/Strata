@@ -100,9 +100,32 @@ def read(stream, emit, warn, *, system, digest, check, layout=None):
 
 
 def citation(details):
-    return {k: v for k in FIELDS if (
+    fields = {k: v for k in FIELDS if (
         isinstance(v := details.get(k), str) and 0 < len(v) <= 256 and v.isprintable()
         or k == "Banner bytes" and type(v) is int and 0 < v <= WIDTH)}
+    if fields.get("Layout", "").startswith(("ELF32 core", "ELF64 core")):
+        fields.update(_elf_citation(details))
+    return fields
+
+
+def _elf_citation(details):
+    """Cite new load fields together only when they agree with the original locator."""
+    from .memory_layout import ELF_LAYOUTS, LIMIT as HEADER_LIMIT, PROGRAM32, PROGRAM64
+
+    bits = ELF_LAYOUTS.get(details["Layout"])
+    if not bits:
+        return {}
+    keys = ("ELF program header index", "ELF table offset", "ELF entry bytes", "ELF p_offset", "ELF p_align")
+    values = [details.get(k) for k in keys]
+    if any(not isinstance(v, str) or not re.fullmatch(r"0|[1-9][0-9]{0,19}", v) for v in values):
+        return {}
+    slot, table, width, file, align = map(int, values)
+    header = table + slot * width
+    if (slot >= HEADER_LIMIT or width != (PROGRAM32 if bits == 32 else PROGRAM64).size
+            or header + width > 1 << bits or max(file, align) >= 1 << bits or align & (align-1)
+            or details.get("Header offset") != str(header) or details.get("Segment file offset") != str(file)):
+        return {}
+    return dict(zip(keys, values, strict=True))
 
 
 def check_flat(path, opener):

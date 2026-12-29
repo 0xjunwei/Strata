@@ -47,8 +47,10 @@ $("families").addEventListener("click",async event=>{
       '<a download href="memory-map.csv" aria-label="Export all segments as CSV">CSV</a>'+
       '<a download href="memory-map.json" aria-label="Export all segments as JSON">JSON</a></div>'+
       (offset?page("Previous",Math.max(0,offset-25)):"")+(end<total?page("Next",end):"")+
+      elfLoadNote(coverage)+
       segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
         '<code>'+esc(r.address_start)+' – '+esc(r.address_end)+'</code>'+
+        elfLoadLines(r)+
         segmentProtection(r)+
         '<p>'+header+' '+esc(r.header_offset)+' · '+esc(r.missing_bytes)+' unbacked bytes</p>'+
         (r.file_offset==null?'<p>No bytes in file</p>':
@@ -66,6 +68,19 @@ $("families").addEventListener("click",async event=>{
     else rows.firstElementChild.focus();
   }
 });
+
+function elfLoadNote(coverage){
+  if(!/^ELF(32|64) core/.test(coverage.Layout)) return "";
+  if(coverage["ELF table offset"]==null) return "<p>Program header indices and alignment were not indexed in this case.</p>";
+  return "<p>ELF header indices start at 0 and include non-load entries. Segment numbers start at 1 and count loads only. "+
+    "A recorded p_offset alone does not establish file backing.</p>";
+}
+
+function elfLoadLines(row){
+  if(row.program_header_index==null) return "";
+  return "<code>PT_LOAD · Header index "+esc(String(row.program_header_index))+"</code>"+
+    "<code>Recorded p_offset "+esc(row.p_offset)+"</code><code>p_align "+esc(row.p_align)+"</code>";
+}
 
 function memoryMapControls(role){
   return '<section class="memoryMap"><button type="button" aria-expanded="false" data-map="0">Review segments</button>'+
@@ -130,7 +145,10 @@ function memoryRange(map,by,raw,count){
       ...(map.coverage["Mach-O protections"]?{
         initprot:row?.initprot??null,maxprot:row?.maxprot??null,
         initial_rwx:row?.initial_rwx??null,maximum_rwx:row?.maximum_rwx??null,
-        protection_warning:row?.protection_warning??null}:{})});
+        protection_warning:row?.protection_warning??null}:{}),
+      ...(map.segments[0]?.program_header_index!=null?{
+        program_header_index:row?.program_header_index??null,p_offset:row?.p_offset??null,p_align:row?.p_align??null
+      }:{})});
     cursor=end;
   }
   intervals.sort((a,b)=>a.lo<b.lo?-1:a.lo>b.lo?1:0);
@@ -148,7 +166,8 @@ function memoryRange(map,by,raw,count){
 
 function memoryByte(map,by,raw){
   try {
-    const [p]=memoryRange(map,by,raw,"1").parts, label="Segment "+p.segment+" · ";
+    const [p]=memoryRange(map,by,raw,"1").parts, label="Segment "+p.segment+" · "+
+      (p.program_header_index!=null?"Header index "+p.program_header_index+" · ":"");
     const extra=machProtectionLines(p);
     if(p.protection_warning) extra.push(p.protection_warning);
     const suffix=extra.length?" · "+extra.join(" · "):"";
@@ -187,10 +206,12 @@ function showMemoryRange(panel,data,offset=0){
     '<p tabindex="-1" role="status">Parts '+num(offset+1)+"–"+num(end)+" of "+num(parts.length)+'</p>'+
     machProtectionNote(coverage)+
     (offset?button("Previous parts",offset-10):"")+(end<parts.length?button("Next parts",end):"")+
+    elfLoadNote(coverage)+
     parts.slice(offset,end).map(p=>'<article><strong>'+esc(p.status)+'</strong> · '+esc(p.bytes)+
       (p.bytes==="1"?" byte":" bytes")+line(coverage["Address role"],p.address_start,p.address_end)+
       line("File offset",p.file_offset,p.file_end)+
       (p.segment?'<p>Segment '+esc(p.segment)+' · '+header+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+
+      elfLoadLines(p)+
       segmentProtection(p)+
       '</article>').join("");
   panel.onclick=event=>{

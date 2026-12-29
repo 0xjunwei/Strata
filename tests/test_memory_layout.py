@@ -237,7 +237,9 @@ class Segments(unittest.TestCase):
         with self.assertRaises(ValueError):
             memory_layout.inspect(BytesIO(raw[:-1]))
         # Both address and file offset have the same nonzero remainder modulo 8192.
-        self.assertEqual(memory_layout.inspect(BytesIO(changed(raw, 224, "Q", 8192))), info)
+        aligned = memory_layout.inspect(BytesIO(changed(raw, 224, "Q", 8192)))
+        self.assertEqual(aligned.summary(), info.summary())
+        self.assertEqual(aligned.ranges[1].row(), {**info.ranges[1].row(), "p_align": "8192"})
         # Preserve nonzero p_paddr as recorded, never treat it as the virtual mapping.
         atypical = changed(raw, 200, "Q", 0xdead0000)
         info = memory_layout.inspect(BytesIO(atypical))
