@@ -310,7 +310,11 @@ class MemoryRanges(unittest.TestCase):
         self.assertEqual([p["header_offset"] for p in result["parts"]], [None, "116", None, "100", None])
         self.assertEqual([p["bytes"] for p in result["parts"]], ["1", "6", "42", "13", "1"])
         self.assertEqual(result["selection"]["file_backed_bytes"], "19")
-        self.assertEqual(layout.lookup(db, address="0x4000", length="6")["parts"][0], result["parts"][1])
+        address = layout.lookup(db, address="0x4000", length="6")["parts"][0]
+        self.assertEqual({**address, "region_kind": "Memory data", "region_offset": "208", "region_end": "213",
+                          "region_command_index": None, "region_program_header_index": None,
+                          "region_header_offset": "56", "region_directory_index": 2, "region_stream_type": 5},
+                         result["parts"][1])
         for fmt in ("csv", "json"):
             self.assertNotIn(b"OMIT_", layout.export_range(result, fmt))
 

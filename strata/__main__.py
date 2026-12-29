@@ -9,7 +9,7 @@ import webbrowser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import __version__, case, elf_file, mach_file, sample
+from . import __version__, case, elf_file, mach_file, minidump_file, sample
 from .images import open_image
 from .library import DEFAULT_RECENT_LIMIT, MAX_RECENT_LIMIT
 from .manager import Manager
@@ -156,6 +156,8 @@ def main():
     ranges.add_argument("--format", choices=("csv", "json"), default="json",
                         help="Export the complete map or a selected range. Single-byte lookups without --length use JSON only.")
     target = ranges.add_mutually_exclusive_group()
+    target.add_argument("--minidump-file", choices=minidump_file.SCOPES,
+                        help="Account for Windows minidump directory entries, streams, memory and unclassified bytes.")
     target.add_argument("--mach-file", choices=mach_file.SCOPES,
                         help="Review Mach-O commands, segment data, note locations and unclassified bytes.")
     target.add_argument("--elf-file", choices=elf_file.SCOPES,
@@ -207,11 +209,13 @@ def main():
     if args.command == "memory-map":
         from .manager import readonly
         with closing(readonly(args.case)) as db:
-            if args.elf_file is not None or args.mach_file is not None:
+            for scope, reader in ((args.elf_file, elf_file), (args.mach_file, mach_file),
+                                  (args.minidump_file, minidump_file)):
+                if scope is None:
+                    continue
                 if args.length is not None:
                     raise ValueError("Use --length only with --address or --file-offset.")
-                reader = mach_file if args.mach_file else elf_file
-                sys.stdout.buffer.write(reader.export(db, {"scope": args.elf_file or args.mach_file}, args.format))
+                sys.stdout.buffer.write(reader.export(db, {"scope": scope}, args.format))
                 return
             if args.gaps is not None:
                 if args.length is not None:

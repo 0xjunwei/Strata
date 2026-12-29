@@ -1375,7 +1375,8 @@ class WorkbenchLayout(unittest.TestCase):
                         continue
                     result.get_by_role("button", name=f"{label} · Part {part}", exact=True).press("Enter")
                     focused = result.locator("article:focus")
-                    self.assertIn(f"Part {part} · " + expected["parts"][part-1]["status"], focused.inner_text())
+                    target = expected["parts"][part-1]
+                    self.assertIn(f"Part {part} · " + (target.get("region_kind") or target["status"]), focused.inner_text())
                     self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 for fmt in ("csv", "json"):
                     with page.expect_download() as event:
@@ -1606,6 +1607,56 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIsNone(parts[1]["file_offset"])
                     self.assertEqual((parts[0]["header_offset"], parts[2]["page_count"]), ("152", "2"))
                     self.assertIn(sha256(raw).hexdigest(), payload)
+
+    def test_minidump_stream_directory(self):
+        from strata import minidump_file, sample_tasks
+
+        for width in (320, 1366):
+            source = self.case_file.parent / f"directory{width}.dmp"
+            source.write_bytes(sample_tasks.minidump(wide=width == 1366, system_info=True))
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, fmt="memory", memory_os="windows")
+            source.rename(source.with_suffix(".offline"))
+            with closing(manager.readonly(path)) as db:
+                expected = {fmt: minidump_file.export(db, {"scope": "streams"}, fmt) for fmt in ("csv", "json")}
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base + self.app.register(path))
+                self.navigate(page, "coverage")
+                panel = page.locator(".memoryMap")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
+                field = panel.get_by_role("textbox", name="Start")
+                field.fill("161")
+                field.press("Enter")
+                panel.locator("output").filter(has_text="Other stream").wait_for()
+                self.assertIn("Entry index 0 at offset 32 · Type 10", panel.locator("output").inner_text())
+                panel.get_by_role("button", name="Review minidump file coverage").press("Enter")
+                table = panel.get_by_role("table", name="Minidump file regions in file order")
+                table.wait_for()
+                for text in ("0 · 32", "Directory entry", "Unclassified", "0xffff80000000200c", "Descriptor"):
+                    self.assertIn(text, table.inner_text())
+                self.assertNotIn("OMIT_", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                filters = panel.get_by_role("group", name="File region filter")
+                filters.get_by_role("button", name="Stream spans").press("Enter")
+                filters.locator('[data-file-scope="streams"][aria-pressed=true]').wait_for()
+                self.assertTrue(panel.locator(".coreFile [role=status]").evaluate("e=>e===document.activeElement"))
+                self.assertEqual(table.locator("tbody tr").count(), 3)
+                self.assertIn("System info", table.inner_text())
+                self.assertIn("CommentStreamA", table.inner_text())
+                self.assertNotIn("Memory data", table.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        panel.get_by_role("link", name="Export matching file regions as "+fmt.upper()).press("Enter")
+                    self.assertEqual(download.value.path().read_bytes(), expected[fmt])
+                panel.get_by_role("button", name="Back to segments").press("Enter")
+                panel.get_by_role("button", name="Review minidump file coverage").wait_for()
 
     def test_minidump_map_only(self):
         from strata import sample_tasks

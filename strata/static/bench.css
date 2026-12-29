@@ -379,7 +379,20 @@
 .mappedFamily>.sources,.sources:has(.captureCheck form:not([hidden])){max-height:none;overflow:visible}
 .coreFile{container-type:inline-size;color:#334f69;min-width:0}
 .coreToolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
-.coreToolbar .mapExports{margin:0}
+.coreToolbar .mapExports{margin:0;max-width:100%}
+@container (min-width:411px){
+  .coreToolbar .mapExports{min-width:18em;justify-content:flex-end;flex-wrap:nowrap;white-space:nowrap}
+}
+.coreFile [role=group]{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.coreFile [role=group] button{margin:0;font-size:13px;padding:7px 10px;overflow-wrap:anywhere}
+.coreFile [aria-pressed=true]{text-decoration:underline;text-underline-offset:3px}
+@container (max-width:730px){
+  .coreFile [role=group]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@container (max-width:410px){
+  .coreFile [role=group]{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .coreFile [role=group] button{padding:7px 4px}
+}
 .coreFile p[role=status]{margin:12px 0;scroll-margin-top:86px;font-variant-numeric:tabular-nums}
 .coreFile table{width:100%;margin:12px 0;border-collapse:collapse;table-layout:fixed}
 .coreFile th,.coreFile td{border-bottom:1px solid #d9e3ed;padding:10px;text-align:right}
@@ -390,10 +403,10 @@
 .coreFile td bdi{font:13px/1.5 var(--mono);color:#193c5c}
 .coreFile td span{display:none}
 @container (min-width:791px){
-  .coreFile .mach th:first-child{width:21%}
-  .coreFile .mach th:nth-child(4){width:10%}
-  .coreFile .mach th:nth-child(5){width:17%}
-  .coreFile .mach th:last-child{width:26%}
+  .coreFile :is(.mach,.minidump) th:first-child{width:21%}
+  .coreFile :is(.mach,.minidump) th:nth-child(4){width:10%}
+  .coreFile :is(.mach,.minidump) th:nth-child(5){width:17%}
+  .coreFile :is(.mach,.minidump) th:last-child{width:26%}
 }
 @container (max-width:790px){
   .coreFile table,.coreFile tbody,.coreFile tr{display:block}

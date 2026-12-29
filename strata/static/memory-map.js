@@ -38,7 +38,7 @@ $("families").addEventListener("click",async event=>{
   panel.setAttribute("aria-busy","true");
   try {
     if(button.dataset.fileScope){
-      const route=button.dataset.core==="mach"?"mach-file":"elf-file";
+      const route={mach:"mach-file",elf:"elf-file",minidump:"minidump-file"}[button.dataset.core];
       rows.innerHTML=coreFileHTML(await api(route,{scope:button.dataset.fileScope,offset:button.dataset.map}));
       return;
     }
@@ -65,6 +65,8 @@ $("families").addEventListener("click",async event=>{
       '<a download href="memory-map.json" aria-label="Export all segments as JSON">JSON</a></div>'+
       '<button type="button" data-map="0" data-gaps="all">Review address gaps</button>'+
       (coverage["PT_NOTE index SHA-256"]?'<button type="button" data-map="0" data-file-scope="all" data-core="elf">Review ELF file coverage</button>':
+       coverage["Minidump directory SHA-256"]?'<button type="button" data-map="0" data-file-scope="all" data-core="minidump">Review minidump file coverage</button>':
+       coverage.Layout.startsWith("Minidump")?'<p>Stream directory unavailable. Import into a new case for file coverage.</p>':
        coverage["Mach-O command index SHA-256"]?'<button type="button" data-map="0" data-file-scope="all" data-core="mach">Review Mach-O file coverage</button>':"")+
       (offset?page("Previous",Math.max(0,offset-25)):"")+(end<total?page("Next",end):"")+
       elfLoadNote(coverage)+
@@ -116,29 +118,36 @@ function elfLoadNote(coverage){
 
 function coreFileHTML(data){
   const {coverage,scope,total,offset,intervals}=data, end=offset+intervals.length;
-  const mach=coverage.Layout?.startsWith("Mach-O core"), format=mach?"mach":"elf", title=mach?"Mach-O":"ELF";
-  const filters=mach?{all:"All bytes",outside:"Outside segments",commands:"Commands",notes:"Note data",
+  const mach=coverage.Layout?.startsWith("Mach-O core"), mini=coverage.Layout?.startsWith("Minidump");
+  const format=mini?"minidump":mach?"mach":"elf", title=mini?"Minidump":mach?"Mach-O":"ELF";
+  const filters=mini?{all:"All bytes",outside:"Outside memory",directory:"Directory",streams:"Stream spans",
+    memory:"Memory data",unclassified:"Unclassified"}:mach?{all:"All bytes",outside:"Outside segments",commands:"Commands",notes:"Note data",
     loads:"Segment data",unclassified:"Unclassified"}:
     {all:"All bytes",outside:"Outside loads",notes:"Notes",loads:"Loads",unclassified:"Unclassified"};
   const btn=(key,label,start,filter=false)=>'<button type="button" data-map="'+start+'" data-core="'+format+'" data-file-scope="'+esc(key)+
     '"'+(filter?' aria-pressed="'+(key===scope)+'"':'')+'>'+label+'</button>';
   const download=fmt=>'<a download href="'+format+'-file.'+fmt+'?scope='+encodeURIComponent(scope)+
     '" aria-label="Export matching file regions as '+fmt.toUpperCase()+'">'+fmt.toUpperCase()+'</a>';
-  const headers=["File region","First offset","Last offset","Bytes",mach?"Command index · offset":"Header index · offset"];
-  if(mach) headers.push("Reference");
+  const headers=["File region","First offset","Last offset","Bytes",mini?"Entry index · offset":mach?"Command index · offset":"Header index · offset"];
+  if(mach || mini) headers.push("Reference");
   const cell=(i,value)=>'<td'+(value==="—"?' class="noValue"':'')+'><span aria-hidden="true">'+headers[i]+'</span><bdi>'+esc(value)+'</bdi></td>';
   const rows=intervals.map(r=>{
-    const index=mach?r.command_index:r.program_header_index;
-    const citation=index==null?"—":index+" · "+(mach?r.command_offset:r.header_offset);
-    const label=r.segment!=null?"Segment "+r.segment+(r.high_vm?" · SG_HIGHVM":""):"";
+    const index=r.directory_index??r.command_index??r.program_header_index;
+    const citation=index==null?"—":index+" · "+(r.directory_offset??r.command_offset??r.header_offset);
+    const label=r.segment!=null?"Segment "+r.segment+(r.high_vm?" · SG_HIGHVM":"")+
+      (mini?" · Descriptor "+r.descriptor_offset:""):r.stream_type!=null?"Type "+r.stream_type:"";
+    const length=r.stream_bytes??r.declared_file_bytes;
     const reference=r.mapped_start?"VA "+r.mapped_start+" – "+r.mapped_end:
-      r.declared_file_bytes==="0"?"No stored bytes":
-      r.kind==="LC_NOTE" || r.kind==="LC_SEGMENT_64"?"File offset "+r.declared_file_offset+" · "+r.declared_file_bytes+(r.declared_file_bytes==="1"?" byte":" bytes"):"—";
+      mini && r.kind!=="Directory entry"?r.stream_name??"—":
+      length==="0"?"No stored bytes":
+      ["LC_NOTE","LC_SEGMENT_64","Directory entry"].includes(r.kind)?
+        "File offset "+(r.stream_offset??r.declared_file_offset)+" · "+length+(length==="1"?" byte":" bytes"):"—";
     return '<tr><th scope="row">'+esc(r.kind)+(label?'<small>'+esc(label)+'</small>':"")+'</th>'+
-      cell(1,r.file_offset)+cell(2,r.file_end)+cell(3,r.bytes)+cell(4,citation)+(mach?cell(5,reference):"")+'</tr>';
+      cell(1,r.file_offset)+cell(2,r.file_end)+cell(3,r.bytes)+cell(4,citation)+(mach || mini?cell(5,reference):"")+'</tr>';
   }).join("");
-  const empty=coverage[mach?"Empty LC_NOTE commands":"Empty PT_NOTE headers"];
-  const note=mach?"Only segment data maps to virtual addresses (VA). Thread state and note contents are excluded.":
+  const empty=coverage[mini?"Empty minidump streams":mach?"Empty LC_NOTE commands":"Empty PT_NOTE headers"];
+  const note=mini?"Entry indexes start at zero. Stream names reflect declared types. Only memory data maps to virtual addresses (VA).":
+    mach?"Only segment data maps to virtual addresses (VA). Thread state and note contents are excluded.":
     "Only PT_LOAD bytes map to virtual memory. Note contents are excluded.";
   const range=intervals.length===1?"Region "+num(end):"Regions "+num(offset+1)+"–"+num(end);
   const count=total===intervals.length?num(total)+(total===1?" region":" regions"):range+" of "+num(total);
@@ -151,7 +160,7 @@ function coreFileHTML(data){
     (total?count+" · "+amount:"No matching file regions")+'</p>'+
     '<div role="group" aria-label="File region filter">'+Object.entries(filters).map(([k,label])=>btn(k,label,0,true)).join("")+'</div>'+
     '<p>Decimal file offsets are inclusive. '+note+
-    (empty?(mach?" Empty LC_NOTE commands · ":" Empty PT_NOTE headers · ")+num(empty)+".":"")+'</p>'+
+    (empty?(mini?" Empty streams · ":mach?" Empty LC_NOTE commands · ":" Empty PT_NOTE headers · ")+num(empty)+".":"")+'</p>'+
     (rows?'<table class="'+format+'" aria-label="'+title+' file regions in file order"><thead><tr>'+
       headers.map(h=>'<th scope="col">'+h+'</th>').join("")+'</tr></thead><tbody>'+rows+'</tbody></table>':"")+
     (offset?btn(scope,"Previous regions",Math.max(0,offset-data.page_size)):"")+(end<total?btn(scope,"Next regions",end):"")+
@@ -222,7 +231,7 @@ function memoryNumber(raw){
 
 // Walk two ordered lists once. A command referring to a segment is itself unmapped.
 function splitCoreSelection(parts,regions){
-  const selected=[];
+  const selected=[], mini="directory_index" in regions[0];
   let i=0;
   for(const part of parts){
     let start=BigInt(part.file_offset);
@@ -242,7 +251,8 @@ function splitCoreSelection(parts,regions){
       selected.push({...part,file_offset:String(start),file_end:String(last),bytes:String(last-start+1n),
         region_kind:r?.kind??null,region_offset:r?.file_offset??null,region_end:r?.file_end??null,
         region_command_index:r?.command_index??null,region_program_header_index:r?.program_header_index??null,
-        region_header_offset:r?.command_offset??r?.header_offset??null});
+        region_header_offset:r?.directory_offset??r?.command_offset??r?.header_offset??null,
+        ...(mini?{region_directory_index:r?.directory_index??null,region_stream_type:r?.stream_type??null}:{})});
       start=last+1n;
     }
   }
@@ -381,7 +391,8 @@ function memoryByte(map,by,raw){
     const suffix=extra.length?" · "+extra.join(" · "):"";
     const pos=by==="offset"?BigInt(p.file_offset):null;
     const r=pos==null?null:map.file_regions?.find(row=>BigInt(row.file_offset)<=pos && pos<=BigInt(row.file_end));
-    const command=r?.command_index==null?"":" · Command index "+r.command_index+" at offset "+r.command_offset;
+    const command=r?.directory_index!=null?" · Entry index "+r.directory_index+" at offset "+r.directory_offset+
+      " · Type "+r.stream_type+(r.stream_name?" · "+r.stream_name:""):r?.command_index==null?"":" · Command index "+r.command_index+" at offset "+r.command_offset;
     if(p.status==="File-backed")
       return label+map.coverage["Address role"]+" "+p.address_start+" · File offset "+p.file_offset+command+suffix;
     if(r && p.status==="Outside file-backed segments")
@@ -400,6 +411,7 @@ function memoryRangeCSV(data){
     address_role:data.coverage["Address role"],...data.selection,...data.continuity};
   common.map_check=data.coverage["Map check"];
   common.map_sha256=data.coverage["Map SHA-256"];
+  if(data.coverage["Minidump directory SHA-256"]) common.directory_sha256=data.coverage["Minidump directory SHA-256"];
   if(data.coverage.SystemInfoStream) common.system_info_json=JSON.stringify(data.coverage.SystemInfoStream);
   const lines=[Object.keys({...common,part_number:1,...data.parts[0]}).join(",")];
   for(const [i,part] of data.parts.entries()) lines.push(Object.values({...common,part_number:i+1,...part}).map(localCSVCell).join(","));
@@ -413,9 +425,10 @@ function downloadMemoryRange(data,format,controls){
 
 function coreRegionCitation(p){
   if(!p.region_kind) return "";
-  const index=p.region_command_index??p.region_program_header_index;
-  const ref=index==null?"":(p.region_command_index!=null?"Command ":"Program header ")+esc(String(index))+
-    " at offset "+esc(p.region_header_offset);
+  const index=p.region_directory_index??p.region_command_index??p.region_program_header_index;
+  const kind=p.region_directory_index!=null?"Entry ":p.region_command_index!=null?"Command ":"Program header ";
+  const ref=index==null?"":kind+esc(String(index))+" at offset "+esc(p.region_header_offset)+
+    (p.region_stream_type!=null?" · Type "+esc(p.region_stream_type):"");
   const bounds=p.region_offset===p.file_offset && p.region_end===p.file_end?"":
     "Full region "+esc(p.region_offset)+"–"+esc(p.region_end);
   const citation=[ref,bounds].filter(Boolean).join(" · ");
@@ -425,7 +438,8 @@ function coreRegionCitation(p){
 function coreRangePart(p,number){
   const offsets=esc(p.file_offset)+(p.file_offset===p.file_end?"":"–"+esc(p.file_end));
   const mapped=p.address_start!=null;
-  const description=mapped?"Segment "+esc(p.segment)+(p.high_vm?" · SG_HIGHVM":""):
+  const description=mapped?"Segment "+esc(p.segment)+(p.high_vm?" · SG_HIGHVM":"")+
+    (p.region_directory_index!=null?" · Descriptor offset "+esc(p.header_offset):""):
     p.region_kind?"No virtual address":"Beyond end of file";
   return '<article class="corePart"><div><strong>Part '+num(number)+' · '+esc(p.region_kind||p.status)+'</strong>'+
     '<code>File offset '+offsets+'</code><bdi>'+esc(p.bytes)+(p.bytes==="1"?" byte":" bytes")+'</bdi></div>'+

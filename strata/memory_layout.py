@@ -8,7 +8,7 @@ import re
 import sqlite3
 import struct
 
-from . import core_file, mach_file, windows_bitmap as bitmap
+from . import core_file, mach_file, minidump_file, windows_bitmap as bitmap
 from .review import unique_metadata
 
 LIMIT = 4096
@@ -350,13 +350,15 @@ class Minidump(Layout):
     flags: int
     directory_start: int
     system_info: dict
+    streams: tuple[minidump_file.Stream, ...]
 
     def summary(self):
         return {**super().summary(), "Directory entries": self.stream_count,
                 "Directory start": str(self.directory_start),
                 "Directory entry offset": str(self.directory_entry), "List offset": str(self.stream_offset),
                 "Version field": hex(self.version), "Flags": hex(self.flags),
-                "TimeDateStamp / Reserved (raw)": str(self.timestamp), "SystemInfoStream": self.system_info}
+                "TimeDateStamp / Reserved (raw)": str(self.timestamp), "SystemInfoStream": self.system_info,
+                **minidump_file.summary(self.streams)}
 
 
 def _minidump(stream, size, check):
@@ -367,10 +369,13 @@ def _minidump(stream, size, check):
     spans = [(0, 32), (table, count * 12)]
     lists = []
     systems = []
+    streams = []
     for i in range(count):
         check()
         entry = table + i * 12
-        tag, width, pos = struct.unpack("<III", _read(stream, entry, 12))
+        item = minidump_file.Stream(*minidump_file.ENTRY.unpack(_read(stream, entry, 12)))
+        streams.append(item)
+        tag, width, pos = item
         if pos + width > size:
             raise ValueError("Truncated minidump stream.")
         if width:
@@ -421,7 +426,7 @@ def _minidump(stream, size, check):
     else:
         info = _system_info(len(systems))
     return Minidump("windows", "Minidump · " + name, "Virtual address", tuple(ranges), size,
-                    entry, pos, count, version, timestamp, flags, table, info)
+                    entry, pos, count, version, timestamp, flags, table, info, tuple(streams))
 
 
 # Conventional AMD64 DUMP_HEADER64. Match the descriptor bounds in
@@ -573,6 +578,8 @@ def _map_digest(sid, source, digest, size, coverage, regions):
 
 def save(db, sid, layout, report):
     source, digest, size = db.execute("SELECT path,sha256,bytes FROM sources WHERE id=?", (sid,)).fetchone()
+    if isinstance(layout, Minidump):
+        minidump_file.save(db, sid, layout.streams)
     if isinstance(layout, MachCore):
         mach_file.save(db, sid, layout.commands)
     if isinstance(layout, ELFCore):
@@ -894,9 +901,12 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None, file_regions=False):
         raise ValueError("Inconsistent memory coverage. Verify the case.")
     coverage.update(_check_index(db, sid, source, digest, size, coverage, regions))
     notes = _elf_notes(db, sid, regions, size, coverage)
+    streams = minidump_file.validate(db, sid, coverage, size, regions)
     commands = mach_file.validate(db, sid, coverage, size, regions)
     result = dict(source=source, sha256=digest, file_size=str(size), coverage=coverage, offset=offset, total=total,
                   segments=[r.row() for r in regions[offset:offset+limit]])
+    if file_regions and streams is not None:
+        result["file_regions"] = minidump_file.partition(coverage, size, regions, streams)
     if file_regions and commands is not None:
         result["file_regions"] = mach_file.partition(MACH.size, size, regions, commands)
     if file_regions and name in ELF_LAYOUTS and notes is not None:
@@ -913,7 +923,7 @@ def flat_input(db):
     """Identify a single original input, never a plugin CSV or a failed segment map."""
     tables = {tuple(row) for row in db.execute(
         "SELECT lower(name), type FROM sqlite_master WHERE lower(name) IN "
-        "('memory_runs','memory_segments','memory_map_checks','memory_elf_notes','memory_mach_commands') AND type IN ('table','view')")}
+        "('memory_runs','memory_segments','memory_map_checks','memory_elf_notes','memory_mach_commands','memory_minidump_streams') AND type IN ('table','view')")}
     if tables != {("memory_runs", "table")}:
         return None
     # A native scan may be followed by a bounded set of offline plugin reports.
@@ -958,7 +968,7 @@ def flat_input(db):
 def attach_reports(db, sources):
     """Keep unrelated observations accessible if map review fails."""
     tables = {row[0] for row in db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_runs','memory_segments','memory_map_checks','memory_elf_notes','memory_mach_commands')")}
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_runs','memory_segments','memory_map_checks','memory_elf_notes','memory_mach_commands','memory_minidump_streams')")}
     if not tables:
         return
     flat = flat_input(db) if tables == {"memory_runs"} else None
@@ -967,7 +977,7 @@ def attach_reports(db, sources):
         runs = dict(db.execute("""SELECT source_id, CASE WHEN length(CAST(report AS BLOB))<=65536 THEN report END
                                   FROM memory_runs"""))
     indexed = set()
-    # ELF note and Mach-O command rows belong to a checked map. Read them inside
+    # Optional format-specific rows belong to a checked map. Read them inside
     # page() so a damaged optional table cannot hide unrelated coverage.
     for table in ("memory_segments", "memory_map_checks"):
         if table in tables:
@@ -1178,6 +1188,8 @@ def export_range(result, fmt):
     common = {k: result[k] for k in ("source", "sha256", "file_size")}
     common.update(layout=coverage["Layout"], address_role=coverage["Address role"], **result["selection"], **result["continuity"])
     common.update(map_check=coverage["Map check"], map_sha256=coverage.get("Map SHA-256"))
+    if minidump_file.MARKER in coverage:
+        common["directory_sha256"] = coverage[minidump_file.MARKER]
     if "SystemInfoStream" in coverage:
         common["system_info_json"] = json.dumps(coverage["SystemInfoStream"], separators=(",", ":"))
     out = StringIO(newline="")
