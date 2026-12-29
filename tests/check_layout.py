@@ -1161,6 +1161,63 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.is_enabled("#create"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_complete_dump_review_and_export(self):
+        from strata import sample_tasks
+        from hashlib import sha256
+
+        source = self.case_file.parent / "complete.dmp"
+        raw = sample_tasks.complete_dump()
+        source.write_bytes(raw)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base)
+                self.enter_memory_path(page, source)
+                page.press("#inspect", "Enter")
+                page.wait_for_selector("#capturePanel")
+                self.assertIn("3 physical pages", page.inner_text("#captureHelp"))
+                self.assertTrue(page.is_disabled("#runVol"))
+                self.assertTrue(page.is_disabled("#firewallOffset"))
+                page.fill("#name", "Complete dump " + str(width))
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                self.assertIn("2 memory segments mapped", page.inner_text("#jobMessage"))
+                page.press("#view", "Enter")
+                panel = page.locator(".memoryMap")
+                panel.wait_for()
+                self.assertIn(sha256(raw).hexdigest(), page.inner_text("#families"))
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                panel.get_by_text("Run base page 4", exact=False).wait_for()
+                self.assertIn("Descriptor offset 168", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                panel.get_by_role("button", name="Review address gaps").press("Enter")
+                panel.get_by_text("Physical address 0x2000", exact=False).wait_for()
+                self.assertIn("descriptor offset 152", panel.inner_text())
+                panel.get_by_role("button", name="Back to segments").press("Enter")
+                panel.get_by_text("Run base page 4", exact=False).wait_for()
+                panel.locator("input[name=byte]").fill("0x1fff")
+                length = panel.get_by_role("textbox", name="Byte count")
+                length.fill("8194")
+                length.press("Enter")
+                result = panel.locator(".mapSelection")
+                result.filter(has_text="Outside declared ranges").wait_for()
+                self.assertIn("Run base page 4", result.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        panel.get_by_role("button", name="Export selected range as "+fmt).press("Enter")
+                    payload = event.value.path().read_text(encoding="utf-8-sig")
+                    if fmt == "CSV":
+                        parts = list(csv.DictReader(payload.splitlines()))
+                        self.assertFalse(parts[1]["file_offset"])
+                    else:
+                        parts = json.loads(payload)["parts"]
+                        self.assertIsNone(parts[1]["file_offset"])
+                    self.assertEqual((parts[0]["header_offset"], parts[2]["page_count"]), ("152", "2"))
+                    self.assertIn(sha256(raw).hexdigest(), payload)
+
     def test_minidump_map_only(self):
         from strata import sample_tasks
 

@@ -898,8 +898,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
 
                 with decoded:
                     reader(decoded, decoded_emit, lambda message: warn(gzip_logs.PREFIX + message), **options)
-            # Minidumps contribute a hashed segment map only. No content parser or timeline events.
-            elif not isinstance(layout, memory_layout.Minidump):
+            # Windows dump maps contribute no payload observations or timeline events.
+            elif not (layout and layout.system == "windows"):
                 reader(data, emit, warn, **options)
             if browser:
                 browser_report["comparison"] = history_recovery.compare(
@@ -1289,7 +1289,11 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         # Record the input route, without claiming it contains RAM.
                         info = memory_layout.WINDOWS_INPUT
                     else:
-                        if isinstance(layout, memory_layout.Minidump):
+                        if isinstance(layout, memory_layout.CompleteDump):
+                            info = {"Platform selected": "Windows", "Mode": "Complete dump · metadata only",
+                                    "Scope": "Physical page runs only. No payload scan or timeline events. "
+                                             "Declared ranges cannot establish full RAM coverage."}
+                        elif isinstance(layout, memory_layout.Minidump):
                             info = {"Platform selected": "Windows", "Mode": "Minidump · metadata only",
                                     "Scope": "Memory list and optional numeric system fields. No payload scan or "
                                              "timeline events. Verify host, OS and process separately."}

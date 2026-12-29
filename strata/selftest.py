@@ -401,6 +401,15 @@ def _task_exports(root):
                   "Minidump range coverage with two gaps")
         check(byte["file_offset"] == ("270" if wide else "209") and summary["sources"][0]["n"] == 0,
               "Windows minidump address mapping without payload observations")
+    source = root / "complete.dmp"
+    source.write_bytes(sample_tasks.complete_dump())
+    dest = root / "complete.sqlite"
+    summary = case.build(source, dest, fmt="memory")
+    with closing(readonly(dest)) as db:
+        span = case.memory_layout.lookup(db, address="0x1fff", length="8194")
+        check([r["file_offset"] for r in span["parts"]] == ["12287", None, "12288"]
+              and span["coverage"]["Address role"] == "Physical address"
+              and summary["sources"][0]["n"] == 0, "Windows complete dump physical gap")
 
 
 def _report_clocks(root):

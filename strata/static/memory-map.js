@@ -40,13 +40,15 @@ $("families").addEventListener("click",async event=>{
       return;
     }
     const {segments,total,offset,coverage}=await api("memory-map",{offset:button.dataset.map});
-    const header=coverage["Directory entry offset"]!=null?"Descriptor offset":"Header offset";
+    const header=coverage["Directory entry offset"]!=null || coverage["Run table offset"]!=null?"Descriptor offset":"Header offset";
     const end=offset+segments.length;
     const page=(label,start)=>'<button type="button" data-map="'+start+'">'+label+'</button>';
     const count=segments.length===1?"Segment "+num(end):"Segments "+num(offset+1)+"–"+num(end);
     rows.innerHTML=memoryMapCheck(coverage)+'<p tabindex="-1" role="status">'+count+" of "+num(total)+
       ' · Address ends are inclusive. File offsets are decimal.'+
       (coverage.Layout.startsWith("ELF32 core")?' ELF32 virtual addresses end at 0xffffffff.':'')+'</p>'+
+      (coverage["Dump signature"]==="PAGEDU64"?
+       '<p>Physical page runs in descriptor order · 4096 bytes per page. Gaps have no captured bytes.</p>':'')+
       machProtectionNote(coverage)+
       '<div class="mapExports"><span>Export all segments</span>'+
       '<a download href="memory-map.csv" aria-label="Export all segments as CSV">CSV</a>'+
@@ -56,7 +58,7 @@ $("families").addEventListener("click",async event=>{
       elfLoadNote(coverage)+
       segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
         '<code>'+esc(r.address_start)+' – '+esc(r.address_end)+'</code>'+
-        elfLoadLines(r)+
+        dumpRunLines(r)+elfLoadLines(r)+
         segmentProtection(r)+
         '<p>'+header+' '+esc(r.header_offset)+' · '+esc(r.missing_bytes)+' unbacked bytes</p>'+
         (r.file_offset==null?'<p>No bytes in file</p>':
@@ -76,6 +78,11 @@ $("families").addEventListener("click",async event=>{
     else rows.querySelector("[tabindex]").focus();
   }
 });
+
+function dumpRunLines(row){
+  if(row.base_page==null) return "";
+  return "<code>Run base page "+esc(row.base_page)+" · Pages "+esc(row.page_count)+"</code>";
+}
 
 function elfLoadNote(coverage){
   if(!/^ELF(32|64) core/.test(coverage.Layout)) return "";
@@ -186,6 +193,8 @@ function memoryRange(map,by,raw,count){
         initprot:row?.initprot??null,maxprot:row?.maxprot??null,
         initial_rwx:row?.initial_rwx??null,maximum_rwx:row?.maximum_rwx??null,
         protection_warning:row?.protection_warning??null}:{}),
+      ...(map.segments[0]?.base_page!=null?{
+        base_page:row?.base_page??null,page_count:row?.page_count??null}:{}),
       ...(map.segments[0]?.program_header_index!=null?{
         program_header_index:row?.program_header_index??null,p_offset:row?.p_offset??null,p_align:row?.p_align??null
       }:{})});
@@ -295,7 +304,7 @@ function downloadMemoryRange(data,format,controls){
 
 function showMemoryRange(panel,data,offset=0){
   const {parts,coverage}=data, end=Math.min(offset+10,parts.length);
-  const header=coverage["Directory entry offset"]!=null?"Descriptor offset":"Header offset";
+  const header=coverage["Directory entry offset"]!=null || coverage["Run table offset"]!=null?"Descriptor offset":"Header offset";
   const button=(text,index)=>'<button type="button" data-part="'+index+'">'+text+'</button>';
   const line=(label,start,last)=>start==null?"":'<code>'+esc(label)+" "+esc(start)+(last===start?"":" – "+esc(last))+'</code>';
   panel.hidden=false;
@@ -310,7 +319,7 @@ function showMemoryRange(panel,data,offset=0){
       (p.bytes==="1"?" byte":" bytes")+line(coverage["Address role"],p.address_start,p.address_end)+
       line("File offset",p.file_offset,p.file_end)+
       (p.segment?'<p>Segment '+esc(p.segment)+' · '+header+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+
-      elfLoadLines(p)+
+      dumpRunLines(p)+elfLoadLines(p)+
       segmentProtection(p)+
       '</article>').join("");
   panel.onclick=event=>{

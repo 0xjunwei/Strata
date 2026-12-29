@@ -133,6 +133,25 @@ def elf(machine=62):
     return ((header+entries).ljust(256, b"\0")+note).ljust(4096, b"\0")+payload
 
 
+def complete_dump(runs=((1, 1), (4, 2))):
+    """Tiny synthetic AMD64 type 1 dump. The gap contains no stored bytes."""
+    import struct
+
+    pages = sum(n for _, n in runs)
+    buf = bytearray((pages + 2) * 4096)
+    buf[:8] = b"PAGEDU64"
+    struct.pack_into("<I", buf, 48, 0x8664)
+    struct.pack_into("<I4xQ", buf, 136, len(runs), pages)
+    struct.pack_into("<I4xQ", buf, 3992, 1, len(buf))
+    cursor = 8192
+    for i, (page, count) in enumerate(runs):
+        struct.pack_into("<QQ", buf, 152 + i * 16, page, count)
+        stop = cursor + count * 4096
+        buf[cursor:stop] = bytes([65+i]) * (stop-cursor)
+        cursor = stop
+    return bytes(buf)
+
+
 def minidump(*, wide=True, system_info=False):
     """Synthetic memory list with two disjoint virtual ranges in descending order."""
     import struct
