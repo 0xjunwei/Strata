@@ -116,6 +116,13 @@ SAFARI_DOWNLOADS = plistlib.dumps({"DownloadHistory": [
 ]}, fmt=plistlib.FMT_BINARY)
 
 
+IPS = (b'{"bug_type":"309","platform":1,"timestamp":"2025-04-21 11:02:05.00 +0545",'
+       b'"incident_id":"01234567-89ab-cdef-0123-456789abcdef"}\r\n'
+       b'  {"procName":"ExampleApp","pid":7251,"procLaunch":"2025-04-21 10:59:00.123456789 +0545",'
+       b'"captureTime":"2025-04-21 11:01:30.005 +0545","procPath":"OMIT_TOKEN",'
+       b'"exception":{"type":"EXC_BAD_ACCESS","signal":"SIGSEGV"}}\n')
+
+
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
     from . import sample_journal
@@ -123,6 +130,7 @@ def fixtures(root):
     put(linux, "journal.export", JOURNAL)
     put(linux, "etc/passwd", b"Brook:x:00511:30:OMIT_TOKEN::\n")
     account = plistlib.dumps({"name": ["Creek"], "uid": ["511"], "gid": ["20"]}, fmt=plistlib.FMT_BINARY)
+    put(mac, "Library/Logs/DiagnosticReports/review.ips", IPS)
     put(mac, "private/var/db/dslocal/nodes/Default/users/Creek.plist", account)
     put(linux, "etc/timezone", b"Asia/Kathmandu\n")
     put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")

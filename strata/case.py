@@ -681,7 +681,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = path.rsplit("/", 1)[-1] or path  # Backslashes are literal on Unix.
         elif kind == EVENTS and meta.get("Category") == network_profiles.FAMILY:
             name = path  # A recorded profile label may itself contain slashes.
-        elif kind in (*unix_accounts.KINDS, hosts_file.KIND, unix_artifacts.mac_interfaces.KIND, unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
+        elif kind in (*unix_accounts.KINDS, hosts_file.KIND, unix_artifacts.mac_crashes.KIND,
+                      unix_artifacts.mac_interfaces.KIND, unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
             name = (path.rsplit("/", 1)[-1] or "/") if kind in (*unix_artifacts.DISKS, unix_artifacts.FSEVENTS) else readers.target_name(path)

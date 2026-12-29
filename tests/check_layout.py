@@ -2839,6 +2839,81 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(value.encode(), data)
                     self.assertNotIn(b"OMIT_TOKEN", data)
 
+    def test_macos_crash_report_review(self):
+        from tests.test_mac_crashes import fixtures, IPS, PEER
+        from hashlib import sha256
+
+        first, second = fixtures(self.case_file.parent / "crash-reports")
+        url = self.base + self.app.register(first)
+        digest = sha256(IPS).hexdigest()
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="macOS crash reports").press("Enter")
+                self.assertIn(digest, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("m")
+                for _ in range(3):
+                    page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "macos-crashes")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=macos-crashes"]')
+                event = page.locator("#results button.event").filter(has_text="SIGSEGV")
+                self.assertIn("PID 7251", event.inner_text())
+                self.assertIn("EXC_BAD_ACCESS", event.inner_text())
+                event.press("Enter")
+                page.wait_for_selector("#record[open]")
+                for text in (digest, "/captureTime", "11:01:30.005 +0545", "Explicit offset in report"):
+                    self.assertIn(text, page.inner_text("#record"))
+                for control in ("#pivot", "#programPivot", "#pidPivot"):
+                    self.assertTrue(page.is_hidden(control))
+                self.assertIn("7251", page.inner_text("#timelinePid"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "macos-crashes")
+                self.assertTrue(page.is_enabled("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(3).wait_for()
+                self.assertIn("4 records", page.inner_text("#inventoryTitle"))
+                self.assertIn("1 undated", page.inner_text("#traceCoverage"))
+                summaries = rows.locator("summary.crashLine")
+                for item in summaries.all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for text in ("ExampleApp", "PID 7251", "05:14:00.123456789", "Launch"):
+                    self.assertIn(text, summaries.first.inner_text())
+                self.assertIn("No known offset", summaries.last.inner_text())
+                self.assertIn("Undated", summaries.last.inner_text())
+                summaries.first.press("Enter")
+                details = page.locator("#traceRows .interfaceRow[open]")
+                for text in (digest, "/procLaunch", "10:59:00.123456789 +0545", "2025-04-21T05:14:00.123456789Z"):
+                    self.assertIn(text, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.fill("#traceValue", "SIGABRT")
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.press("#traceValue", "Enter")
+                rows.first.wait_for()
+                self.assertEqual(rows.count(), 1)
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in (sha256(PEER).hexdigest(), "/captureTime", "07:20:00 -0000"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(digest.encode(), data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+
     def test_launchd_schedule_review(self):
         from tests.test_launchd import fixtures, AGENT, DAEMON
         from hashlib import sha256

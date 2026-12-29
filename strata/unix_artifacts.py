@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
 from . import fsevents, journal_export, native_journal
-from . import hosts_file, launchd, mac_interfaces, systemd_timers, tcc, unix_accounts
+from . import hosts_file, launchd, mac_crashes, mac_interfaces, systemd_timers, tcc, unix_accounts
 from . import quarantine as quarantine_events
 from . import linux_audit
 from . import safari_downloads
@@ -42,7 +42,7 @@ EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
 LINUX = (unix_accounts.PASSWD, AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, systemd_timers.KIND, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
-MACOS = (unix_accounts.DSLOCAL, mac_interfaces.KIND, LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
+MACOS = (unix_accounts.DSLOCAL, mac_interfaces.KIND, mac_crashes.KIND, LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
@@ -78,6 +78,8 @@ def identify(parts):
     name = parts[-1]
     if len(parts) >= 2 and parts[-2] == ".fseventsd" and re.fullmatch(r"[0-9a-fA-F]{16}", name):
         return FSEVENTS
+    if name.endswith(".ips") and (len(parts) == 1 or "DiagnosticReports" in parts[:-1]):
+        return mac_crashes.KIND
     if name.endswith((".journal", ".journal~")):
         return NATIVE_JOURNAL
     if name == "journal.export" or name.endswith(".journal-export"):
@@ -649,5 +651,6 @@ READERS = {unix_accounts.PASSWD: unix_accounts.passwd, unix_accounts.DSLOCAL: un
            SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
            hosts_file.KIND: hosts_file.read, systemd_timers.KIND: systemd_timers.read,
+           mac_crashes.KIND: mac_crashes.read,
            mac_interfaces.KIND: mac_interfaces.read, PRIVACY: tcc.read, FSEVENTS: fsevents.read, NATIVE_JOURNAL: native_journal.read,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

@@ -4,8 +4,9 @@ import json
 from . import case, defender, evtx, pid_events
 from .review import distinct_fields
 
-KINDS = (case.EVENTS, case.MEMORY, case.firewall.KIND, case.TRANSCRIPTS)
+KINDS = (case.EVENTS, case.MEMORY, case.firewall.KIND, case.TRANSCRIPTS, case.unix_artifacts.mac_crashes.KIND)
 _ACTIONS = {
+    case.unix_artifacts.mac_crashes.KIND: set(case.unix_artifacts.mac_crashes.ACTIONS.values()),
     case.MEMORY: {"Memory process observed", "Memory module observed", "Memory session context",
                   "Memory network endpoint", "Memory region flagged", "Memory handle observed",
                   "Memory service observed", case.memory.DESCRIPTOR, *case.memory.UNIX_ACTIONS.values()},

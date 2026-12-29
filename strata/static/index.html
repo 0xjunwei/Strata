@@ -167,6 +167,7 @@
         <option value="privacy">macOS privacy settings</option>
         <option value="network-interfaces">macOS network interfaces</option>
         <option value="launchd-schedules">macOS launchd schedules</option>
+        <option value="macos-crashes">macOS crash reports</option>
         <option value="os-version">OS versions</option>
         <option value="timezone-setting">Timezone declarations</option>
         <option value="configured-name">Configured computer names</option>
@@ -257,7 +258,7 @@
             <label>EVTX record ID<input name="record_id" placeholder="Number within a log" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
             <label>Computer<input type="text" name="computer" id="computer" placeholder="Exact recorded name" spellcheck="false" autocapitalize="none" autocomplete="off"></label>
           </div>
-          <p id="familyHint">Family, event IDs and Computer apply to Windows logs. PID also checks memory, firewall lines and transcript headers. Compare the host, time and field role before linking matches.</p>
+          <p id="familyHint">Family, event IDs and Computer apply to Windows logs. PID also checks memory, firewall lines, transcript headers and macOS crash reports. Compare the host, time and field role before linking matches.</p>
         </fieldset>
         <button id="applyDetails" type="button">Apply filters and close</button>
       </details>
