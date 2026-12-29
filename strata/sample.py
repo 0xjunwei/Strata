@@ -335,7 +335,7 @@ def generate(root):
     (profile / "NTUSER.DAT").write_bytes(hive(new))
     config = root / "Windows" / "System32" / "config"
     config.mkdir(parents=True)
-    system, log = sample_registry.pending_service()
+    system, log = sample_registry.pending_service(shutdown=True)
     (config / "SYSTEM").write_bytes(system)
     (config / "SYSTEM.LOG1").write_bytes(log)
     (config / "SOFTWARE").write_bytes(sample_registry.software(tasks=True, version=True, profiles=True))

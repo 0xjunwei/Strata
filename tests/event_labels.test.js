@@ -398,6 +398,15 @@ test("Map lookup handles exact physical and virtual addresses without rounding",
   assert.match(lookup("offset","9007199254740995"),/Ambiguous/);
 });
 
+test("Shutdown time labels escape settings and show replay information once", () => {
+  const details={"Control set":"<untrusted>", "Time status":"Unset","Registry view":"Replayed"};
+  const label=page.eventLabel({kind:"Windows shutdown clock",entity:"registry:1:0",
+    path:"ShutdownTime",action:"ShutdownTime value recorded",details:JSON.stringify(details)});
+  assert.match(label,/&lt;untrusted&gt; · Unset · Replayed/);
+  assert.equal(label.split("Replayed").length,2);
+  assert.doesNotMatch(label,/<untrusted>/);
+});
+
 test("OS version labels preserve conflicts, zero revisions and untrusted text", () => {
   const row=(kind,fields)=>page.eventLabel({kind,path:"Demo",action:"Declared",details:JSON.stringify(fields)});
   const windows=row("Windows OS version",{DisplayVersion:"<b>demo</b>",CurrentBuild:"01234",

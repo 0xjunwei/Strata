@@ -2601,6 +2601,49 @@ class WorkbenchLayout(unittest.TestCase):
             self.assertTrue(page.locator("#clockView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
             self.assertTrue(source.locator("code").evaluate_all("xs=>xs.every(e=>e.scrollWidth<=e.clientWidth+1)"))
 
+    def test_shutdown_clock_timeline_pivot(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.select_option("#timeScope", "undated", force=True)
+                self.navigate(page, "boots")
+                page.fill("#bootComputer", "other")
+                page.wait_for_selector('#bootJSON[href*="computer=other"]')
+                panel = page.locator("#shutdownClocks")
+                self.assertIn("Registry ShutdownTime · 1 value", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#shutdownReview", "Enter")
+                page.wait_for_selector("#kind+.ftChoice:focus")
+                self.assertEqual(page.input_value("#timeScope"), "")
+                self.assertEqual(page.input_value("#kind"), "Windows shutdown clock")
+                rows = page.locator("#results button.event")
+                rows.first.wait_for()
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("ControlSet001", rows.first.inner_text())
+                self.assertEqual(rows.first.inner_text().count("Replayed"), 1)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for marker in ("11:30:02.2345678Z", "11:30:03.0000000Z", "Key last write FILETIME",
+                               "Data offset in hive view", "Main hive SHA-256", "Recovered hive SHA-256"):
+                    self.assertIn(marker, record.inner_text())
+                self.assertTrue(page.is_hidden("#bootPivot"))
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#context", "Enter")
+                page.wait_for_selector('#csv[href*="start="]')
+                self.assertEqual(page.input_value("#kind"), "")
+                self.assertIn("ShutdownTime", page.inner_text("#results"))
+                self.assertGreater(rows.count(), 1)
+                self.assertFalse(errors)
+
     def test_boot_source_and_filter_keyboard(self):
         from strata import boots
 

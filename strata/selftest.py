@@ -297,6 +297,10 @@ def run():
               and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")
         with closing(readonly(out)) as db:
             name, = hosts.page(db, {"scope": "configured"})["records"]
+            shutdown, = timeline.page(db, {"kind": case.registry_shutdown.KIND})["records"]
+            check(shutdown["time"] == "2026-03-12T11:30:02.2345678Z"
+                  and json.loads(shutdown["details"])["Key last write (UTC)"] == "2026-03-12T11:30:03.0000000Z",
+                  "SYSTEM ShutdownTime and key last write")
         check(name["system_hive"]["Registry view"] == "Replayed" and name["name"] == "DEMO"
               and name["system_hive"]["Control set"] == "ControlSet001", "Selected SYSTEM computer name")
         required = set(case.READERS) - {case.SRUM, case.firewall.KIND, *case.EXTRA}

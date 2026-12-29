@@ -177,13 +177,13 @@ def check(exe, root, manager, url):
     anchor = check_links(client, base)
     target = base + "#record="
     render(exe, root / "process-inspector", target + str(child["id"]),
-           (b'id="sessionQuery"', b'id="pidForm"', b"85 records", b'<strong dir="auto">Northwind</strong>',
+           (b'id="sessionQuery"', b'id="pidForm"', b"86 records", b'<strong dir="auto">Northwind</strong>',
             b'<input name="pid"', b'<option value="transcript">',
             b'<dialog id="record" open', b'<button id="pidPivot">', b'NewProcessId', b'0xcd0'))
     render(exe, root / "shortcut-inspector", target + str(anchor),
            (b'<dialog id="record" open', b'Budget Q1.xlsx', b'data-link-compare',
             b'Find related links', b'Shell Link tracker', b'LAB-DESK', b'Tracker file ID'))
-    print(f"{exe.name} rendered the 85-record demo. Session, PID, transcript, SYSTEM name, Defender, browser history, "
+    print(f"{exe.name} rendered the 86-record demo. Session, PID, transcript, SYSTEM name, Defender, browser history, "
           "stream and shortcut checks passed.")
 
 

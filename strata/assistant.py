@@ -114,6 +114,10 @@ def _record(row, args):
                     if row["kind"] == case.configured_names.WINDOWS:
                         result["details"].update(report.hive_fields(data, "SYSTEM"))
         return result
+    if row["kind"] == case.registry_shutdown.KIND:
+        # Keep the case-local clock and opt-in citation. Do not project Registry data.
+        result.update(path="[Windows shutdown clock]", entity="source observation")
+        return result
     if row["kind"] == case.MEMORY and row["action"] == case.raw_memory.ACTION:
         result.update(path="[kernel banner]", entity="source observation")
         if args.get("details") is True:

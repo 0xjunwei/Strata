@@ -21,7 +21,7 @@ def _time(hour, minute, second):
     return int((moment - EPOCH).total_seconds()) * 10_000_000
 
 
-def hive(keys, *, timestamp=None):
+def hive(keys, *, timestamp=None, key_times=None):
     """Encode key paths mapped to named str, int and bytes values as SZ, DWORD and BINARY."""
     timestamp = _time(9, 55, 1) if timestamp is None else timestamp
     page = bytearray(4096)
@@ -60,7 +60,8 @@ def hive(keys, *, timestamp=None):
     def node(name, path, children, parent):
         encoded = name.encode("ascii")
         data = bytearray(76)
-        pack_into("<2sHQ", data, 0, b"nk", 0x20 if path else 0x2C, timestamp)
+        written = (key_times or {}).get(path, timestamp)
+        pack_into("<2sHQ", data, 0, b"nk", 0x20 if path else 0x2C, written)
         pack_into("<I", data, 16, parent)
         for field in (28, 32, 40, 44, 48):
             pack_into("<I", data, field, 0xffffffff)
@@ -97,7 +98,7 @@ def hive(keys, *, timestamp=None):
     return bytes(header + page)
 
 
-def system(start=2, *, activity=False):
+def system(start=2, *, activity=False, shutdown=False):
     keys = {
         "Select": {"Current": 1},
         SERVICE: {"DisplayName": "Example Service", "ImagePath": EXAMPLE,
@@ -108,7 +109,12 @@ def system(start=2, *, activity=False):
         keys[r"ControlSet001\Services\bam\State\UserSettings" + "\\" + SID] = {
             r"\Device\HarddiskVolume3\Tools\example.exe": pack("<Q16x", _time(9, 10, 4)),
         }
-    return hive(keys, timestamp=_time(9, 11, 0) if activity else _time(8, 45, 0))
+    times = {}
+    if shutdown:
+        key = r"ControlSet001\Control\Windows"
+        keys[key] = {"ShutdownTime": pack("<Q", _time(11, 30, 2)+2345678)}
+        times[key] = _time(11, 30, 3)
+    return hive(keys, timestamp=_time(9, 11, 0) if activity else _time(8, 45, 0), key_times=times)
 
 
 def amcache():
@@ -185,9 +191,10 @@ def transaction_log(name, before, after, sequence):
     return transaction_header(after, name, sequence, sequence, log=True) + head + pack("<Q", marvin32(head)) + body
 
 
-def pending_service():
+def pending_service(*, shutdown=False):
     """One synthetic service switches from manual to automatic start."""
-    before, after = system(start=3, activity=True), system(activity=True)
+    before = system(start=3, activity=True, shutdown=shutdown)
+    after = system(activity=True, shutdown=shutdown)
     main = transaction_header(before, "SYSTEM", 61, 60) + before[512:]
     return main, transaction_log("SYSTEM", before, after, 60)
 

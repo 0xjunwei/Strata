@@ -306,7 +306,7 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. A fresh demo contains 85 synthetic timeline records, including 26 Windows events and one Windows network profile. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 86 synthetic timeline records, including 26 Windows events and one Windows network profile. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
@@ -866,6 +866,16 @@ The [Linux hostname reader](https://man7.org/linux/man-pages/man5/hostname.5.htm
 For [macOS SystemConfiguration](https://github.com/apple-oss-distributions/configd/blob/main/SystemConfiguration.fproj/SCDHostName.c), compare `System/System/ComputerName` (display), `System/System/HostName` (host) and `System/Network/HostNames/LocalHostName` (local host) separately. STRATA keeps each supported value as recorded without appending a domain or deriving missing names.
 
 Treat a matching name as a lead. Names can be reused, overridden or specific to containers and alternate volumes. These settings never assign a computer to other records. AI previews mask the values by default. Parser details and exports can disclose names.
+
+## Review the Windows shutdown clock
+
+Import a SYSTEM hive from a folder or supported Windows volume. Under **Boot activity**, choose **Review in case timeline** beside **Registry ShutdownTime**. This opens **Windows shutdown clock** across the case and clears prior timeline filters. Boot event counts, computer filters and boot exports remain specific to Windows event logs. Use the case or combined timeline to filter and export the Registry values.
+
+STRATA follows only a unique `Select\Current` DWORD to `ControlSetNNN\Control\Windows\ShutdownTime`. It reads one eight-byte REG_BINARY as a little-endian [FILETIME](https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-filetime). Record details retain the ticks, raw hex bytes, value name, control set and byte offset of the data in the parsed hive view. Check the main hash and any replayed hive and transaction log hashes before locating the bytes. An offset in a replayed view may reference different bytes in the main hive.
+
+Zero and out-of-range values remain undated with a warning. Missing values yield no observation. Invalid selections, ambiguous entries and unsupported types or lengths produce warnings. An older case stays unchanged. For this additional reader, import the original into a separate case.
+
+In the demo, compare the Registry value at 11:30:02.2345678 UTC with the key last write at 11:30:03 UTC. Choose **View ±5 minutes** and inspect System event 213 independently. The key timestamp covers other changes too. Proximity alone cannot identify the computer, establish a clean shutdown or assign a boot session.
 
 ## Check boot activity
 

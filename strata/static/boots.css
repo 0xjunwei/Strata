@@ -78,3 +78,12 @@
 @container (max-width:355px){
   #bootScopes{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+#shutdownClocks{display:flex;gap:12px 24px;align-items:center;flex-wrap:wrap;margin:12px 0 18px;
+  padding:14px 16px;border-radius:6px;background:#eef4fa;color:#203c58}
+#shutdownClocks>div{flex:1 1 420px;min-width:0}
+#shutdownClocks strong{font-size:14px}
+#shutdownClocks p{margin:4px 0 0;max-width:90ch;color:#425970}
+#shutdownReview{min-height:38px;padding:8px 12px;border:1px solid #a5bad1;border-radius:5px;
+  background:white;color:#163f69;font-weight:600;scroll-margin-top:72px}
+#shutdownReview:focus-visible{outline:2px solid #185e9e;outline-offset:2px}

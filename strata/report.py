@@ -10,6 +10,8 @@ from . import prefetch
 _LIMITS = {
     "Windows network profiles": "Local profile clocks have no UTC offset. The key last write can reflect other changes. "
                                 "Matching labels alone cannot identify a network, computer or user.",
+    "Windows shutdown clock": "One stored SYSTEM value. Verify the hive view and computer independently. "
+                              "The clock cannot establish a clean shutdown or identify the next boot.",
     "Windows OS version": "A Windows product label can be stale. Check the build values and hive view. "
                           "The shared key last write cannot date installation.",
     "Windows computer names": "A SYSTEM key timestamp can reflect other changes. Verify the hive view, "
@@ -46,7 +48,7 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
-    if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles"):
+    if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles", "Windows shutdown clock"):
         return "Main hive SHA-256"
     return "Zone.Identifier stream SHA-256" if kind == "Zone.Identifier" else "Source SHA-256"
 
