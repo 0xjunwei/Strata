@@ -1359,6 +1359,66 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(rows.count(), 2)
                 self.assertNotIn("OMIT_", page.locator("body").inner_text())
 
+    def choose_trace_mode(self, page, mode):
+        # Exercise the keyboard path without assuming a fixed menu order.
+        modes = page.locator("#traceMode option").evaluate_all("opts=>opts.map(o=>o.value)")
+        page.locator("#investigation .ftChoice").first.press("Enter")
+        page.keyboard.press("End")
+        for _ in range(modes[::-1].index(mode)):
+            page.keyboard.press("ArrowUp")
+        page.keyboard.press("Enter")
+        self.assertEqual(page.input_value("#traceMode"), mode)
+
+    def test_memory_descriptor_reviewer(self):
+        from strata import sample_tasks
+
+        folder = self.case_file.parent / "descriptors"
+        folder.mkdir()
+        for name, data in sample_tasks.DESCRIPTORS.items():
+            (folder / name).write_bytes(data)
+        path = folder.with_suffix(".sqlite")
+        sources = case.build(folder, path)["sources"]
+        digest = next(s["sha256"] for s in sources if "linux.lsof" in s["path"])
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "memory-file")
+                page.fill("#traceValue", "73")
+                page.press("#traceRun", "Enter")
+                panel = page.locator("#traceRows")
+                rows = panel.locator("article")
+                rows.nth(3).wait_for()
+                self.assertEqual(rows.count(), 4)
+                self.assertNotIn("ExampleKey", panel.inner_text())
+                self.assertIn(r"\Device\Example\Report", panel.inner_text())
+                self.assertIn("/Volumes/Example/Report", panel.inner_text())
+                entry = rows.filter(has_text="Team, Report")
+                self.assertIn("FD 0", entry.inner_text())
+                entry.locator("summary").press("Enter")
+                for text in ("Open time unknown", digest, "CSV row 2", "18446744073709551615",
+                             "2025-04-01T19:17:03.123456789Z", "Zone unspecified"):
+                    self.assertIn(text, entry.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#traceValue", "socket:[713]")
+                page.press("#traceRun", "Enter")
+                rows.first.wait_for()
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("FD 5", rows.first.inner_text())
+                self.navigate(page, "timeline")
+                page.fill("#match", "Team, Report")
+                page.press("#filters [type=submit]", "Enter")
+                page.locator("#results button.event").filter(has_text="Team, Report").press("Enter")
+                dialog = page.locator("#record[open]")
+                self.assertIn("Descriptor snapshot", dialog.inner_text())
+                self.assertIn("Inode times", dialog.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+
     def test_memory_socket_reviewer(self):
         from strata import sample_tasks
 
@@ -1436,10 +1496,7 @@ class WorkbenchLayout(unittest.TestCase):
                                                "<=e.getBoundingClientRect().right+1"))
                 self.navigate(page, "combined")
                 page.locator("#investigation summary").first.press("Enter")
-                page.locator("#investigation .ftChoice").first.press("Enter")
-                for key in ("End", "ArrowUp", "Enter"):
-                    page.keyboard.press(key)
-                self.assertEqual(page.locator("#traceMode").input_value(), "memory-kernel")
+                self.choose_trace_mode(page, "memory-kernel")
                 page.fill("#traceValue", "example_lkm")
                 page.press("#traceRun", "Enter")
                 page.locator("#traceRows summary").first.press("Enter")

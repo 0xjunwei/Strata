@@ -134,6 +134,15 @@ def _record(row, args):
             if isinstance(data, dict):
                 result["details"] = case.raw_memory.citation(data)
         return result
+    if row["kind"] == case.MEMORY and row["action"] in (case.memory.DESCRIPTOR, "Memory handle observed"):
+        # Object labels and paths can contain sensitive text even in basename form.
+        result.update(path="[memory descriptor]", entity="source observation")
+        if args.get("details") is True:
+            data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                result["details"] = {k: v for k, v in data.items()
+                                     if k in ("PID", "TID", "FD") and type(v) is int and 0 <= v < 2**32}
+        return result
     if row["kind"] == case.MEMORY and row["action"] == case.memory.NETWORK:
         result.update(path="[memory endpoint]", entity="source observation")
         if args.get("details") is True:

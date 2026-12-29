@@ -239,6 +239,20 @@ def _match(mode, key, row, data):
         if kind == case.MEMORY and action == case.memory.KERNEL and (not key or data.get("Kernel module") == key):
             return {"Observation": action}
         return {}
+    if mode == "memory-file":
+        if kind != case.MEMORY:
+            return {}
+        if action == case.memory.DESCRIPTOR:
+            target = path
+        elif action == "Memory handle observed" and data.get("Object type") == "File":
+            target = data.get("Object name")
+        else:
+            return {}
+        if type(key) is int and (type(data.get("PID")) is not int or data["PID"] != key):
+            return {}
+        if isinstance(key, str) and target != key:
+            return {}
+        return {"Observation": action}
     if mode.startswith("memory"):
         if kind != case.MEMORY or (key is not None and data.get("PID") != key):
             return {}
@@ -311,6 +325,8 @@ def _record(index, row, data, roles, mode):
         details.update(case.memory.clock_citation(data))
         if action == case.raw_memory.ACTION:
             details = {k: str(v) for k, v in case.raw_memory.citation(data).items()}
+        elif action == case.memory.DESCRIPTOR:
+            details = {k: str(v) for k, v in case.memory.citation(data).items()}
         elif action == case.memory.KERNEL:
             details = {k: str(v) for k, v in case.memory.citation(data).items() if k in (*case.memory.KERNEL_FIELDS, *case.memory.CSV_FIELDS)}
         elif action == case.memory.NETWORK:
@@ -416,7 +432,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if len(value) > 256 or not value.isprintable():
             raise ValueError("Use an exact name or kernel release up to 256 printable characters or leave it empty.")
         key = value
-    elif mode in ("memory", "memory-process", "memory-region"):
+    elif mode == "memory-file" and value and not re.fullmatch("[0-9]+", value):
+        if not value.isprintable() or not value.strip():
+            raise ValueError("Enter a decimal PID, an exact recorded name or leave the field empty.")
+        key = value
+    elif mode in ("memory", "memory-process", "memory-region", "memory-file"):
         if value and (not re.fullmatch("[0-9]{1,10}", value) or int(value) >= 2**32):
             raise ValueError("Use a decimal PID or leave it empty.")
         key = int(value) if value else None
@@ -538,6 +558,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode in ("memory", "memory-banner"):
         limits += (" Kernel banners are undated strings. File offsets are byte positions in the input. "
                    "Cached copies can differ from the active kernel. Clear UTC bounds to see them.")
+    if mode in ("memory", "memory-file"):
+        limits += (" Clear UTC bounds for descriptor and File handle snapshots. Names can identify pipes, devices "
+                   "or sockets. Inode times and granted rights cannot establish an open, read or write time. "
+                   "Check capture, process lifetime and filesystem separately. PIDs and descriptors can be reused.")
     if mode in ("memory", "memory-kernel"):
         limits += (" Kernel module lists are undated snapshots. Clear UTC bounds to include them. "
                    "Verify symbols and the capture before comparing names. A list entry cannot establish execution or integrity.")

@@ -672,6 +672,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = (host or "Browser visit")[:255]
             title = meta.get("Title", "")
             path = name + (" · " + title[:300] if title else "")
+        elif kind == MEMORY and action == memory.DESCRIPTOR:
+            name = path.rsplit("/", 1)[-1] or path  # Backslashes are literal on Unix.
         elif kind == EVENTS and meta.get("Category") == network_profiles.FAMILY:
             name = path  # A recorded profile label may itself contain slashes.
         elif kind in (unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):

@@ -266,6 +266,21 @@ def _csv_boundaries(root):
               "oversized Volatility CSV boundary")
 
 
+def _descriptor_exports(root):
+    from . import sample_tasks
+
+    folder = root / "descriptors"
+    folder.mkdir()
+    for filename, data in sample_tasks.DESCRIPTORS.items():
+        (folder / filename).write_bytes(data)
+    dest = root / "descriptors.sqlite"
+    case.build(folder, dest)
+    rows = investigation.scan([dest], "memory-file", "73")["records"]
+    check(len(rows) == 4 and all(r["time"] is None for r in rows)
+          and any(r["details"].get("Inode changed (UTC)") == "2025-04-01T19:17:03.123456789Z" for r in rows),
+          "memory descriptors and Windows File handles")
+
+
 def _task_exports(root):
     from . import sample_tasks
     paths = []
@@ -406,6 +421,7 @@ def run():
         _apfs(root)
         _packet_clocks(root)
         _csv_boundaries(root)
+        _descriptor_exports(root)
         _task_exports(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"

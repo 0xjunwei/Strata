@@ -35,6 +35,16 @@ NETWORK = "Memory network endpoint"
 SOCKET_FIELDS = ("Platform", "Task name", "PID", "TID", "NetNS", "FD", "Family", "Socket type",
                  "Offset", "Protocol", "State", "Local address", "Local port", "Foreign address",
                  "Foreign port", "Direction", "CSV method", "Context")
+DESCRIPTOR = "Memory descriptor observed"
+_DESCRIPTOR_FILE = re.compile(r"(?:^|[._ -])(linux|mac)\.lsof(?:\.lsof)?\.csv\Z")
+_DESCRIPTOR_HEADERS = {
+    "linux": {"pid", "tid", "process", "fd", "path", "device", "inode", "type", "mode",
+              "changed", "modified", "accessed", "size"},
+    "mac": {"pid", "filedescriptor", "filepath"},
+}
+_INODE_CLOCKS = ("changed", "modified", "accessed")
+_DESCRIPTOR_CONTEXT = ("Descriptor snapshot. A label can refer to a pipe, socket or deleted name. "
+                       "Inode times cannot date the open or establish who accessed the file.")
 _SOCKET_FILE = re.compile(r"(?:^|[._ -])(?:(linux)\.sockstat(?:\.sockstat)?|(mac)\.netstat(?:\.netstat)?)\.csv\Z")
 _SOCKET_HEADERS = {
     "linux": {"netns", "processname", "pid", "tid", "fd", "sockoffset", "family", "type", "proto",
@@ -56,7 +66,7 @@ _MODULE_HEADERS = {
 def supported(name):
     """Match e.g. ws-pslist.csv and windows.pslist.PsList.csv."""
     name = ntpath.basename(name).casefold()
-    return bool(_MODULE_FILE.search(name) or _SOCKET_FILE.search(name) or re.search(
+    return bool(_DESCRIPTOR_FILE.search(name) or _MODULE_FILE.search(name) or _SOCKET_FILE.search(name) or re.search(
         r"(?:^|[._ -])(?:pslist|psscan|pstree|sessions|netscan|netstat|dlllist|handles|svcscan|malfind)\.csv\Z", name))
 
 
@@ -360,6 +370,49 @@ def _object(kind, row):
     return path, action, {k: v for k, v in meta.items() if v is not None}, None
 
 
+def _descriptor(system, row, name):
+    """Keep the exported label verbatim, including pseudo paths and trailing spaces."""
+    linux = system == "linux"
+    pid = _number(row["pid"])
+    fd = _number(row["fd" if linux else "filedescriptor"], 0x7fffffff)
+    if (pid is None or fd is None or not name.strip() or name.strip().casefold() in _ABSENT
+            or not name.isprintable() or len(name) > 4096):
+        raise ValueError
+    meta = {"Platform": "Linux" if linux else "macOS", "PID": pid, "FD": fd,
+            "Context": _DESCRIPTOR_CONTEXT}
+    if linux:
+        meta["TID"] = _number(row["tid"])
+        for label, key in (("Task name", "process"), ("Inode type", "type"), ("File mode", "mode")):
+            if value := row[key]:
+                if not value.isprintable() or len(value) > 256:
+                    raise ValueError
+                meta[label] = value
+        if device := row["device"]:
+            parts = device.split(":")
+            if len(parts) != 2 or any(_number(v) is None for v in parts):
+                raise ValueError
+            meta["Device"] = device
+        for label, key in (("Inode", "inode"), ("Size (bytes)", "size")):
+            if value := row[key]:
+                if not re.fullmatch(r"[0-9]{1,20}", value) or int(value) >= 2**64:
+                    raise ValueError
+                meta[label] = value  # Exact beyond JavaScript's integer range.
+        for key in _INODE_CLOCKS:
+            if value := row[key]:
+                role = "inode " + key
+                if len(value) > 64 or not value.isprintable():
+                    raise ValueError
+                try:
+                    stamp = _clock(value, role, meta, nanoseconds=True)
+                except (OverflowError, ValueError):
+                    meta["Recorded " + role] = value
+                    meta[role.capitalize() + " time status"] = "Invalid clock"
+                else:
+                    if stamp:
+                        meta[role.capitalize() + " (UTC)"] = stamp
+    return name, DESCRIPTOR, {k: v for k, v in meta.items() if v is not None}, None
+
+
 def _unix_task(kind, row):
     """The kernel task name is a label. Do not interpret it as an executable path."""
     linux = kind == "linux"
@@ -489,6 +542,17 @@ def citation(details):
             value = details.get(key)
             if isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable():
                 fields[key] = value
+        if details.get("CSV method") == "lsof" and details["Platform"] == "Linux":
+            for key in ("Device", "Inode type", "File mode", "Inode", "Size (bytes)"):
+                value = details.get(key)
+                if isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable():
+                    fields[key] = value
+            for clock in _INODE_CLOCKS:
+                role = "Inode " + clock
+                for key in ("Recorded inode " + clock, role + " (UTC)", role + " time status"):
+                    value = details.get(key)
+                    if isinstance(value, str) and 0 < len(value) <= 64 and value.isprintable():
+                        fields[key] = value
         for key in ("UID", "GID", "EUID", "EGID", "TID", "NetNS", "FD"):
             value = details.get(key)
             if type(value) is int and 0 <= value < 2**32:
@@ -543,7 +607,8 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
     kernel = (module[1] or module[2]) if module else None
     socket_file = _SOCKET_FILE.search(ntpath.basename(filename or "").casefold())
     sockets = (socket_file[1] or socket_file[2]) if socket_file else None
-    bounded = system or kernel or sockets
+    descriptor = _DESCRIPTOR_FILE.search(ntpath.basename(filename or "").casefold())
+    bounded = system or kernel or sockets or descriptor
     report = csv_report if csv_report is not None else {}
     report.update(status="Header rejected", next_line=1, next_byte="0", indexed=0, oversized=0, invalid=0, excluded=0)
     rows = _rows(stream, check, report, _UNIX_BYTES if bounded else None)
@@ -552,12 +617,17 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
         fields = [re.sub(r"[ _]", "", h.strip().casefold()) for h in header]
         kinds = [kind for kind, required in _HEADERS.items() if required.issubset(fields)]
         if (len(fields) != len(set(fields)) or "" in fields or len(fields) > 64
-                or not kernel and not sockets and len(kinds) != 1):
+                or not kernel and not sockets and not descriptor and len(kinds) != 1):
             warn("Missing, ambiguous or unsupported Volatility CSV headers")
             return
         method = re.split(r"[._ -]", ntpath.basename(filename).lower())[-2] if filename and supported(filename) else None
         expected = {"psscan": "pslist", "pstree": "pslist", "netscan": "network", "netstat": "network"}
-        if sockets:
+        if descriptor:
+            if set(fields) - {"treedepth"} != _DESCRIPTOR_HEADERS[descriptor[1]]:
+                warn("Descriptor filename and Volatility CSV schema disagree. Check the export.")
+                return
+            name_column = fields.index("path" if descriptor[1] == "linux" else "filepath")
+        elif sockets:
             if set(fields) - {"treedepth"} != _SOCKET_HEADERS[sockets]:
                 warn("Socket filename and Volatility CSV schema disagree. Check the export.")
                 return
@@ -593,7 +663,9 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
             row = {k: None if v.strip().casefold() in _ABSENT else v.strip()
                    for k, v in zip(fields, values)}
             try:
-                if sockets:
+                if descriptor:
+                    path, action, meta, created = _descriptor(descriptor[1], row, values[name_column])
+                elif sockets:
                     observation = _socket(sockets, row)
                     if observation is None:
                         report["excluded"] += 1
@@ -616,7 +688,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                 report["invalid"] += 1
                 warn(f"{locator} · skipped invalid memory observation")
                 continue
-            for role in ("Creation", "Load", "Exit"):
+            for role in ("Creation", "Load", "Exit", "Inode changed", "Inode modified", "Inode accessed"):
                 reason = meta.get(role + " time status")
                 if reason:
                     warn(f"{locator} · {role} time has no UTC conversion ({reason})")

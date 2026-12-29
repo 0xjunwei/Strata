@@ -42,6 +42,21 @@ def modules(root):
         yield folder
 
 
+DESCRIPTORS = {
+    "linux.lsof.Lsof.csv": (
+        b"TreeDepth,PID,TID,Process,FD,Path,Device,Inode,Type,Mode,Changed,Modified,Accessed,Size\r\n"
+        b'0,73,81,worker,0,"/srv/Team, Report (deleted)",8:1,18446744073709551615,REG,-rw-r-----,'
+        b"2025-04-02 01:02:03.123456789+05:45,2025-04-02 01:02:03 UTC,2025-04-02 01:02:03,9007199254740993\r\n"
+        b"0,73,81,worker,5,socket:[713],-,713,SOCK,-,-,-,-,0\r\n"),
+    "mac.lsof.csv": (
+        b"PID,File Descriptor,File Path\r\n73,3,/Volumes/Example/Report\r\n"),
+    "windows.handles.csv": (
+        b"PID,Process,Offset,HandleValue,Type,GrantedAccess,Name\r\n"
+        b"73,viewer.exe,0xffff800000000001,0x44,File,0x120089,\\Device\\Example\\Report\r\n"
+        b"73,viewer.exe,0xffff800000000002,0x48,Key,0x10,ExampleKey\r\n"),
+}
+
+
 SOCKETS = {
     "linux.sockstat.Sockstat.csv": (
         b"TreeDepth,NetNS,Process Name,PID,TID,FD,Sock Offset,Family,Type,Proto,Source Addr,Source Port,"

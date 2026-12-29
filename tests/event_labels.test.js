@@ -89,6 +89,14 @@ test("Safari download labels identify the entry and escape names without exposin
   assert.match(page.browserExportWarning({kind:"macOS Safari downloads"}),/destination names/);
 });
 
+test("Descriptor context preserves FD zero and treats platform labels as text", () => {
+  const label = page.memoryClockContext({"CSV method":"lsof",FD:0,Platform:"<em>X</em>"}).join(" ");
+  assert.match(label,/FD 0/);
+  assert.match(label,/Open time unknown/);
+  assert.doesNotMatch(label,/<em>/);
+  assert.deepEqual([...page.memoryClockContext({"CSV method":"sockstat",FD:0})],[]);
+});
+
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
   const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");

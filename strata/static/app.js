@@ -454,6 +454,9 @@ function ext4OwnerContext(data){
 
 function memoryClockContext(data){
   const items=[];
+  if(data["CSV method"]==="lsof" && data.FD!=null){
+    items.push(esc(data.Platform),"FD "+esc(data.FD),"Open time unknown");
+  }
   if(data["Lifetime warning"]) items.push(esc(data["Lifetime warning"]));
   if(data.Direction) items.push("Direction · "+esc(data.Direction));
   for(const role of ["Creation","Load","Exit"]){
@@ -1019,6 +1022,12 @@ function evidenceDetails(container, row, data, caseLabel) {
                                                    "Time basis","Inferred year","Year evidence"]]);
   }
   if(row.kind==="Memory observations"){
+    if(row.action==="Memory descriptor observed"){
+      special.push(["Descriptor snapshot",["Platform","Task name","PID","TID","FD","Device","Inode","Inode type",
+        "File mode","Size (bytes)","Context"]]);
+      special.push(["Inode times",["changed","modified","accessed"].flatMap(k=>[
+        "Recorded inode "+k,"Inode "+k+" (UTC)","Inode "+k+" time status"])]);
+    }
     special.push(["CSV location",["CSV first line","CSV last line","CSV byte offset","CSV row bytes"]]);
     special.push(["CSV timestamps",["Time basis","Recorded creation","Created (UTC)","Creation time status",
                                    "Recorded load","Loaded (UTC)","Load time status",

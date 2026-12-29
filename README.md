@@ -266,6 +266,23 @@ To review sockets, import original Volatility 3 CSVs in an **Artifact folder**. 
 
 Open **Combined timeline → Investigation → Network · connections and DNS**. Clear both UTC bounds and leave the search empty or enter an IP address. **TCP endpoint** matches an address and port, for example `[2001:db8::2]:443`. Use **Memory · all observations** for a PID. Check **Source and verification** for the CSV row, hash and socket offset. These TCP and UDP rows stay undated. Check Evidence coverage for skipped rows. A socket and a task label alone cannot establish traffic, initiation, ownership or process identity. The default AI preview masks endpoint labels. Enabling details may expose addresses, names and numeric IDs.
 
+### Review descriptors and Windows File handles
+
+Import CSVs in a separate **Artifact folder** for each host and capture. For Linux and macOS, use these Volatility 3 exports with the listed columns. TreeDepth and the class suffix `.Lsof` before `.csv` are optional. A host prefix is allowed. Each lsof export is limited to 128 MiB and 250,000 rows. See **Evidence coverage → Memory observations** for skipped rows and import limits.
+
+| Export | Columns |
+| --- | --- |
+| [linux.lsof.csv](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/linux/lsof.py) | PID, TID, Process, FD, Path, Device, Inode, Type, Mode, Changed, Modified, Accessed, Size |
+| [mac.lsof.csv](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/lsof.py) | PID, File Descriptor, File Path |
+
+Open **Combined timeline → Investigation → Memory · descriptors and File handles**. Clear both UTC bounds. Leave the search blank for all descriptors or enter a decimal PID. Other text matches the complete recorded name exactly, including case, renderer escapes and any deleted suffix. Windows `handles.csv` rows appear here only for object type `File`. Other handles remain available in **Memory · all observations**. The CLI supports the same filter.
+
+```sh
+python -m strata trace capture.sqlite --mode memory-file --value 73 --format json
+```
+
+Check **Source and verification** for the CSV locator and hash. A descriptor can refer to a socket, pipe or device. A shared number or name across snapshots cannot establish identity. Compare the host, capture and filesystem independently. Linux changed, modified and accessed clocks describe the inode. Only explicit clock offsets permit UTC conversion. The descriptor stays undated, even when all inode times resolve. Neither those times nor granted rights can prove an open, read, write or deletion by that process. CSV and JSON exports can include sensitive names. AI previews omit descriptor paths, task names and handle labels.
+
 For **Memory · kernel modules**, import one of the following Volatility 3 CSV layouts. The renderer's TreeDepth column is optional. Use the listed filename or include the class suffix before `.csv` (for example `windows.modules.Modules.csv`). An optional host prefix with a separator is allowed. Keep the original header. Extra columns or a platform mismatch reject the layout.
 
 | Plugin and filename | Required columns | Retained fields |

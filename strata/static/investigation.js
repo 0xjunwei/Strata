@@ -31,6 +31,7 @@ function investigationPanel(cases){
     ["memory-process","Memory · processes","PID (optional)"],["memory-region","Memory · flagged regions","PID (optional)"],
     ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
     ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
+    ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)"],
     ["memory","Memory · all observations","PID (optional)"]
   ];
   root.innerHTML='<details><summary>Investigation · files, systems, memory and network</summary>'+
@@ -124,6 +125,11 @@ function investigationPanel(cases){
       [d.Platform,d["CSV method"],d.Offset && "Offset "+d.Offset,d["Module base"] && "Base "+d["Module base"],
        d["Code size"] && "Code size "+d["Code size"],d["Module size"] && "Size "+d["Module size"],
        d["Size (bytes)"] && d["Size (bytes)"]+" bytes"]:
+      r.action==="Memory descriptor observed"?
+      [d.Platform,"FD "+d.FD,"PID "+d.PID,d.TID && "TID "+d.TID,d["Task name"],d["Inode type"],
+       d.Device && "Device "+d.Device,d.Inode && "Inode "+d.Inode,"Open time unknown"]:
+      r.action==="Memory handle observed" && d["Object type"]==="File"?
+      ["Windows",d.Process,"PID "+d.PID,d.Handle && "Handle "+d.Handle,"Open time unknown"]:
       r.action==="Memory network endpoint"?
       [d.Platform,d["CSV method"],d["Task name"] || d.Owner,d.PID && "PID "+d.PID,d.TID && "TID "+d.TID,
        d.NetNS && "NetNS "+d.NetNS,d.FD && "FD "+d.FD,d.State,"Direction unrecorded"]:
@@ -171,7 +177,8 @@ function investigationPanel(cases){
       '<time>'+reviewTime(r.time)+'</time></div>'+
       '<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":(d["Name role"] || timezoneKind(r.kind))?"Configuration only":
         r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>'+
-      '<div class="traceTarget">'+literal(r.historical_path || r.path)+'</div>'+
+      '<div class="traceTarget">'+literal(result.mode==="memory-file" && r.action==="Memory handle observed"?
+        d["Object name"] || "Object name unavailable":r.historical_path || r.path)+'</div>'+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
       (release || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
