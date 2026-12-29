@@ -27,6 +27,7 @@ ACTIONS = {
     "privacy": (case.unix_artifacts.tcc.ACTION,),
     "os-version": ("Linux release declared", "macOS version declared", case.registry_version.ACTION),
     "configured-name": (case.configured_names.ACTION,),
+    "apfs-entry": (case.apfs.ENTRY,),
     "zone": (zone.ACTION,),
     "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
                "BAM activity", "DAM activity"),
@@ -44,7 +45,7 @@ ACTIONS = {
     "tasks": ("Scheduled task definition", "TaskCache tree entry", "TaskCache task entry",
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
-_ACTIVITY_SOURCES = {"firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
+_ACTIVITY_SOURCES = {"apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
                      "privacy": case.unix_artifacts.PRIVACY,
                      "uploaded": case.transfers.KIND, "transcript": case.TRANSCRIPTS}
 STATUSES = ("snapshot", "reconstructed", "partial", "unresolved")

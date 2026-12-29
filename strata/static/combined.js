@@ -249,6 +249,10 @@
         return clock.length?'<span class="mergeContext">'+clock.join(" · ")+'</span>':"";
       }catch{return "";}
     }
+    if(r.kind==="macOS APFS metadata" && r.action==="APFS directory entry added"){
+      try{return '<span class="mergeContext">'+apfsEntryContext(JSON.parse(r.details)).join(" · ")+'</span>';}
+      catch{return "";}
+    }
     const browser=browserKind(r.kind) || r.kind==="macOS Safari history";
     if(browser || r.kind==="Prefetch" || r.kind==="macOS privacy settings" || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
       try{

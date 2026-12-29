@@ -16,7 +16,8 @@ def seal(raw, i):
     pack_into("<Q", part, 0, checksum(part))
 
 
-def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.plist", payload=PLIST):
+def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.plist", payload=PLIST,
+          added=1720000000000000000, other_link=None):
     if len(payload) > BLOCK:
         raise ValueError("Fixture exceeds its data block")
     data = bytearray(BLOCK*24)
@@ -61,11 +62,11 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
             buf.extend(pack("<HHBBH5Q", 1, 40, 8, 0, 40, len(payload), BLOCK, 0, 0, 0))
         return pack("<Q", (3 << 60) | num), buf
 
-    def link(parent, num, name):
+    def link(parent, num, name, stamp=1720000000000000000):
         text = name.encode()+b"\0"
         size = pack("<I", 0xabcdef00 & ~0x3ff | len(text)) if hashed else pack("<H", len(text))
         return (pack("<Q", (9 << 60) | parent)+size+text,
-                pack("<QQH", num, 1720000000000000000, 4 if num != 17 else 8))
+                pack("<QQH", num, stamp, 4 if num != 17 else 8))
 
     buf = obj(0, 1, 0x80000001)
     pack_into("<4sIQ", buf, 32, b"NXSB", BLOCK, 24)
@@ -94,8 +95,10 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
                 rows.extend([link(parent, num, component), inode(num, parent, 0o40755)])
                 parent = num
             rows.extend([link(parent, 16, directory.split("/")[-1]), inode(16, parent, 0o40755),
-                         link(16, 17, name), inode(17, 16, 0o100600),
+                         link(16, 17, name, added), inode(17, 16, 0o100600),
                          (pack("<QQ", (8 << 60) | 17, 0), pack("<QQQ", BLOCK, 8, 0))])
+            if other_link is not None:
+                rows.append(link(2, 17, "alias.bin", other_link))
         tree(i+3, 2000+slot, rows)
     data[8*BLOCK:8*BLOCK+len(payload)] = payload
     return data

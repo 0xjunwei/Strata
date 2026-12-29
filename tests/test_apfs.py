@@ -1,6 +1,8 @@
 """Synthetic APFS disk selection, source integrity and review."""
 from contextlib import closing
+import csv
 import hashlib
+import io
 import json
 from pathlib import Path
 import struct
@@ -38,12 +40,14 @@ class ApfsTests(unittest.TestCase):
             self.assertEqual(job["source"], "/LaunchAgents/review.plist")
             self.assertEqual(len(case.search(db, job["source"])), 1)
             chart = timeline.histogram(db, {"kind": apfs.KIND})
-            self.assertEqual((chart["dated"], chart["undated"]), (12, 0))
+            self.assertEqual((chart["dated"], chart["undated"]), (14, 0))
         rows = investigation.scan([self.output], "apfs", job["source"])["records"]
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 5)
         self.assertTrue(all(r["sha256"] == hashlib.sha256(raw).hexdigest() for r in rows))
         self.assertTrue(all("container byte" in r["locator"] for r in rows))
-        self.assertEqual(rows[0]["time"], "2024-07-03T09:46:40.1234567Z")
+        self.assertEqual(rows[0]["action"], apfs.ENTRY)
+        self.assertEqual(rows[0]["time"], "2024-07-03T09:46:40.0000000Z")
+        self.assertEqual(rows[1]["time"], "2024-07-03T09:46:40.1234567Z")
         self.assertEqual(rows[-1]["time"], "2024-07-03T09:46:40.123457001Z")
         self.assertEqual(rows[-1]["details"]["Recorded timestamp"], "2024-07-03T09:46:40.123457001Z")
         self.assertFalse(investigation.scan([self.output], "apfs", "/launchagents/review.plist")["records"])
@@ -64,7 +68,7 @@ class ApfsTests(unittest.TestCase):
         notes = notebook.Notebook(self.root / "notes")
         query = {"kind": apfs.KIND, "q": "/LaunchAgents/review.plist", "time_scope": "dated"}
         rows = combined.page(paths, query, lambda _: notes)["records"]
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 5)
         row = rows[-1]
         self.assertEqual(row["case_index"], 0)
         notes.save(self.output, row["id"], "Verify access precision")
@@ -147,9 +151,131 @@ class ApfsTests(unittest.TestCase):
         case.build(self.source, self.output)
         job, = investigation.scan([self.output], "macos")["records"]
         self.assertGreater(int(job["details"]["Inode byte offset"]), start)
+        entry, = [r for r in investigation.scan([self.output], "apfs", "review.plist")["records"]
+                  if r["action"] == apfs.ENTRY]
+        clock = int(entry["details"]["Clock byte offset"])
+        self.assertGreater(clock, start)
+        self.assertEqual(struct.unpack_from("<Q", raw, clock)[0], int(entry["details"]["Directory time (raw)"]))
         # A deleted mapping at the selected transaction must not resurrect a stale block.
         struct.pack_into("<I", raw, 7*B-40-3*16, 1)
         sample.seal(raw, 6)
         self.source.write_bytes(raw)
         with self.assertRaisesRegex(ValueError, "Missing"):
             case.build(self.source, self.root / "deleted.sqlite")
+
+    def test_each_name_has_its_own_clock_and_exact_location(self):
+        early = 1720000000123456789
+        for hashed in (True, False):
+            data = sample.image(hashed=hashed, added=early, other_link=early+1)
+            self.source.write_bytes(data)
+            out = self.root / f"names-{hashed}.sqlite"
+            case.build(self.source, out)
+            self.assertEqual(self.source.read_bytes(), data)
+            args = {"activity": "apfs-entry", "start": "2024-07-03T09:46:40", "end": "2024-07-03T09:46:40"}
+            with closing(readonly(out)) as db:
+                page = timeline.page(db, args)
+                self.assertEqual(page["total"], 3)
+                folder, first, second = page["records"]
+                self.assertEqual(folder["path"], "/LaunchAgents")
+                self.assertEqual(first["path"], "/LaunchAgents/review.plist")
+                self.assertEqual(second["path"], "/alias.bin")
+                self.assertEqual(first["time"], "2024-07-03T09:46:40.123456789Z")
+                self.assertEqual(second["time"], "2024-07-03T09:46:40.123456790Z")
+                self.assertEqual(first["entity"], second["entity"])
+                self.assertNotEqual(first["locator"], second["locator"])
+                for row, parent, expected in ((first, 16, early), (second, 2, early+1)):
+                    fields = json.loads(row["details"])
+                    self.assertEqual(fields["Inode"], "17")
+                    self.assertEqual(fields["Parent inode"], str(parent))
+                    self.assertEqual(fields["Directory time (raw)"], str(expected))
+                    pos = fields["Directory entry offset"]
+                    self.assertEqual(struct.unpack_from("<QQ", data, pos), (17, expected))
+                    self.assertEqual(int(fields["Clock byte offset"]), pos+8)
+                    self.assertEqual(row["locator"],
+                                     f"Parent inode {parent} · directory record · container byte {pos} · date_added +8")
+                    self.assertEqual(row["sha256"], hashlib.sha256(data).hexdigest())
+                self.assertEqual(timeline.histogram(db, args)["dated"], 3)
+                self.assertEqual(timeline.page(db, dict(args, activity="create"))["total"], 0)
+                self.assertEqual(timeline.page(db, dict(args, activity="launch"))["total"], 0)
+                self.assertEqual(timeline.page(db, dict(args, kind=unix_artifacts.LAUNCH))["total"], 0)
+                self.assertEqual(timeline.page(db, dict(args, q="alias.bin"))["total"], 1)
+                selected = timeline.page(db, {"kind": apfs.KIND, "q": "alias.bin"})["records"]
+                self.assertEqual(len(selected), 5)
+                self.assertEqual(sum("date_added" in r["details"] for r in selected), 1)
+                text = b"".join(timeline.export(db, args, "csv")).decode("utf-8-sig")
+                csv_rows = list(csv.DictReader(io.StringIO(text)))
+                json_rows = json.loads(b"".join(timeline.export(db, args, "json")))["records"]
+                self.assertEqual([json.loads(r["details"]) for r in csv_rows], [r["details"] for r in json_rows])
+                self.assertEqual(json_rows[-1]["details"]["Directory time (raw)"], str(early+1))
+            report = investigation.scan([out], "apfs", "/alias.bin")
+            entry, = [r for r in report["records"] if r["action"] == apfs.ENTRY]
+            self.assertEqual(entry["details"]["Directory time (raw)"], str(early+1))
+            self.assertIn(str(early+1).encode(), investigation.export_csv(report))
+
+    def test_unresolved_directory_times_keep_citations_and_findings(self):
+        bad = 2**64-1
+        data = sample.image(added=0, other_link=bad, second=True)
+        self.source.write_bytes(data)
+        summary = case.build(self.source, self.output, volume=1)
+        sibling = self.root / "second.sqlite"
+        case.build(self.source, sibling, volume=2)
+        disk, = [s for s in summary["sources"] if s["kind"] == apfs.KIND]
+        self.assertEqual((disk["undated"], disk["issues"]), (2, 2))
+        self.assertIn("date_added +8", disk["warnings"])
+        args = {"activity": "apfs-entry", "time_scope": "undated"}
+        with closing(readonly(self.output)) as db:
+            results = timeline.page(db, args)["records"]
+            self.assertEqual(len(results), 2)
+            self.assertEqual(timeline.histogram(db, args)["undated"], 2)
+            self.assertEqual(timeline.page(db, {"activity": "apfs-entry", "start": "1900-01-01T00:00:00"})["total"], 1)
+            for row in results:
+                self.assertIsNone(row["time"])
+                fields = json.loads(row["details"])
+                self.assertNotIn("Recorded timestamp", fields)
+                if row["path"] == "/alias.bin":
+                    self.assertEqual(fields["Directory time (raw)"], str(bad))
+                    self.assertIn("High bit", fields["Time status"])
+                else:
+                    self.assertEqual(fields["Directory time (raw)"], "0")
+                    self.assertIn("Zero", fields["Time status"])
+        before = self.output.read_bytes()
+        paths = [self.output, sibling]
+        notes = notebook.Notebook(self.root / "library")
+        original = combined.page(paths, args, lambda _: notes)
+        self.assertEqual(original["records"], [dict(r, case_index=0, case_title=original["cases"][0]["title"])
+                                               for r in results])
+        alias, = [r for r in results if r["path"] == "/alias.bin"]
+        notes.save(self.output, alias["id"], "Check name and parent")
+        args["scope"] = "findings"
+        reviewed = combined.page(paths, args, lambda _: notes)
+        chosen, = reviewed["records"]
+        self.assertEqual(chosen["locator"], alias["locator"])
+        for fmt in ("csv", "json"):
+            exported = b"".join(combined.export(paths, args, lambda _: notes, fmt, reviewed["fingerprint"]))
+            for term in (str(bad).encode(), b"Check name and parent", b"/alias.bin", b"date_added +8"):
+                self.assertIn(term, exported)
+            self.assertNotIn(b"OMIT_TOKEN", exported)
+            self.assertNotIn(sample.SECOND.encode(), exported)
+        self.assertEqual(self.output.read_bytes(), before)
+
+    def test_short_directory_value_rejected_before_clock_read(self):
+        raw = sample.image()
+        struct.pack_into("<H", raw, 7*B+56+3*8+6, 15)
+        sample.seal(raw, 7)
+        self.source.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, "Invalid APFS directory record"):
+            case.build(self.source, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_directory_clock_boundaries(self):
+        for raw, expected in ((1, "1970-01-01T00:00:00.000000001Z"),
+                              (2**63-1, "2262-04-11T23:47:16.854775807Z"),
+                              (2**63, None)):
+            with self.subTest(raw=raw):
+                self.source.write_bytes(sample.image(added=raw))
+                output = self.root / f"boundary-{raw}.sqlite"
+                case.build(self.source, output)
+                with closing(readonly(output)) as db:
+                    row, = timeline.page(db, {"activity": "apfs-entry", "q": "review.plist"})["records"]
+                    self.assertEqual(row["time"], expected)
+                    self.assertEqual(json.loads(row["details"])["Directory time (raw)"], str(raw))

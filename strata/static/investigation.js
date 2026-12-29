@@ -12,7 +12,7 @@ function investigationPanel(cases){
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
     ["linux","Linux · journal, logins, services and cron","Exact unit, boot ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
-    ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
+    ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
     ["macos","macOS · Safari, privacy and system records","Exact bundle ID, service, decision, web host or label (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
@@ -134,7 +134,8 @@ function investigationPanel(cases){
       [d["Display version"] && "Version "+d["Display version"],d["Installer label"],d["Time status"],
        r.matches["Package identifier"]]:
       ["linux","macos","ext4","apfs"].includes(result.mode)?
-      [d.Inode && "Inode "+d.Inode,d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
+      [d.Inode && "Inode "+d.Inode,d["Clock field"]==="date_added" && "Parent inode "+d["Parent inode"],
+        d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
         d.Terminal,d["Remote host"],d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
       [r.stages.join(" · "),fields,packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
         packet && d["Transport payload bytes"]+" payload bytes",endpoints && endpoints!==r.path && endpoints,

@@ -166,7 +166,13 @@ python -m strata trace ./selected.sqlite --mode apfs --value /LaunchAgents/revie
 python -m strata trace ./selected.sqlite --mode macos
 ```
 
-This experimental reader checks metadata block checksums and reads current directory entries from the highest supported checkpoint on a 4 KiB layout with a contiguous descriptor area. The four inode clocks retain Unix nanoseconds. Use the undated filter for unresolved clocks. Exact investigation matches use recorded spelling, even on a case-insensitive volume.
+This experimental reader checks metadata block checksums and reads current directory entries from the highest supported checkpoint on a 4 KiB layout with a contiguous descriptor area. The four inode clocks retain Unix nanoseconds. Each reachable non-root directory entry with a readable target inode also has its own name-specific clock. Reimport into a new case to index these readings. Exact investigation matches use recorded spelling, even on a case-insensitive volume.
+
+**Review when a name was added.** In **Case timeline** or **Combined timeline**, choose **Activity → APFS directory entries**. Open a row and compare the path, parent inode and target inode. Two hard links can have different directory clocks. The entry alone cannot establish file creation, a rename, a move or execution.
+
+- The [Apple File System Reference](https://developer.apple.com/support/downloads/Apple-File-System-Reference.pdf) defines `j_drec_val_t.date_added` at byte +8 of the directory record value. **Directory time (raw)** preserves all 64 bits as decimal text in nanoseconds since the Unix epoch. **Clock byte offset** is relative to the APFS container. Add the partition start for the location in the logical disk image.
+- STRATA sequences positive readings through 2⁶³−1 nanoseconds. Zero may be unset or the epoch. A high bit can give conflicting signed and unsigned readings. STRATA retains both categories under **Undated only** with coverage warnings. Check the raw value before drawing conclusions.
+- CSV and JSON retain the source hash, volume and container UUIDs, transaction IDs and locator. The same fields appear in **Investigation → macOS · APFS inode and directory times** and the CLI trace above.
 
 The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmlink merging, symlink targets, compressed and sparse file contents, and deleted files. It does not validate the complete container or replay transactions. Check import warnings for skipped volumes and files. Large or unsupported trees can stop import. Limits include 100,000 names and inodes each, 64 directory levels, 500,000 records per tree, 65,536 metadata block reads per pass, 64 MiB per selected file and 1 GiB of selected file contents. Tests use synthetic structures, including sibling volumes and GPT and MBR partitions. Independent validation on a populated production macOS filesystem is still needed.
 

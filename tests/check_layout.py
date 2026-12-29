@@ -918,6 +918,68 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("Hard links", notice.inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
 
+    def test_apfs_directory_review(self):
+        from strata import sample_apfs
+
+        image = self.case_file.parent / "directory.raw"
+        raw = 1720000000123456789
+        image.write_bytes(sample_apfs.image(added=raw, other_link=0))
+        dest = image.with_suffix(".sqlite")
+        case.build(image, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+
+                def select_entries(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    for key in ("o", "ArrowDown", "ArrowDown", "Enter"):
+                        page.keyboard.press(key)
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "apfs-entry")
+
+                select_entries("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=apfs-entry"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 3)
+                self.assertEqual(rows.filter(has_text="Zero directory clock").count(), 1)
+                self.assertEqual(rows.filter(has_text="Parent inode 2").count(), 2)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.filter(has_text="Parent inode 16").first.press("Enter")
+                dialog = page.locator("#record[open]")
+                dialog.wait_for()
+                for term in ("Directory entry clock", "Directory record", "date_added +8", str(raw),
+                             "2024-07-03T09:46:40.123456789Z", "Clock byte offset", "cannot prove file creation"):
+                    self.assertIn(term, dialog.inner_text())
+                clock = dialog.locator(".recordGroup").filter(has_text="Directory entry clock")
+                self.assertEqual(clock.locator("dd:has(wbr)").first.text_content(), "2024-07-03T09:46:40.123456789Z")
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                select_entries("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                matches = page.locator("#combinedRows details")
+                matches.first.wait_for()
+                self.assertEqual(matches.count(), 3)
+                unresolved = matches.filter(has_text="Zero directory clock")
+                unresolved.locator("summary").press("Enter")
+                evidence = unresolved.locator(".mergeEvidence")
+                evidence.wait_for()
+                self.assertIn("Parent inode", evidence.inner_text())
+                self.assertIn("date_added +8", evidence.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with page.expect_download() as download:
+                    page.press("#combinedJson", "Enter")
+                result = json.loads(download.value.path().read_bytes())
+                self.assertEqual(len(result["records"]), 3)
+                self.assertEqual(result["filters"]["activity"], "apfs-entry")
+                self.assertIsNone(result["records"][-1]["time"])
+
     def test_apfs_sibling_selection(self):
         from strata import sample_apfs
 

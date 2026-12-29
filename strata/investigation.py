@@ -251,6 +251,8 @@ def _record(index, row, data, roles, mode):
     elif kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
+    if kind == case.apfs.KIND and action == case.apfs.ENTRY:
+        details.update({k: data[k] for k in case.apfs.ENTRY_FIELDS if isinstance(data.get(k), str)})
     if kind in (case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
         for citation in report.source_citations(kind, data).values():
             for label, field in citation.items():

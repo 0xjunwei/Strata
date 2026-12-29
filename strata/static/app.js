@@ -386,6 +386,12 @@ function journalContext(data){
     ["Missing","Invalid","Repeated"].includes(status)?status+" reception time":"Unresolved reception time";
   return [clock,data.Transport && "Transport "+esc(data.Transport)].filter(Boolean);
 }
+function apfsEntryContext(data){
+  const items=[];
+  if(data["Parent inode"]!=null) items.push("Parent inode "+esc(data["Parent inode"]));
+  if(data["Time status"]) items.push(esc(data["Time status"]));
+  return items;
+}
 function firewallContext(data){
   const items=[];
   if(data.Direction) items.push(esc(data.Direction));
@@ -501,6 +507,8 @@ function eventLabel(e, related) {
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
   if(e.kind==="Linux ext4 metadata") context.push(...ext4ClockContext(JSON.parse(e.details)));
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
+  if(e.kind==="macOS APFS metadata" && e.action==="APFS directory entry added")
+    context.push(...apfsEntryContext(JSON.parse(e.details)));
   if(e.kind==="PowerShell transcripts") context.push(...transcriptContext(JSON.parse(e.details)));
   if(shortcutKind(e.kind)){
     const data=JSON.parse(e.details);
@@ -647,7 +655,7 @@ async function loadEvents(append=false){
   const visit=f.entity.startsWith("visit:");
   const explanation=f.entity.startsWith("transcript:") && !related?hints["PowerShell transcripts"]:visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"These observations share a current or former name. Verify the path, volume and file reference before linking them.":
-    inode?esc(ident(f.entity))+" on one volume. Hard links may share these timestamps. Verify the path and source offsets.":
+    inode?esc(ident(f.entity))+" on one volume. Hard links share inode clocks. Check each name and parent separately.":
     f.entity.startsWith("artifact:")?"One source observation. Check the original record and corroborate related activity.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("zone:")?hints["Zone.Identifier"]:
@@ -724,6 +732,10 @@ function evidenceValue(kind,key,value) {
   }
   return typeof value==="object"?JSON.stringify(value):value;
 }
+function evidenceText(kind,key,value){
+  // Give narrow dialogs a wrap point without adding characters to copied timestamps.
+  return esc(evidenceValue(kind,key,value)).replace(/^(\d{4}-\d\d-\d\d)(?=T\d\d:\d\d:\d\d)/,"$1<wbr>");
+}
 // Keep both values even when an event also contains a field named "Source".
 function evidenceDetails(container, row, data, caseLabel) {
   const taskTriggers=row.kind==="Task definitions" ? window.taskTriggerGroups?.(data) || [] : [];
@@ -791,6 +803,13 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["Source process",["SourceImage","SourceProcessId","SourceProcessGuid","SourceUser"]],
                  ["Target process",["TargetImage","TargetProcessId","TargetProcessGuid","TargetUser"]],
                  ["Reported operation",["GrantedAccess","Sysmon fields omitted"]]);
+  }
+  if(row.kind==="macOS APFS metadata" && row.action==="APFS directory entry added"){
+    hint="This clock belongs to one name in its parent directory. It cannot prove file creation, a move or execution. Offsets and the source hash refer to the shared APFS container.";
+    special.push(["Directory entry clock",["Time status","Recorded timestamp","Time basis","Precision","Clock field",
+                  "Directory time (raw)","Unix seconds","Nanoseconds"]],
+                 ["Directory record",["Parent inode","Inode","Directory entry offset","Clock byte offset",
+                  "Filesystem UUID","Container UUID","Checkpoint XID","Volume XID"]]);
   }
   if(row.kind==="Cloud transfers"){
     special.push(["Client clock and year evidence",["Recorded time","Time precision","Time status",
@@ -967,7 +986,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       const entries=pairs.filter(([,value])=>value!=null).map(([k,v])=>{
         const digest=(browser || zone || shortcut) && k.endsWith("SHA-256") && /^[0-9a-f]{64}$/i.test(v);
         return '<div><dt><bdi>'+esc(k)+'</bdi></dt><dd><bdi'+(digest?' class="historyDigest"':"")+'>'+
-          esc(evidenceValue(row.kind,k,v))+'</bdi></dd></div>';
+          evidenceText(row.kind,k,v)+'</bdi></dd></div>';
       });
       return entries.length?'<section class="recordGroup"><h3>'+esc(title)+'</h3><dl>'+entries.join("")+'</dl></section>':"";
     }).join("");

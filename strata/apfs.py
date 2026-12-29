@@ -12,7 +12,10 @@ from uuid import UUID
 from . import unix_artifacts
 
 KIND = unix_artifacts.APFS
+ENTRY = "APFS directory entry added"
+ENTRY_FIELDS = ("Clock field", "Directory time (raw)", "Clock byte offset")
 SCOPE = ("Current allocated APFS names only. Source hash covers the shared container partition. "
+         "Directory entry clocks describe individual names. They cannot prove file creation, a move or execution. "
          "No snapshots, sealed or encrypted volumes, "
          "firmlink merging, symlink traversal, compressed content or deleted-file recovery. "
          "Check the selected volume UUID and checkpoint before correlating paths.")
@@ -223,15 +226,30 @@ class Reader:
         return raw
 
 
-def _clock(inode, offset):
-    stamp = unpack_from("<q", inode, offset)[0]
+def _clock(stamp, basis):
     seconds, ns = divmod(stamp, 1_000_000_000)
     prefix = (datetime(1970, 1, 1)+timedelta(seconds=seconds)).isoformat()
-    fields = {"Time basis": "APFS inode · Unix UTC", "Precision": "nanoseconds",
+    fields = {"Time basis": basis, "Precision": "nanoseconds",
               "Unix seconds": seconds, "Nanoseconds": ns, "Recorded timestamp": f"{prefix}.{ns:09d}Z"}
     if ns % 100:
         return fields["Recorded timestamp"], fields
     return f"{prefix}.{ns//100:07d}Z", fields
+
+
+def _entry_clock(raw, entry):
+    # j_drec_val_t stores date_added as a uint64_t after file_id. Preserve
+    # all bits as decimal text, including values beyond JavaScript's safe range.
+    fields = {"Clock field": "date_added", "Directory time (raw)": str(raw),
+              "Clock byte offset": str(entry+8), "Precision": "nanoseconds",
+              "Time basis": "APFS directory entry · Unix UTC"}
+    if raw == 0:
+        fields["Time status"] = "Zero directory clock"
+        return None, fields
+    if raw >= 1 << 63:
+        fields["Time status"] = "High bit set · verify clock interpretation"
+        return None, fields
+    stamp, decoded = _clock(raw, fields["Time basis"])
+    return stamp, {**fields, **decoded}
 
 
 def _index(fs, volume, warn):
@@ -262,7 +280,7 @@ def _index(fs, volume, warn):
             if name in (".", "..") or "/" in name or "\0" in name or (num, name) in names:
                 raise ValueError("Invalid or duplicate APFS name")
             names.add((num, name))
-            links[num].append((name, _u64(val, 0), pos))
+            links[num].append((name, _u64(val, 0), pos, _u64(val, 8)))
         elif kind == 8:
             if len(key) != 16 or len(val) != 24:
                 raise ValueError("Invalid APFS file extent record")
@@ -279,11 +297,11 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
         raise ValueError("Selected APFS volume is missing or unsupported")
     volume, = selected
     inodes, links, runs = _index(fs, volume, warn)
-    queue = deque([(2, (), None, None)])
+    queue = deque([(2, (), None, None, None)])
     visited = set()
     while queue:
         check()
-        number, parts, parent, entry = queue.popleft()
+        number, parts, parent, entry, added = queue.popleft()
         if number not in inodes:
             if not parts:
                 raise ValueError("Missing APFS root")
@@ -300,8 +318,14 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
                 "Mode": oct(mode), "Directory": directory}
         if parts:
             meta.update({"Parent inode": str(parent), "Directory entry offset": entry})
+            # Emit for this path, even if another link shares the same inode.
+            when, details = _entry_clock(added, entry)
+            loc = f"Parent inode {parent} · directory record · container byte {entry} · date_added +8"
+            if when is None:
+                warn(f"{loc} · {details['Time status']} · kept undated")
+            emit(path, ENTRY, loc, {**meta, **details}, identity=str(number), time=when)
         for field, base in (("creation", 16), ("modification", 24), ("metadata change", 32), ("access", 40)):
-            when, details = _clock(inode, base)
+            when, details = _clock(unpack_from("<q", inode, base)[0], "APFS inode · Unix UTC")
             loc = f"Inode {number} · container byte {pos} · field +{base}"
             emit(path, "APFS " + field + " time", loc, {**meta, **details}, identity=str(number), time=when)
         if directory:
@@ -309,11 +333,11 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
                 warn(f"Inode {number} · repeated directory or depth limit")
                 continue
             visited.add(number)
-            for name, child, offset in links[number]:
+            for name, child, offset, raw_time in links[number]:
                 if len(path)+len(name) > 4095:
                     warn(f"Container byte {offset} · oversized path omitted")
                     continue
-                queue.append((child, (*parts, name), number, offset))
+                queue.append((child, (*parts, name), number, offset, raw_time))
         elif stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)) in unix_artifacts.MACOS:
             try:
                 raw = fs.contents(inode, runs[_u64(inode, 8)])
