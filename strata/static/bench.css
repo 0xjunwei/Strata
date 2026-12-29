@@ -378,6 +378,11 @@
 .memoryMap .mapSelection>button{margin:0 6px 8px 0}
 .mapSelection article:last-child,.mapSelection article p{padding-bottom:0;margin-bottom:0}
 .mapSelection [tabindex]{scroll-margin-top:80px}
+.mapSelection .mapContinuity{margin:10px 0 12px;padding:12px;border-left:3px solid #356995;background:#fff;overflow-wrap:anywhere}
+.mapSelection .mapContinuity p{margin:4px 0 0;line-height:1.5;color:#304a63}
+.mapContinuity>span:not(:empty){display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.mapLookup .mapContinuity button{max-width:100%;text-align:left;white-space:normal;line-height:1.4;padding:7px 10px}
+.mapSelection article:focus{outline:2px solid #245988;outline-offset:-2px;background:#f5f9ff}
 .mapSelection strong{color:#153d65}
 .mapLookup output:not(:empty){display:block;margin-top:10px;font:13px/1.6 var(--mono);color:#163c5e;overflow-wrap:anywhere}
 .clockSource>code bdi{display:inline-block;vertical-align:top;max-width:100%;overflow-wrap:anywhere;line-height:1.5}

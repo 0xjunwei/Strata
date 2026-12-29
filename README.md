@@ -546,6 +546,19 @@ STRATA checks the indexed segment map without reopening the capture. In the GUI,
 | Outside file-backed segments | File offsets lie inside the capture but outside the mapped bytes, for example in a header, note or padding. |
 | Outside capture | The requested offsets reach or exceed the file size. |
 
+**Check continuity before using a file offset.** A full count of file-backed bytes can still span separate file locations. In **Evidence coverage → Memory observations → Review segments**, enter a start and byte count. The result summarizes the complete selection. Use the jump buttons to focus a numbered part, including parts on another page.
+
+| Mapping | Meaning |
+| --- | --- |
+| Contiguous | Every byte is mapped. Both the address and file offset advance together, even across segment boundaries. |
+| Split | Every byte is mapped, but the translated address or file offset jumps. Use each part's own coordinates. |
+| Partial | Some bytes have no translation. Review the byte totals for each reason. |
+| Unmapped | No selected byte maps to both an address and a file offset. |
+
+A mapped run ends at any unmapped byte or jump on either axis. For example, two adjacent physical addresses in separate LiME regions can have a header between their file bytes. A minidump can place disjoint virtual regions consecutively in the file. The longest run is measured in bytes, with ties going to the earliest run in query order. Continuity describes the indexed layout only. It cannot establish capture integrity, memory contents or process ownership.
+
+Range JSON adds `continuity`. CSV repeats the summary and includes `part_number`. Positions start at 1 in query order. `first_jump_part` identifies the second of two neighboring mapped parts whose translation jumps. `first_unmapped_part` marks the first missing translation. Missing positions are null in JSON and blank in CSV. The four omitted byte counts distinguish unbacked addresses, addresses outside declared ranges, file bytes outside mapped segments and offsets beyond the capture.
+
 **Export selected range** saves all parts of the current query, including gaps, across pages. **Export all segments** always saves the full inventory. CSV and JSON include the source name, SHA-256, address role and segment references. JSON also retains the complete coverage summary. The exports contain no capture payload. Treat names and addresses as sensitive. Prefer JSON or import CSV columns as text to preserve long numbers.
 
 In the CLI, use `--length` with `--address` or `--file-offset` for CSV or JSON range results. Without a length, a lookup returns the original single-byte JSON format. For a synthetic minidump with six stored bytes at `0x4000`, starting at `0x3fff` with a count of eight shows one unmapped byte on either side. Substitute the coordinates from your map.

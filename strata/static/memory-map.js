@@ -201,7 +201,64 @@ function memoryRange(map,by,raw,count){
   const format=address?hex:String;
   return {source:map.source,sha256:map.sha256,file_size:map.file_size,coverage:map.coverage,total:map.total,
     selection:{axis:address?"address":"file_offset",start:format(start),end:format(stop-1n),
-      requested_bytes:String(stop-start),file_backed_bytes:String(stored)},parts};
+      requested_bytes:String(stop-start),file_backed_bytes:String(stored)},continuity:memoryContinuity(parts),parts};
+}
+
+function memoryContinuity(parts){
+  // Positions are one-based in the UI and exports. Keep 64-bit coordinates exact.
+  const omitted={"Unbacked":0n,"Outside declared ranges":0n,"Outside file-backed segments":0n,"Outside capture":0n};
+  let runs=0, length=0n, longest=0n, runStart=null, previous=null;
+  let firstGap=null, firstJump=null, longestStart=null, longestEnd=null;
+  for(const [index,part] of parts.entries()){
+    const number=index+1, size=BigInt(part.bytes);
+    if(part.status!=="File-backed"){
+      omitted[part.status]+=size;
+      firstGap??=number;
+      previous=null;
+      continue;
+    }
+    if(!previous || BigInt(previous.address_end)+1n!==BigInt(part.address_start) ||
+       BigInt(previous.file_end)+1n!==BigInt(part.file_offset)){
+      if(previous) firstJump??=number;
+      runs++;
+      runStart=number;
+      length=0n;
+    }
+    length+=size;
+    if(length>longest){
+      longest=length;
+      longestStart=runStart;
+      longestEnd=number;
+    }
+    previous=part;
+  }
+  return {mapping:!runs?"Unmapped":firstGap?"Partial":runs>1?"Split":"Contiguous",
+    mapped_runs:runs,longest_run_bytes:String(longest),longest_start_part:longestStart,longest_end_part:longestEnd,
+    first_unmapped_part:firstGap,first_jump_part:firstJump,unbacked_bytes:String(omitted.Unbacked),
+    outside_declared_bytes:String(omitted["Outside declared ranges"]),
+    outside_segments_bytes:String(omitted["Outside file-backed segments"]),
+    outside_capture_bytes:String(omitted["Outside capture"])};
+}
+
+function memoryContinuityHTML(data){
+  const c=data.continuity, axis=data.selection.axis==="address"?"file offset":"address";
+  const messages={Contiguous:"Addresses and file offsets advance together across the entire selection.",
+    Split:"All bytes are mapped, but the "+axis+" jumps between parts.",
+    Partial:"Only some selected bytes map to both an address and a file offset.",
+    Unmapped:"No selected byte maps to both an address and a file offset."};
+  const bytes=n=>esc(n)+(n==="1"?" byte":" bytes");
+  const missing=[["Unbacked",c.unbacked_bytes],["Outside declared ranges",c.outside_declared_bytes],
+    ["Outside file-backed segments",c.outside_segments_bytes],["Outside capture",c.outside_capture_bytes]];
+  const jump=(label,n)=>n?'<button type="button" data-jump="'+n+'">'+label+' · Part '+num(n)+'</button>':"";
+  const span=!c.mapped_runs?"":c.longest_start_part===c.longest_end_part?"Part "+num(c.longest_start_part):
+    "Parts "+num(c.longest_start_part)+"–"+num(c.longest_end_part);
+  return '<section class="mapContinuity"><strong>'+esc(c.mapping)+' mapping</strong><p>'+messages[c.mapping]+'</p>'+
+    (c.mapped_runs>0 && c.mapping!=="Contiguous"?'<p>'+num(c.mapped_runs)+(c.mapped_runs===1?" mapped run":" mapped runs")+
+      ' · Longest '+bytes(c.longest_run_bytes)+' · '+span+'</p>':"")+
+    (c.mapping==="Partial" || c.mapping==="Split"?"<p>A run spans consecutive addresses and file offsets.</p>":"")+
+    missing.filter(([,n])=>n!=="0").map(([label,n])=>'<p>'+label+' · '+bytes(n)+'</p>').join("")+
+    '<span>'+jump("First unmapped",c.first_unmapped_part)+jump("First "+axis+" jump",c.first_jump_part)+
+    (c.longest_start_part>1?jump("Longest run",c.longest_start_part):"")+'</span></section>';
 }
 
 function memoryByte(map,by,raw){
@@ -222,12 +279,12 @@ function memoryByte(map,by,raw){
 
 function memoryRangeCSV(data){
   const common={source:data.source,sha256:data.sha256,file_size:data.file_size,layout:data.coverage.Layout,
-    address_role:data.coverage["Address role"],...data.selection};
+    address_role:data.coverage["Address role"],...data.selection,...data.continuity};
   common.map_check=data.coverage["Map check"];
   common.map_sha256=data.coverage["Map SHA-256"];
   if(data.coverage.SystemInfoStream) common.system_info_json=JSON.stringify(data.coverage.SystemInfoStream);
-  const lines=[Object.keys({...common,...data.parts[0]}).join(",")];
-  for(const part of data.parts) lines.push(Object.values({...common,...part}).map(localCSVCell).join(","));
+  const lines=[Object.keys({...common,part_number:1,...data.parts[0]}).join(",")];
+  for(const [i,part] of data.parts.entries()) lines.push(Object.values({...common,part_number:i+1,...part}).map(localCSVCell).join(","));
   return "\ufeff"+lines.join("\r\n")+"\r\n";
 }
 
@@ -242,14 +299,14 @@ function showMemoryRange(panel,data,offset=0){
   const button=(text,index)=>'<button type="button" data-part="'+index+'">'+text+'</button>';
   const line=(label,start,last)=>start==null?"":'<code>'+esc(label)+" "+esc(start)+(last===start?"":" – "+esc(last))+'</code>';
   panel.hidden=false;
-  panel.innerHTML='<div class="mapExports"><span>Export selected range</span>'+
+  panel.innerHTML=memoryContinuityHTML(data)+'<div class="mapExports"><span>Export selected range</span>'+
     '<button type="button" data-format="csv" aria-label="Export selected range as CSV">CSV</button>'+
     '<button type="button" data-format="json" aria-label="Export selected range as JSON">JSON</button></div>'+
     '<p tabindex="-1" role="status">Parts '+num(offset+1)+"–"+num(end)+" of "+num(parts.length)+'</p>'+
     machProtectionNote(coverage)+
     (offset?button("Previous parts",offset-10):"")+(end<parts.length?button("Next parts",end):"")+
     elfLoadNote(coverage)+
-    parts.slice(offset,end).map(p=>'<article><strong>'+esc(p.status)+'</strong> · '+esc(p.bytes)+
+    parts.slice(offset,end).map((p,i)=>'<article><strong>Part '+num(offset+i+1)+' · '+esc(p.status)+'</strong> · '+esc(p.bytes)+
       (p.bytes==="1"?" byte":" bytes")+line(coverage["Address role"],p.address_start,p.address_end)+
       line("File offset",p.file_offset,p.file_end)+
       (p.segment?'<p>Segment '+esc(p.segment)+' · '+header+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+
@@ -260,6 +317,13 @@ function showMemoryRange(panel,data,offset=0){
     const b=event.target.closest("button");
     if(!b) return;
     if(b.dataset.format) downloadMemoryRange(data,b.dataset.format,b.parentElement);
+    if(b.dataset.jump!=null){
+      const index=Number(b.dataset.jump)-1;
+      showMemoryRange(panel,data,index-index%10);
+      const target=panel.querySelectorAll("article")[index%10];
+      target.tabIndex=-1;
+      target.focus();
+    }
     if(b.dataset.part!=null){
       showMemoryRange(panel,data,Number(b.dataset.part));
       panel.querySelector("[tabindex]").focus();

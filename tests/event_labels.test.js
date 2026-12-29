@@ -717,3 +717,36 @@ test("timezone declarations distinguish signed bias from offsets and missing fie
   assert.deepEqual([...page.timezoneLabels({"Bias (minutes)":0})],["Configuration only","Base bias 0 min"]);
   assert.deepEqual([...page.timezoneLabels({Setting:"etc/timezone"})],["Configuration only","etc/timezone"]);
 });
+
+test("Range continuity requires consecutive addresses and offsets even across segment boundaries", () => {
+  const segment=(i,base,offset,n)=>({segment:i,address_start:"0x"+base.toString(16),
+    address_end:"0x"+(base+n-1n).toString(16),mapped_start:"0x"+base.toString(16),
+    file_offset:String(offset),file_bytes:String(n)});
+  const a=2n**53n+1n, f=a+12n;
+  const map={file_size:String(f+17n),coverage:{"Address role":"Virtual address"},
+    segments:[segment(1,a,f,2n),segment(2,a+2n,f+2n,3n),segment(3,a+5n,f+11n,5n)]};
+  const lookup=(by,start,length)=>page.memoryRange(map,by,String(start),String(length));
+  const full=lookup("address",a,5);
+  assert.equal(full.continuity.mapping,"Contiguous");
+  assert.equal(full.continuity.longest_end_part,2);
+  assert.equal(full.continuity.longest_run_bytes,"5");
+  const split=lookup("address",a,10);
+  assert.equal(split.continuity.mapping,"Split");
+  assert.equal(split.continuity.mapped_runs,2);
+  assert.equal(split.continuity.first_jump_part,3);
+  assert.equal(split.continuity.longest_start_part,1);
+  assert.match(page.memoryContinuityHTML(split),/First file offset jump · Part 3/);
+  const offset=lookup("offset",f,18);
+  assert.equal(offset.continuity.mapping,"Partial");
+  assert.equal(offset.continuity.outside_capture_bytes,"1");
+  assert.equal(offset.continuity.outside_segments_bytes,"7");
+  assert.equal(offset.continuity.first_unmapped_part,3);
+  assert.equal(offset.continuity.first_jump_part,null);
+  const missing=lookup("address",0,a);
+  assert.equal(missing.continuity.mapping,"Unmapped");
+  assert.equal(missing.continuity.outside_declared_bytes,String(a));
+  assert.equal(missing.continuity.longest_start_part,null);
+  assert.doesNotMatch(page.memoryContinuityHTML(missing),/Longest run/);
+  assert.match(page.memoryRangeCSV(missing),/outside_capture_bytes,/);
+  assert.match(page.memoryRangeCSV(missing),/part_number,status/);
+});

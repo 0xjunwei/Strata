@@ -1,11 +1,12 @@
 """Synthetic layout-only lookups. The capture is offline before every query."""
-from contextlib import closing
+from contextlib import chdir, closing
 import csv
 from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
 import sqlite3
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -13,6 +14,14 @@ import unittest
 
 from strata import case, memory_layout as layout, sample_tasks
 from strata.manager import readonly
+
+
+def contiguous_dump():
+    raw = bytearray(sample_tasks.minidump())
+    # Memory64List stores two descriptors in file order. Move the second virtual
+    # start to the byte immediately following the first virtual interval.
+    struct.pack_into("<Q", raw, 128, 0xffff80000000200d)
+    return bytes(raw)
 
 
 class MemoryRanges(unittest.TestCase):
@@ -28,6 +37,97 @@ class MemoryRanges(unittest.TestCase):
         source.rename(source.with_suffix(".offline"))
         self.assertNotIn(b"OMIT_", self.path.read_bytes())
         return self.enterContext(closing(readonly(self.path)))
+
+    def check_span(self, db, mapping, runs, longest, **args):
+        report = layout.lookup(db, **args)
+        summary = report["continuity"]
+        self.assertEqual((summary["mapping"], summary["mapped_runs"], summary["longest_run_bytes"]),
+                         (mapping, runs, str(longest)))
+        omitted = sum(int(summary[k]) for k in ("unbacked_bytes", "outside_declared_bytes",
+                                                "outside_segments_bytes", "outside_capture_bytes"))
+        self.assertEqual(omitted + int(report["selection"]["file_backed_bytes"]), int(args["length"], 0))
+        if longest:
+            first, last = summary["longest_start_part"], summary["longest_end_part"]
+            rows = report["parts"][first-1:last]
+            self.assertEqual(sum(int(p["bytes"]) for p in rows), longest)
+            self.assertTrue(all(p["status"] == "File-backed" for p in rows))
+            for left, right in zip(rows, rows[1:]):
+                self.assertEqual(int(left["file_end"])+1, int(right["file_offset"]))
+                self.assertEqual(int(left["address_end"], 16)+1, int(right["address_start"], 16))
+        else:
+            self.assertIsNone(summary["longest_start_part"])
+            self.assertIsNone(summary["longest_end_part"])
+        exported = json.loads(layout.export_range(report, "json"))
+        self.assertEqual(exported, report)
+        csv_data = layout.export_range(report, "csv").decode("utf-8-sig")
+        for number, row in enumerate(csv.DictReader(StringIO(csv_data)), 1):
+            self.assertEqual(row["part_number"], str(number))
+            for key, value in summary.items():
+                self.assertEqual(row[key], "" if value is None else str(value))
+            self.assertEqual(row["header_offset"], report["parts"][number-1]["header_offset"] or "")
+        return summary
+
+    def test_lime_adjacent_addresses_skip_headers_and_ties_choose_first(self):
+        db = self.build("linux", sample_tasks.lime([(0, b"ab"), (2, b"cd"), (5, b"ef")]))
+        summary = self.check_span(db, "Split", 2, 2, address="0", length="4")
+        self.assertEqual(summary["first_jump_part"], 2)
+        self.assertIsNone(summary["first_unmapped_part"])
+        self.assertEqual(summary["longest_start_part"], 1)
+        partial = self.check_span(db, "Partial", 3, 2, address="1", length="6")
+        self.assertEqual(partial["first_unmapped_part"], 3)
+        self.assertEqual(partial["first_jump_part"], 2)
+        self.assertEqual(partial["longest_start_part"], 2)
+        huge = self.check_span(db, "Unmapped", 0, 0, address="7", length=str(2**64-7))
+        self.assertEqual(huge["outside_declared_bytes"], str(2**64-7))
+        self.assertIsNone(huge["first_jump_part"])
+        self.assertNotIn("continuity", layout.lookup(db, address="0"))
+
+    def test_elf_omitted_and_outside_are_distinct(self):
+        db = self.build("linux", sample_tasks.elf())
+        s = self.check_span(db, "Unmapped", 0, 0, address="0x3fffff", length="4098")
+        self.assertEqual((s["unbacked_bytes"], s["outside_declared_bytes"]), ("4096", "2"))
+        self.assertEqual(s["first_unmapped_part"], 1)
+
+    def test_mach_highvm_prefix_and_file_jump(self):
+        raw = sample_tasks.core()
+        db = self.build("macos", raw)
+        s = self.check_span(db, "Partial", 1, 2, address="0xffff80000000003d", length="5")
+        self.assertEqual(s["unbacked_bytes"], "3")
+        self.assertEqual(s["longest_start_part"], 2)
+        s = self.check_span(db, "Split", 2, 1, file_offset=str(len(raw)-2), length="2")
+        self.assertEqual(s["first_jump_part"], 2)
+
+    def test_minidump_linear_run_can_cross_descriptors(self):
+        db = self.build("windows", contiguous_dump())
+        for axis in ({"address": "0xffff800000002005"}, {"file_offset": "261"}):
+            s = self.check_span(db, "Contiguous", 1, 14, length="0xe", **axis)
+            self.assertEqual((s["longest_start_part"], s["longest_end_part"]), (1, 2))
+            self.assertIsNone(s["first_jump_part"])
+        s = self.check_span(db, "Partial", 1, 19, file_offset="254", length="25")
+        self.assertEqual((s["outside_segments_bytes"], s["outside_capture_bytes"]), ("2", "4"))
+        self.assertEqual((s["longest_start_part"], s["longest_end_part"]), (2, 3))
+
+    def test_file_gap_interrupts_runs_even_when_other_axis_is_adjacent(self):
+        raw = bytearray(sample_tasks.minidump(wide=False))
+        # The earlier file interval maps immediately before the second in memory.
+        struct.pack_into("<Q", raw, 100, 0x4006)
+        db = self.build("windows", bytes(raw))
+        s = self.check_span(db, "Partial", 2, 13, file_offset="208", length="61")
+        self.assertEqual(s["outside_segments_bytes"], "42")
+        self.assertEqual(s["first_unmapped_part"], 2)
+        self.assertIsNone(s["first_jump_part"])
+
+    def test_relative_range_query_uses_exact_read_only_uri(self):
+        self.path = self.root / "range #2%20.sqlite"
+        self.build("windows", contiguous_dump()).close()
+        before = self.path.read_bytes()
+        with chdir(self.root), closing(readonly(Path(self.path.name))) as db:
+            report = layout.lookup(db, file_offset="256", length="19")
+            self.assertEqual(report["continuity"]["mapping"], "Contiguous")
+            db.execute("PRAGMA query_only=OFF")
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute("CREATE TABLE should_not_exist (i INTEGER)")
+        self.assertEqual(self.path.read_bytes(), before)
 
     def test_lime_gaps_zero_and_last_unsigned_address(self):
         last = (1 << 64) - 1

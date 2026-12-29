@@ -833,7 +833,43 @@ def select(data, *, address=None, file_offset=None, length=None):
     stored = sum(int(p["bytes"]) for p in parts if p["status"] == "File-backed")
     selection = dict(axis="address" if by_address else "file_offset", start=fmt(start), end=fmt(stop-1),
                      requested_bytes=str(count), file_backed_bytes=str(stored))
-    return dict(result, selection=selection, parts=parts)
+    return dict(result, selection=selection, continuity=_continuity(parts), parts=parts)
+
+
+def _continuity(parts):
+    """Summarize translations in query order. Never join across a gap on either axis."""
+    omitted = {"Unbacked": 0, "Outside declared ranges": 0,
+               "Outside file-backed segments": 0, "Outside capture": 0}
+    runs = length = longest = 0
+    previous = first_gap = first_jump = longest_start = longest_end = None
+    for number, part in enumerate(parts, 1):
+        size = int(part["bytes"])
+        if part["status"] != "File-backed":
+            omitted[part["status"]] += size
+            first_gap = first_gap or number
+            previous = None
+            continue
+        if previous is None or (int(previous["address_end"], 16) + 1 != int(part["address_start"], 16)
+                                or int(previous["file_end"]) + 1 != int(part["file_offset"])):
+            if previous is not None and first_jump is None:
+                first_jump = number
+            runs += 1
+            run_start = number
+            length = 0
+        length += size
+        if length > longest:
+            longest, longest_start, longest_end = length, run_start, number
+        previous = part
+
+    mapping = ("Unmapped" if not runs else "Partial" if first_gap else
+               "Split" if runs > 1 else "Contiguous")
+    return dict(mapping=mapping, mapped_runs=runs, longest_run_bytes=str(longest),
+                longest_start_part=longest_start, longest_end_part=longest_end,
+                first_unmapped_part=first_gap, first_jump_part=first_jump,
+                unbacked_bytes=str(omitted["Unbacked"]),
+                outside_declared_bytes=str(omitted["Outside declared ranges"]),
+                outside_segments_bytes=str(omitted["Outside file-backed segments"]),
+                outside_capture_bytes=str(omitted["Outside capture"]))
 
 
 def export_range(result, fmt):
@@ -846,16 +882,16 @@ def export_range(result, fmt):
         raise ValueError("Choose CSV or JSON.")
     coverage = result["coverage"]
     common = {k: result[k] for k in ("source", "sha256", "file_size")}
-    common.update(layout=coverage["Layout"], address_role=coverage["Address role"], **result["selection"])
+    common.update(layout=coverage["Layout"], address_role=coverage["Address role"], **result["selection"], **result["continuity"])
     common.update(map_check=coverage["Map check"], map_sha256=coverage.get("Map SHA-256"))
     if "SystemInfoStream" in coverage:
         common["system_info_json"] = json.dumps(coverage["SystemInfoStream"], separators=(",", ":"))
     out = StringIO(newline="")
     writer = csv.writer(out)
-    writer.writerow([*common, *result["parts"][0]])
-    for row in result["parts"]:
+    writer.writerow([*common, "part_number", *result["parts"][0]])
+    for number, row in enumerate(result["parts"], 1):
         writer.writerow(_spreadsheet(str(v).lower() if isinstance(v, bool) else v)
-                        for v in (*common.values(), *row.values()))
+                        for v in (*common.values(), number, *row.values()))
     return out.getvalue().encode("utf-8-sig")
 
 

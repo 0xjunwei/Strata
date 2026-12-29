@@ -708,12 +708,15 @@ class WorkbenchLayout(unittest.TestCase):
         from strata import memory_layout, sample_tasks
 
         linux = sample_tasks.lime([(i, b"x") for i in range(26)])
+        late_gap = sample_tasks.lime([(i, b"x") for i in range(12)] + [(14, b"abcde")])
         fixtures = [("linux", linux, "0", "26", 320),
                     ("macos", sample_tasks.core(), "0xffff80000000003e", "0x5", 1366),
                     ("macos", sample_tasks.core(0x01000007), "0x1fff", "0x3", 320),
                     ("linux", sample_tasks.elf(), "0xffff800000000ffe", "0x1100", 320),
                     ("linux", sample_tasks.elf32(40), "0xffffeffe", "0x1002", 320),
-                    ("windows", sample_tasks.minidump(), "255", "0x15", 1366)]
+                    ("windows", sample_tasks.minidump(), "255", "0x15", 1366),
+                    ("linux", late_gap, "0", "19", 320),
+                    ("linux", sample_tasks.lime(), "1", "123", 1366)]
         for i, (system, raw, start, count, width) in enumerate(fixtures):
             src = self.case_file.parent / f"range{i}.mem"
             dest = src.with_suffix(".sqlite")
@@ -770,10 +773,23 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn("PT_LOAD · Header index 2", result.inner_text())
                     self.assertIn("Recorded p_offset 4096", result.inner_text())
                     self.assertIn("p_align 4096", result.inner_text())
+                continuity = expected["continuity"]
+                self.assertIn(continuity["mapping"]+" mapping", result.inner_text())
                 if len(expected["parts"]) > 10:
                     result.get_by_role("button", name="Next parts").press("Enter")
-                    self.assertIn("Parts 11–20 of 26", result.inner_text())
+                    total = len(expected["parts"])
+                    self.assertIn(f"Parts 11–{min(20, total)} of {total}", result.inner_text())
                     self.assertTrue(result.locator("[tabindex]").evaluate("e=>e===document.activeElement"))
+                for key, label in (("first_unmapped_part", "First unmapped"),
+                                   ("first_jump_part", "First file offset jump" if axis == "address" else "First address jump"),
+                                   ("longest_start_part", "Longest run")):
+                    part = continuity[key]
+                    if not part or (label == "Longest run" and part == 1):
+                        continue
+                    result.get_by_role("button", name=f"{label} · Part {part}", exact=True).press("Enter")
+                    focused = result.locator("article:focus")
+                    self.assertIn(f"Part {part} · " + expected["parts"][part-1]["status"], focused.inner_text())
+                    self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 for fmt in ("csv", "json"):
                     with page.expect_download() as event:
                         result.get_by_role("button", name="Export selected range as "+fmt.upper()).press("Enter")
