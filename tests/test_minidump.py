@@ -119,7 +119,7 @@ class Minidumps(unittest.TestCase):
             layout.inspect(BytesIO(data), check=Mock(side_effect=case.ImportCancelled))
 
     def test_independent_process_export_and_findings(self):
-        self.src.write_bytes(sample_tasks.minidump(system_info=True))
+        self.src.write_bytes(sample_tasks.minidump(system_info=True, exception_address=0x4001))
         folder = self.root / "exports"
         folder.mkdir()
         csv_file = folder / "sample-pslist.csv"
@@ -133,6 +133,7 @@ class Minidumps(unittest.TestCase):
             self.assertEqual(record["sha256"], process_hash)
             self.assertNotIn("Segment", record["details"])
             self.assertNotIn("SystemInfoStream", str(record))
+            self.assertNotIn("ExceptionStream", str(record))
             self.assertNotIn(process_hash.encode(), layout.export(db, "json"))
         notes = notebook.Notebook(self.root / "library")
         notes.save(self.dest, record["id"], "Verify address space independently")
@@ -145,6 +146,8 @@ class Minidumps(unittest.TestCase):
             self.assertIn(b"Verify address space independently", data)
             self.assertIn(process_hash.encode(), data)
             self.assertNotIn(b"SystemInfoStream", data)
+            self.assertNotIn(b"ExceptionStream", data)
+            self.assertNotIn(b"STATUS_ACCESS_VIOLATION", data)
             self.assertNotIn(b"OMIT_", data)
 
     def test_inspection_and_incompatible_options(self):

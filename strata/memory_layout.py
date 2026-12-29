@@ -350,6 +350,7 @@ class Minidump(Layout):
     flags: int
     directory_start: int
     system_info: dict
+    exception: dict
     streams: tuple[minidump_file.Stream, ...]
 
     def summary(self):
@@ -358,11 +359,11 @@ class Minidump(Layout):
                 "Directory entry offset": str(self.directory_entry), "List offset": str(self.stream_offset),
                 "Version field": hex(self.version), "Flags": hex(self.flags),
                 "TimeDateStamp / Reserved (raw)": str(self.timestamp), "SystemInfoStream": self.system_info,
-                **minidump_file.summary(self.streams)}
+                "ExceptionStream": self.exception, **minidump_file.summary(self.streams)}
 
 
 def _minidump(stream, size, check):
-    """Read one memory list and optional numeric system fields. Never follow nested references."""
+    """Read one memory list and optional numeric system and exception fields. Never follow nested references."""
     _, version, count, table, _, timestamp, flags = struct.unpack("<6IQ", _read(stream, 0, 32))
     if version & 0xffff != 42899 or not 1 <= count <= LIMIT or table < 32 or table + count * 12 > size:
         raise ValueError("Unsupported minidump version or invalid stream directory.")
@@ -425,8 +426,9 @@ def _minidump(stream, size, check):
         info = _system_info(1, directory, start, length, values)
     else:
         info = _system_info(len(systems))
+    exception = minidump_file.exception_info(streams, table, ranges, lambda start, n: _read(stream, start, n))
     return Minidump("windows", "Minidump · " + name, "Virtual address", tuple(ranges), size,
-                    entry, pos, count, version, timestamp, flags, table, info, tuple(streams))
+                    entry, pos, count, version, timestamp, flags, table, info, exception, tuple(streams))
 
 
 # Conventional AMD64 DUMP_HEADER64. Match the descriptor bounds in
@@ -1192,6 +1194,8 @@ def export_range(result, fmt):
         common["directory_sha256"] = coverage[minidump_file.MARKER]
     if "SystemInfoStream" in coverage:
         common["system_info_json"] = json.dumps(coverage["SystemInfoStream"], separators=(",", ":"))
+    if "ExceptionStream" in coverage:
+        common["exception_json"] = json.dumps(coverage["ExceptionStream"], separators=(",", ":"))
     out = StringIO(newline="")
     writer = csv.writer(out)
     writer.writerow([*common, "part_number", *result["parts"][0]])

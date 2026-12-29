@@ -425,6 +425,21 @@
 .memorySource .dumpSystem{margin:6px 0 0;padding:10px 12px;border-left:3px solid #87a5c1;background:#f0f5fa;color:#264866;overflow-wrap:anywhere}
 .memorySource .dumpSystem code{display:flex;flex-wrap:wrap;column-gap:18px;padding-top:4px}
 .memorySource .dumpSystem strong{display:block;text-wrap:balance}
+.memorySource .dumpExceptionNote{color:#4a6076;margin:4px 0}
+.memorySource .dumpException{min-width:0;padding:10px 12px;border-left:3px solid #43698c;overflow-wrap:anywhere}
+.dumpException h4{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;font-size:14px;color:#183a5c;margin:0 0 2px}
+.dumpException h4 code,.dumpException dd{font:600 13px/1.55 var(--mono);color:#153d65}
+.dumpException dl{display:flex;flex-wrap:wrap;gap:8px 28px;margin:10px 0 6px}
+.dumpException dl>div{min-width:0}
+.dumpException dt{font-size:12px;color:#48627b}
+.dumpException dd{margin:2px 0 0}
+.memorySource .dumpException summary{display:flex;justify-content:space-between;align-items:center;cursor:pointer;color:#1a527e;font-weight:600;padding:8px 0;min-height:36px;line-height:1.5}
+.dumpException summary:focus-visible{outline:2px solid #2866a6;outline-offset:2px}
+.dumpException details code,.dumpExceptionNote code{display:flex;flex-wrap:wrap;column-gap:18px;padding:2px 0}
+@container families (max-width:440px){
+ .dumpException dl{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:8px 12px}
+}
+.dumpException details p{margin:6px 0}
 .memorySource>code bdi{display:inline-block;vertical-align:top;max-width:100%}
 @media(max-width:540px){.memorySource>code bdi{max-width:min(100%,32ch)}}
 .mapLookup{background:#f0f5fa;padding:12px;border-radius:6px;margin:6px 0 12px}

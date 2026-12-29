@@ -23,6 +23,7 @@ def legacy(db):
     report = json.loads(db.execute("SELECT report FROM memory_runs").fetchone()[0])
     del report["Map checksum version"]
     db.execute("DROP TABLE IF EXISTS memory_minidump_streams")
+    report.pop("ExceptionStream", None)
     for key in layout.minidump_file.summary(()):
         report.pop(key, None)
     db.execute("DROP TABLE IF EXISTS memory_mach_commands")

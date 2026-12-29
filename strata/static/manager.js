@@ -169,7 +169,11 @@ function selectCapture(){
       "Type "+layout["Dump type"]+" · "+layout["Stored pages"]+" pages stored · "+layout["Omitted pages"]+" omitted. ":
       layout["Dump signature"]==="PAGEDU64"?
       layout["Physical pages"]+" physical pages. Gaps are unknown. ":"";
-    const scope=windows?physical+reported+"No payload scan or timeline events.":
+    const exception=layout.ExceptionStream;
+    const detail=exception?.status==="Recorded"?
+      "Exception "+exception.code+" · "+exception.mapping+". ":
+      exception && exception.status!=="Absent"?"Exception unresolved ("+exception.status.toLowerCase()+"). ":"";
+    const scope=windows?physical+reported+detail+"No payload scan or timeline events.":
       "Scan each segment separately for undated kernel banners.";
     $("captureHelp").textContent=layout.Layout+" · "+layout.Segments+" segments · "+
       layout["File-backed bytes"]+" file-backed bytes. "+

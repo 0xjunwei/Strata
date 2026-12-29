@@ -422,7 +422,7 @@ def _task_exports(root):
     check(hit["details"]["File offset"] == byte["file_offset"] == "4099", "ELF64 virtual mapping")
     for wide in (False, True):
         source = root / "synthetic.dmp"
-        source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True))
+        source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True, exception_address=0xffff80000000200c))
         dest = root / ("wide.sqlite" if wide else "list.sqlite")
         summary = case.build(source, dest, fmt="memory", memory_os="windows")
         verified = capture_check.verify(dest, source, {"address": "0x3fff", "length": "8", "whole_range": True})
@@ -445,6 +445,10 @@ def _task_exports(root):
             check(gap["address_start"] == "0x4006" and gap["previous_segment"] == 2
                   and gap["next_segment"] == 1, "minidump gap in address order")
             span = case.memory_layout.lookup(db, address="0x3fff", length="8")
+            exception = span["coverage"]["ExceptionStream"]
+            check(exception["address"] == "0xffff80000000200c" and exception["file_offset"] == "268"
+                  and exception["status_name"] == "STATUS_ACCESS_VIOLATION" and exception["segment"] == 1,
+                  "Minidump exception address and descriptor coverage")
             system_info = span["coverage"]["SystemInfoStream"]
             check(system_info["architecture"] == ("x64" if wide else "ARM64")
                   and system_info["build"] == 22631 and system_info["stream_offset"] == "288",

@@ -650,9 +650,25 @@ python -m strata memory-map ./windows.sqlite --file-offset 32 --length 12
 
 If exactly one [SystemInfoStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_system_info) spans at least 56 bytes, STRATA reads its first 24 bytes for the reported [processor architecture](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-system_info), processor count, product type, OS version, build and platform ID. Check **Evidence coverage → Memory observations** for the architecture code and decimal offsets of the directory entry and stream. Unknown architectures retain the numeric code. A matching build alone cannot identify a host, Windows edition or process architecture.
 
-An absent, short or duplicate system stream leaves the reported system unresolved. A structurally valid memory map remains usable. Older indexes show that system information was not indexed. Import the original into a new case to inspect it. The JSON coverage and full CSV map’s `coverage_json` preserve the stream status and available fields. Selected range CSVs include `system_info_json` for new minidump indexes. The reader skips CPU details, service pack strings, other stream contents and nested references.
+An absent, short or duplicate system stream leaves the reported system unresolved. A structurally valid memory map remains usable. Older indexes show that system information was not indexed. Import the original into a new case to inspect it. The JSON coverage and full CSV map’s `coverage_json` preserve the stream status and available fields. Selected range CSVs include `system_info_json` for new minidump indexes. The reader skips CPU details, service pack strings and nested references.
 
 The reader hashes the entire file and indexes the map without scanning minidump contents for firewall rows, strings or process data. The header field shared by TimeDateStamp and Reserved stays raw. The map contributes no timeline records or findings. Verify the originating system, capture clock and process independently.
+
+### Locate a Windows minidump exception
+
+Open **Evidence coverage → Memory observations**. Under **Recorded exception**, compare the hexadecimal code, recorded virtual address and thread ID. Expand **Exception source and fields** for the directory entry, stream, field offsets, flags and parameter count. Choose **Locate exception byte** to check one byte at the address, adjust the range if needed and export its coverage. This works with the original capture offline.
+
+- **File-backed** gives the segment number, descriptor offset and decimal file offset. **Outside declared ranges** means the memory list does not cover that address. It says nothing about whether memory existed there when the exception occurred.
+- The [exception address](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_exception) is the reported location of the exception. A memory address referenced by an instruction can differ. STRATA never follows nested pointers or reads exception arguments or thread context for this review.
+- A small set of [Windows status names](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55) accompanies exact numeric codes. A code can be supplied by software. Verify the cause separately. Thread IDs do not identify a process or establish a relationship with a CSV row.
+
+STRATA requires one [ExceptionStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_exception_stream) of at least 168 bytes with at most 15 parameters. Absent, short, duplicate and invalid records have separate statuses. The remaining map must still pass all structural checks. A saved case without exception indexing remains unchanged. To extract the fields, import the original into a new case.
+
+The JSON map and the full CSV map’s `coverage_json` preserve the exception summary. File coverage and selected range CSVs include the same capture-level citation in `exception_json`. A selection can cover unrelated bytes. Example for a synthetic address
+
+```sh
+python -m strata memory-map ./windows.sqlite --address 0xffff80000000200c --length 1 --format csv
+```
 
 ### Windows physical memory dumps
 

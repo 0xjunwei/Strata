@@ -165,6 +165,7 @@ class MinidumpFile(unittest.TestCase):
         with closing(sqlite3.connect(path)) as db, db:
             sid, source, digest, size = db.execute("SELECT id,path,sha256,bytes FROM sources").fetchone()
             meta = json.loads(db.execute("SELECT report FROM memory_runs").fetchone()[0])
+            del meta["ExceptionStream"]  # The older schema predates both stream indexes.
             for key in files.summary(()):
                 del meta[key]
             checksum = layout._map_digest(sid, source, digest, size, meta, layout.inspect(BytesIO(raw)).ranges)

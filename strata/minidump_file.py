@@ -1,5 +1,6 @@
 """Windows minidump file coverage from bounded, top-level stream descriptors only."""
 from hashlib import sha256
+import json
 import sqlite3
 import struct
 from typing import NamedTuple
@@ -17,7 +18,7 @@ _TYPES = dict(enumerate((
     "JavaScriptDataStream", "SystemMemoryInfoStream", "ProcessVmCountersStream", "IptTraceStream",
     "ThreadNamesStream", "CompressedMemoryStream", "CompressedMemoryStreamSQL",
 )))
-_STREAMS = ("Memory list", "System info", "Other stream")
+_STREAMS = ("Memory list", "System info", "Exception stream", "Other stream")
 _KINDS = ("Minidump header", "Directory entry", *_STREAMS, "Memory data", "Unclassified")
 _FILTERS = {"all": _KINDS, "outside": tuple(k for k in _KINDS if k != "Memory data"),
             "directory": ("Directory entry",), "streams": _STREAMS,
@@ -35,6 +36,81 @@ class Stream(NamedTuple):
     tag: int
     width: int
     pos: int
+
+
+# MINIDUMP_EXCEPTION_STREAM has a 152-byte MINIDUMP_EXCEPTION at +8 and
+# an 8-byte context descriptor at +160. Do not dereference either pointer.
+_EXCEPTION_SIZE = 168
+_MAX_PARAMETERS = 15
+_STATUS = {
+    0x80000001: "STATUS_GUARD_PAGE_VIOLATION", 0x80000002: "STATUS_DATATYPE_MISALIGNMENT",
+    0x80000003: "STATUS_BREAKPOINT", 0x80000004: "STATUS_SINGLE_STEP",
+    0xC0000005: "STATUS_ACCESS_VIOLATION", 0xC0000006: "STATUS_IN_PAGE_ERROR",
+    0xC000001D: "STATUS_ILLEGAL_INSTRUCTION", 0xC000008C: "STATUS_ARRAY_BOUNDS_EXCEEDED",
+    0xC0000094: "STATUS_INTEGER_DIVIDE_BY_ZERO", 0xC0000095: "STATUS_INTEGER_OVERFLOW",
+    0xC0000096: "STATUS_PRIVILEGED_INSTRUCTION",
+}
+
+
+def _exception(streams, table, ranges, fields):
+    matches = [(i, s) for i, s in enumerate(streams) if s.tag == 6]
+    if len(matches) != 1:
+        return dict(count=len(matches), status="Multiple streams" if matches else "Absent")
+    index, stream = matches[0]
+    pos = stream.pos
+    info = dict(count=1, directory_index=index, directory_offset=str(table + index * ENTRY.size),
+                stream_offset=str(pos), stream_bytes=str(stream.width))
+    if stream.width < _EXCEPTION_SIZE:
+        return dict(info, status="Short stream")
+    thread, code, flags, address, count = fields(pos)
+    info.update(parameter_count=count)
+    if count > _MAX_PARAMETERS:
+        return dict(info, status="Invalid parameter count")
+    info.update(status="Recorded", thread_id=thread, code=f"0x{code:08x}", flags=f"0x{flags:08x}",
+                address=hex(address), code_offset=str(pos + 8), address_offset=str(pos + 24))
+    if code in _STATUS:
+        info["status_name"] = _STATUS[code]
+    # Use the exception location only. It is distinct from addresses in the parameters.
+    for region in ranges:
+        if region.base <= address < region.base + region.length:
+            return dict(info, mapping="File-backed", segment=region.index, descriptor_offset=str(region.header),
+                        file_offset=str(region.file + address - region.base))
+    return dict(info, mapping="Outside declared ranges")
+
+
+def exception_info(streams, table, ranges, read):
+    """Called after validating all top-level spans and virtual ranges."""
+    def fields(pos):
+        thread, code, flags = struct.unpack("<I4xII", read(pos, 16))
+        address, count = struct.unpack("<QI", read(pos + 24, 12))
+        return thread, code, flags, address, count
+
+    return _exception(streams, table, ranges, fields)
+
+
+def _validate_exception(info, streams, table, ranges):
+    def number(key, bits=32, *, hexadecimal=False):
+        value = info.get(key)
+        if hexadecimal:
+            if not isinstance(value, str) or len(value) > 18:
+                raise ValueError("Invalid exception field.")
+            value = int(value, 16)
+        if type(value) is not int or not 0 <= value < 1 << bits:
+            raise ValueError("Invalid exception field.")
+        return value
+
+    def fields(_):
+        count = number("parameter_count")
+        if count > _MAX_PARAMETERS:
+            return None, None, None, None, count
+        return (number("thread_id"), number("code", hexadecimal=True), number("flags", hexadecimal=True),
+                number("address", 64, hexadecimal=True), count)
+
+    if not isinstance(info, dict):
+        raise ValueError("Invalid exception summary.")
+    expected = _exception(streams, table, ranges, fields)
+    if info != expected or any(type(info[k]) is not type(v) for k, v in expected.items()):
+        raise ValueError("Inconsistent minidump exception citation.")
 
 
 def summary(streams):
@@ -75,7 +151,7 @@ def validate(db, sid, coverage, size, ranges):
     from .memory_layout import _disjoint
 
     table = db.execute("SELECT type FROM sqlite_master WHERE name='memory_minidump_streams' COLLATE NOCASE").fetchone()
-    if not table and not any(k in coverage for k in summary(())):
+    if not table and "ExceptionStream" not in coverage and not any(k in coverage for k in summary(())):
         return None
     if (not table or table[0] != "table" or not coverage["Layout"].startswith("Minidump")
             or coverage.get("Map checksum version") != 1 or "SystemInfoStream" not in coverage):
@@ -107,6 +183,8 @@ def validate(db, sid, coverage, size, ranges):
                                                    Stream(7, int(info["stream_bytes"]), int(info["stream_offset"])))
             or any(type(coverage.get(k)) is not type(v) or coverage[k] != v for k, v in summary(streams).items())):
         raise ValueError("Inconsistent minidump directory.")
+    if "ExceptionStream" in coverage:
+        _validate_exception(coverage["ExceptionStream"], streams, table_start, ranges)
     return streams
 
 
@@ -128,7 +206,7 @@ def partition(coverage, size, ranges, streams):
     for i, s in enumerate(streams):
         spans.append(row(table + i * ENTRY.size, ENTRY.size, "Directory entry", i))
         if s.width:
-            kind = "Memory list" if s.tag in (5, 9) else "System info" if s.tag == 7 else "Other stream"
+            kind = {5: "Memory list", 6: "Exception stream", 7: "System info", 9: "Memory list"}.get(s.tag, "Other stream")
             spans.append(row(s.pos, s.width, kind, i))
     slot = (int(coverage["Directory entry offset"]) - table) // ENTRY.size
     spans.extend(row(r.file, r.length, "Memory data", slot, r) for r in ranges)
@@ -143,6 +221,9 @@ def review(db, args, *, full=False):
 def export(db, args, fmt):
     data = review(db, args, full=True)
     report = data["coverage"]
+    extra = {}
+    if "ExceptionStream" in report:
+        extra["exception_json"] = json.dumps(report["ExceptionStream"], separators=(",", ":"))
     return core_file.export(data, fmt, COLUMNS, directory_start=report["Directory start"],
                             directory_entries=report["Directory entries"], directory_sha256=report[MARKER],
-                            timestamp_or_reserved_raw=report["TimeDateStamp / Reserved (raw)"])
+                            timestamp_or_reserved_raw=report["TimeDateStamp / Reserved (raw)"], **extra)
