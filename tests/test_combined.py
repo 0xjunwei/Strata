@@ -232,6 +232,110 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(list(csv.DictReader(io.StringIO(csv_rows))),
                          [{k: "" if v is None else str(v) for k, v in r.items()} for r in expected])
 
+    def test_source_overlap_across_pages_and_in_both_exports(self):
+        from strata import assistant
+
+        size = timeline.PAGE_SIZE
+        stamp = "2031-01-05T00:00:00.0000001Z"
+        self.add(0, [stamp] * (size+1))
+        self.add(1, [None], target="other.txt")
+        with closing(sqlite3.connect(self.paths[1])) as db, db:
+            db.execute("UPDATE sources SET sha256=?", ("A"*64,))
+        before = [p.read_bytes() for p in self.paths]
+        page = self.review(source_match="mark")
+        self.assertEqual(page["source_match"]["checked"], size+2)
+        self.assertEqual(page["source_match"]["shared_hashes"], 1)
+        self.assertEqual(page["source_match"]["shared_records"], size+2)
+        self.assertEqual(page["source_match"]["unavailable"], 0)
+        self.assertTrue(all(r["source_hash_peer_indexes"] == [1] for r in page["records"]))
+        self.assertTrue(all(r["source_hash_status"] == "Shared" for r in page["records"]))
+        self.assertTrue(page["more"])
+        args = {"source_match": "mark", "reviewed": page["fingerprint"], "offset": size}
+        second = self.review(**args)
+        self.assertFalse(second["more"])
+        self.assertEqual([r["source_hash_peer_indexes"] for r in second["records"]], [[1], [0]])
+        # A peer on the next page does not widen the opt-in MCP preview.
+        args["offset"] = 0
+        preview = assistant.combined_preview(self.paths, self.book, {
+            "peers": ["B"], "filters": args, "rows": [[r["case_index"], r["id"]] for r in page["records"]]})
+        for term in ("source_hash", "source_group", "other.txt", "a"*64, "Shared title"):
+            self.assertNotIn(term, json.dumps(preview))
+        actual = json.loads(self.export("json", second, source_match="mark", offset=size))
+        self.assertEqual(actual["source_match"], page["source_match"])
+        self.assertEqual(len(actual["records"]), size+2)
+        self.assertEqual(actual["records"][-1]["sha256"], "A"*64)
+        self.assertNotIn(str(self.root), json.dumps(actual))
+        csv_rows = self.export("csv", second, source_match="mark", offset=size).decode("utf-8-sig")
+        rows = list(csv.DictReader(io.StringIO(csv_rows)))
+        self.assertEqual([json.loads(r["source_hash_peer_indexes"]) for r in rows], [[1]]*(size+1)+[[0]])
+        self.assertEqual([p.read_bytes() for p in self.paths], before)
+
+    def test_source_overlap_applies_all_filters_and_notes_before_comparing(self):
+        self.add(0, [None, "2031-01-01T00:00:01.0000000Z"], details={"label": "red"})
+        self.add(1, [None], target="blue.txt", details={"label": "blue"})
+        both = self.review(source_match="shared")
+        self.assertEqual(len(both["records"]), 3)
+        self.assertEqual(len(self.rows(source_match="shared", time_scope="undated")), 2)
+        for filters in ({"q":"data.txt"}, {"detail":"red"}, {"time_scope":"dated"}, {"start":"2031-01-01T00:00:00"}):
+            marked = self.review(source_match="mark", **filters)
+            self.assertTrue(marked["records"])
+            self.assertTrue(all(r["source_hash_status"] == "No other case match" and
+                                not r["source_hash_peer_indexes"] for r in marked["records"]))
+            self.assertEqual(self.rows(source_match="shared", **filters), [])
+        self.notes.save(self.paths[0], 1, "Check origin")
+        args = dict(scope="findings", source_match="shared")
+        one = self.review(**args)
+        self.assertEqual(one["records"], [])
+        self.assertEqual(one["source_match"]["checked"], 1)
+        self.notes.save(self.paths[1], 1, "Check clock")
+        with self.assertRaisesRegex(ValueError, "selection changed"):
+            self.export("json", one, **args)
+        seen = self.review(**args)
+        self.assertEqual([r["note"] for r in seen["records"]], ["Check origin", "Check clock"])
+        self.assertIn(b"Check origin", self.export("csv", seen, **args))
+        self.assertEqual(self.rows(**args, detail="red"), [])
+        self.assertNotIn(b"Check clock", self.export("json", both, source_match="shared"))
+
+    def test_source_overlap_never_compares_local_ids_or_missing_hashes(self):
+        for i in range(2, 8):
+            self.paths.append(self.root / f"peer{i}.sqlite")
+            self.create(self.paths[-1])
+        for i, digest in enumerate(["a"*64, None, "", "x"*64, "a"*63, "A"*64, "b"*64, "a"*64]):
+            self.add(i, [None, None])
+            with closing(sqlite3.connect(self.paths[i])) as db, db:
+                db.execute("UPDATE sources SET sha256=?", (digest,))
+        page = self.review(source_match="mark")
+        self.assertEqual(page["source_match"]["unavailable"], 8)
+        rows = page["records"]
+        self.assertEqual(rows[0]["source_hash_peer_indexes"], [5,7])
+        self.assertEqual(rows[2]["source_hash_status"], "Unavailable")
+        self.assertEqual(rows[12]["source_hash_status"], "No other case match")
+        self.assertEqual(rows[-1]["source_hash_peer_indexes"], [0,5])
+        shared = self.rows(source_match="shared")
+        self.assertEqual([r["case_index"] for r in shared], [0,0,5,5,7,7])
+        for mode in ("mark", "shared", None):
+            with self.assertRaises(ValueError):
+                self.review(source_match=mode, reviewed=self.review()["fingerprint"])
+        for mode in ("", True, ["mark"], "other"):
+            with self.assertRaises(ValueError):
+                self.review(source_match=mode)
+
+    def test_shared_only_limit_applied_after_source_comparison(self):
+        self.add(0, [None] * (timeline.PAGE_SIZE+1), target="early.txt")
+        self.add(0, [None], target="last.txt")
+        self.add(1, [None], target="last.txt")
+        with closing(sqlite3.connect(self.paths[0])) as db, db:
+            db.execute("INSERT INTO sources(id,kind,path,sha256) VALUES(2,'USN Journal','first.bin',?)", ("b"*64,))
+            db.execute("UPDATE events SET source_id=2 WHERE name='early.txt'")
+        rows = self.rows(source_match="shared")
+        self.assertEqual([r["name"] for r in rows], ["last.txt", "last.txt"])
+        with patch.object(combined, "HASH_REVIEW_LIMIT", 2):
+            self.assertEqual(len(self.rows(q="last", source_match="mark")), 2)
+            self.assertEqual(len(self.rows()), timeline.PAGE_SIZE)
+            for mode in ("mark", "shared"):
+                with self.assertRaisesRegex(ValueError, "Narrow the filters"):
+                    self.review(source_match=mode)
+
     def test_findings_preserve_notes_in_selection_only(self):
         self.add(0, [None, "2031-02-03T13:14:15.1234561Z"])
         self.add(1, ["2031-02-03T13:14:15.1234562Z"], target="@other")
@@ -380,6 +484,10 @@ class CombinedTests(unittest.TestCase):
             peers.append(manager.register(path, remember=False).split("/")[1])
         self.notes.save(self.paths[1], 1, "Include this note")
         query = f"?peer={peers[0]}&peer={peers[1]}&scope=findings"
+        compared = json.loads(get(root + "combined" + query + "&source_match=shared"))
+        self.assertEqual(compared["records"], [])
+        self.assertEqual(compared["source_match"]["checked"], 1)
+        get(root + "combined" + query + "&source_match=shared&source_match=mark", 400)
         result = json.loads(get(root + "combined" + query))
         row, = result["records"]
         self.assertEqual((row["note"], row["case_index"]), ("Include this note", 2))

@@ -265,6 +265,13 @@ def run():
             check(row["time"] == "2026-03-12T13:27:04.0000000Z"
                   and json.loads(row["details"])["PID"] == 614, "memory firewall evidence")
         from . import combined
+        alternate = root / "alternate.sqlite"
+        case.build(capture, alternate, fmt="memory", firewall_offset="+01:00")
+        overlap = combined.page([fragment, alternate], {"source_match": "shared"}, None)
+        first, second = overlap["records"]
+        check(first["time"] != second["time"] and first["sha256"] == second["sha256"]
+              and first["source_hash_peer_indexes"] == [1] and second["source_hash_peer_indexes"] == [0],
+              "shared source hash with independent clock interpretations")
         merged = combined.page([out, fragment], {"activity": "uploaded"}, None)
         check(len(merged["records"]) == 1 and merged["records"][0]["case_index"] == 0,
               "combined timeline transfer filter")

@@ -19,6 +19,11 @@ from .manager import readonly
 
 
 MAX_CASES = 8
+HASH_REVIEW_LIMIT = 250_000
+_HASH_COLUMN = timeline.FIELDS.index("sha256")
+_HASH_LIMITS = ("Compare recorded source SHA-256 values only across the filtered selection. "
+                "A match cannot establish a common host, identical events or independent corroboration. "
+                "Compare database sidecars, hive replay, parser settings and clock interpretations separately.")
 FILTERS = frozenset(("q", "detail", "kind", "activity", "time_scope", "start", "end", "event_id",
                      "record_id", "family", "pid", "principal", "ip", "computer", "provider"))
 _LIMITS = ("UTC ordering uses indexed times, including conversions from local clocks. "
@@ -30,8 +35,10 @@ _CHANGED = "The selection changed. Run the combined timeline again before contin
 
 
 def _options(args):
-    if not isinstance(args, dict) or set(args) - FILTERS - {"offset", "scope", "reviewed"}:
+    if not isinstance(args, dict) or set(args) - FILTERS - {"offset", "scope", "reviewed", "source_match"}:
         raise ValueError("Unknown combined timeline option.")
+    if "source_match" in args and args["source_match"] not in ("mark", "shared"):
+        raise ValueError("Choose whether to mark or restrict results to shared source hashes.")
     scope = args.get("scope", "events")
     if scope not in ("events", "findings"):
         raise ValueError("Choose events or findings.")
@@ -64,6 +71,64 @@ def _stamps(paths):
         raise ValueError("A selected case is unavailable.") from None
 
 
+def _digest(value):
+    if isinstance(value, str) and re.fullmatch("[0-9a-fA-F]{64}", value):
+        return value.lower()
+
+
+class _SourceMatches:
+    """Compare only filtered rows. Never infer overlap from a title, path, host or local row ID."""
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.groups = {}
+        self.total = self.missing = 0
+
+    def include(self, db, tables, params, index, saved):
+        # Reuse the same timeline joins and conditions without sorting or projecting
+        # any paths, raw metadata, analyst notes or nonmatching source inventory.
+        query = """SELECT e.id AS id, CASE WHEN typeof(s.sha256)='text'
+                   AND length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END AS digest""" + tables
+        if saved is not None:
+            if not saved:
+                return
+            slots = ",".join("?" for _ in saved)
+            query = f"SELECT * FROM ({query}) WHERE id IN ({slots})"
+            params = [*params, *saved]
+        remaining = HASH_REVIEW_LIMIT - self.total
+        for _, value in db.execute(query + " LIMIT ?", [*params, remaining + 1]):
+            if self.total == HASH_REVIEW_LIMIT:
+                raise ValueError(f"Source comparison supports up to {HASH_REVIEW_LIMIT:,} matching records. "
+                                 "Narrow the filters or turn off source comparison.")
+            self.total += 1
+            digest = _digest(value)
+            if digest is None:
+                self.missing += 1
+                continue
+            # One bit per selected case, regardless of repeated rows or multiple sources.
+            group = self.groups.setdefault(digest, [0, 0])
+            group[0] |= 1 << index
+            group[1] += 1
+
+    def summary(self):
+        shared = records = 0
+        for mask, count in self.groups.values():
+            if mask.bit_count() > 1:
+                shared += 1
+                records += count
+        return dict(mode=self.mode, checked=self.total, unavailable=self.missing,
+                    shared_hashes=shared, shared_records=records, limits=_HASH_LIMITS)
+
+    def peers(self, value, index):
+        digest = _digest(value)
+        if digest is None:
+            return None
+        group = self.groups.get(digest)
+        if not group or not group[0] & (1 << index):
+            raise ValueError(_CHANGED)
+        return [i for i in range(MAX_CASES) if i != index and group[0] & (1 << i)]
+
+
 def _selection(paths, args, book):
     scope, offset, filters = _options(args)
     if not 2 <= len(paths) <= MAX_CASES:
@@ -71,34 +136,41 @@ def _selection(paths, args, book):
     paths = [Path(p).absolute() for p in paths]
     stamps = _stamps(paths)
     cases, notes = [], []
-    for path in paths:
+    matches = _SourceMatches(args["source_match"]) if "source_match" in args else None
+    for i, path in enumerate(paths):
         with closing(readonly(path)) as db:
             (title, demo), = db.execute("SELECT title,demo FROM info LIMIT 2")
             if not isinstance(title, str) or not title.strip() or demo not in (0, 1):
                 raise ValueError("Invalid combined timeline case.")
-            _, _, _, normalized = timeline._filter(db, filters)
+            _, tables, params, normalized = timeline._filter(db, filters)
             if normalized.keys() != filters.keys():
                 raise ValueError("Unsupported combined filter.")
-        meta = dict(title=title, demo=bool(demo))
-        saved = {}
-        if scope == "findings":
-            findings = book(path).list(path)
-            meta["case_sha256"] = findings["case_sha256"]
-            for item in findings["findings"]:
-                saved[item["record"]["id"]] = dict(note=item["note"], saved_utc=item["saved_utc"])
+            meta = dict(title=title, demo=bool(demo))
+            saved = {}
+            if scope == "findings":
+                findings = book(path).list(path)
+                meta["case_sha256"] = findings["case_sha256"]
+                for item in findings["findings"]:
+                    saved[item["record"]["id"]] = dict(note=item["note"], saved_utc=item["saved_utc"])
+            if matches:
+                matches.include(db, tables, params, i, saved if scope == "findings" else None)
         cases.append(meta)
         notes.append(saved)
     context = dict(strata=__version__, scope=scope, filters=normalized, cases=cases, limits=_LIMITS)
+    if matches:
+        if _stamps(paths) != stamps:
+            raise ValueError(_CHANGED)
+        context["source_match"] = matches.summary()
     # Page position never restricts a full export. Bind annotations only if the
     # analyst chose to share them. Do not include library paths in the response.
     token = json.dumps([context, list(map(str, paths)), stamps, notes], sort_keys=True)
     context["fingerprint"] = hashlib.sha256(token.encode()).hexdigest()
     if "reviewed" in args and args["reviewed"] != context["fingerprint"]:
         raise ValueError(_CHANGED)
-    return context, offset, paths, stamps, notes, filters
+    return context, offset, paths, stamps, notes, filters, matches
 
 
-def _stream(db, filters, index, saved, limit):
+def _stream(db, filters, index, saved, limit, matches):
     select, _, params, _ = timeline._filter(db, filters)
     if saved is not None:
         if not saved:
@@ -107,10 +179,14 @@ def _stream(db, filters, index, saved, limit):
         tick = instants.order(db, "time")
         select = f"SELECT * FROM ({select}) WHERE id IN ({slots}) ORDER BY time IS NULL, {tick}, id"
         params = [*params, *saved]
-    if limit is not None:
+    # A shared source can first occur after a whole page of unrelated records.
+    shared_only = matches and matches.mode == "shared"
+    if limit is not None and not shared_only:
         select += " LIMIT ?"
         params.append(limit)
     for row in timeline.review_rows(db.execute(select, params)):
+        if shared_only and not matches.peers(row[_HASH_COLUMN], index):
+            continue
         # Refuse noncanonical times instead of silently merging in a wrong order.
         stamp = row[1]
         if stamp is not None and not instants.canonical(stamp):
@@ -118,14 +194,14 @@ def _stream(db, filters, index, saved, limit):
         yield stamp is None, instants.key(stamp), index, row[0], row
 
 
-def _rows(context, paths, stamps, notes, filters, *, limit=None, offset=0):
+def _rows(context, paths, stamps, notes, filters, matches, *, limit=None, offset=0):
     with ExitStack() as stack:
         streams = []
         for i, path in enumerate(paths):
             db = stack.enter_context(closing(readonly(path)))
             db.execute("BEGIN")
             saved = notes[i] if context["scope"] == "findings" else None
-            streams.append(_stream(db, filters, i, saved, None if limit is None else limit + offset))
+            streams.append(_stream(db, filters, i, saved, None if limit is None else limit + offset, matches))
         if _stamps(paths) != stamps:
             raise ValueError(_CHANGED)
         # Keep one lookahead per case. Offsets apply after merging, never to
@@ -134,6 +210,11 @@ def _rows(context, paths, stamps, notes, filters, *, limit=None, offset=0):
         for _, _, i, key, row in itertools.islice(heapq.merge(*streams), offset, stop):
             result = dict(zip(timeline.FIELDS, row))
             result.update(case_index=i, case_title=context["cases"][i]["title"])
+            if matches:
+                peers = matches.peers(result["sha256"], i)
+                result["source_hash_status"] = ("Unavailable" if peers is None else
+                                                "Shared" if peers else "No other case match")
+                result["source_hash_peer_indexes"] = peers or []
             if context["scope"] == "findings":
                 result.update(notes[i][key])
             yield result
@@ -209,6 +290,8 @@ def page(paths, args, book):
 
 def _csv(context, rows):
     fields = ("case_index", "case_title", *timeline.FIELDS)
+    if "source_match" in context:
+        fields += ("source_hash_status", "source_hash_peer_indexes")
     if context["scope"] == "findings":
         fields += ("note", "saved_utc")
     out = io.StringIO(newline="")
@@ -216,6 +299,8 @@ def _csv(context, rows):
     writer.writerow(fields)
     yield b"\xef\xbb\xbf"
     for row in rows:
+        if "source_match" in context:
+            row["source_hash_peer_indexes"] = json.dumps(row["source_hash_peer_indexes"])
         writer.writerow(timeline._spreadsheet(row[k]) for k in fields)
         if out.tell() >= 65536:
             yield out.getvalue().encode()

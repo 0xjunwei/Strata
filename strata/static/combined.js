@@ -43,8 +43,14 @@
             <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
             <label>Account or SID<input name="principal" spellcheck="false" placeholder="Exact name or SID"></label>
             <label>IP address<input name="ip" spellcheck="false" placeholder="IPv4 or IPv6"></label>
+            <label class="sourceMatchChoice">Source SHA-256<select name="source_match" aria-describedby="sourceMatchHelp">
+              <option value="">No comparison</option>
+              <option value="mark">Mark shared hashes</option>
+              <option value="shared">Shared hashes only</option>
+            </select></label>
             <label>Details contain<input name="detail" spellcheck="false" placeholder="Hash, URL or logon ID"></label>
           </div>
+          <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept.</p>
           <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. Search details to compare a value across sources.</p>
         </details>
         <div class="mergeRun">
@@ -62,6 +68,7 @@
         <button id="combinedNext" type="button">Next →</button>
       </div>
     </div>
+    <aside id="sourceMatchSummary" aria-label="Source hash comparison" hidden></aside>
     <p id="combinedNotice" hidden></p>
     <section id="combinedTimes" aria-label="UTC comparison" hidden></section>
     <div id="combinedRows"></div>`;
@@ -114,6 +121,8 @@
     $("combinedJson").removeAttribute("href");
     $("combinedRows").replaceChildren();
     comparison.restore();
+    $("sourceMatchSummary").hidden=true;
+    $("sourceMatchSummary").replaceChildren();
     $("combinedSummary").textContent="";
     status.textContent=message;
     const n=Array.from($("combinedMore").querySelectorAll("input,select")).filter(c=>c.value).length;
@@ -260,6 +269,27 @@
         ...schedulerLabels(fields),...rdpLabels(fields,r.path)].filter(Boolean).map(brief).join(" · ")+'</span>';
     }catch{return "";}
   }
+  function overlapSummary(match){
+    const box=$("sourceMatchSummary");
+    if(!match) return;
+    const count=match.shared_hashes;
+    box.innerHTML='<strong>'+num(count)+(count===1?" shared source hash":" shared source hashes")+'</strong>'+
+      '<span>'+num(match.checked)+' checked · '+num(match.shared_records)+' with a shared source hash · '+
+      num(match.unavailable)+' without a usable hash</span>'+
+      '<p>Matches cover all filtered pages. They cannot establish host identity or independent corroboration. '+
+      'Check database sidecars, hive replay and clock settings separately.</p>';
+    box.hidden=false;
+  }
+  function sourceLabel(row){
+    if(!row.source_hash_status) return "";
+    const peers=row.source_hash_peer_indexes;
+    if(peers.length){
+      const letters=peers.map(i=>String.fromCharCode(65+i)).join(", ");
+      return '<span class="mergeShared">Source SHA-256 also in '+(peers.length===1?"case ":"cases ")+esc(letters)+'</span>';
+    }
+    return '<span class="mergeContext">'+(row.source_hash_status==="Unavailable"?
+      "Source SHA-256 unavailable":"No other case matches this source SHA-256")+'</span>';
+  }
   function rows(data){
     let day="", html="";
     data.records.forEach((r,i)=>{
@@ -271,7 +301,7 @@
       html+='<details data-result="'+i+'"><summary>'+eventTime(r.time)+
         '<span class="mergeCase">'+key(r.case_index)+'<bdi>'+brief(r.case_title)+'</bdi></span>'+
         '<span class="mergeAction"><strong>'+esc(r.action)+'</strong><bdi>'+brief(r.historical_path || r.path)+'</bdi>'+
-        eventLabel(r)+(r.note?'<span class="mergeComment">Note · '+brief(r.note)+'</span>':'')+'</span>'+
+        eventLabel(r)+sourceLabel(r)+(r.note?'<span class="mergeComment">Note · '+brief(r.note)+'</span>':'')+'</span>'+
         '<span class="mergeCitation">'+esc(r.kind)+'<small>R'+esc(r.id)+'</small></span></summary></details>';
     });
     $("combinedRows").innerHTML=html;
@@ -366,8 +396,10 @@
       selection();
       reviewed=data;
       const count=data.records.length;
+      overlapSummary(data.source_match);
       if(!count){
-        status.textContent=data.scope==="findings"?
+        status.textContent=data.source_match?.mode==="shared"?
+          "No shared source hashes in the filtered selection.":data.scope==="findings"?
           "No findings match. Save records in each case or broaden the filters.":"No records match. Try a wider period or fewer filters.";
         controls.open=true;
         return;
