@@ -1204,3 +1204,13 @@ test("Linux signal review requires an explicit choice in a managed ELF verificat
   assert.match(page.elfSignalResult({...data,code_name:"<img>"}),/&lt;img&gt;/);
   assert.doesNotMatch(page.elfSignalResult({...data,status:"Withheld"}),/SIGSEGV|PT_NOTE/);
 });
+
+test("IPS clocks and crash context stay separate from file and process relationships", () => {
+  const label=d=>page.eventLabel({kind:"macOS crash reports",action:"Crash reported",path:"ExampleApp",
+    details:JSON.stringify(d)},true);
+  const fields={PID:7251,Exception:"EXC_CRASH",Signal:"SIGABRT","Time basis":"No known offset"};
+  assert.match(label(fields),/PID 7251.*EXC_CRASH.*SIGABRT.*No known offset/);
+  assert.match(label({...fields,"Time basis":"Explicit offset in report","Recorded timestamp":"10:50:00 +0545"}),/10:50:00 [+]0545/);
+  assert.match(label({...fields,Signal:"<img>"}),/&lt;img&gt;/);
+  assert.doesNotMatch(label({...fields,Signal:"<img>"}),/<img>|undefined/);
+});

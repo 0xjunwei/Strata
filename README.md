@@ -42,6 +42,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | `var/lib/lastlog/lastlog2.db` | [lastlog2 account entries](#review-linux-lastlog2-entries), Unix seconds, terminal, remote host and PAM service | Current main database only. No WAL replay, account mapping or session inference. |
 | `systemd/system/*.timer` and `systemd/user/*.timer` | [Timer settings and resets](#compare-linux-systemd-timers), target units and service leads | Undated assignments from one file at a time. No trigger calculation or execution inference. |
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
+| `*.ips` at the collection root or under `DiagnosticReports` | [macOS crash reports](#review-macos-crash-reports) with launch and crash clocks | Type 309 for macOS and Mac Catalyst. Up to 4 MiB each. No stack or executable path extraction. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML job labels, settings and [launchd schedules](#review-macos-launchd-schedules) | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | `Library/Preferences/SystemConfiguration/NetworkInterfaces.plist` | [macOS network interfaces](#compare-macos-network-interfaces), BSD names and six-byte MAC addresses | Undated configuration. Check addresses against independent sources. |
 | macOS `Library/Preferences/SystemConfiguration/preferences.plist` | [Configured names](#compare-configured-names) and their individual plist keys | Binary or XML plist up to 2 MiB. Network service settings are excluded. |
@@ -59,6 +60,21 @@ python -m strata ingest ./mac-collection ./mac.sqlite
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
+
+### Review macOS crash reports
+
+Import a folder or supported APFS volume. In **Case timeline → Activity → macOS crash reports**, expand an observation to compare its original timestamp and UTC conversion. Check the report SHA-256, zero-based report object byte offset and JSON field. When `captureTime` is absent the undated crash cites `/procName`. The metadata timestamp tracks report generation only.
+
+Open **Combined timeline → Investigation → macOS · crash reports**. Leave the field blank to compare all observations or enter a case-sensitive process name, exception, signal, incident UUID (case-insensitive) or a decimal PID such as `PID 7251`. This last syntax searches the numeric field exclusively. Expand a row for the full citation. CSV and JSON include every match. Check for sensitive process names, incident IDs and source filenames before sharing.
+
+```sh
+python -m strata trace ./mac.sqlite --mode macos-crashes --value 'PID 7251' --format csv
+python -m strata trace ./mac.sqlite ./peer.sqlite --mode macos-crashes --value SIGABRT --format json
+```
+
+- Each report contributes a crash observation and, when present, a separate `procLaunch` observation. Exception and signal belong to the crash. A PID may be reused. Compare the incident and source before linking observations. Verify host, cause and process identity independently.
+- STRATA converts explicit numeric offsets or `Z` and keeps up to nine fractional digits. Unsupported or missing clocks and unknown offsets (including negative zero) stay undated and generate warnings. UTC bounds exclude them. Reversed clocks are flagged without changing either instant.
+- The reader accepts [Apple’s two-object JSON format](https://developer.apple.com/documentation/xcode/interpreting-the-json-format-of-a-crash-report) with first-line type `309`, explicit platform 1 or 6 and a process name. It rejects duplicate keys, conflicting incident IDs, headers over 64 KiB, nesting over 64 levels or more than 100,000 commas and opening brackets or braces combined, including those inside strings. Legacy `.crash` text and other IPS report types are unsupported. Reimport into a new case for this coverage.
 
 ### Review macOS launchd schedules
 

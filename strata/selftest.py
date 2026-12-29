@@ -155,6 +155,10 @@ def _unix_folders(root):
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    launch, crash = investigation.scan(paths, "macos-crashes", "PID 7251")["records"]
+    check(launch["time"] == "2025-04-21T05:14:00.123456789Z" and crash["time"] == "2025-04-21T05:16:30.0050000Z"
+          and crash["locator"].endswith("/captureTime") and crash["details"]["Signal"] == "SIGSEGV"
+          and "OMIT_TOKEN" not in str([launch, crash]), "macOS crash clocks and exception citation")
     interval, calendar = investigation.scan(paths, "launchd-schedules", "org.example.schedule")["records"]
     check(interval["details"]["Seconds"] == 300 and calendar["details"]["Hour"] == 0 and
           calendar["locator"].endswith("StartCalendarInterval[0]") and calendar["time"] is None,

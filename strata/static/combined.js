@@ -364,9 +364,10 @@
       catch{return "";}
     }
     const browser=browserKind(r.kind) || r.kind==="macOS Safari history" || r.kind==="macOS Safari downloads";
-    if(browser || r.kind==="Prefetch" || r.action==="launchd schedule setting" || r.kind==="Linux systemd timers" || r.kind==="Hosts file mappings" || r.kind==="macOS network interfaces" || r.kind==="macOS privacy settings" || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
+    if(browser || r.kind==="macOS crash reports" || r.kind==="Prefetch" || r.action==="launchd schedule setting" || r.kind==="Linux systemd timers" || r.kind==="Hosts file mappings" || r.kind==="macOS network interfaces" || r.kind==="macOS privacy settings" || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
       try{
         const context=versionKind(r.kind)?versionLabels(r.kind,JSON.parse(r.details)).map(esc):
+          r.kind==="macOS crash reports"?crashLabels(JSON.parse(r.details)).map(esc):
           r.action==="launchd schedule setting"?launchdLabels(JSON.parse(r.details)).map(esc):
           r.kind==="Linux systemd timers"?timerLabels(JSON.parse(r.details)).map(esc):
           r.kind==="Hosts file mappings"?mappingLabels(JSON.parse(r.details)).map(esc):

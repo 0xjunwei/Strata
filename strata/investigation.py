@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, mac_interfaces, owner_inventory, quarantine, systemd_timers, unix_accounts
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, mac_crashes, mac_interfaces, owner_inventory, quarantine, systemd_timers, unix_accounts
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -135,6 +135,8 @@ def _match(mode, key, row, data):
         return {}
     if mode == "host-label":
         return host_labels.match(kind, action, row[5], row[6], path, data, key)
+    if kind == mac_crashes.KIND:
+        return mac_crashes.match(data, key) if mode in ("macos", mac_crashes.MODE) else {}
     if kind == launchd.KIND and action == launchd.ACTION:
         if mode not in ("macos", launchd.MODE):
             return {}
@@ -354,6 +356,8 @@ def _record(index, row, data, roles, mode):
         details = {k: str(data[k]) for k in unix_accounts.FIELDS if k in data}
     elif kind == case.unix_artifacts.PRIVACY:
         details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
+    elif kind == mac_crashes.KIND:
+        details = {k: data[k] for k in mac_crashes.FIELDS if k in data}
     elif kind == mac_interfaces.KIND:
         details = {k: data[k] for k in mac_interfaces.FIELDS if k in data}
     elif kind == systemd_timers.KIND:
@@ -367,7 +371,7 @@ def _record(index, row, data, roles, mode):
         details = {k: data[k] for k in launchd.FIELDS if k in data}
         details["Directory"] = launchd.directory(source, path)
     if schedule or kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND,
-                             hosts_file.KIND, systemd_timers.KIND):
+                             hosts_file.KIND, mac_crashes.KIND, systemd_timers.KIND):
         for key in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
             if type(data.get(key)) in (int, str):
                 details[key] = str(data[key])
@@ -501,6 +505,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = timeline.uid_number(value) if value else None
     elif mode == "dhcp":
         key = case.registry_dhcp.query(value)
+    elif mode == mac_crashes.MODE:
+        if value and (len(value) > 255 or not value.isprintable()):
+            raise ValueError("Use an exact process name, incident ID, exception, signal or PID label.")
+        key = value
     elif mode == launchd.MODE:
         if start or end:
             raise ValueError("Launchd schedule settings are undated. Clear the UTC range.")
@@ -602,7 +610,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["ambiguous"] += 1
                         continue
                     validator = None
-                    if row[1] == launchd.KIND and row[4] == launchd.ACTION and mode in ("macos", launchd.MODE):
+                    if row[1] == mac_crashes.KIND and mode in ("macos", mac_crashes.MODE):
+                        validator = mac_crashes.verified
+                    elif row[1] == launchd.KIND and row[4] == launchd.ACTION and mode in ("macos", launchd.MODE):
                         if not launchd.directory(row[10], row[3]):
                             stats["ambiguous"] += 1
                             continue
@@ -674,9 +684,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["undated"] += 1
                 elif mode == "host-label":
                     consume(host_labels.rows(db))
-                elif mode in (mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, launchd.MODE, "dhcp"):
+                elif mode in (mac_crashes.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, launchd.MODE, "dhcp"):
                     first_record = len(results)
-                    source = {mac_interfaces.MODE: mac_interfaces.KIND, hosts_file.MODE: hosts_file.KIND,
+                    source = {mac_crashes.MODE: mac_crashes.KIND,
+                              mac_interfaces.MODE: mac_interfaces.KIND, hosts_file.MODE: hosts_file.KIND,
                               systemd_timers.MODE: systemd_timers.KIND, launchd.MODE: launchd.KIND,
                               "dhcp": case.registry_dhcp.KIND}[mode]
                     consume(db.execute("""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
@@ -767,6 +778,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
         limits = (limits + " " if mode == "macos" else "") + mac_interfaces.CONTEXT
+    if mode == mac_crashes.MODE:
+        limits = mac_crashes.CONTEXT + " UTC bounds exclude undated observations."
     if mode == launchd.MODE:
         limits = ("Missing calendar fields are wildcards. Weekday 0 and 7 both mean Sunday. "
                   "Verify job state and execution separately. Older imports may record trigger presence only.")
