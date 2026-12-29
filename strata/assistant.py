@@ -333,6 +333,32 @@ def combined_preview(paths, book, args):
     return snapshot
 
 
+def _subset(snapshot, indexes):
+    """Project only positions from the frozen preview, without reopening any case."""
+    rows = snapshot["records"]
+    if (not isinstance(indexes, list) or not 1 <= len(indexes) <= min(len(rows), timeline.PAGE_SIZE)
+            or any(type(i) is not int or not 0 <= i < len(rows) for i in indexes)
+            or indexes != sorted(set(indexes))):
+        raise ValueError("Choose records in preview order.")
+    records = [dict(rows[i]) for i in indexes]
+    result = {"scope": "Selected preview records", "matched": len(records),
+              "records": records, "coverage": []}
+    if "combined" in snapshot:
+        # Reallocate page-local labels so excluded peers leave no group or count behind.
+        counts = {}
+        for row in records:
+            letter = row["case"]
+            counts[letter] = counts.get(letter, 0) + 1
+        for field, prefix in (("source_group", "S"), ("host_group", "H")):
+            values = [row.pop(field, None) for row in records]
+            _groups(records, values, field, prefix)
+        result["scope"] = "Masked combined selection"
+        result["combined"] = {"case_counts": counts, "limits": snapshot["combined"]["limits"]}
+    if len(json.dumps(result).encode()) > MAX_BYTES:
+        raise ValueError("Selection exceeds 96 KiB. Choose fewer records.")
+    return result
+
+
 class Assistant:
     """One active MCP capability per running app, independent of its manager token."""
 
@@ -370,6 +396,22 @@ class Assistant:
     def action(self, view, path, book, action, args):
         if action == "preview":
             return self.remember(view, preview(path, book, args))
+        if action == "subset":
+            if set(args) != {"ticket", "indexes"} or not isinstance(args["ticket"], str):
+                raise ValueError("Choose records from the current preview.")
+            with self.lock:
+                self._expire()
+                if self.active:
+                    raise ValueError("Disconnect the active agent link first.")
+                item = self.selections.get(args["ticket"])
+                if not item or item[1] != view:
+                    raise ValueError("Evidence preview expired. Review the selection again.")
+                snapshot = _subset(item[2], args["indexes"])
+                # Retire the wider ticket atomically and keep its original expiry.
+                ticket = secrets.token_urlsafe(24)
+                del self.selections[args["ticket"]]
+                self.selections[ticket] = (item[0], view, snapshot)
+                return {"ticket": ticket, "snapshot": snapshot}
         if action in ("disconnect", "status"):
             with self.lock:
                 self._expire()

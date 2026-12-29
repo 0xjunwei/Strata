@@ -60,6 +60,16 @@ const reviewSelection=(()=>{
         <div class="panel aiPreview">
           <div class="aiLead"><h2>Review selection</h2><span class="tag" id="aiCount"></span></div>
           <p id="aiSummary" role="status"></p>
+          <button id="aiChoose" hidden>Choose records</button>
+          <div id="aiPicker" hidden>
+            <p id="aiPickHelp">Keep only checked records. This removes coverage totals. Refresh preview to start over.</p>
+            <div id="aiPickRows" role="group" aria-label="Records to keep" aria-describedby="aiPickHelp"></div>
+            <div class="aiPickActions">
+              <span id="aiPickCount" role="status"></span>
+              <button id="aiKeep" class="primary">Keep selected</button>
+              <button id="aiCancel">Cancel</button>
+            </div>
+          </div>
           <div id="aiRows"></div>
           <details id="aiClocks" hidden>
             <summary>Clock coverage in this preview</summary>
@@ -142,13 +152,25 @@ const reviewSelection=(()=>{
     $("aiMessage").textContent=text;
   }
   function controls(){
-    const ack=check("aiConsent");
+    const picking=!$("aiPicker").hidden;
+    const ack=!picking && check("aiConsent");
+    const count=snapshot?.records.length || 0;
+    $("aiChoose").hidden=picking || !count || (count===1 && !snapshot.coverage.length);
+    $("aiChoose").disabled=pending || linked;
+    $("aiChoose").textContent=linked?"Disconnect before choosing records":"Choose records";
+    if(picking){
+      const kept=checkedPositions().length;
+      $("aiPickCount").textContent=kept+" of "+count+" selected";
+      $("aiKeep").disabled=pending || linked || !kept;
+      $("aiCancel").disabled=pending;
+      for(const input of $("aiPickRows").querySelectorAll("input")) input.disabled=pending;
+    }
     $("aiSubmit").disabled=pending || !ticket || !ack || (agent()?linked:!$("aiQuestion").value.trim());
     $("listModels").disabled=pending || !ack;
     $("aiPlan").disabled=pending || !ack || !$("aiQuestion").value.trim();
-    $("aiPreview").disabled=pending;
+    $("aiPreview").disabled=pending || picking;
     for(const id of ["aiClient","aiQuestion","aiScope","aiPaths","aiCitations","aiDetails","aiCoverage","aiBase","aiKey","aiModel","aiConsent","forgetKey"])
-      $(id).disabled=pending;
+      $(id).disabled=pending || picking;
   }
   function resetAck(){
     $("aiConsent").checked=false;
@@ -185,7 +207,7 @@ const reviewSelection=(()=>{
         time.textContent=[row.time,row.source_group,row.host_group].filter(Boolean).join(" · ");
         b.append(ref,delta,time);
         const position=positionOf(row);
-        b.onclick=()=>snapshot.combined?combinedPage?.open(position):openEvidence(row.id);
+        b.onclick=()=>snapshot.combined?openCombined(position):openEvidence(row.id);
         $("aiNearRows").append(b);
       }
       $("aiNearPager").hidden=!offset && result.next_offset===null;
@@ -229,7 +251,7 @@ const reviewSelection=(()=>{
         time.textContent=row.time;
         button.append(time);
       }
-      button.onclick=()=>snapshot.combined?combinedPage?.open(positionOf(row)):openEvidence(row.id);
+      button.onclick=()=>snapshot.combined?openCombined(positionOf(row)):openEvidence(row.id);
       card.append(button);
     }
     if(group.first && group.first.id===group.last.id) cite("First and last",group.first);
@@ -292,6 +314,8 @@ const reviewSelection=(()=>{
     $("aiAnchor").replaceChildren();
     $("aiNearby").hidden=true;
     $("aiNearby").open=false;
+    closePicker();
+    $("aiText").replaceChildren();
     $("aiRows").replaceChildren();
     $("aiCount").textContent="";
     $("aiSummary").textContent="Refresh to review this selection.";
@@ -337,7 +361,65 @@ const reviewSelection=(()=>{
     catch(error){message(error.message || "Request failed. Check the local case connection.");}
     finally{pending=false;controls();}
   }
-  function render(result){
+  function checkedPositions(){
+    return Array.from($("aiPickRows").querySelectorAll("input:checked"),input=>Number(input.value));
+  }
+  function closePicker(){
+    $("aiPicker").hidden=true;
+    $("aiPickRows").replaceChildren();
+  }
+  $("aiChoose").onclick=()=>{
+    if(!ticket || pending || linked) return;
+    $("aiAnswer").hidden=true;
+    message();
+    snapshot.records.forEach((item,i)=>{
+      const label=document.createElement("label"), input=document.createElement("input");
+      input.type="checkbox";
+      input.autocomplete="off";
+      input.value=String(i);
+      label.className="aiCheck";
+      const text=document.createElement("span");
+      const ref=(item.case?"Case "+item.case+" · ":"")+"R"+item.id;
+      text.textContent=[ref,item.time || "Undated",item.kind,item.action,item.path,
+        item.source_group,item.host_group].filter(Boolean).join(" · ");
+      label.append(input,text);
+      $("aiPickRows").append(label);
+    });
+    $("aiPicker").hidden=false;
+    resetAck();
+    $("aiPickRows").querySelector("input").focus();
+  };
+  $("aiPickRows").onchange=controls;
+  $("aiCancel").onclick=()=>{
+    closePicker();
+    resetAck();
+    $("aiChoose").focus();
+  };
+  $("aiKeep").onclick=()=>{
+    const prior=ticket, indexes=checkedPositions();
+    if(!prior || pending || linked || !indexes.length) return;
+    run(async()=>{
+      let result;
+      try{result=await post("subset",{ticket:prior,indexes});}
+      catch(error){
+        if(ticket===prior) invalidate();
+        throw error;
+      }
+      if(ticket!==prior) return;
+      invalidate();
+      $("aiCoverage").checked=false;
+      render(result,true);
+      $("aiSummary").textContent+=" Refresh preview to start over.";
+      $("aiSummary").tabIndex=-1;
+      $("aiSummary").focus();
+    },"Narrowing this preview offline…");
+  };
+  function openCombined(index){
+    const item=snapshot.records[index];
+    const original=combinedPage?.args.rows.findIndex(([c,id])=>String.fromCharCode(65+c)===item.case && id===item.id);
+    if(original>=0) combinedPage.open(original);
+  }
+  function render(result,narrowed=false){
     ({ticket,snapshot}=result);
     const count=snapshot.records.length;
     const choices=snapshot.records.flatMap((r,i)=>r.time?[new Option(nearRef(r)+" · "+r.kind,String(i))]:[]);
@@ -347,7 +429,8 @@ const reviewSelection=(()=>{
     $("aiNearby").hidden=count<2 || !choices.length || unsafe;
     $("aiCount").textContent=count?num(count)+" of "+quantity(snapshot.matched,"record"):"Coverage only";
     $("aiSummary").textContent=(result.filters?"Proposed filters "+JSON.stringify(result.filters)+". ":"")+
-      snapshot.scope+". "+(count?"Up to 75 records. ":"")+"Case title, disk image and analyst notes are excluded.";
+      snapshot.scope+". "+(narrowed?"Coverage totals excluded. ":count?"Up to 75 records. ":"")+
+      "Case title, disk image and analyst notes are excluded.";
     $("aiJSON").textContent=JSON.stringify(snapshot,null,2);
     $("aiRaw").hidden=false;
     $("aiRaw").open=(check("aiDetails") || check("aiCitations")) && !!count;
@@ -355,10 +438,12 @@ const reviewSelection=(()=>{
     if(snapshot.combined){
       const {first,more,case_counts}=snapshot.combined;
       $("aiCount").textContent=quantity(count,"record");
-      $("aiSummary").textContent=snapshot.scope+" · "+num(first)+"–"+num(first+count-1)+
-        (more?" · More results outside this page.":".")+" "+
+      const range=first?" · "+num(first)+"–"+num(first+count-1):"";
+      $("aiSummary").textContent=snapshot.scope+range+(more?" · More results outside this page. ":". ")+
         Object.entries(case_counts).map(([letter,n])=>"Case "+letter+" ("+num(n)+")").join(" / ")+
-        ". S labels match source hashes. H labels match recorded computer names. Select a row to verify it in the timeline.";
+        (snapshot.records.some(r=>r.source_group)?". S labels match source hashes":"")+
+        (snapshot.records.some(r=>r.host_group)?". H labels match recorded computer names":"")+
+        ". Select a row to verify it in the timeline.";
       snapshot.records.forEach((item,index)=>{
         const line=document.createElement("button");
         line.className="aiCombinedRow";
@@ -370,7 +455,7 @@ const reviewSelection=(()=>{
         time.textContent=item.time || "Undated";
         line.append(ref,value,time);
         line.setAttribute("aria-label","Verify case "+item.case+", record "+item.id+", "+value.textContent+", "+time.textContent);
-        line.onclick=()=>combinedPage?.open(index);
+        line.onclick=()=>openCombined(index);
         root.append(line);
       });
       resetAck();

@@ -439,6 +439,13 @@ def run():
                   "Prefetch run slot clock and offsets")
         _network_profiles(out)
         _profile_events(root)
+        from .assistant import Assistant
+        review = Assistant()
+        page = review.action("demo", out, None, "preview", {"scope": "timeline", "coverage": True})
+        kept = review.action("demo", out, None, "subset", {"ticket": page["ticket"], "indexes": [1]})
+        check(kept["snapshot"]["records"] == page["snapshot"]["records"][1:2]
+              and not kept["snapshot"]["coverage"] and page["ticket"] not in review.selections,
+              "offline preview selection")
         versions = investigation.scan([out], "releases", "26100")["records"]
         check(len(versions) == 1 and versions[0]["time"] is None and versions[0]["details"]["UBR"] == 1234
               and versions[0]["locator"] == case.registry_version.KEY, "Windows SOFTWARE version declaration")
