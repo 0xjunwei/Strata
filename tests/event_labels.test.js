@@ -1014,11 +1014,26 @@ test("ELF file regions retain exact offsets, header zero and local-only exclusio
   assert.match(page.memoryByte(map,"offset","9007199254740992"),/Outside file-backed/);
   assert.match(page.memoryByte(map,"address","0x1000"),/File offset 4096/);
   assert.doesNotMatch(JSON.stringify(page.memoryRange(map,"address","0x1000","2")),/file_regions/);
-  const html=page.elfFileHTML({...map,scope:"notes",total:1,offset:0,total_bytes:"3",
+  const html=page.coreFileHTML({...map,scope:"notes",total:1,offset:0,total_bytes:"3",
     intervals:[{...region,kind:"<bad>",bytes:"<script>"}]});
   assert.match(html,/&lt;bad&gt;/);
   assert.match(html,/&lt;script&gt;/);
   assert.match(html,/0 · 64/);
   assert.match(html,/elf-file.csv\?scope=notes/);
   assert.doesNotMatch(html,/<script>|<bad>/);
+});
+
+test("Mach-O file view cites commands separately from mapped bytes and escapes fields", () => {
+  const region={kind:"Note data",command_index:0,command_offset:"32",file_offset:"400",file_end:"415",bytes:"16"};
+  const map={file_size:"513",coverage:{Layout:"Mach-O core · arm64"},segments:[
+    {segment:1,address_start:"0x1000",address_end:"0x1000",mapped_start:"0x1000",file_offset:"512",file_bytes:"1"}
+  ],file_regions:[region]};
+  assert.match(page.memoryByte(map,"offset","415"),/Note data.*Command index 0 at offset 32.*No virtual address/);
+  assert.match(page.memoryByte(map,"offset","416"),/Outside file-backed/);
+  const html=page.coreFileHTML({...map,scope:"commands",total:1,offset:0,total_bytes:"40",
+    intervals:[{...region,kind:"LC_NOTE",command_offset:"<script>",declared_file_offset:"<input>",declared_file_bytes:"1"}]});
+  assert.match(html,/mach-file.csv\?scope=commands/);
+  assert.match(html,/0 · &lt;script&gt;/);
+  assert.match(html,/File offset &lt;input&gt; · 1 byte</);
+  assert.doesNotMatch(html,/<script>|<input>|PT_LOAD|undefined/);
 });

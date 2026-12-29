@@ -105,6 +105,20 @@ def core(cpu=0x0100000C):
     return (header+commands+BANNERS["macos"]+b"\0").ljust(512, b"\0") + data + b"x"
 
 
+def mach_commands(cpu=0x0100000C):
+    """Synthetic arm64 or x86_64 core with opaque records before and after segment commands."""
+    import struct
+
+    raw = core(cpu)
+    note = struct.pack("<II16sQQ", 0x31, 40, b"OMIT_OWNER", 400, 16)
+    empty = struct.pack("<II16sQQ", 0x31, 40, b"OMIT_LABEL", 512, 0)
+    thread = struct.pack("<II24s", 4, 32, b"OMIT_THREAD")
+    unix = struct.pack("<II24s", 5, 32, b"OMIT_UNIXTHREAD")
+    commands = raw[32:104] + note + thread + raw[104:248] + unix + empty
+    header = struct.pack("<8I", 0xFEEDFACF, cpu, 0, 4, 7, len(commands), 0, 0)
+    return (header+commands).ljust(400, b"\0")+b"OMIT_NOTE".ljust(112, b"\0")+raw[512:]
+
+
 def elf32(machine=3):
     """ELF32 note, omitted load and partial load ending at the last virtual byte."""
     import struct

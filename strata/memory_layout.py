@@ -8,7 +8,7 @@ import re
 import sqlite3
 import struct
 
-from . import windows_bitmap as bitmap
+from . import mach_file, windows_bitmap as bitmap
 from .review import unique_metadata
 
 LIMIT = 4096
@@ -256,6 +256,24 @@ def _elf(stream, size, check):
                    table, width, tuple(notes), nulls)
 
 
+@dataclass(frozen=True, kw_only=True)
+class MachSegment(Range):
+    slot: int
+    flags: int
+
+
+@dataclass(frozen=True)
+class MachCore(Layout):
+    commands: tuple[mach_file.Command, ...]
+
+    def summary(self):
+        return {**super().summary(), **mach_file.summary(self.commands)}
+
+    def locate(self, region, offset):
+        return {**super().locate(region, offset), "Mach-O command index": str(region.slot),
+                "Mach-O segment flags": f"0x{region.flags:08x}"}
+
+
 def _mach(stream, size, check):
     if size < MACH.size:
         raise ValueError("Incomplete Mach-O header. Expected a 64-bit core or flat RAM.")
@@ -267,28 +285,30 @@ def _mach(stream, size, check):
     limit = pos + length
     if not 0 < count <= LIMIT or length > MAX_COMMAND_BYTES or limit > size:
         raise ValueError("Truncated or excessive Mach-O command table.")
-    ranges, spans = [], [(0, limit)]
-    for _ in range(count):
+    ranges, spans, commands = [], [(0, limit)], []
+    for slot in range(count):
         check()
         if limit - pos < 8:
             raise ValueError("Missing Mach-O load command.")
         cmd, width = struct.unpack("<II", _read(stream, pos, 8))
         if width < 8 or width % 8 or width > limit - pos:
             raise ValueError("Invalid Mach-O command size or alignment.")
-        if cmd == 0x19:  # LC_SEGMENT_64
+        file = backed = flags = 0
+        if cmd == mach_file.SEGMENT:  # LC_SEGMENT_64
             if width != SEGMENT.size:
                 raise ValueError("Expected a 72-byte Mach-O segment without sections.")
-            _, _, _, base, extent, file, backed, maximum, initial, sections, flags = SEGMENT.unpack(
-                _read(stream, pos, width))
+            # Skip the opaque 16-byte segment name.
+            base, extent, file, backed, maximum, initial, sections, flags = struct.unpack(
+                "<4Q4I", _read(stream, pos + 24, width - 24))
             if sections or flags & ~5:
                 raise ValueError("Unsupported Mach-O segment sections, flags or protection.")
             if not extent or base + extent > 1 << 64 or backed > extent or file + backed > size:
                 raise ValueError("Invalid or truncated Mach-O segment range.")
             if backed:
                 spans.append((file, backed))
-            ranges.append(Range(len(ranges)+1, pos, file, backed, base, extent, bool(flags & 1),
-                                protections=(initial, maximum)))
-        elif cmd == 0x31 and width == 40:  # LC_NOTE, never interpret the payload
+            ranges.append(MachSegment(len(ranges)+1, pos, file, backed, base, extent, bool(flags & 1),
+                                      protections=(initial, maximum), slot=slot, flags=flags))
+        elif cmd == mach_file.NOTE and width == 40:  # LC_NOTE, never interpret the payload
             file, backed = struct.unpack("<QQ", _read(stream, pos+24, 16))
             if file + backed > size:
                 raise ValueError("Truncated Mach-O note.")
@@ -296,12 +316,13 @@ def _mach(stream, size, check):
                 spans.append((file, backed))
         elif cmd not in (4, 5) or width < 16:  # Thread states remain opaque.
             raise ValueError("Unsupported Mach-O core load command.")
+        commands.append(mach_file.Command(cmd, width, file, backed, flags))
         pos += width
     if pos != limit or not any(r.length for r in ranges):
         raise ValueError("Inconsistent Mach-O command table or no file-backed segments.")
     _disjoint(spans)
     _disjoint((r.base, r.size) for r in ranges)
-    return Layout("macos", "Mach-O core · " + arch, "Virtual address", tuple(ranges), size)
+    return MachCore("macos", "Mach-O core · " + arch, "Virtual address", tuple(ranges), size, tuple(commands))
 
 
 _SYSTEM_INFO = struct.Struct("<H4xBB4I")
@@ -552,6 +573,8 @@ def _map_digest(sid, source, digest, size, coverage, regions):
 
 def save(db, sid, layout, report):
     source, digest, size = db.execute("SELECT path,sha256,bytes FROM sources WHERE id=?", (sid,)).fetchone()
+    if isinstance(layout, MachCore):
+        mach_file.save(db, sid, layout.commands)
     if isinstance(layout, ELFCore):
         db.execute("""CREATE TABLE memory_elf_notes (
                    slot INTEGER PRIMARY KEY, source_id INTEGER, file_offset INTEGER, file_bytes INTEGER)""")
@@ -765,7 +788,7 @@ def _check_coordinates(regions, coverage, size):
         if pos != size:
             raise ValueError("Incomplete LiME file coverage.")
     elif name.startswith("Mach-O core"):
-        # Only segment commands are indexed. Gaps can contain opaque thread or note commands.
+        # Baseline checks for older maps without a complete command inventory.
         end = MACH.size
         commands = len(regions)
         for r in regions:
@@ -871,8 +894,11 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None, file_regions=False):
         raise ValueError("Inconsistent memory coverage. Verify the case.")
     coverage.update(_check_index(db, sid, source, digest, size, coverage, regions))
     notes = _elf_notes(db, sid, regions, size, coverage)
+    commands = mach_file.validate(db, sid, coverage, size, regions)
     result = dict(source=source, sha256=digest, file_size=str(size), coverage=coverage, offset=offset, total=total,
                   segments=[r.row() for r in regions[offset:offset+limit]])
+    if file_regions and commands is not None:
+        result["file_regions"] = mach_file.partition(MACH.size, size, regions, commands)
     if file_regions and name in ELF_LAYOUTS and notes is not None:
         from .elf_file import partition
         header = ELF32 if ELF_LAYOUTS[name] == 32 else ELF64
@@ -887,7 +913,7 @@ def flat_input(db):
     """Identify a single original input, never a plugin CSV or a failed segment map."""
     tables = {tuple(row) for row in db.execute(
         "SELECT lower(name), type FROM sqlite_master WHERE lower(name) IN "
-        "('memory_runs','memory_segments','memory_map_checks','memory_elf_notes') AND type IN ('table','view')")}
+        "('memory_runs','memory_segments','memory_map_checks','memory_elf_notes','memory_mach_commands') AND type IN ('table','view')")}
     if tables != {("memory_runs", "table")}:
         return None
     # A native scan may be followed by a bounded set of offline plugin reports.
@@ -932,7 +958,7 @@ def flat_input(db):
 def attach_reports(db, sources):
     """Keep unrelated observations accessible if map review fails."""
     tables = {row[0] for row in db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_runs','memory_segments','memory_map_checks','memory_elf_notes')")}
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_runs','memory_segments','memory_map_checks','memory_elf_notes','memory_mach_commands')")}
     if not tables:
         return
     flat = flat_input(db) if tables == {"memory_runs"} else None
@@ -941,7 +967,7 @@ def attach_reports(db, sources):
         runs = dict(db.execute("""SELECT source_id, CASE WHEN length(CAST(report AS BLOB))<=65536 THEN report END
                                   FROM memory_runs"""))
     indexed = set()
-    # PT_NOTE rows are subordinate to a checked map. Read them only inside
+    # ELF note and Mach-O command rows belong to a checked map. Read them inside
     # page() so a damaged optional table cannot hide unrelated coverage.
     for table in ("memory_segments", "memory_map_checks"):
         if table in tables:
@@ -1091,7 +1117,8 @@ def select(data, *, address=None, file_offset=None, length=None):
         # Preserve the original single-byte JSON contract.
         item, = parts
         match = dict(status=item["status"], address=item["address_start"], file_offset=item["file_offset"])
-        if not by_address and item["status"] == "Outside file-backed segments" and regions:
+        if not by_address and regions and (item["status"] == "Outside file-backed segments"
+                or item["status"] == "File-backed" and mach_file.MARKER in data["coverage"]):
             result["file_region"] = next(r for r in regions if int(r["file_offset"]) <= start <= int(r["file_end"]))
         return dict(result, lookup=match, segment=segments[item["segment"]-1] if item["segment"] else None)
     fmt = hex if by_address else str

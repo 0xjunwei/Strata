@@ -353,14 +353,19 @@ def _task_exports(root):
             source.write_bytes(sample_tasks.lime())
             address = "0x20000000001003"
         else:
-            source.write_bytes(sample_tasks.core())
+            source.write_bytes(sample_tasks.mach_commands())
             address = "0xffff800000000043"
         case.build(source, segmented, fmt="memory", memory_os=system)
         hit, = investigation.scan([segmented], "memory-banner")["records"]
         check(hit["details"]["Recorded address"] == address, "Segment mapping and isolation")
         if system == "macos":
             with closing(readonly(segmented)) as db:
+                from . import mach_file
                 segment = case.memory_layout.lookup(db, address=address)["segment"]
+                note, = mach_file.review(db, {"scope": "notes"})["intervals"]
+                check(note["command_index"] == 1 and note["file_offset"] == "400"
+                      and note["mapped_start"] is None and hit["details"]["Mach-O command index"] == "3",
+                      "Mach-O note exclusions and command order")
             check(segment["initial_rwx"] == "rw-" and segment["maximum_rwx"] == "rwx"
                   and segment["initprot"] == hit["details"]["Mach-O initprot"] == "0x00000003"
                   and segment["maxprot"] == hit["details"]["Mach-O maxprot"] == "0x00000007",

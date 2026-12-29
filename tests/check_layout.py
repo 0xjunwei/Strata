@@ -979,6 +979,68 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.locator("#aiJSON").text_content(), "")
                 self.assertTrue(page.is_disabled("#aiSubmit"))
 
+    def test_mach_file_regions(self):
+        from strata import mach_file, sample_tasks
+
+        for width in (320, 1366):
+            src = self.case_file.parent / ("synthetic-" + str(width) + ".core")
+            src.write_bytes(sample_tasks.mach_commands())
+            path = src.with_suffix(".sqlite")
+            case.build(src, path, fmt="memory", memory_os="macos", title="Core review")
+            src.rename(src.with_suffix(".offline"))
+            with closing(manager.readonly(path)) as db:
+                expected = {fmt: mach_file.export(db, {"scope": "notes"}, fmt) for fmt in ("csv", "json")}
+            url = self.base + self.app.register(path)
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                urls = []
+                page.on("request", lambda request: urls.append(request.url))
+                page.goto(url)
+                self.navigate(page, "coverage")
+                panel = page.locator(".memoryMap")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
+                start = "400"
+                field = panel.locator("input[name=byte]")
+                field.fill(start)
+                field.press("Enter")
+                panel.locator("output").filter(has_text="Note data").wait_for()
+                self.assertIn("Command index 1 at offset 104", panel.locator("output").inner_text())
+                self.assertIn("No virtual address", panel.locator("output").inner_text())
+                panel.get_by_role("button", name="Review Mach-O file coverage").press("Enter")
+                table = panel.get_by_role("table", name="Mach-O file regions in file order")
+                table.wait_for()
+                self.assertIn("Unclassified", table.inner_text())
+                for token in ("LC_NOTE", "LC_UNIXTHREAD", "SG_HIGHVM", "0xffff800000000040"):
+                    self.assertIn(token, table.inner_text())
+                self.assertNotIn("OMIT_", table.inner_text())
+                status = panel.locator('.coreFile [role=status]')
+                self.assertTrue(status.evaluate("e=>e===document.activeElement"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                controls = panel.get_by_role("group", name="File region filter")
+                controls.get_by_role("button", name="Commands").press("Enter")
+                status.filter(has_text="7 regions").wait_for()
+                self.assertEqual(table.locator("tbody tr").count(), 7)
+                self.assertIn("No stored bytes", table.inner_text())
+                controls.get_by_role("button", name="Note data").press("Enter")
+                controls.locator('[data-file-scope="notes"][aria-pressed=true]').wait_for()
+                self.assertEqual(table.locator("tbody tr").count(), 1)
+                self.assertIn("1 · 104", table.inner_text())
+                self.assertIn(start, table.inner_text())
+                self.assertNotIn("LC_THREAD", table.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        panel.get_by_role("link", name="Export matching file regions as "+fmt.upper()).press("Enter")
+                    self.assertEqual(download.value.path().read_bytes(), expected[fmt])
+                self.assertFalse(any(start in url.split("?", 1)[-1] for url in urls if "memory-map?" in url))
+                panel.get_by_role("button", name="Back to segments").press("Enter")
+                panel.get_by_role("button", name="Review Mach-O file coverage").wait_for()
+
     def test_elf_file_regions(self):
         from strata import elf_file, sample_tasks
         from tests.test_elf_file import scattered
@@ -1016,12 +1078,12 @@ class WorkbenchLayout(unittest.TestCase):
                 table.wait_for()
                 self.assertIn("Unclassified", table.inner_text())
                 self.assertIn("Program table", table.inner_text())
-                status = panel.locator('.elfFile [role=status]')
+                status = panel.locator('.coreFile [role=status]')
                 self.assertTrue(status.evaluate("e=>e===document.activeElement"))
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 controls = panel.get_by_role("group", name="File region filter")
                 controls.get_by_role("button", name="Notes").press("Enter")
-                controls.locator('[data-elf="notes"][aria-pressed=true]').wait_for()
+                controls.locator('[data-file-scope="notes"][aria-pressed=true]').wait_for()
                 if width == 320:
                     self.assertEqual(table.locator("tbody tr").count(), 25)
                     panel.get_by_role("button", name="Next regions").press("Enter")
