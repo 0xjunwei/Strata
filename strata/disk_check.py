@@ -18,32 +18,54 @@ CHUNK = 1 << 20
 MAX_MANIFEST = 4 << 20
 
 
-def _target(db, part):
-    """Numbers follow import order. Never construct a path from saved names."""
-    if part != "member" and (type(part) is not int or part < 1):
-        raise ValueError("Choose a physical input number starting at 1 or the extracted ZIP member.")
+def inventory(db):
+    """Read at most one bounded case inventory. Never resolve its stored paths."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provenance'").fetchone():
+        return None
     rows = db.execute("""SELECT CASE WHEN typeof(image)='text' AND length(CAST(image AS BLOB))<=?
                          THEN image END FROM provenance LIMIT 2""", (MAX_MANIFEST,)).fetchall()
+    if not rows:
+        return None
     image = review.unique_metadata(rows[0][0]) if len(rows) == 1 else None
     parts = image.get("parts") if image else None
     if not isinstance(parts, list) or not parts:
         raise ValueError("The case has no unambiguous disk input inventory.")
-    if part == "member":
-        item = image.get("member")
-        if (len(parts) != 1 or image.get("format") not in ("ZIP (raw)", "ZIP (flat VMDK, inferred)")
-                or not isinstance(item, dict) or type(image.get("disk_size")) is not int
-                or item.get("bytes") != image["disk_size"]):
-            raise ValueError("This case has no verifiable extracted ZIP member.")
-    elif part > len(parts):
-        raise ValueError("The selected input number is outside the case inventory.")
-    else:
-        item = parts[part-1]
+    return image
+
+
+def saved_hash(item):
     if (not isinstance(item, dict) or type(item.get("bytes")) is not int or not 0 < item["bytes"] < 2**63
             or not isinstance(item.get("sha256"), str) or not re.fullmatch("[a-fA-F0-9]{64}", item["sha256"])):
         raise ValueError("This input lacks a valid saved byte count or SHA-256.")
+    return {"bytes": str(item["bytes"]), "sha256": item["sha256"].lower()}
+
+
+def member_hash(image):
+    item = image.get("member")
+    if (len(image["parts"]) != 1 or image.get("format") not in ("ZIP (raw)", "ZIP (flat VMDK, inferred)")
+            or not isinstance(item, dict) or type(image.get("disk_size")) is not int
+            or item.get("bytes") != image["disk_size"]):
+        raise ValueError("This case has no verifiable extracted ZIP member.")
+    return saved_hash(item)
+
+
+def _target(db, part):
+    """Numbers follow import order. Never construct a path from saved names."""
+    if part != "member" and (type(part) is not int or part < 1):
+        raise ValueError("Choose a physical input number starting at 1 or the extracted ZIP member.")
+    image = inventory(db)
+    if not image:
+        raise ValueError("The case has no disk input inventory.")
+    parts = image["parts"]
+    if part == "member":
+        item = member_hash(image)
+    elif part > len(parts):
+        raise ValueError("The selected input number is outside the case inventory.")
+    else:
+        item = saved_hash(parts[part-1])
     return dict(scope="Extracted ZIP member" if part == "member" else "Physical input",
                 input_number=None if part == "member" else part, physical_inputs=len(parts),
-                expected_bytes=str(item["bytes"]), expected_sha256=item["sha256"].lower())
+                expected_bytes=item["bytes"], expected_sha256=item["sha256"])
 
 
 def _local(value):

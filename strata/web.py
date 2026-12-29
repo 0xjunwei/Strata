@@ -320,7 +320,8 @@ def server(path=None, port=0, *, manager=None):
                     else:
                         body = json.dumps(data, indent=2).encode("utf-8")
                     return self.download((body,), route)
-                if manager and source and route in ("combined", "combined.csv", "combined.json"):
+                if manager and source and route in ("combined", "combined.csv", "combined.json",
+                                                     "disk-comparison", "disk-comparison.csv", "disk-comparison.json"):
                     from . import combined
                     try:
                         params = parse_qs(urlsplit(self.path).query, max_num_fields=28,
@@ -332,6 +333,17 @@ def server(path=None, port=0, *, manager=None):
                         with manager.lock:
                             paths = [source] + [manager.views[token] for token in tokens]
                         args = {k: v[0] for k, v in params.items()}
+                        if route.startswith("disk-comparison"):
+                            from . import disk_compare
+                            preview = route == "disk-comparison"
+                            if set(args) != (set() if preview else {"reviewed"}):
+                                raise ValueError("Compare the selected disk inventories before exporting.")
+                            result = disk_compare.compare(paths)
+                            if preview:
+                                return self.respond(result)
+                            if args["reviewed"] != result["fingerprint"]:
+                                raise ValueError("Case selection changed. Compare the inputs again.")
+                            return self.download((disk_compare.export(result, route.split(".")[1]),), route)
                         if route == "combined":
                             return self.respond(combined.page(paths, args, book))
                         fingerprint = args.pop("reviewed", None)

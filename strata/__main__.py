@@ -107,6 +107,9 @@ def main():
     trace.add_argument("--start", default="", help="First UTC second, YYYY-MM-DDTHH:MM:SS")
     trace.add_argument("--end", default="", help="Last UTC second, YYYY-MM-DDTHH:MM:SS")
     trace.add_argument("--format", choices=("csv", "json"), default="json")
+    compare = commands.add_parser("compare-disks", help="Compare saved disk inventories across two to eight cases")
+    compare.add_argument("cases", nargs="+", type=Path, help="Closed STRATA cases in A to H order")
+    compare.add_argument("--format", choices=("json", "csv"), default="json")
     disk = commands.add_parser("verify-disk", help="Compare one local file with a saved disk input SHA-256")
     disk.add_argument("case", type=Path)
     disk.add_argument("file", help="Local copy of the selected physical input or extracted ZIP member")
@@ -182,6 +185,10 @@ def main():
             raise SystemExit(1)
         if selection and result["range"]["coverage"] != "Complete":
             raise SystemExit(2)
+        return
+    if args.command == "compare-disks":
+        from . import disk_compare
+        sys.stdout.buffer.write(disk_compare.export(disk_compare.compare(args.cases), args.format))
         return
     if args.command == "verify-disk":
         from . import disk_check

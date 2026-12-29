@@ -422,6 +422,9 @@ def run():
         _unix_folders(root)
         _ext4(root)
         _apfs(root)
+        from . import disk_compare
+        pair, = disk_compare.compare([root / "ext4.sqlite", root / "apfs.sqlite"])["comparisons"]
+        check(pair["disk"] == "Different" and pair["shared_inputs"] == 0, "disk inventory comparison")
         _packet_clocks(root)
         _csv_boundaries(root)
         _descriptor_exports(root)

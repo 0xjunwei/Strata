@@ -1473,6 +1473,21 @@ STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the select
 
 **Evidence coverage** records the image format, partition offset, volume size, NTFS serial and SHA-256 of each physical input, including descriptors and segments. Artifact hashes cover their logical streams. These hashes identify the files read. Use independent acquisition verification for original media hashes, EWF checksums and acquisition errors. Hashing an entire disk or a logically large sparse journal can take time. Allow working space for the SQLite indexes and temporary files.
 
+### Compare saved disk inputs across cases
+
+In **Combined timeline**, add one to seven cases to the current case. Open **Compare disk inputs → Compare saved hashes**. Expand each case letter to check its selected volume, offset in bytes, physical input numbers and SHA-256 values. This read-only comparison uses the saved inventories even when the timeline filters match no rows. It never opens an image or reads notes.
+
+- **Physical inputs** compare each saved SHA-256 and byte count. The report distinguishes a complete ordered match, the same inputs in another order, partial overlap and no overlap. Repeated components count up to the smaller number of occurrences in the two cases. A shared descriptor alone cannot establish that its VMDK extents match.
+- **Disk hash** compares the entire raw input, inferred flat VMDK or uncompressed ZIP member. A raw image can match a disk in a ZIP while the physical input hashes differ. No whole-disk hash is inferred from E01 segments or VMDK descriptors.
+- **Unavailable** means the selected cases lack comparable data. Inventories over 4 MiB, inventories over 1,024 physical inputs and malformed component lists are excluded. Check inconsistent byte counts against the original hashes.
+
+```sh
+python -m strata compare-disks first.sqlite second.sqlite --format json
+python -m strata compare-disks first.sqlite second.sqlite third.sqlite --format csv
+```
+
+Case letters follow selection or argument order. Exports omit titles, paths, serial numbers and notes. The CSV separates pair comparisons, case context, individual inputs and whole-disk hashes. Keep a separate record of the case order. A match can reflect copied inputs or different volumes on one disk. It cannot establish host identity or a shared acquisition time. STRATA keeps each observation and finding separate.
+
 ### Recheck an input after a disk import
 
 In the GUI open **Evidence coverage**, expand the disk image and choose **Verify input 1…** or another numbered input. Select a local copy of that physical file and choose **Compare SHA-256**. For a split E01 or VMDK, check each listed component separately in import order, including any descriptor. The saved names are labels only. A moved or renamed copy works. For ZIP imports, **Verify extracted member…** checks an already extracted disk against the member hash. Use **Verify input 1…** to check the ZIP archive itself.

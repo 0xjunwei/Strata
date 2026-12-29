@@ -461,6 +461,57 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.evaluate("document.activeElement.id"), "combinedStatus")
                 self.assertEqual(rows.locator('[data-compare-time][aria-pressed="false"]').count(), 2)
 
+    def test_compare_disk_inventories(self):
+        import zipfile
+        from hashlib import sha256
+        from tests.test_images import mbr, ntfs
+
+        raw = mbr(ntfs(), ntfs(99))
+        root = self.case_file.parent
+        src, archive = root/"example.dd", root/"archive.zip"
+        src.write_bytes(raw)
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("image.raw", raw)
+        first, peer = root/"volume-one.sqlite", root/"volume-two.sqlite"
+        case.build(src, first, volume=1, title="First partition")
+        case.build(archive, peer, volume=2, title="Second partition")
+        url = self.base+self.app.register(first)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(peer))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#diskComparison>summary:visible").press("Enter")
+                page.press("#diskCompare", "Enter")
+                panel = page.locator("#diskPairs")
+                panel.locator("article").wait_for()
+                self.assertIn("No shared inputs", panel.inner_text())
+                self.assertIn("Disk hash · Matched", panel.inner_text())
+                b = panel.locator("details").last
+                b.locator("summary").press("Enter")
+                self.assertIn("NTFS volume 2", b.inner_text())
+                self.assertIn(sha256(raw).hexdigest(), b.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#diskCompare"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    self.assertIn(sha256(raw).hexdigest().encode(), data)
+                    self.assertNotIn(b"Second partition", data)
+                    self.assertNotIn(b"image.raw", data)
+                page.fill("#combinedForm input[name=q]", "no-matching-artifact")
+                page.press("#combinedRun", "Enter")
+                page.locator("#combinedStatus").filter(has_text="No records match").wait_for()
+                self.assertIn("Disk hash · Matched", panel.inner_text())
+                page.locator("#combinedCases button[data-remove]").press("Enter")
+                self.assertTrue(page.is_hidden("#diskComparison"))
+                self.assertIsNone(page.get_attribute("#diskCompareJSON", "href"))
+                self.assertEqual(panel.locator("article").count(), 0)
+
     def test_combined_mcp_page(self):
         for width in (340, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
@@ -3225,9 +3276,12 @@ class WorkbenchLayout(unittest.TestCase):
                 self.navigate(page, "findings")
                 with page.expect_download() as saved:
                     page.get_by_role("button", name="HTML report").press("Enter")
-                with closing(self.browser.new_page(viewport=page.viewport_size)) as preview:
+                # The download belongs to the first context. Read it before releasing that renderer.
+                html = saved.value.path().read_text(encoding="utf-8")
+                page.close()
+                with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as preview:
                     preview.route("**/*", lambda r: r.abort())
-                    preview.set_content(saved.value.path().read_text(encoding="utf-8"))
+                    preview.set_content(html)
                     row = preview.locator(".reportCoverage tbody tr").filter(has_text="Linux authentication")
                     row.evaluate("e=>e.scrollIntoView({block:'center'})")
                     self.assertIn("2 inputs tied", row.inner_text())

@@ -201,3 +201,23 @@
   .compareCards dl {display:block}
   .compareCards dd {margin:2px 0 10px}
 }
+
+/* Saved disk comparison is independent of the timeline result page. */
+#diskComparison {margin:14px 0;border:1px solid var(--line);border-radius:9px;background:#f5f8fb;
+  padding:0 14px;min-width:0;overflow-wrap:anywhere}
+#diskComparison summary {display:flex;justify-content:space-between;gap:10px;line-height:1.5}
+#diskComparison[open] {padding-bottom:14px}
+#diskComparison .diskActions {display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 0}
+#diskComparison .exports {flex-wrap:wrap}
+#diskComparison #diskCompare {background:#214f79;color:white;border-radius:6px}
+#diskCompareStatus:not(:empty) {margin:12px 0;scroll-margin-block:80px}
+#diskPairs article {display:grid;grid-template-columns:65px minmax(0,1.3fr) minmax(0,1fr);gap:10px;
+  background:white;padding:12px;border:1px solid var(--line);border-radius:6px;margin-bottom:7px}
+#diskPairs>p {margin:12px 0}
+#diskPairs details {border-top:1px solid var(--line)}
+#diskPairs details>div {margin:10px 0;background:white;padding:10px;border-radius:5px}
+#diskPairs code {display:block;font:12px/1.55 var(--mono);user-select:text;margin-top:4px}
+@container (max-width:700px){
+  #diskPairs article {grid-template-columns:minmax(0,1fr);gap:5px}
+  #diskComparison {padding-inline:10px}
+}

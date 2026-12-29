@@ -22,6 +22,18 @@
       </div>
       <p id="combinedPickMessage" role="status"></p>
       <div id="investigation"></div>
+      <details id="diskComparison" hidden>
+        <summary>Compare disk inputs</summary>
+        <p>Compare saved hashes across selected cases. Timeline filters and notes stay separate.</p>
+        <div class="diskActions">
+          <button type="button" id="diskCompare">Compare saved hashes</button>
+          <div class="exports" id="diskCompareExports" hidden>
+            <a download id="diskCompareCSV">Export CSV</a><a download id="diskCompareJSON">Export JSON</a>
+          </div>
+        </div>
+        <p id="diskCompareStatus" role="status" tabindex="-1"></p>
+        <div id="diskPairs"></div>
+      </details>
       <form id="combinedForm" autocomplete="off">
         <div class="mergeFields">
           <label>Scope<select name="scope"><option value="events">All records</option><option value="findings">Saved findings</option></select></label>
@@ -100,6 +112,57 @@
     return '<span class="mergeKey">'+String.fromCharCode(65+i)+'</span>';
   }
   const resetInvestigation=investigationPanel(cases);
+  const diskPanel=$("diskComparison"), diskRun=$("diskCompare"), diskStatus=$("diskCompareStatus");
+  let diskRevision=0;
+  function clearDisks(){
+    diskRevision++;
+    diskStatus.textContent="";
+    $("diskPairs").replaceChildren();
+    $("diskCompareExports").hidden=true;
+    for(const id of ["diskCompareCSV","diskCompareJSON"]) $(id).removeAttribute("href");
+    diskRun.disabled=false;
+  }
+  function diskInventory(entry){
+    const v=entry.volume;
+    const volume=v?esc(v.filesystem)+" volume "+esc(v.volume)+" · "+esc(v.view)+" · Offset "+esc(v.offset)+" bytes"+
+      " · "+esc(v.volume_bytes)+" bytes":"Volume details unavailable";
+    const digest=(item,label)=>'<div><strong>'+esc(label)+'</strong> · '+esc(item.bytes)+
+      ' bytes<code>SHA-256 '+esc(item.sha256)+'</code></div>';
+    const disk=entry.disk?digest(entry.disk,"Disk · "+entry.disk.basis):"";
+    const inputs=entry.inputs.map(p=>digest(p,"Input "+p.input_number+
+      (p.peer_cases.length?" · Also in "+p.peer_cases.join(", "):""))).join("");
+    return '<details><summary>Case '+esc(entry.case)+' · '+esc(entry.format || entry.status)+
+      (inputs?' · '+num(entry.inputs.length)+(entry.inputs.length===1?' input':' inputs'):'')+
+      '</summary><p>'+volume+'</p><p>'+esc(entry.status)+'</p>'+disk+inputs+'</details>';
+  }
+  diskRun.onclick=async()=>{
+    if(picking || cases.length<2) return;
+    clearDisks();
+    const request=diskRevision, query=new URLSearchParams();
+    for(const c of cases.slice(1)) query.append("peer",c.token);
+    diskRun.disabled=true;
+    diskStatus.textContent="Comparing saved inputs…";
+    try{
+      const response=await fetch("disk-comparison?"+query);
+      const data=await response.json();
+      if(request!==diskRevision) return;
+      if(!response.ok) throw new Error(data.error || "Comparison unavailable.");
+      diskStatus.textContent=data.cases.length+" cases · "+data.comparisons.length+
+        (data.comparisons.length===1?" pair":" pairs")+" · Exports use case letters and omit paths.";
+      $("diskPairs").innerHTML=data.comparisons.map(p=>
+        '<article><strong>'+esc(p.left)+' and '+esc(p.right)+'</strong><div>Physical inputs · '+esc(p.physical)+
+        (!p.shared_inputs?"":" ("+num(p.shared_inputs)+" shared)")+'</div><div>Disk hash · '+esc(p.disk)+'</div></article>'
+      ).join("")+'<p>'+esc(data.limits)+'</p>'+data.cases.map(diskInventory).join("");
+      query.set("reviewed",data.fingerprint);
+      for(const fmt of ["csv","json"]) $("diskCompare"+fmt.toUpperCase()).href="disk-comparison."+fmt+"?"+query;
+      $("diskCompareExports").hidden=false;
+    }catch(error){
+      if(request!==diskRevision) return;
+      diskStatus.textContent=error.message;
+    }
+    diskRun.disabled=false;
+    if(document.activeElement===document.body && diskPanel.open && !panel.hidden) diskStatus.focus();
+  };
   function selection(){
     $("combinedCases").innerHTML=cases.map((item,i)=>
       '<div role="listitem">'+key(i)+'<bdi title="'+esc(item.path || item.title)+'">'+esc(item.title)+'</bdi>'+
@@ -109,6 +172,10 @@
     for(const o of recent.options) o.disabled=!!o.value && cases.some(c=>c.path===o.value);
     if(recent.selectedOptions[0]?.disabled) recent.selectedIndex=Array.from(recent.options).findIndex(o=>!o.disabled);
     path.hidden=!!recent.value;
+    diskPanel.hidden=cases.length<2;
+    if(picking || diskPanel.hidden) clearDisks();
+    if(picking) diskRun.disabled=true;
+    else if(!diskStatus.textContent) diskRun.disabled=false;
     const full=cases.length>=limit;
     for(const el of [recent,path,$("combinedAdd"),$("combinedBrowse")]) el.disabled=full || picking;
     $("combinedRun").disabled=cases.length<2 || picking;
@@ -162,6 +229,7 @@
     const item=event.target.closest("[data-remove]");
     if(!item || picking) return;
     resetInvestigation();
+    clearDisks();
     cases.splice(Number(item.dataset.remove),1);
     controls.open=true;
     selection();
