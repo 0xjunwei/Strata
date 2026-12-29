@@ -138,6 +138,9 @@ def main():
     axis.add_argument("--address", help="Hash mapped parts from this declared address")
     axis.add_argument("--file-offset", help="Hash mapped parts from this capture file offset")
     verify.add_argument("--length", help="Byte count for range hashes, decimal or 0x hexadecimal (up to 64 MiB)")
+    verify.add_argument("--whole-range", action="store_true",
+                        help="Also hash all selected bytes in increasing address or file offset order. "
+                             "Requires a range with complete file backing.")
     ranges = commands.add_parser("memory-map", help="List declared capture ranges and file coverage")
     ranges.add_argument("case", type=Path)
     ranges.add_argument("--format", choices=("csv", "json"), default="json",
@@ -160,6 +163,8 @@ def main():
         from . import capture_check
         selection = {k: v for k, v in (("address", args.address), ("file_offset", args.file_offset),
                                        ("length", args.length)) if v is not None}
+        if args.whole_range:
+            selection["whole_range"] = True
         if selection:
             capture_check.validate_selection(selection)
         result = capture_check.verify(args.case, args.capture, selection or None)

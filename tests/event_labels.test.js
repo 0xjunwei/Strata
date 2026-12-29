@@ -616,6 +616,22 @@ test("Capture checks need a managed view and keep verdicts, hashes and downloads
   assert.doesNotMatch(html,/<bad>|<date>|<script>/);
 });
 
+test("Whole range digests require complete coverage and show escaped ordering metadata", () => {
+  const span={axis:"file_offset",coverage:"Complete",file_backed_bytes:"3",requested_bytes:"3",
+    start:"12",end:"14",range_order:"Increasing file offset",range_read:"<script>",range_sha256:"<digest>",parts:[]};
+  const html=page.captureRangeResult(span);
+  assert.match(html,/Whole range SHA-256/);
+  assert.match(html,/Increasing file offset/);
+  assert.match(html,/&lt;digest&gt;/);
+  assert.doesNotMatch(html,/<script>|<digest>/);
+  for(const coverage of ["Partial","No mapped bytes"]){
+    const blocked=page.captureRangeResult({...span,coverage});
+    assert.match(blocked,/Whole range SHA-256 withheld/);
+    assert.doesNotMatch(blocked,/digest|wholeHash/);
+  }
+  assert.doesNotMatch(page.captureRangeResult({...span,range_sha256:undefined}),/Whole range/);
+});
+
 test("Verified memory parts keep wide coordinates, mark gaps and escape all fields", () => {
   const html=page.captureRangeResult({axis:"address",coverage:"Partial",file_backed_bytes:"2",requested_bytes:"3",
     start:"0xfffffffffffffffD",end:"0xffffffffffffffff",address_role:"<address>",offset_kind:"Descriptor offset",

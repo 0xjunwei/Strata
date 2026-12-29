@@ -18,8 +18,11 @@ function captureCheckControls(role="Address"){
     '<div class="capturePick"><label>Range start<input name="startByte" required maxlength="20" '+
     'spellcheck="false" placeholder="Decimal or 0x hex"></label>'+
     '<label>Byte count<input name="bytes" required maxlength="20" spellcheck="false" placeholder="Up to 64 MiB"></label></div>'+
-    '<p>One SHA-256 per mapped part. Gaps stay unhashed. Limit 256 parts. Treat hashes as sensitive, '+
-    'especially for short ranges.</p></fieldset>'+
+    '<label><input type="checkbox" name="wholeRange" aria-describedby="wholeHelp"> Also hash the whole range</label>'+
+    '<p id="wholeHelp">Requires every byte to be mapped. Uses increasing address or file offset order, '+
+    'depending on your selection. STRATA may reread mapped bytes to preserve that order.</p>'+
+    '<p>Each mapped part gets its own SHA-256. Gaps stay unhashed. Limit 256 parts. '+
+    'Protect hashes, especially for short ranges.</p></fieldset>'+
     '<div><button type="submit" name="run">Start verification</button>'+
     '<button type="button" name="cancel" hidden>Cancel</button>'+
     '<button type="button" name="clear">Clear</button></div>'+
@@ -31,9 +34,14 @@ function captureRangeResult(range){
   if(!range) return '<p class="warning">Range hashes withheld. Verify the capture and map first.</p>';
   const line=(label,start,end)=>start==null?"":'<code>'+esc(label)+' '+esc(start)+(start===end?"":" – "+esc(end))+'</code>';
   const axis=range.axis==="address"?range.address_role:"File offset";
+  const whole=range.range_sha256===undefined?"":
+    range.coverage==="Complete" && range.range_sha256?
+      '<div class="wholeHash"><strong>Whole range SHA-256</strong><p>'+esc(range.range_order)+' · '+
+      esc(range.range_read)+'</p><code>'+coverageValue(range.range_sha256)+'</code></div>':
+      '<p class="warning">Whole range SHA-256 withheld. Some requested bytes are unmapped.</p>';
   return '<section class="rangeHashes" aria-label="Range hashes"><p><strong>'+esc(range.coverage)+
     '</strong> · '+esc(range.file_backed_bytes)+' of '+esc(range.requested_bytes)+' bytes hashed</p>'+
-    line(axis,range.start,range.end)+'<p>Inclusive ends. Each digest covers only its listed part.</p>'+
+    line(axis,range.start,range.end)+whole+'<p>Parts in selection order. End positions are inclusive.</p>'+
     range.parts.map(p=>'<article><strong>'+esc(p.status)+'</strong> · '+esc(p.bytes)+(p.bytes==="1"?" byte":" bytes")+
       (p.segment?'<p>Segment '+esc(p.segment)+' · '+esc(range.offset_kind)+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+
       line(range.address_role,p.address_start,p.address_end)+line("File offset",p.file_offset,p.file_end)+
@@ -144,6 +152,7 @@ function setupCaptureCheck(){
         if(!count || count>67108864n || start+count>1n<<64n)
           throw new RangeError("Choose 1 to 67,108,864 bytes within 64 bits.");
         request.selection={[fields.axis.value]:fields.startByte.value,length:fields.bytes.value};
+        if(fields.wholeRange.checked) request.selection.whole_range=true;
       }catch(error){
         status.classList.add("warning");
         status.textContent=error.message;

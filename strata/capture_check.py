@@ -19,7 +19,8 @@ MAX_PARTS = 256
 
 
 def validate_selection(selection):
-    if (not isinstance(selection, dict) or set(selection) not in ({"address", "length"}, {"file_offset", "length"})):
+    if (not isinstance(selection, dict) or type(selection.get("whole_range", False)) is not bool
+            or set(selection) - {"whole_range"} not in ({"address", "length"}, {"file_offset", "length"})):
         raise ValueError("Choose one address or file offset and a byte count.")
     start = memory_layout._number(selection.get("address", selection.get("file_offset")))
     count = memory_layout._number(selection["length"])
@@ -32,7 +33,7 @@ class _RangeHashes:
 
     def __init__(self, data, selection):
         validate_selection(selection)
-        span = memory_layout.select(data, **selection)
+        span = memory_layout.select(data, **{k: v for k, v in selection.items() if k != "whole_range"})
         parts = span["parts"]
         if len(parts) > MAX_PARTS:
             raise ValueError("Select a smaller range covering at most 256 parts.")
@@ -42,6 +43,15 @@ class _RangeHashes:
         offset_kind = "Descriptor offset" if "Directory entry offset" in data["coverage"] else "Header offset"
         self.report = dict(**stats, address_role=data["coverage"]["Address role"], offset_kind=offset_kind,
                            coverage=coverage, parts=parts)
+        self.whole = None
+        self.reorder = False
+        if selection.get("whole_range"):
+            axis = self.report["address_role"].lower() if stats["axis"] == "address" else "file offset"
+            self.report.update(range_order="Increasing "+axis, range_sha256=None, range_read="Not computed")
+            if coverage == "Complete":
+                self.whole = sha256()
+                offsets = [int(p["file_offset"]) for p in parts]
+                self.reorder = offsets != sorted(offsets)
         for part in parts:
             part["part_sha256"] = None
         self.pending = deque(sorted((p for p in parts if p["status"] == "File-backed"),
@@ -60,7 +70,10 @@ class _RangeHashes:
             lo, hi = max(offset, start), min(stop, end)
             if lo != start + self.hashed or hi <= lo:
                 raise ValueError("Non-contiguous capture read.")
-            self.digest.update(memoryview(block)[lo-offset:hi-offset])
+            selected = memoryview(block)[lo-offset:hi-offset]
+            self.digest.update(selected)
+            if self.whole is not None and not self.reorder:
+                self.whole.update(selected)
             self.hashed += hi - lo
             if hi < stop:
                 break
@@ -68,6 +81,32 @@ class _RangeHashes:
             self.pending.popleft()
             self.digest = sha256()
             self.hashed = 0
+
+    def finish(self, stream, progress, check):
+        """Only a complete selection has a digest in the requested order."""
+        if self.whole is None:
+            return
+        if self.reorder:
+            # Virtual neighbors may be stored in reverse order. Use the same checked
+            # handle and validate every reread against its first-pass digest.
+            progress(1, "Checking range in address order", 100)
+            for part in self.report["parts"]:
+                check()
+                stream.seek(int(part["file_offset"]))
+                left = int(part["bytes"])
+                digest = sha256()
+                while left:
+                    check()
+                    block = stream.read(min(CHUNK, left))
+                    if not block:
+                        raise ValueError("Short range read.")
+                    digest.update(block)
+                    self.whole.update(block)
+                    left -= len(block)
+                if digest.hexdigest() != part["part_sha256"]:
+                    raise ValueError("Range changed during verification.")
+        self.report.update(range_sha256=self.whole.hexdigest(),
+                           range_read="Verified reread" if self.reorder else "Capture pass")
 
 
 def _capture_path(value):
@@ -149,6 +188,8 @@ def _compare(data, value, progress, check, ranges):
             return "Layout unreadable", "Matched", "Unreadable"
         if not _same_map(data, fresh):
             return "Map differs", "Matched", "Different"
+        if ranges:
+            ranges.finish(stream, progress, check)
         return "Matched", "Matched", "Matched"
 
 

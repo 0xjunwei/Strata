@@ -476,6 +476,18 @@ STRATA hashes the entire capture even for a short range. During the same pass it
 
 JSON keeps the parts in request order under `range.parts`. CSV repeats the verification context on each part row. The `header_offset` field identifies a minidump descriptor or a segment header as indicated by `offset_kind`. Reports exclude paths and raw bytes. Protect addresses and hashes as sensitive information. A hash of a short or predictable interval can reveal its contents by comparison.
 
+#### Compare a range across different segment layouts
+
+Enable **Also hash the whole range** or add `--whole-range` to compare the selected bytes even if two captures split them into different segments. Keep the address type, starting position and byte count consistent.
+
+```sh
+python -m strata verify-memory ./dump.sqlite ./dump.dmp --address 0x4000 --length 4096 --whole-range
+```
+
+The digest covers the original selected bytes in increasing virtual address, physical address or file offset order. Adjacent file offsets may represent unrelated virtual addresses. For an address query, STRATA skips intervening file headers. If file storage order differs from address order, STRATA rereads only the selected parts on the same handle after matching the capture and map. It checks each reread against the part digest from the first pass. A short or changed reread stops verification.
+
+The optional fields `range_order`, `range_read` and `range_sha256` appear under `range` in JSON and repeat on each CSV row. With incomplete coverage, the whole digest stays null in JSON and blank in CSV. A matching digest supports byte equality in the specified order. Check the acquisition context separately before linking hosts, processes or time periods.
+
 ### Check a memory range
 
 Open **Evidence coverage → Memory observations → Review segments**. Under **Locate a byte or range**, choose the recorded address type or **File offset**. Enter a start and, optionally, a byte count in decimal or hexadecimal with a `0x` prefix. Leave the count blank for the original single-byte lookup. Both inputs must fit unsigned 64-bit integers. Range counts must be positive and the final byte cannot exceed `0xffffffffffffffff`.

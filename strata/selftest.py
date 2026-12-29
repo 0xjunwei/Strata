@@ -263,7 +263,10 @@ def _task_exports(root):
         source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True))
         dest = root / ("wide.sqlite" if wide else "list.sqlite")
         summary = case.build(source, dest, fmt="memory", memory_os="windows")
-        verified = capture_check.verify(dest, source, {"address": "0x3fff", "length": "8"})
+        verified = capture_check.verify(dest, source, {"address": "0x3fff", "length": "8", "whole_range": True})
+        check(verified["range"]["range_sha256"] is None, "Incomplete memory range has no whole digest")
+        complete = capture_check.verify(dest, source, {"address": "0x4000", "length": "6", "whole_range": True})
+        check(complete["range"]["range_sha256"] == sha256(b"ABC\r\nZ").hexdigest(), "Whole memory range digest")
         hashes = [p["part_sha256"] for p in verified["range"]["parts"]]
         check(hashes == [None, sha256(b"ABC\r\nZ").hexdigest(), None], "Verified minidump range and gaps")
         check(verified["result"] == "Matched" and verified["segment_check"] == "Matched"

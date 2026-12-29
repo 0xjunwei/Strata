@@ -512,6 +512,9 @@
 .captureCheck legend{font-weight:650;padding:0 6px}
 .captureCheck fieldset .capturePick{margin:2px 0 12px}
 .rangeHashes{margin:14px 0}
+.rangeHashes .wholeHash{margin:6px 0 12px;padding:12px 12px 2px;border-left:3px solid #32608a;background:#edf4fa;color:#193e61}
+.rangeHashes .wholeHash p{margin:5px 0 8px}
+.captureCheck fieldset input[type=checkbox]{flex-shrink:0}
 .rangeHashes article{padding:12px 12px 2px;background:white;border:1px solid #d1deea;border-radius:5px;margin-bottom:8px}
 .rangeHashes article p{margin:5px 0 9px}
 .rangeHashes article code{margin:4px 0 0}

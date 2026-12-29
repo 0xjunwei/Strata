@@ -815,6 +815,7 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(json.loads(mapped["system_info_json"])["architecture"], arch)
 
     def test_verify_memory_capture(self):
+        from hashlib import sha256
         from threading import Event
         from strata import jobs, sample_tasks
 
@@ -885,8 +886,13 @@ class WorkbenchLayout(unittest.TestCase):
                 count.press("Enter")
                 status.filter(has_text="67,108,864").wait_for()
                 count.fill("8")
+                whole = form.get_by_role("checkbox", name="Also hash the whole range")
+                self.assertFalse(whole.is_checked())
+                whole.press("Space")
                 count.press("Enter")
                 status.filter(has_text="Range coverage · Partial").wait_for()
+                self.assertIn("Whole range SHA-256 withheld", result.inner_text())
+                self.assertEqual(result.locator(".wholeHash").count(), 0)
                 parts = result.locator(".rangeHashes article")
                 self.assertEqual(parts.count(), 3)
                 self.assertIn("6 of 8 bytes hashed", result.inner_text())
@@ -905,11 +911,29 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertNotIn(b"OMIT_", data)
                 form.get_by_label("File offset").press("Space")
                 self.assertTrue(result.is_hidden())
-                start.fill("269")
-                count.fill("6")
+                start.fill("267")
+                count.fill("8")
                 count.press("Enter")
                 status.filter(has_text="Range coverage · Complete").wait_for()
                 self.assertIn("0x4000 – 0x4005", result.inner_text())
+                self.assertEqual(parts.count(), 2)
+                expected = sha256(raw[267:275]).hexdigest()
+                summary = result.locator(".wholeHash")
+                self.assertIn("Increasing file offset", summary.inner_text())
+                self.assertEqual(summary.locator("code").text_content(), expected)
+                self.assertTrue(summary.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt.upper()).press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertIn(expected.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                whole.press("Space")
+                self.assertTrue(result.is_hidden())
+                self.assertEqual(summary.count(), 0)
+                whole.press("Space")
                 field.fill(str(different))
                 self.assertTrue(result.is_hidden())
                 form.get_by_role("button", name="Start verification").press("Enter")
@@ -930,6 +954,7 @@ class WorkbenchLayout(unittest.TestCase):
                 form.get_by_role("button", name="Clear").press("Enter")
                 self.assertEqual(field.input_value(), "")
                 self.assertFalse(opt.is_checked())
+                self.assertFalse(form.locator("input[name=wholeRange]").is_checked())
                 self.assertEqual(start.input_value(), "")
                 self.assertTrue(result.is_hidden())
                 toggle.press("Enter")
