@@ -30,6 +30,7 @@ function investigationPanel(cases){
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
     ["unix-uid","Unix UID · accounts, logins and memory","Decimal UID, e.g. 501"],
     ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)"],
+    ["systemd-timers","Linux · systemd timers","Timer, target unit or directive (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)"],
     ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42"],
@@ -101,15 +102,29 @@ function investigationPanel(cases){
     $("traceFlows").querySelector("div").replaceChildren();
     for(const fmt of ["CSV","JSON"]) $("trace"+fmt).removeAttribute("href");
   }
+  const inventories={
+    "systemd-timers":{action:"Review timers",noun:"timer setting",empty:"No matching timer settings. Check the unit files and filter.",
+      style:"timerLine",labels:["Timer","Directive","Recorded setting","Target unit"],
+      values:d=>[d.Timer,d.Directive,d.Setting===""?"List reset":d.Setting,d["Target unit"]||"Unresolved"]},
+    "network-interfaces":{action:"Compare interfaces",noun:"interface record",empty:"No matching interfaces. Check NetworkInterfaces.plist coverage and the filter.",
+      style:"",labels:["BSD name","MAC address","Address type","Also in case"],
+      values:d=>[d["BSD Name"],d["MAC address"],d["Address type"],d["Same address in cases"]]},
+    "hosts-file":{action:"Compare mappings",noun:"static mapping",empty:"No matching mappings. Check the hosts files and filter.",
+      style:"mappingLine",labels:["Recorded name","Recorded IP","IPs for name","Name in cases"],
+      values:d=>[d["Recorded name"],d["Recorded IP"],d["IPs for name in selection"],d["Cases listing name"]]},
+    dhcp:{action:"Compare settings",dated:true,style:"dhcpLine",labels:["Client IPv4","DHCP server","Obtained UTC","Scheduled expiry UTC"],
+      values:(d,r)=>[d.DhcpIPAddress,d.DhcpServer,dhcpClock(r.time)||"Undated",dhcpClock(d["Scheduled expiry (UTC)"])||"—"]}
+  };
   function change(){
     reset();
     value.value="";
     value.required=mode.value.endsWith("-owner") || !/^(dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
-    const inventory=["disk-uids","network-interfaces","hosts-file"].includes(mode.value);
+    const view=inventories[mode.value];
+    const inventory=mode.value==="disk-uids" || !!view && !view.dated;
     if(inventory) value.required=false;
     $("traceStart").closest("details").hidden=inventory;
     $("traceStart").disabled=$("traceEnd").disabled=inventory;
-    run.textContent=mode.value==="hosts-file"?"Compare mappings":mode.value==="dhcp"?"Compare settings":mode.value==="network-interfaces"?"Compare interfaces":inventory?"Build inventory":"Trace evidence";
+    run.textContent=view?.action || (inventory?"Build inventory":"Trace evidence");
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -193,22 +208,25 @@ function investigationPanel(cases){
       };
     });
   }
-  function interfacePage(records){
-    const dhcp=result.mode==="dhcp", mapping=result.mode==="hosts-file";
+  function inventoryTable(records){
     if(!records.length) return "";
-    const labels=mapping?["Recorded name","Recorded IP","IPs for name","Name in cases"]:
-      dhcp?["Client IPv4","DHCP server","Obtained UTC","Scheduled expiry UTC"]:
-      ["BSD name","MAC address","Address type","Also in case"];
-    const style="interfaceLine"+(mapping?" mappingLine":dhcp?" dhcpLine":"");
+    const view=inventories[result.mode], labels=view.labels;
+    const style="interfaceLine "+view.style;
     const head='<div class="'+style+' interfaceHead" aria-hidden="true"><span>Case · record</span>'+
       labels.map(label=>'<span>'+label+'</span>').join("")+'</div>';
     return head+records.map(r=>{
       const d=r.details;
-      const values=mapping?[d["Recorded name"],d["Recorded IP"],d["IPs for name in selection"],d["Cases listing name"]]:
-        dhcp?[d.DhcpIPAddress,d.DhcpServer,dhcpClock(r.time)||"Undated",dhcpClock(d["Scheduled expiry (UTC)"])||"—"]:
-        [d["BSD Name"],d["MAC address"],d["Address type"],d["Same address in cases"]];
-      const cells=values.map((v,i)=>'<span><span>'+labels[i]+' </span>'+literal(v??"—")+'</span>').join("");
-      const warning=dhcp && d.Review?'<small>'+literal(d.Review)+'</small>':"";
+      const values=view.values(d,r);
+      const notes=[];
+      if(result.mode==="systemd-timers"){
+        notes[1]="Line "+d.Line;
+        if(d["Reset at"]) notes[2]="Cleared at "+d["Reset at"].split(" · ")[0];
+        const basis=d["Target basis"]==="Filename default"?"Default":d["Target locator"]?.split(" · ")[0];
+        notes[3]=[basis,d["Service record"]?"Service lead R"+d["Service record"]:""].filter(Boolean).join(" · ");
+      }
+      const cells=values.map((v,i)=>'<span><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+
+        (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+'</bdi></span>').join("");
+      const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
       return '<details class="reviewSource interfaceRow"><summary class="'+style+'">'+
         '<span>'+letter(r.case_index)+' R'+r.id+'</span>'+cells+warning+
         '</summary>'+reviewFields({...r,event:{"Case record":r.id,...d}})+'</details>';
@@ -251,6 +269,7 @@ function investigationPanel(cases){
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
       (r.kind==="Linux journal export" || r.kind==="Linux native journal")?
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
+      r.kind==="Linux systemd timers"?timerLabels(d):
       r.kind==="Hosts file mappings"?mappingLabels(d):
       r.kind==="macOS network interfaces"?interfaceLabels(d):
       r.kind==="macOS privacy settings"?privacyLabels(d):
@@ -299,7 +318,7 @@ function investigationPanel(cases){
     const records=groups || result.records, end=Math.min(records.length,n+pageSize);
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
-      ["network-interfaces","dhcp","hosts-file"].includes(result.mode)?interfacePage(slice):slice.map(item).join("");
+      inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
     if(groups) $("traceRows").querySelectorAll(".ownerGroup").forEach((el,i)=>{
       el.ontoggle=()=>{
         const target=el.querySelector(".ownerEvidence");
@@ -319,8 +338,8 @@ function investigationPanel(cases){
     e.preventDefault();
     if(run.disabled || !cases.length) return;
     reset();
-    const inventory=mode.value==="disk-uids", interfaces=mode.value==="network-interfaces";
-    const mapping=mode.value==="hosts-file", undated=inventory || interfaces || mapping, dhcp=mode.value==="dhcp";
+    const inventory=mode.value==="disk-uids", view=inventories[mode.value];
+    const undated=inventory || !!view && !view.dated;
     if((mode.value==="unix-uid" || (inventory && value.value)) && !validUnixUid(value.value)){
       status.textContent=uidError;
       value.focus();
@@ -351,17 +370,16 @@ function investigationPanel(cases){
       result=state.result;
       const count=result.records.length;
       groups=inventory?inventoryGroups(result.records):null;
-      status.classList.toggle("inventoryReady",(undated || dhcp) && count>0);
+      status.classList.toggle("inventoryReady",(inventory || !!view) && count>0);
       report.classList.toggle("diskInventory",inventory);
-      report.classList.toggle("interfaceInventory",interfaces || dhcp || mapping);
-      $("inventoryTitle").hidden=!undated && !dhcp;
-      $("inventoryTitle").textContent=mapping?tally(count,"static mapping")+" · undated":
-        dhcp?"DHCP settings · "+tally(count,"record"):inventory?"Stored ownership · "+tally(groups.length,"UID group"):
-        interfaces?tally(count,"interface record")+" · undated":"";
-      status.textContent=mapping?(count?tally(count,"static mapping")+" · undated":"No matching mappings. Check the hosts files and filter."):
-        interfaces?(count?tally(count,"interface record")+" · undated":
-        "No matching interfaces. Check NetworkInterfaces.plist coverage and the filter."):inventory?(count?"Inventory ready. "+tally(groups.length,"UID group")+".":
-        "No matching stored UIDs. Check the selected disk cases and coverage."):count?num(count)+(count===1?" observation":" observations")+" · UTC first, undated last":
+      report.classList.toggle("interfaceInventory",!!view);
+      $("inventoryTitle").hidden=!inventory && !view;
+      const title=inventory?"Stored ownership · "+tally(groups.length,"UID group"):
+        view?.dated?"DHCP settings · "+tally(count,"record"):view?tally(count,view.noun)+" · undated":"";
+      $("inventoryTitle").textContent=title;
+      status.textContent=inventory?(count?"Inventory ready. "+tally(groups.length,"UID group")+".":
+        "No matching stored UIDs. Check the selected disk cases and coverage."):undated?(count?title:view.empty):
+        count?num(count)+(count===1?" observation":" observations")+" · UTC first, undated last":
         "No matching observations. Check the spelling, case inputs and warnings.";
       const dates=result.start || result.end?"UTC · "+(result.start || "Earliest")+" to "+(result.end || "Latest")+". ":"";
       $("traceLimits").textContent=dates+result.limits+" Exports include all matched rows and may contain sensitive metadata.";
@@ -374,7 +392,7 @@ function investigationPanel(cases){
           '<summary>Coverage · '+tally(total,"distinct inode")+' across '+tally(result.cases.length,"case")+
           (issues?' · Check exclusions and warnings':'')+'</summary><p>'+esc(result.limits)+'</p>'+
           '<div class="caseScope">'+casesHTML+'</div></details>';
-      }else if(interfaces || dhcp || mapping){
+      }else if(view){
         const warnings=result.cases.some(c=>c.warnings || c.ambiguous);
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
           ' · '+num(c.direct)+'</span>').join(" ");

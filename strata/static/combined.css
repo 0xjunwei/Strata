@@ -289,7 +289,7 @@
   #diskComparison {padding-inline:10px}
 }
 
-/* Compare recorded interface addresses without implying a connection time. */
+/* Configuration inventories share keyboard-accessible citations and responsive columns. */
 .interfaceInventory .inventoryScope .interfaceCase {display:inline-flex;align-items:baseline;flex-wrap:wrap;max-width:100%;gap:5px;margin-left:6px}
 .interfaceInventory .inventoryScope summary>span {min-width:0;overflow-wrap:anywhere}
 .interfaceInventory .inventoryScope summary bdi {font-weight:480;color:#354e69}
@@ -304,6 +304,12 @@
 .interfaceLine>:nth-child(3) bdi,.interfaceLine>:nth-child(2) bdi {font:13px/1.6 var(--mono);color:#183b60}
 .interfaceLine>:last-child bdi {font-weight:620;color:#174f80}
 .interfaceLine>span:not(:first-child)>span {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#traceRows .timerLine {grid-template-columns:92px minmax(0,1fr) minmax(0,.95fr) minmax(0,1.25fr) minmax(0,1.2fr) 14px;
+  overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.timerLine>span,.timerLine bdi {min-width:0}
+.timerLine small {display:block;font:400 12px/1.6 var(--sans,system-ui);color:#48637d}
+.timerLine>span:nth-child(4) small {color:#8b460c;font-weight:600}
+.timerLine>span:nth-child(4) bdi {font:13px/1.6 var(--mono)}
 #traceRows .mappingLine {grid-template-columns:108px minmax(0,1.3fr) minmax(0,1.2fr) 92px minmax(108px,.7fr) 14px;
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .mappingLine>span,.mappingLine bdi {min-width:0}
@@ -313,12 +319,13 @@
 .dhcpLine small {grid-column:2/-1;font-size:12px}
 #traceRows .dhcpLine small bdi {color:#794a05}
 @container (max-width:790px){
+  .timerLine bdi {max-width:100%;text-align:right;margin-left:auto}
   .dhcpLine small {grid-column:1/-1}
   #traceRows .interfaceHead {display:none}
   #traceRows .interfaceRow summary {grid-template-columns:minmax(0,1fr) 14px;gap:5px 10px;padding:12px 6px}
   .interfaceLine>span {grid-column:1}
   .interfaceLine>span:not(:first-child) {display:grid;grid-column:1/-1;grid-template-columns:86px minmax(0,1fr);align-items:baseline;gap:9px}
-  .mappingLine>span:not(:first-child) {grid-column:1 / span 2;display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 10px}
+  .timerLine>span:not(:first-child),.mappingLine>span:not(:first-child) {grid-column:1 / span 2;display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 10px}
   .interfaceLine>span:not(:first-child)>span {position:static;clip-path:none;width:auto;height:auto;overflow:visible;color:#50657a;font-size:12px}
   #traceRows .interfaceRow summary::after {grid-area:1/2}
 }

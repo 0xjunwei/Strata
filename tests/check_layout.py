@@ -2724,6 +2724,78 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(value.encode(), data)
                     self.assertNotIn(b"OMIT_TOKEN", data)
 
+    def test_systemd_timer_review(self):
+        from tests.test_systemd_timers import fixtures, TIMER, SERVICE
+        from hashlib import sha256
+
+        first, second = fixtures(self.case_file.parent / "timer-review")
+        url = self.base + self.app.register(first)
+        digest = sha256(TIMER).hexdigest()
+        lead = sha256(SERVICE).hexdigest()
+        locator = f"Line 4 · byte offset {TIMER.index(b'OnBootSec')}"
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Linux systemd timers").press("Enter")
+                self.assertIn(digest, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("l")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "systemd-timers")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=systemd-timers"]')
+                event = page.locator("#results button.event").filter(has_text="OnBootSec")
+                self.assertIn("Cleared at Line 8", event.inner_text())
+                event.press("Enter")
+                page.wait_for_selector("#record[open]")
+                for text in (digest, locator, "collect.service", "Explicit Unit"):
+                    self.assertIn(text, page.inner_text("#record"))
+                for control in ("#pivot", "#programPivot", "#taskPivot"):
+                    self.assertTrue(page.is_hidden(control))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "systemd-timers")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(3).wait_for()
+                self.assertIn("12 timer settings", page.inner_text("#traceStatus"))
+                self.assertIn("List reset", page.inner_text("#traceRows"))
+                page.fill("#traceValue", "OnBootSec")
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.press("#traceValue", "Enter")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                summaries = rows.locator("summary.timerLine")
+                for row in summaries.all():
+                    self.assertIn("Cleared at Line 8", row.inner_text())
+                    self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertIn("Service lead R", summaries.first.inner_text())
+                self.assertNotIn("Service lead", summaries.last.inner_text())
+                summaries.first.press("Enter")
+                details = page.locator("#traceRows .interfaceRow[open]")
+                for text in (digest, lead, locator, "Target locator", "Service source"):
+                    self.assertIn(text, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for value in (digest, lead, "OnBootSec", "Reset at", "Service locator"):
+                        self.assertIn(value.encode(), data)
+                    self.assertNotIn(b"OnCalendar", data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+
     def test_hosts_file_review(self):
         from tests.test_hosts_file import fixtures, RAW
         from hashlib import sha256

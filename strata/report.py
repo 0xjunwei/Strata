@@ -4,10 +4,11 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
-from . import hosts_file, mac_interfaces, prefetch, unix_accounts
+from . import hosts_file, mac_interfaces, prefetch, systemd_timers, unix_accounts
 
 
 _LIMITS = {
+    systemd_timers.KIND: systemd_timers.CONTEXT,
     hosts_file.KIND: hosts_file.CONTEXT,
     mac_interfaces.KIND: mac_interfaces.CONTEXT,
     **dict.fromkeys(unix_accounts.KINDS, unix_accounts.CONTEXT),

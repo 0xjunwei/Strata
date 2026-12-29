@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, mac_interfaces, owner_inventory, quarantine, unix_accounts
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, mac_interfaces, owner_inventory, quarantine, systemd_timers, unix_accounts
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -135,6 +135,8 @@ def _match(mode, key, row, data):
         return {}
     if mode == "host-label":
         return host_labels.match(kind, action, row[5], row[6], path, data, key)
+    if kind == systemd_timers.KIND:
+        return systemd_timers.match(data, key) if mode in ("linux", systemd_timers.MODE) else {}
     if mode == hosts_file.MODE or kind == hosts_file.KIND:
         if kind != hosts_file.KIND or mode not in (hosts_file.MODE, "domain", "ip"):
             return {}
@@ -346,11 +348,13 @@ def _record(index, row, data, roles, mode):
         details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
     elif kind == mac_interfaces.KIND:
         details = {k: data[k] for k in mac_interfaces.FIELDS if k in data}
+    elif kind == systemd_timers.KIND:
+        details = {k: data[k] for k in systemd_timers.FIELDS if k in data}
     elif kind == hosts_file.KIND:
         details = {k: data[k] for k in hosts_file.FIELDS}
         if isinstance(data.get("NTFS reference"), str) and re.fullmatch(r"ntfs:[0-9]{1,15}:[0-9]{1,5}", data["NTFS reference"]):
             details["NTFS reference"] = data["NTFS reference"]
-    if kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND, hosts_file.KIND):
+    if kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND, hosts_file.KIND, systemd_timers.KIND):
         for key in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
             if type(data.get(key)) in (int, str):
                 details[key] = str(data[key])
@@ -484,6 +488,13 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = timeline.uid_number(value) if value else None
     elif mode == "dhcp":
         key = case.registry_dhcp.query(value)
+    elif mode == systemd_timers.MODE:
+        if start or end:
+            raise ValueError("Timer definitions are undated. Clear the UTC range.")
+        if value and value not in systemd_timers.KEYS and not (
+                len(value) <= 255 and (systemd_timers.TIMER.fullmatch(value) or systemd_timers.UNIT.fullmatch(value))):
+            raise ValueError("Enter an exact timer filename, target unit or supported directive.")
+        key = value
     elif mode == hosts_file.MODE:
         if start or end:
             raise ValueError("Hosts file mappings are undated. Clear the UTC range.")
@@ -572,6 +583,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     validator = None
                     if row[1] == mac_interfaces.KIND and mode in ("macos", mac_interfaces.MODE):
                         validator = mac_interfaces.verified
+                    elif row[1] == systemd_timers.KIND and mode in ("linux", systemd_timers.MODE):
+                        if not isinstance(row[10], str) or not systemd_timers.source_matches(row[10], row[3]):
+                            stats["ambiguous"] += 1
+                            continue
+                        validator = systemd_timers.verified
                     elif row[1] == hosts_file.KIND and mode in (hosts_file.MODE, "ip", "domain"):
                         validator = hosts_file.verified
                     elif row[1] == case.registry_dhcp.KIND and mode in ("dhcp", "ip", "registry"):
@@ -632,15 +648,21 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["undated"] += 1
                 elif mode == "host-label":
                     consume(host_labels.rows(db))
-                elif mode in (mac_interfaces.MODE, hosts_file.MODE, "dhcp"):
+                elif mode in (mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, "dhcp"):
+                    first_record = len(results)
                     source = {mac_interfaces.MODE: mac_interfaces.KIND, hosts_file.MODE: hosts_file.KIND,
-                              "dhcp": case.registry_dhcp.KIND}[mode]
+                              systemd_timers.MODE: systemd_timers.KIND, "dhcp": case.registry_dhcp.KIND}[mode]
                     consume(db.execute("""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
                                          CASE WHEN length(CAST(e.details AS BLOB))<=? THEN e.details END,
                                          NULL,NULL,s.path,s.sha256,e.entity
                                          FROM sources s CROSS JOIN events e ON e.source_id=s.id
                                          WHERE s.kind=? ORDER BY s.id,e.id""",
                                        (65536 if source == case.registry_dhcp.KIND else 8192, source)))
+                    if mode == systemd_timers.MODE:
+                        systemd_timers.service_leads(db, results[first_record:], case.unix_artifacts.SERVICE)
+                        size = sum(len(json.dumps(r)) for r in results)
+                        if size > MAX_BYTES:
+                            raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
                 elif mode == "unix-uid":
                     marks = ",".join("?" for _ in timeline.UID_KINDS)
                     consume(db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
@@ -688,7 +710,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode in case.unix_artifacts.PLATFORMS:
         limits = ("Compare each source and host. UTC bounds exclude undated observations. " +
                   ("Verify journal reception times and boot IDs separately. Authentication alone does not prove a session. "
-                   "Journal entries, cron and service settings do not prove execution."
+                   "Journal entries, cron, timer and service settings do not prove execution."
                    if mode == "linux" else
                    "Privacy settings do not prove use. Quarantine and launchd records do not prove execution. "
                    "Check the original database for WAL changes."))
@@ -718,6 +740,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
         limits = (limits + " " if mode == "macos" else "") + mac_interfaces.CONTEXT
+    if mode == systemd_timers.MODE:
+        limits = ("Resets apply within each file. Service leads match by name in the same case and directory. "
+                  "Check overrides, enablement and execution separately.")
     if mode == hosts_file.MODE:
         hosts_file.annotate(results)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:

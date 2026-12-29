@@ -40,6 +40,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
 | `var/lib/lastlog/lastlog2.db` | [lastlog2 account entries](#review-linux-lastlog2-entries), Unix seconds, terminal, remote host and PAM service | Current main database only. No WAL replay, account mapping or session inference. |
+| `systemd/system/*.timer` and `systemd/user/*.timer` | [Timer settings and resets](#compare-linux-systemd-timers), target units and service leads | Undated assignments from one file at a time. No trigger calculation or execution inference. |
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | `Library/Preferences/SystemConfiguration/NetworkInterfaces.plist` | [macOS network interfaces](#compare-macos-network-interfaces), BSD names and six-byte MAC addresses | Undated configuration. Check addresses against independent sources. |
@@ -58,6 +59,21 @@ python -m strata ingest ./mac-collection ./mac.sqlite
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
+
+### Compare Linux systemd timers
+
+Import an artifact folder or supported ext4 volume. Keep the parent directories of each timer, for example `etc/systemd/system/watch.timer`. Open **Case timeline → Activity → Linux systemd timers** to cite a setting or save a finding. For a side-by-side review, choose **Combined timeline → Investigation → Linux · systemd timers** and clear the search or enter an exact, case-sensitive timer filename, target unit or directive. Expand a row for the source SHA-256, one-based line and zero-based byte offset at the start of the line. The settings remain undated, even when a calendar expression contains UTC.
+
+```sh
+python -m strata trace ./linux.sqlite --mode systemd-timers --value OnCalendar --format csv
+python -m strata trace ./linux.sqlite ./peer.sqlite --mode systemd-timers --value watch.service --format json
+```
+
+- **Cleared at** points to an empty schedule assignment. Under [systemd.timer](https://man7.org/linux/man-pages/man5/systemd.timer.5.html), an empty `OnCalendar=` or monotonic trigger such as `OnBootSec=` clears both lists. STRATA keeps the earlier rows and the reset, including across repeated `[Timer]` sections in the same file. Later assignments start a new list.
+- **Target unit** cites an explicit `Unit=`. Without that directive, the filename supplies the default (`watch.timer` → `watch.service`). Repeated or unsupported targets stay unresolved. A service lead points to a single separately indexed service with the exact name in the same case and directory. Verify its record, locator and hash independently. Duplicates, import issues on the service or more than 4,096 service records in a case can prevent a lead. Check other unit directories too.
+- **Scope** covers selected single-line calendar expressions, monotonic durations, clock-change flags and options such as `Persistent`, `AccuracySec` and `RandomizedDelaySec`. STRATA records the text without evaluating it or checking whether a particular systemd version accepts it. Inspect [unit file syntax](https://man7.org/linux/man-pages/man7/systemd.syntax.7.html), overrides, drop-ins, enablement and independent execution evidence separately. Verify the source host before comparing names. Exports can reveal sensitive names and schedules.
+
+The reader accepts simple ASCII unit names including named instances. It skips templates, specifier expansion, escaped names, descriptions, environment variables and commands. Check **Evidence coverage** for omitted settings, including unsupported values or values over 255 bytes. Files with continued lines, malformed section headers, NUL bytes or exceeded limits yield no settings. Limits are 1 MiB, 16,384 lines, 8,192 bytes per line and 256 supported assignments per file.
 
 ### Review compressed Linux logs
 

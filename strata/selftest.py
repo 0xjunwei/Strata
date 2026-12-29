@@ -151,6 +151,9 @@ def _unix_folders(root):
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    timer, reset, daily = investigation.scan(paths, "systemd-timers", "watch.service")["records"]
+    check(timer["details"]["Reset at"] == reset["locator"] and daily["details"]["Setting"] == "daily"
+          and daily["details"]["Service SHA-256"] and daily["time"] is None, "Linux timer and service citation")
     mappings = investigation.scan(paths, "hosts-file", "alpha.example")["records"]
     check(len(mappings) == 2 and all(r["time"] is None and r["details"]["IPs for name in selection"] == 2
                                      and r["sha256"] and "OMIT_" not in str(r) for r in mappings),
