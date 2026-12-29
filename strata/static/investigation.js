@@ -50,54 +50,83 @@ function captureInventory(report){
   }).join("");
 }
 
+// Keep review discovery independent of the cases and the evidence filter.
+function investigationReviews(){
+  return [
+    ["Files and accounts",[
+      ["filename","File history · name","Exact filename"],
+      ["path","File history · path","Exact recorded path"],
+      ["sha256","File history · SHA-256","File hash, 64 hex digits","hash"],
+      ["account","Account","Account or SID","sid"],
+      ["unix-uid","Unix UID · accounts, logins and memory","Decimal UID, e.g. 501","linux macos"]
+    ]],
+    ["Network and transfers",[
+      ["ip","IP address","IPv4 or IPv6"],
+      ["domain","Host or domain","Recorded host or domain"],
+      ["tcp","TCP endpoint","Address and port","port"],
+      ["network","Network · connections and DNS","IP or process name (optional)","sockets"],
+      ["network-profiles","Windows · network profiles","Exact profile name or GUID (optional)","guid"],
+      ["dhcp","Windows · DHCP settings","IPv4 address or interface GUID (optional)","lease"],
+      ["hosts-file","Hosts file mappings","Name or IP address (optional)"],
+      ["transfers","Transfers · client and usage","Client file or program name (optional)"]
+    ]],
+    ["Windows",[
+      ["task","Scheduled task","Full task name"],
+      ["service","Service","Service name"],
+      ["registry","Registry","Registry key"],
+      ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
+      ["wer","Windows · error reports","Application, report ID, event type, fault module or exception code (optional)","crash"]
+    ]],
+    ["Linux",[
+      ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)","systemd journalctl"],
+      ["linux-coredumps","Linux · core dump reports","Process, boot ID, PID 42, SIGSEGV or Signal 11 (optional)","coredump crash pid signal"],
+      ["systemd-timers","Linux · systemd timers","Timer, target unit or directive (optional)"],
+      ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
+      ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42","uid gid"]
+    ]],
+    ["Disk ownership",[
+      ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)"],
+      ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42","linux macos gid"]
+    ]],
+    ["macOS",[
+      ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501","uid gid"],
+      ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
+      ["macos","macOS · FSEvents, Safari, privacy and system records","Exact user, UID 501, path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)","quarantine downloads tcc"],
+      ["network-interfaces","macOS · network interfaces","BSD name or MAC address (optional)"],
+      ["launchd-schedules","macOS · launchd schedules","Exact job label, plist name, directory or trigger (optional)","plist"],
+      ["macos-crashes","macOS · crash reports","Process, incident ID, exception, signal or PID followed by a number (optional)","ips pid"]
+    ]],
+    ["System configuration",[
+      ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
+      ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)","build"],
+      ["host-label","Recorded host label · logs and settings","Full host name, including any suffix"],
+      ["timezones","Timezone declarations · Windows and Linux","Exact key or zone name (optional)","time zone"],
+      ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)","computer hostname"]
+    ]],
+    ["Directory services",[
+      ["directory","Directory · all activity","Host, account, SID, group or DN (optional)","active directory"],
+      ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)","active directory"],
+      ["directory-auth","Directory · authentication","Host, account, SID or IP (optional)","active directory logon"]
+    ]],
+    ["Memory",[
+      ["memory-process","Memory · processes","PID (optional)","pid"],
+      ["memory-region","Memory · flagged regions","PID (optional)","pid"],
+      ["memory-captures","Memory · capture comparison","Full capture SHA-256 (optional)","sha256 hash minidump elf mach-o"],
+      ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
+      ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
+      ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
+      ["memory","Memory · all observations","PID (optional)","pid"]
+    ]]
+  ];
+}
+
 // Use the existing case picker. Keep search values out of URLs and browser history.
 function investigationPanel(cases){
   const root=$("investigation");
-  const modes=[
-    ["filename","File history · name","Exact filename"],["path","File history · path","Exact recorded path"],
-    ["sha256","File history · SHA-256","File hash, 64 hex digits"],["account","Account","Account or SID"],
-    ["ip","IP address","IPv4 or IPv6"],["domain","Host or domain","Recorded host or domain"],
-    ["tcp","TCP endpoint","Address and port"],["task","Scheduled task","Full task name"],
-    ["service","Service","Service name"],["registry","Registry","Registry key"],
-    ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
-    ["unix-uid","Unix UID · accounts, logins and memory","Decimal UID, e.g. 501"],
-    ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)"],
-    ["linux-coredumps","Linux · core dump reports","Process, boot ID, PID 42, SIGSEGV or Signal 11 (optional)"],
-    ["systemd-timers","Linux · systemd timers","Timer, target unit or directive (optional)"],
-    ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
-    ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)"],
-    ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42"],
-    ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42"],
-    ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501"],
-    ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
-    ["macos","macOS · FSEvents, Safari, privacy and system records","Exact user, UID 501, path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)"],
-    ["hosts-file","Hosts file mappings","Name or IP address (optional)"],
-    ["network-interfaces","macOS · network interfaces","BSD name or MAC address (optional)"],
-    ["launchd-schedules","macOS · launchd schedules","Exact job label, plist name, directory or trigger (optional)"],
-    ["macos-crashes","macOS · crash reports","Process, incident ID, exception, signal or PID followed by a number (optional)"],
-    ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
-    ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
-    ["host-label","Recorded host label · logs and settings","Full host name, including any suffix"],
-    ["timezones","Timezone declarations · Windows and Linux","Exact key or zone name (optional)"],
-    ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)"],
-    ["network","Network · connections and DNS","IP or process name (optional)"],
-    ["network-profiles","Windows · network profiles","Exact profile name or GUID (optional)"],
-    ["dhcp","Windows · DHCP settings","IPv4 address or interface GUID (optional)"],
-    ["wer","Windows · error reports","Application, report ID, event type, fault module or exception code (optional)"],
-    ["transfers","Transfers · client and usage","Client file or program name (optional)"],
-    ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
-    ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)"],
-    ["directory-auth","Directory · authentication","Host, account, SID or IP (optional)"],
-    ["memory-process","Memory · processes","PID (optional)"],["memory-region","Memory · flagged regions","PID (optional)"],
-    ["memory-captures","Memory · capture comparison","Full capture SHA-256 (optional)"],
-    ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
-    ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
-    ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)"],
-    ["memory","Memory · all observations","PID (optional)"]
-  ];
   root.innerHTML='<details><summary>Investigation · files, systems, memory and network</summary>'+
     '<p>Use the cases above, including the current case. Timeline filters below apply separately.</p>'+
-    '<form autocomplete="off"><label>Review<select id="traceMode"></select></label>'+
+    '<form autocomplete="off"><div class="tracePicker"><label for="traceMode">Review</label>'+
+    '<select id="traceMode" data-search="Find a review" data-empty="No matching reviews"></select></div>'+
     '<label><span id="traceLabel"></span><input type="search" id="traceValue" maxlength="4096" spellcheck="false"></label>'+
     '<label id="captureShared" hidden><input type="checkbox"> Shared only</label>'+
     '<details><summary>UTC range</summary><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
@@ -119,7 +148,17 @@ function investigationPanel(cases){
   const shared=$("captureShared").querySelector("input");
   const run=$("traceRun"), report=$("traceReport"), pageSize=25;
   let job=null, revision=0, result=null, groups=null, offset=0;
-  mode.replaceChildren(...modes.map(([id,label])=>new Option(label,id)));
+  mode.replaceChildren(...investigationReviews().map(([name,entries])=>{
+    const group=document.createElement("optgroup");
+    group.label=name;
+    for(const [id,label,hint,keywords] of entries){
+      const option=new Option(label,id);
+      option.dataset.hint=hint;
+      option.dataset.keywords=keywords || "";
+      group.append(option);
+    }
+    return group;
+  }));
   async function post(data){
     const response=await fetch("investigation",{method:"POST",headers:{"X-STRATA":"1","Content-Type":"application/json"},
       body:JSON.stringify(data)});
@@ -182,7 +221,7 @@ function investigationPanel(cases){
     $("traceStart").closest("details").hidden=inventory;
     $("traceStart").disabled=$("traceEnd").disabled=inventory;
     run.textContent=view?.action || (inventory?"Build inventory":"Trace evidence");
-    $("traceLabel").textContent=modes[mode.selectedIndex][2];
+    $("traceLabel").textContent=mode.selectedOptions[0].dataset.hint;
   }
   mode.onchange=change;
   shared.onchange=()=>{

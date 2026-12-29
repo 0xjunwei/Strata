@@ -124,8 +124,16 @@
 #investigation form details[open]:not([hidden]) {flex-basis:100%;display:grid;gap:6px}
 #investigation form details[open] summary {display:flex}
 #investigation form details summary {padding:9px 2px}
+#investigation .tracePicker {flex:1 1 250px;min-width:0;position:relative}
+#investigation .tracePicker:has(.ftChoice:read-only:not([hidden]))::after {
+  content:"";position:absolute;right:14px;bottom:16px;pointer-events:none;
+  width:6px;height:6px;border:solid #51636f;border-width:0 1.6px 1.6px 0;transform:rotate(45deg)
+}
+#investigation .tracePicker input:read-only {padding-right:32px;text-overflow:ellipsis}
+#investigation .tracePicker input:read-write {cursor:text;user-select:text;-webkit-user-select:text}
+#investigation .tracePicker input:focus {outline:2px solid #326a9e;outline-offset:1px}
 #investigation label {flex:1 1 215px}
-#investigation label+label {flex:2 1 270px}
+#investigation form>label {flex:2 1 270px}
 #investigation button {border:1px solid var(--field);background:white;min-height:38px}
 #investigation #traceRun {color:white;background:#234b71}
 #investigation #traceRun:hover:enabled {background:#153853}

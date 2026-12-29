@@ -1,6 +1,17 @@
 "use strict";
 
-// Select-only comboboxes. The original select remains the source of truth for
+// Only opt-in catalogs can be filtered. Never search case values or alter
+// recorded whitespace in ordinary selectors.
+function choiceFilter(query) {
+  const normalize = text => text.toLowerCase().replace(/[-_]/g, "");
+  const words = normalize(query).trim().split(/\s+/);
+  return (group, label, id, keywords) => {
+    const text = normalize([group, label, id, keywords].join(" "));
+    return words.every(word => text.includes(word));
+  };
+}
+
+// The original select remains the source of truth for
 // form submission, validation, application event listeners and option updates.
 (() => {
   if (!window.MutationObserver || !window.HTMLSelectElement) return;
@@ -26,6 +37,11 @@
   function close() {
     if (!current) return;
     const trigger = controls.get(current);
+    if (current.dataset.search) {
+      trigger.readOnly = true;
+      trigger.value = optionText(current.selectedOptions[0]);
+      trigger.scrollLeft = 0;
+    }
     trigger.setAttribute("aria-expanded", "false");
     trigger.removeAttribute("aria-activedescendant");
     menu.hidden = true;
@@ -48,7 +64,9 @@
     const native = select.multiple || select.size > 1;
     const value = optionText(select.options[select.selectedIndex]);
     const disabled = select.matches(":disabled") || !select.options.length;
-    trigger.firstChild.textContent = value;
+    if (select.dataset.search) {
+      if (current !== select) trigger.value = value;
+    } else trigger.firstChild.textContent = value;
     trigger.title = value;
     trigger.hidden = native || select.hidden;
     trigger.tabIndex = disabled ? -1 : select.tabIndex;
@@ -88,13 +106,25 @@
     if (!select.isConnected) return;
     let trigger = controls.get(select);
     if (!trigger) {
-      trigger = document.createElement("span");
+      const search = select.dataset.search;
+      trigger = document.createElement(search ? "input" : "span");
       trigger.className = "ftChoice";
       trigger.setAttribute("role", "combobox");
       trigger.setAttribute("aria-expanded", "false");
       trigger.setAttribute("aria-haspopup", "listbox");
       trigger.setAttribute("aria-controls", menu.id);
-      trigger.append(document.createElement("span"));
+      if (search) {
+        trigger.type = "search";
+        trigger.placeholder = search;
+        trigger.readOnly = true;
+        trigger.maxLength = 96;
+        trigger.autocomplete = "off";
+        trigger.spellcheck = false;
+        trigger.setAttribute("aria-autocomplete", "list");
+        trigger.addEventListener("input", () => {
+          if (current === select) populate();
+        });
+      } else trigger.append(document.createElement("span"));
       controls.set(select, trigger);
       sources.set(trigger, select);
       watch(select, "value");
@@ -175,11 +205,16 @@
     items = [];
     active = -1;
     let selected = 0, container = menu, previousGroup;
+    const trigger = controls.get(current);
+    trigger.removeAttribute("aria-activedescendant");
+    const query = current.dataset.search ? trigger.value.trim().toLowerCase() : "";
+    const matches = query && choiceFilter(query);
     menu.replaceChildren();
     menu.setAttribute("aria-label", labelText(current));
     for (const option of current.options) {
       const group = option.closest("optgroup");
       if (option.hidden || group?.hidden) continue;
+      if (matches && !matches(group?.label, optionText(option), option.value, option.dataset.keywords)) continue;
       if (group !== previousGroup) {
         container = menu;
         if (group) {
@@ -210,16 +245,34 @@
       }
       container.append(row);
     }
-    if (!items.length) return close();
+    if (matches) {
+      // Preserve quick initial-letter jumps even when other labels contain
+      // the same letter. Arrow keys still follow the visible group order.
+      selected = Math.max(0, items.findIndex(item => item.textContent.toLowerCase().startsWith(query)));
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "ftChoiceEmpty";
+        empty.setAttribute("role", "option");
+        empty.setAttribute("aria-disabled", "true");
+        empty.id = menu.id + "-empty";
+        empty.textContent = current.dataset.empty;
+        menu.append(empty);
+        trigger.setAttribute("aria-activedescendant", empty.id);
+      }
+    } else if (!items.length) return close();
     menu.scrollTop = 0;
     position();
     highlight(selected);
   }
 
-  function open(select) {
+  function open(select, initial = "") {
     close();
     const trigger = controls.get(select);
     if (trigger.hidden || trigger.getAttribute("aria-disabled") === "true") return;
+    if (select.dataset.search) {
+      trigger.readOnly = false;
+      trigger.value = initial;
+    }
     trigger.focus({preventScroll:true});
     current = select;
     const layer = trigger.closest("dialog[open]") || document.body;
@@ -245,16 +298,30 @@
     if (!select || event.ctrlKey || event.metaKey || event.isComposing) return;
     const key = event.key, visible = current === select;
     if (key === "Tab") {
-      if (visible) commit();
+      if (visible) select.dataset.search ? close() : commit();
       return;
     }
     if (key === "Escape" && !visible) return;
     const typing = key.length === 1 && !event.altKey && key !== " ";
+    if (select.dataset.search && visible) {
+      if (key === "Enter" || key === "ArrowUp" && event.altKey) {
+        event.preventDefault();
+        if (active >= 0) commit();
+        return;
+      }
+      // Leave editing keys (including spaces) and the caret to the input.
+      if (typing || key === " " || (event.target.value && ["Home", "End"].includes(key))) return;
+      if (!items.length && key !== "Escape") return;
+    }
     if (!typing && !["ArrowDown","ArrowUp","Home","End","PageDown","PageUp"," ","Enter","Escape"].includes(key)) return;
     event.preventDefault();
     if (key === "Escape") {event.stopPropagation();close();return;}
     if (visible && (key === " " || key === "Enter" || key === "ArrowUp" && event.altKey)) {
       commit();
+      return;
+    }
+    if (!visible && typing && select.dataset.search) {
+      open(select, key);
       return;
     }
     if (!visible) open(select);
@@ -301,6 +368,7 @@
   document.addEventListener("click", event => {
     const select = choiceFor(event.target);
     if (!controls.has(select) || controls.get(select).hidden) return;
+    if (current === select && select.dataset.search && event.target === controls.get(select)) return;
     event.preventDefault(); // A wrapping label would otherwise activate the hidden select.
     if (current === select) close();
     else open(select);
