@@ -531,6 +531,16 @@ def run():
             check(len(report["records"]) == 4, "JSON export")
             exported = b"".join(timeline.export(db, filters, "csv")).decode("utf-8-sig")
             check(len(list(csv.DictReader(io.StringIO(exported)))) == 4, "CSV export")
+        from . import finding_export, notebook
+        book = notebook.Notebook(root / "review")
+        book.save(out, mark["id"], "Excluded synthetic note")
+        checked = finding_export.reviewed(book.save(out, download["id"], "Selected synthetic note"))
+        position = next(i for i, f in enumerate(checked["findings"]) if f["record"]["id"] == download["id"])
+        for fmt in ("html", "json", "csv"):
+            body = finding_export.export(book, out, {"action": "export", "reviewed": checked["revision"],
+                                                     "format": fmt, "selection": [position]})
+            check(b"Selected synthetic note" in body and b"Excluded synthetic note" not in body
+                  and download["sha256"].encode() in body, "Selected findings and citation in " + fmt)
         review = leads.scan(out)
         check(review["indexed"] == __version__ and any(
             t["provider"] == "Security" and t["code"] == 4624 and t["count"] == 2

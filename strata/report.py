@@ -685,6 +685,9 @@ def render(report):
     demo = '<p class="demo">Demo case · Synthetic evidence</p>' if case.get("demo") else ""
     provenance = _fields([("Exported (UTC)", report["exported_utc"]),
                           ("Case database SHA-256", report["case_sha256"])])
+    context = ('<p class="limit">Selected findings only. Case inventory and coverage omitted. '
+               'Review the original case before drawing conclusions about coverage.</p>'
+               if report.get("scope") == "selected" else _image(case.get("image")) + _folder(case) + _coverage(case))
     entries = "".join(_finding(i, item) for i, item in enumerate(report["findings"], 1))
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -698,7 +701,7 @@ def render(report):
 <p class="limit">The database digest identifies the case file. Investigator notes are separate.
 Confirm significant findings against the original artifacts. A shared path or name alone cannot establish file identity.</p>
 <h2>Selected records</h2>{entries or '<p>No findings selected.</p>'}
-{_image(case.get('image'))}{_folder(case)}{_coverage(case)}
+{context}
 <footer>Source hashes identify the acquired artifacts. Control and direction marks may appear as escaped code points.
 Handle this report as sensitive case material.</footer>{demo}
 </main></body></html>""".encode("utf-8")

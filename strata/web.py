@@ -8,9 +8,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import bridge, case, connections, indicators, jobs, leads, lineage, notebook, relationships, report, timeline
+from . import bridge, case, connections, indicators, jobs, leads, lineage, notebook, relationships, timeline
 from .assistant import Assistant
-from . import programs, tasks
+from . import finding_export, programs, tasks
 from .manager import readonly
 
 STATIC = Path(__file__).with_name("static")
@@ -277,7 +277,7 @@ def server(path=None, port=0, *, manager=None):
                     filename, mime = assets[route]
                     return self.respond((STATIC / filename).read_bytes(), mime)
                 if manager and source and route == "findings":
-                    return self.respond(book(source).list(source))
+                    return self.respond(finding_export.reviewed(book(source).list(source)))
                 if manager and source and route == "partners":
                     return self.respond([r for r in manager.recent() if r["path"] != str(source)])
                 if manager and source and route in ("relationships.json", "relationships.html"):
@@ -353,10 +353,6 @@ def server(path=None, port=0, *, manager=None):
                         body = connection_report.render(data)
                     else:
                         body = json.dumps(data, indent=2).encode()
-                    return self.download((body,), route)
-                if manager and source and route in ("findings.html", "findings.json"):
-                    data = book(source).report(source)
-                    body = report.render(data) if route.endswith(".html") else json.dumps(data, indent=2).encode()
                     return self.download((body,), route)
                 if not source or route not in ("summary", "memory-map", "files", "history", "related", "timeline", "lineage", "file", "record",
                                                "folder-coverage.csv", "folder-coverage.json",
@@ -489,11 +485,20 @@ def server(path=None, port=0, *, manager=None):
                         return self.respond(searches.start(view, indicators.scan, paths, parse(args["text"]),
                                                           cases=len(paths)))
                     if operation == "findings":
+                        notes = book(source)
+                        if args["action"] == "export":
+                            try:
+                                body = finding_export.export(notes, source, args)
+                            except finding_export.StaleFindings as exc:
+                                return self.respond({"error": str(exc)}, status=409)
+                            return self.download((body,), "findings." + args["format"])
                         if args["action"] == "save":
-                            return self.respond(book(source).save(source, args["id"], args["note"]))
-                        if args["action"] == "remove":
-                            return self.respond(book(source).remove(source, args["id"]))
-                        raise ValueError("Unknown findings action.")
+                            data = notes.save(source, args["id"], args["note"])
+                        elif args["action"] == "remove":
+                            data = notes.remove(source, args["id"])
+                        else:
+                            raise ValueError("Unknown findings action.")
+                        return self.respond(finding_export.reviewed(data))
                     if operation == "assistant/combined":
                         from .assistant import combined_preview
                         peers = args.get("peers")

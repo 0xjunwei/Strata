@@ -2757,7 +2757,7 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(refs.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.navigate(page, "findings")
                 with page.expect_download() as saved:
-                    page.get_by_role("link", name="HTML report").press("Enter")
+                    page.get_by_role("button", name="HTML report").press("Enter")
                 with closing(self.browser.new_page(viewport=page.viewport_size)) as preview:
                     preview.route("**/*", lambda r: r.abort())
                     preview.set_content(saved.value.path().read_text(encoding="utf-8"))
@@ -2769,6 +2769,64 @@ class WorkbenchLayout(unittest.TestCase):
                         "cells=>cells.every(e=>e.scrollWidth<=e.clientWidth+1)"))
                     preview.emulate_media(media="print")
                     self.assertEqual(row.evaluate("e=>getComputedStyle(e).display"), "table-row")
+
+    def test_scoped_finding_downloads(self):
+        from csv import DictReader
+        from io import StringIO
+
+        notes = notebook.Notebook(self.case_file.parent)
+        with closing(manager.readonly(self.case_file)) as db:
+            other, = db.execute("SELECT id FROM events WHERE id<>? ORDER BY id LIMIT 1", (self.record,)).fetchone()
+        for width in (320, 1366):
+            notes.save(self.case_file, other, "Exclude this synthetic note")
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.url)
+                self.navigate(page, "findings")
+                page.wait_for_selector("#findingExports")
+                self.assertIn("2 of 2", page.inner_text("#pickedCount"))
+                self.assertIn("full evidence coverage", page.inner_text("#findingDisclosure"))
+                self.assertTrue(page.locator("[data-pick]").first.is_hidden())
+                page.press("#pickFindings", "Space")
+                self.assertTrue(page.locator("[data-fmt=csv]").is_disabled())
+                page.press("#pickAll", "Enter")
+                self.assertEqual(page.locator("[data-pick]:checked").count(), 2)
+                page.press("#pickNone", "Enter")
+                checkbox = page.get_by_role("checkbox", name=f"Include record {self.record}", exact=True)
+                checkbox.press("Space")
+                self.assertIn("1 of 2", page.inner_text("#pickedCount"))
+                self.assertIn("inventory omitted", page.inner_text("#findingDisclosure"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertTrue(page.locator("#findingExports").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("html", "csv", "json"):
+                    button = page.locator(f"[data-fmt={fmt}]")
+                    with page.expect_download() as event:
+                        button.press("Enter")
+                    saved = event.value
+                    body = saved.path().read_bytes()
+                    self.assertEqual(saved.suggested_filename, "STRATA-findings."+fmt)
+                    self.assertIn(b"Check the locator", body)
+                    self.assertNotIn(b"Exclude this synthetic note", body)
+                    self.assertNotIn(b"LongCaseName", body)
+                    if fmt == "csv":
+                        row, = DictReader(StringIO(body.decode("utf-8-sig")))
+                        self.assertEqual(row["time"], self.record_time)
+                    if fmt == "json":
+                        self.assertEqual(json.loads(body)["scope"], "selected")
+                    self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                notes.save(self.case_file, other, "Changed in another window")
+                page.press("[data-fmt=csv]", "Enter")
+                page.wait_for_selector("#reloadFindings:focus")
+                self.assertIn("changed", page.inner_text("#exportNotice"))
+                self.assertTrue(page.locator("[data-fmt=json]").is_disabled())
+                page.press("#reloadFindings", "Enter")
+                page.get_by_text("Changed in another window").wait_for()
+                page.wait_for_selector("#findingCount:focus")
+                self.assertEqual(page.locator("[data-pick]:checked").count(), 0)
+                self.assertTrue(page.locator("[data-fmt=csv]").is_disabled())
+                self.assertTrue(page.locator("#pickFindings").is_checked())
 
     def test_finding_clock_and_keyboard(self):
         with closing(self.browser.new_page(viewport={"width": 320, "height": 680})) as page:

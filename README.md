@@ -1297,7 +1297,14 @@ Exports and databases contain sensitive names and paths in plaintext. Keep them 
 
 ## Save a finding
 
-In the case manager, open a case and choose a record. **Bookmark or add note** keeps a record with an optional investigator note. **Findings** lets you revise the note, remove the bookmark or export a printable standalone HTML report and JSON. Reports distinguish the recorded observation from commentary, include case and source hashes and summarize coverage limitations. Reports may disclose sensitive paths and other metadata.
+In the case manager, open a record and choose **Bookmark or add note**. Open **Findings** to revise a note, remove a bookmark or download HTML, CSV or JSON.
+
+- **All saved findings** is the default. HTML and JSON include the case title and full evidence coverage. CSV contains one row per saved finding and omits the case inventory.
+- **Choose records** starts with nothing selected. Check **Include** beside each record and verify the included count. **Select all** in this mode still omits the original case title, image summary and evidence inventory. Selections affect these downloads only. They do not change bookmarks, combined timelines or AI review scopes.
+- Check the selected notes and parser details for sensitive information before sharing. Selected findings retain source paths, record locators, source and case SHA-256 values, original clocks and investigator notes. A selected report cannot establish coverage of the rest of the case. Refer to the original case when verifying a finding.
+- The workbench checks the case and ordered notebook revision before downloading. If either changes, reload Findings and review the selection again. The local viewer now sends an explicit selection to the manager in a POST request. Direct links to `findings.html` and `findings.json` no longer generate unreviewed reports.
+
+CSV is UTF-8 with a byte order mark. `time` is the UTC observation time and stays blank for undated records. `saved_utc` dates the note. The `details` column contains JSON. Import columns as text to preserve long identifiers, hashes, precision and leading zeros. STRATA prefixes formula-like cells with an apostrophe. Use JSON to preserve the original strings and avoid spreadsheet cell limits.
 
 **Evidence coverage** shows the first and last observed UTC time for each family across the whole case, even with filters or only one saved finding. Expand a family to see the source paths. Match a source number in the HTML report to `case.sources[].id` in the same case’s JSON. The `case.coverage_ranges` entries keep the stored timestamp, source ID and number of inputs sharing each endpoint. For ties, STRATA cites the lowest available ID. Equal times cannot establish event order. Partial, invalid or reversed input ranges are flagged and excluded from these endpoints. Record counts still include those inputs. Even a valid range can contain gaps.
 
