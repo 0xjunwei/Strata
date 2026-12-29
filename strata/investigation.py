@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, mac_crashes, mac_interfaces, owner_inventory, quarantine, systemd_timers, unix_accounts
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, mac_crashes, mac_interfaces, owner_inventory, quarantine, systemd_timers, unix_accounts, wer
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -135,6 +135,8 @@ def _match(mode, key, row, data):
         return {}
     if mode == "host-label":
         return host_labels.match(kind, action, row[5], row[6], path, data, key)
+    if kind == wer.KIND:
+        return wer.match(data, key) if mode == wer.MODE else {}
     if kind == mac_crashes.KIND:
         return mac_crashes.match(data, key) if mode in ("macos", mac_crashes.MODE) else {}
     if kind == launchd.KIND and action == launchd.ACTION:
@@ -356,6 +358,8 @@ def _record(index, row, data, roles, mode):
         details = {k: str(data[k]) for k in unix_accounts.FIELDS if k in data}
     elif kind == case.unix_artifacts.PRIVACY:
         details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
+    elif kind == wer.KIND:
+        details = wer.details(data)
     elif kind == mac_crashes.KIND:
         details = {k: data[k] for k in mac_crashes.FIELDS if k in data}
     elif kind == mac_interfaces.KIND:
@@ -505,6 +509,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = timeline.uid_number(value) if value else None
     elif mode == "dhcp":
         key = case.registry_dhcp.query(value)
+    elif mode == wer.MODE:
+        if value and (len(value) > 255 or not value.isprintable()):
+            raise ValueError("Use a WER application, event type, fault module, exception code or report ID.")
+        key = observables.windows_key(value)
     elif mode == mac_crashes.MODE:
         if value and (len(value) > 255 or not value.isprintable()):
             raise ValueError("Use an exact process name, incident ID, exception, signal or PID label.")
@@ -610,7 +618,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["ambiguous"] += 1
                         continue
                     validator = None
-                    if row[1] == mac_crashes.KIND and mode in ("macos", mac_crashes.MODE):
+                    if row[1] == wer.KIND and mode == wer.MODE:
+                        validator = wer.verified
+                    elif row[1] == mac_crashes.KIND and mode in ("macos", mac_crashes.MODE):
                         validator = mac_crashes.verified
                     elif row[1] == launchd.KIND and row[4] == launchd.ACTION and mode in ("macos", launchd.MODE):
                         if not launchd.directory(row[10], row[3]):
@@ -684,9 +694,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["undated"] += 1
                 elif mode == "host-label":
                     consume(host_labels.rows(db))
-                elif mode in (mac_crashes.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, launchd.MODE, "dhcp"):
+                elif mode in (wer.MODE, mac_crashes.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, launchd.MODE, "dhcp"):
                     first_record = len(results)
-                    source = {mac_crashes.MODE: mac_crashes.KIND,
+                    source = {wer.MODE: wer.KIND, mac_crashes.MODE: mac_crashes.KIND,
                               mac_interfaces.MODE: mac_interfaces.KIND, hosts_file.MODE: hosts_file.KIND,
                               systemd_timers.MODE: systemd_timers.KIND, launchd.MODE: launchd.KIND,
                               "dhcp": case.registry_dhcp.KIND}[mode]
@@ -778,6 +788,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
         limits = (limits + " " if mode == "macos" else "") + mac_interfaces.CONTEXT
+    if mode == wer.MODE:
+        wer.annotate(results)
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
+        limits = wer.CONTEXT + " Counts compare only the filtered rows. UTC bounds exclude undated reports."
     if mode == mac_crashes.MODE:
         limits = mac_crashes.CONTEXT + " UTC bounds exclude undated observations."
     if mode == launchd.MODE:

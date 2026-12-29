@@ -2839,6 +2839,77 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(value.encode(), data)
                     self.assertNotIn(b"OMIT_TOKEN", data)
 
+    def test_windows_error_report_comparison(self):
+        from tests.test_wer import fixtures, CRASH, VARIANT, GUID
+        from hashlib import sha256
+
+        first, second = fixtures(self.case_file.parent / "wer-comparison")
+        digest = sha256(CRASH).hexdigest()
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Windows Error Reporting").press("Enter")
+                self.assertIn(digest, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                choices = page.locator("#filters [name=activity] option").evaluate_all("opts=>opts.map(o=>o.value)")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("End")
+                for _ in range(choices[::-1].index("wer")):
+                    page.keyboard.press("ArrowUp")
+                page.keyboard.press("Enter")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=wer"]')
+                event = page.locator("#results button.event").filter(has_text="c0000005")
+                self.assertIn("Review.dll", event.inner_text())
+                event.press("Enter")
+                page.wait_for_selector("#record[open]")
+                for text in (digest, GUID, "EventTime · line 4", "133801632000000007", "Sig[5].Value"):
+                    self.assertIn(text, page.inner_text("#record"))
+                for control in ("#pivot", "#programPivot", "#timelinePid"):
+                    self.assertTrue(page.is_hidden(control))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "wer")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(3).wait_for()
+                self.assertIn("1 undated", page.inner_text("#traceCoverage"))
+                summaries = rows.locator("summary.werLine")
+                for item in summaries.all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for text in ("Éditeur.exe", "2 rows · same hash", "Same ID · 2 hashes", "00:00:00.0000007"):
+                    self.assertIn(text, summaries.first.inner_text())
+                self.assertIn("Zero EventTime", summaries.last.inner_text())
+                summaries.first.press("Enter")
+                details = page.locator("#traceRows .interfaceRow[open]")
+                for text in (digest, "Same SHA-256 example", "Same ID, different hash example", "Sig[2].Name"):
+                    self.assertIn(text, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                details.locator(".werCompare").press("Enter")
+                page.wait_for_function("document.querySelectorAll('#traceRows .werLine:not(.interfaceHead)').length===3")
+                self.assertEqual(page.input_value("#traceValue"), GUID)
+                self.assertEqual(rows.count(), 3)
+                self.assertEqual(rows.locator(".werCompare").count(), 0)
+                self.assertIn("00:00:00.0000009", summaries.last.inner_text())
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in (digest, sha256(VARIANT).hexdigest(), "Same ID, different hash example"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"AppHangB1", data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+
     def test_macos_crash_report_review(self):
         from tests.test_mac_crashes import fixtures, IPS, PEER
         from hashlib import sha256

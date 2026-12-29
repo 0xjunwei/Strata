@@ -93,6 +93,9 @@ def _record(row, args):
     if row["kind"] == case.unix_artifacts.LAUNCH and row["action"] == case.unix_artifacts.launchd.ACTION:
         result.update(path="[launchd schedule]", entity="source observation")
         return result
+    if row["kind"] == case.wer.KIND:
+        result.update(path="[Windows error report]", entity="source observation")
+        return result
     if row["kind"] == case.unix_artifacts.mac_crashes.KIND:
         result.update(path="[macOS crash report]", entity="source observation")
         return result

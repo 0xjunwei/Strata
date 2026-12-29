@@ -50,6 +50,7 @@ function investigationPanel(cases){
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["network-profiles","Windows · network profiles","Exact profile name or GUID (optional)"],
     ["dhcp","Windows · DHCP settings","IPv4 address or interface GUID (optional)"],
+    ["wer","Windows · error reports","Application, report ID, event type, fault module or exception code (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
     ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)"],
@@ -105,6 +106,9 @@ function investigationPanel(cases){
     for(const fmt of ["CSV","JSON"]) $("trace"+fmt).removeAttribute("href");
   }
   const inventories={
+    wer:{action:"Compare reports",title:"Windows error reports",dated:true,style:"crashLine werLine",
+      labels:["Application","Report type","Event (UTC)","Fault module"],
+      values:(d,r)=>[d.Application,d.EventType,r.time?r.time.slice(0,10):"Undated",d["Fault Module Name"]||"—"]},
     "macos-crashes":{action:"Review crashes",title:"Crash reports",dated:true,style:"crashLine",
       labels:["Process","Observation","Time (UTC)","Exception"],
       values:(d,r)=>[d.Process,d["Clock field"]==="procLaunch"?"Launch":"Crash",
@@ -128,7 +132,7 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=mode.value.endsWith("-owner") || !/^(dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
+    value.required=mode.value.endsWith("-owner") || !/^(wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
     if(inventory) value.required=false;
@@ -228,11 +232,17 @@ function investigationPanel(cases){
       const d=r.details;
       const values=view.values(d,r);
       const notes=[];
-      const crash=result.mode==="macos-crashes";
+      const crash=result.mode==="macos-crashes", wer=result.mode==="wer";
+      if(wer){
+        const same=d["Rows with same SHA-256"], variants=d["Distinct hashes for report ID"];
+        if(same>1) notes[0]=same+" rows · same hash";
+        if(variants>1) notes[1]="Same ID · "+variants+" hashes";
+        if(d["Exception Code"]) notes[3]="Code "+d["Exception Code"];
+      }
+      if(crash || wer) notes[2]=r.time?r.time.slice(11,-1):d["Time basis"];
       if(crash){
         if(d.PID) notes[0]="PID "+d.PID;
         notes[1]=d["Clock review"] || d["Clock field"];
-        notes[2]=r.time?r.time.slice(11,-1):d["Time basis"];
         if(d.Exception) notes[3]=d.Signal;
       }
       if(result.mode==="launchd-schedules"){
@@ -248,11 +258,18 @@ function investigationPanel(cases){
       const cells=values.map((v,i)=>'<span><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=(crash?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const utc=crash?{"Time (UTC)":r.time || "Undated"}:{};
+      const review=(crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
+      const extra=crash || wer?{"Time (UTC)":r.time || "Undated"}:{};
+      if(wer){
+        if(result.value) extra["Matched fields"]=Object.keys(r.matches).join(", ");
+        for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
+          if(d[key]) extra[key]=d[key];
+      }
+      const compare=wer && d.ReportIdentifier && !r.matches.ReportIdentifier?
+        '<button type="button" class="werCompare">Compare this report ID</button>':"";
       return '<details class="reviewSource interfaceRow"><summary class="'+style+review+'">'+
         '<span>'+letter(r.case_index)+' R'+r.id+'</span>'+cells+warning+
-        '</summary>'+reviewFields({...r,event:{"Case record":r.id,...utc,...d}})+'</details>';
+        '</summary>'+compare+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
     }).join("");
   }
   function item(r){
@@ -344,6 +361,14 @@ function investigationPanel(cases){
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
       inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
+    if(result.mode==="wer") $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+      const button=el.querySelector(".werCompare");
+      if(button) button.onclick=()=>{
+        value.value=slice[i].details.ReportIdentifier;
+        value.focus();
+        value.form.requestSubmit();
+      };
+    });
     if(groups) $("traceRows").querySelectorAll(".ownerGroup").forEach((el,i)=>{
       el.ontoggle=()=>{
         const target=el.querySelector(".ownerEvidence");

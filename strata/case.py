@@ -18,7 +18,7 @@ from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, me
 from . import clock_settings, configured_names, network_profiles, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_accounts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
-from . import folder_coverage, gzip_logs, hosts_file, instants, memory_layout, raw_memory, registry_dhcp, registry_shutdown
+from . import folder_coverage, gzip_logs, hosts_file, instants, memory_layout, raw_memory, registry_dhcp, registry_shutdown, wer
 from .paths import build_paths, _valid as valid_reference
 
 ZONE = zone.KIND
@@ -52,10 +52,10 @@ HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
 HISTORY_SIDECARS = history_recovery.NAMES
-EXTRA = {**artifact_databases.READERS, packets.KIND: packets.read, device_history.BAGS: device_history.bags,
+EXTRA = {**artifact_databases.READERS, wer.KIND: wer.read, packets.KIND: packets.read, device_history.BAGS: device_history.bags,
          device_history.SYSTEM: device_history.system, ntfs_history.LOG: ntfs_history.logfile,
          ntfs_history.SHADOW: ntfs_history.shadows, ext4.KIND: ext4.read, apfs.KIND: apfs.read, **unix_artifacts.READERS}
-NAMES = {**artifact_databases.NAMES, "usrclass.dat": device_history.BAGS, "$logfile": ntfs_history.LOG,
+NAMES = {**artifact_databases.NAMES, "report.wer": wer.KIND, "usrclass.dat": device_history.BAGS, "$logfile": ntfs_history.LOG,
          "$logfile.bin": ntfs_history.LOG}
 READERS = {**EXTRA, "MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin": readers.recycle,
            "Shortcuts": readers.lnk, "Jump Lists": readers.jumps, "RecentDocs": readers.recent,
@@ -681,7 +681,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = path.rsplit("/", 1)[-1] or path  # Backslashes are literal on Unix.
         elif kind == EVENTS and meta.get("Category") == network_profiles.FAMILY:
             name = path  # A recorded profile label may itself contain slashes.
-        elif kind in (*unix_accounts.KINDS, hosts_file.KIND, unix_artifacts.mac_crashes.KIND,
+        elif kind in (*unix_accounts.KINDS, hosts_file.KIND, wer.KIND, unix_artifacts.mac_crashes.KIND,
                       unix_artifacts.mac_interfaces.KIND, unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
@@ -738,7 +738,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 if bin_reference:
                     meta["Paired $R NTFS reference"] = bin_reference
         stored = {**meta, **hive.details} if hive else meta
-        if provenance and kind in unix_artifacts.READERS:
+        if provenance and (kind in unix_artifacts.READERS or kind == wer.KIND):
             stored = {**meta, **provenance}
         if browser:
             stored = {**meta, **browser.fields}
@@ -803,15 +803,17 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             else:
                 size = f.seek(0, os.SEEK_END)
                 f.seek(0)
-                if kind == ZONE:
-                    if size > zone.LIMIT:
+                if kind in (ZONE, wer.KIND):
+                    limit = zone.LIMIT if kind == ZONE else wer.MAX_BYTES
+                    if size > limit:
                         db.execute("UPDATE sources SET bytes=? WHERE id=?", (size, sid))
-                        raise ValueError("Zone.Identifier exceeds the 64 KiB limit")
+                        raise ValueError("Zone.Identifier exceeds the 64 KiB limit" if kind == ZONE
+                                         else "WER report exceeds 1 MiB.")
                     # Parse exactly the bytes we hash, even for local exports.
                     from io import BytesIO
-                    raw = f.read(zone.LIMIT + 1)
+                    raw = f.read(limit + 1)
                     if len(raw) != size:
-                        raise ValueError("Incomplete Zone.Identifier stream")
+                        raise ValueError("Incomplete Zone.Identifier stream" if kind == ZONE else "Incomplete WER report.")
                     data = BytesIO(raw)
                     digest = hashlib.sha256(raw).hexdigest()
                 else:
@@ -1074,6 +1076,8 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
         # Volatility exports are deliberately supplied in an evidence folder.
         if not kind or kind in (MEMORY, ZONE, packets.KIND):
             continue
+        if kind == wer.KIND and name != raw_name:
+            continue
         if kind == ntfs_history.LOG and (folded != "$logfile" or not entity.startswith("ntfs:2:")):
             continue
         if kind == EVENTS and not evtx.supported_log(name):
@@ -1110,7 +1114,7 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
             partner = history_recovery.Inputs(history_logs.get(parent, []), valid)
         sibling = contents.get((parent, partner)) if kind == "Recycle Bin" and isinstance(partner, str) else None
         ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode,
-               provenance={"NTFS reference": entity} if kind == hosts_file.KIND else None,
+               provenance={"NTFS reference": entity} if kind in (hosts_file.KIND, wer.KIND) else None,
                bin_content=(lambda: stream(sibling)) if sibling else None, bin_reference=sibling,
                command_lines=command_lines, transcript_offset=transcript_offset, transcript_zone=transcript_zone)
 
