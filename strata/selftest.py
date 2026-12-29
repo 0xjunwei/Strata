@@ -480,6 +480,11 @@ def run():
         check(kept["snapshot"]["records"] == page["snapshot"]["records"][1:2]
               and not kept["snapshot"]["coverage"] and page["ticket"] not in review.selections,
               "offline preview selection")
+        link = review.action("demo", out, None, "attach", {"ticket": kept["ticket"], "client": "mcp",
+                             "acknowledged": True, "seconds": 60, "call_limit": 1})
+        check(review.access(link["token"], called=True) == kept["snapshot"]
+              and not review.action("demo", out, None, "status", {})["active"]
+              and kept["ticket"] not in review.selections, "single-request offline review link")
         versions = investigation.scan([out], "releases", "26100")["records"]
         check(len(versions) == 1 and versions[0]["time"] is None and versions[0]["details"]["UBR"] == 1234
               and versions[0]["locator"] == case.registry_version.KEY, "Windows SOFTWARE version declaration")

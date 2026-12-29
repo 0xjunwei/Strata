@@ -4,11 +4,13 @@ import shutil
 import sqlite3
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from email.message import Message
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 from strata import assistant, case, notebook, sample, timeline
@@ -287,6 +289,8 @@ class AssistantTests(unittest.TestCase):
         elsewhere = self.act("status", view="second")
         self.assertFalse(elsewhere["here"])
         self.assertEqual(elsewhere["calls"], 1)
+        self.assertEqual((link["seconds"], elsewhere["call_limit"]), (900, 20))
+        self.assertNotIn(approved["ticket"], json.dumps(elsewhere))
         self.assertNotIn(link["token"], json.dumps(elsewhere))
         self.assertEqual(self.act("disconnect"), {"active": False})
         with self.assertRaises(PermissionError):
@@ -307,6 +311,87 @@ class AssistantTests(unittest.TestCase):
             self.act("ask", config=self.config, acknowledged=True, question=self.question, ticket=ticket)
         self.assertEqual(self.act("status"), {"active": False})
         self.complete.assert_not_called()
+
+    def test_link_limits_require_supported_integers(self):
+        ticket = self.act("preview", scope="coverage")["ticket"]
+        for field in ("seconds", "call_limit"):
+            for value in (None, True, 1.0, 60.0, -1, 0, 2, 901, "60", [], {}):
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    self.act("attach", client="mcp", acknowledged=True, ticket=ticket, **{field: value})
+                self.assertEqual(self.act("status"), {"active": False})
+        self.complete.assert_not_called()
+
+    @patch.object(assistant, "time")
+    def test_short_links_do_not_extend_on_status_or_access(self, clock):
+        clock.monotonic.return_value = 1000
+        other = self.act("preview", view="other", scope="coverage")
+        ticket = self.act("preview", scope="coverage")["ticket"]
+        link = self.act("attach", client="mcp", ticket=ticket, acknowledged=True, seconds=60, call_limit=5)
+        clock.monotonic.return_value += 59
+        self.ai.access(link["token"])
+        self.assertEqual(self.act("status")["calls"], 0)
+        self.ai.access(link["token"], called=True)
+        self.assertEqual(self.act("status")["seconds"], 1)
+        clock.monotonic.return_value += 1
+        with self.assertRaises(PermissionError):
+            self.ai.access(link["token"])
+        with self.assertRaises(ValueError):
+            self.act("attach", client="mcp", ticket=ticket, acknowledged=True)
+        next_link = self.act("attach", view="other", client="mcp", ticket=other["ticket"],
+                             acknowledged=True, seconds=300, call_limit=100)
+        self.assertNotEqual(link["link_id"], next_link["link_id"])
+        with self.assertRaises(PermissionError):
+            self.ai.access(link["token"], called=True)
+        status = self.act("status")
+        self.assertEqual((status["seconds"], status["call_limit"], status["calls"]), (300, 100, 0))
+        self.complete.assert_not_called()
+
+    def test_only_one_concurrent_call_receives_last_snapshot(self):
+        preview = self.act("preview", scope="timeline")
+        link = self.act("attach", client="mcp", ticket=preview["ticket"], acknowledged=True, call_limit=1)
+        start = threading.Barrier(4, timeout=10)
+
+        def call():
+            start.wait()
+            try:
+                return self.ai.access(link["token"], called=True)
+            except PermissionError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = [pool.submit(call) for _ in range(4)]
+        self.assertCountEqual([f.result() for f in results], [preview["snapshot"], None, None, None])
+        self.assertEqual(self.act("status"), {"active": False})
+        with self.assertRaises(ValueError):
+            self.act("attach", client="mcp", ticket=preview["ticket"], acknowledged=True)
+        self.complete.assert_not_called()
+
+    def test_rejected_post_discards_only_small_unambiguous_bodies_with_a_deadline(self):
+        try:
+            http, _ = server(self.path)
+        except PermissionError as exc:
+            self.skipTest(f"Loopback bind denied: {exc}")
+        self.addCleanup(http.server_close)
+        finish = http.RequestHandlerClass.finish_rejection
+        for lengths, encoding in (([], False), (["5", "5"], False), (["-1"], False),
+                                  (["32769"], False), (["10"], True)):
+            request = Mock(headers=Message())
+            for length in lengths:
+                request.headers["Content-Length"] = length
+            if encoding:
+                request.headers["Transfer-Encoding"] = "chunked"
+            finish(request)
+            request.rfile.read1.assert_not_called()
+        request = Mock(headers=Message())
+        request.headers["Content-Length"] = "32768"
+        request.rfile.read1.return_value = bytes(8192)
+        with patch("strata.web.time") as clock:
+            clock.monotonic.side_effect = [1, 1.01, 1.11]
+            finish(request)
+        request.wfile.flush.assert_called_once()
+        request.connection.shutdown.assert_called_once()
+        request.rfile.read1.assert_called_once_with(8192)
+        self.assertLessEqual(request.connection.settimeout.call_args.args[0], 0.1)
 
     def test_manager_approves_only_local_requests_for_the_reviewed_view(self):
         manager = Manager(self.path.parent / "library")
@@ -330,6 +415,17 @@ class AssistantTests(unittest.TestCase):
                 response = conn.getresponse()
                 self.assertEqual(response.status, expected)
                 return json.loads(response.read())
+
+        # A denied client can read the refusal even if it hasn't sent the body yet.
+        with closing(HTTPConnection("127.0.0.1", http.server_port, timeout=5)) as conn:
+            conn.putrequest("POST", urlsplit(url).path + view + "preview")
+            conn.putheader("Content-Length", "8")
+            conn.putheader("Content-Type", "application/json")
+            conn.endheaders()
+            response = conn.getresponse()
+            self.assertEqual(response.status, 403)
+            self.assertEqual(response.getheader("Connection"), "close")
+            self.assertEqual(json.loads(response.read()), {})
 
         selection = post(view + "preview", {"scope": "timeline", "filters": {"time_scope": "dated"}})
         local = dict(ticket=selection["ticket"], index=0, radius=86400, offset=0)
@@ -373,6 +469,16 @@ class AssistantTests(unittest.TestCase):
         post(view + "nearby", local, 400)
         self.complete.assert_not_called()
         self.models.assert_not_called()
+
+        fresh = post(view + "preview", {"scope": "coverage"})
+        approved = post(view + "attach", dict(ticket=fresh["ticket"], client="mcp",
+                                              acknowledged=True, seconds=60, call_limit=1))
+        tool(403, Origin="https://example.invalid")
+        self.assertEqual(post(view + "status", {})["calls"], 0)
+        # Invalid arguments still consume a tool request.
+        self.assertTrue(tool(200)["result"]["isError"])
+        tool(404, "strata_summary")
+        self.assertEqual(post("api/assistant-status", {}), {"active": False})
 
         choice = post(view + "preview", {"scope": "record", "id": self.download["id"]})
         request = {"config": self.config, "question": self.question, "ticket": choice["ticket"]}

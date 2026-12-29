@@ -100,23 +100,37 @@ const reviewSelection=(()=>{
           </details>
           <details id="aiRaw" hidden><summary>Inspect exact evidence JSON</summary><pre id="aiJSON" dir="ltr"></pre></details>
         </div>
-        <div class="panel aiActions">
+        <div class="panel aiActions" id="aiActions">
           <div id="aiPrompt" hidden>
             <label>Question<textarea id="aiQuestion" rows="3" maxlength="2000" spellcheck="false" autocomplete="off" placeholder="What changed, and which records support that conclusion?"></textarea></label>
             <button id="aiPlan" class="subtle">Find records using my question</button>
             <p>This optional search sends the question and available filter names first. Review the results before asking the model to analyze them.</p>
           </div>
+          <fieldset id="aiLimits" aria-describedby="aiLimitHelp">
+            <legend>Private link limits</legend>
+            <div>
+              <label>Expires after<select id="aiDuration" autocomplete="off">
+                <option value="60">1 minute</option><option value="300">5 minutes</option>
+                <option value="900" selected>15 minutes</option>
+              </select></label>
+              <label>Tool requests<select id="aiCallLimit" autocomplete="off">
+                <option value="1">1 request</option><option value="5">5 requests</option>
+                <option value="20" selected>20 requests</option><option value="100">100 requests</option>
+              </select></label>
+            </div>
+            <p id="aiLimitHelp">Access ends at the first limit. Invalid calls count. One call can return several records.</p>
+          </fieldset>
           <label class="aiCheck consent"><input type="checkbox" id="aiConsent" autocomplete="off"><span id="aiConsentText"></span></label>
           <button id="aiSubmit" class="primary">Create private link</button>
           <p id="aiHelp"></p>
-          <div id="aiMessage" role="status" hidden></div>
         </div>
+        <div id="aiMessage" role="status" hidden></div>
         <div class="panel aiAnswer" id="aiAnswer" hidden><h2>Model response</h2>
           <p>Verify every claim against the original evidence. A citation only identifies a supplied record.</p>
           <div id="aiText"></div>
         </div>
         <div class="panel aiLink" id="aiLink" hidden>
-          <h2 id="aiLinkTitle">Attach your agent</h2><p id="aiSteps"></p>
+          <h2 id="aiLinkTitle" tabindex="-1">Attach your agent</h2><p id="aiRemaining"></p><p id="aiSteps"></p>
           <label>Private MCP URL<input id="aiURL" readonly autocomplete="off" spellcheck="false"></label>
           <button id="copyURL">Copy URL</button>
           <div id="aiCommandGroup"><label id="aiCommandLabel">Single-session command</label>
@@ -131,6 +145,7 @@ const reviewSelection=(()=>{
     </div>`;
 
   let selectedId, ticket, snapshot, combinedPage, pending=false, linked=false, timer, first=true;
+  let localLink=null, statusRevision=0;
   const client=()=>$("aiClient").value;
   const agent=()=>["codex","claude","mcp"].includes(client());
   const clients={codex:"Codex",claude:"Claude Code",mcp:"your MCP client",local:"your local server",
@@ -165,6 +180,9 @@ const reviewSelection=(()=>{
       $("aiCancel").disabled=pending;
       for(const input of $("aiPickRows").querySelectorAll("input")) input.disabled=pending;
     }
+    $("aiActions").hidden=agent() && (!ticket || linked);
+    $("aiLimits").hidden=!agent();
+    $("aiDuration").disabled=$("aiCallLimit").disabled=pending || picking || linked;
     $("aiSubmit").disabled=pending || !ticket || !ack || (agent()?linked:!$("aiQuestion").value.trim());
     $("listModels").disabled=pending || !ack;
     $("aiPlan").disabled=pending || !ack || !$("aiQuestion").value.trim();
@@ -349,7 +367,7 @@ const reviewSelection=(()=>{
       local?"Use a local OpenAI-compatible server. LM Studio commonly uses port 1234. Confirm the server runs offline and does not forward data.":
       "Requests go to "+(client()==="openai"?"api.openai.com":"api.anthropic.com")+". API billing and retention settings apply. STRATA does not save your key.";
     $("aiConsentText").textContent="I’ve checked retention requirements and have permission to share with "+clients[client()] +".";
-    $("aiSubmit").textContent=mcp?"Create 15-minute link":"Send question and reviewed evidence";
+    $("aiSubmit").textContent=mcp?"Create private link":"Send question and reviewed evidence";
     $("aiHelp").textContent=mcp?"Only the reviewed selection is accessible through this link. No model request is made by STRATA.":
       "Each request stands alone. STRATA sends the question, a fixed analysis prompt and the exact evidence shown above.";
     message();controls();
@@ -566,7 +584,6 @@ const reviewSelection=(()=>{
     $("aiCommand").value=codex?'codex -s read-only -c "mcp_servers.strata_review.url=\''+url+'\'"':
       "claude --strict-mcp-config --mcp-config '"+JSON.stringify({mcpServers:{strata_review:{type:"http",url}}})+"'";
     $("aiCopyState").textContent="";
-    $("aiLink").scrollIntoView({block:"nearest"});
   }
   async function copy(id){
     $(id).focus();$(id).select();
@@ -576,25 +593,48 @@ const reviewSelection=(()=>{
     $("aiCopyState").textContent=success?"Copied. Keep this private.":"Text selected. Use your system copy shortcut.";
   }
   function sharing(state){
+    ++statusRevision;
+    if(localLink && (!state.active || localLink.id!==state.link_id)){
+      const retired=localLink.ticket===ticket;
+      localLink=null;
+      const returnFocus=$("aiLink").contains(document.activeElement);
+      $("aiLink").hidden=true;
+      $("aiURL").value=$("aiCommand").value="";
+      $("aiRemaining").textContent=$("aiCopyState").textContent="";
+      if(retired){
+        invalidate();
+        $("aiSummary").textContent="The private link ended. Refresh the preview before sharing again.";
+        if(returnFocus && !pending) $("aiPreview").focus();
+      }
+    }
     linked=state.active;
     $("sharing").hidden=!linked;
     clearTimeout(timer);
     if(linked){
       const label=state.combined?"Masked combined page":"AI link";
+      const remaining=quantity(state.call_limit-state.calls,"tool request")+" left · "+
+        (state.seconds<60?"Under 1 min":Math.ceil(state.seconds/60)+" min")+" remaining";
       $("agentState").textContent=label+(state.here?" for this view":" in another view")+" · "+
-        clients[state.client]+" · "+quantity(state.records,"record")+" · "+quantity(state.calls,"tool request")+" · "+Math.ceil(state.seconds/60)+" min left";
+        clients[state.client]+" · "+quantity(state.records,"record")+" · "+remaining;
+      if(localLink) $("aiRemaining").textContent=remaining;
       $("aiState").textContent=state.combined?"Link enabled · fixed combined page":"Link enabled · fixed selection";
       timer=setTimeout(refresh,Math.min(8000,Math.max(1000,state.seconds*1000)));
-    }else{
-      $("aiState").textContent="No active link";
-      $("aiLink").hidden=true;
-      $("aiURL").value=$("aiCommand").value="";
-    }
+    }else $("aiState").textContent="No active link";
     controls();
   }
   async function refresh(){
-    try{sharing(await post("status"));}
-    catch{if(linked) $("agentState").textContent="Link status unknown. Check STRATA before leaving this case.";}
+    const revision=++statusRevision;
+    try{
+      const state=await post("status");
+      if(revision===statusRevision) sharing(state);
+    }catch{
+      if(linked && revision===statusRevision){
+        $("agentState").textContent="Link status unknown. Check STRATA before leaving this case.";
+        $("aiRemaining").textContent="Link status unknown.";
+        clearTimeout(timer);
+        timer=setTimeout(refresh,8000);
+      }
+    }
   }
   $("endLink").onclick=async()=>{
     if(!linked) return;
@@ -614,6 +654,7 @@ const reviewSelection=(()=>{
   };
   for(const id of ["aiPaths","aiCitations","aiDetails","aiCoverage"]) $(id).onchange=invalidate;
   $("aiConsent").onchange=controls;
+  $("aiDuration").onchange=$("aiCallLimit").onchange=resetAck;
   $("aiBase").oninput=forget;
   $("aiQuestion").oninput=controls;
   $("aiKey").oninput=resetAck;
@@ -639,10 +680,14 @@ const reviewSelection=(()=>{
   },"Requesting a search filter with the question only…");
   $("aiSubmit").onclick=()=>run(async()=>{
     if(agent()){
-      const result=await post("attach",{client:client(),ticket,acknowledged:check("aiConsent")});
+      const selected=ticket;
+      const result=await post("attach",{client:client(),ticket:selected,acknowledged:check("aiConsent"),
+        seconds:Number($("aiDuration").value),call_limit:Number($("aiCallLimit").value)});
+      localLink={id:result.link_id,ticket:selected};
       showLink(result.url);
-      sharing({active:true,here:true,seconds:result.seconds,client:client(),calls:0,
-        combined:!!snapshot.combined,records:snapshot.records.length});
+      sharing({active:true,here:true,seconds:result.seconds,client:client(),calls:0,call_limit:result.call_limit,
+        link_id:result.link_id,combined:!!snapshot.combined,records:snapshot.records.length});
+      $("aiLinkTitle").focus();
     }else{
       $("aiAnswer").hidden=true;
       const result=await post("ask",{...request(),ticket});

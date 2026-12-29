@@ -1493,7 +1493,7 @@ Each case and artifact group links to its earliest and latest indexed UTC readin
 
 **Inspect exact tie** shows other records at the same indexed instant. It selects the earliest tie across cases when available, otherwise the earliest tie in the preview. Equal times can reflect rounding or copies of the same evidence. They cannot establish order, identity or independent corroboration.
 
-An approved MCP client can call `strata_clock_coverage` with `{}` and page through groups in first appearance order with `offset` and `limit` (up to ten). Follow `next_offset` until null. Counts cover all preview records. A coverage-only selection contains no individual readings. Use the ID and any case letter from `tie_example` with `strata_nearby` and `radius_seconds` set to zero. The summary omits paths, hashes, locators, notes and parser details. Even masked times can reveal sensitive patterns. Check retention before connecting a client. Disconnecting or expiry after 15 minutes ends access but cannot recall data already shared.
+An approved MCP client can call `strata_clock_coverage` with `{}` and page through groups in first appearance order with `offset` and `limit` (up to ten). Follow `next_offset` until null. Counts cover all preview records. A coverage-only selection contains no individual readings. Use the ID and any case letter from `tie_example` with `strata_nearby` and `radius_seconds` set to zero. The summary omits paths, hashes, locators, notes and parser details. Even masked times can reveal sensitive patterns. Check retention before connecting a client. Disconnecting or reaching either link limit ends access. The client may retain anything it has already received.
 
 ### Find nearby times within a preview
 
@@ -1513,11 +1513,15 @@ The preview contains only the current page (up to 75 records and 96 KiB). Each r
 * Use `strata_search` with `{"case":"A","source_group":"S1"}` to check an exact source SHA-256 match. Copies and multiple volumes can share the same hash.
 * Use `{"host_group":"H1"}` to find an exact, case-sensitive computer name match from supported Windows events, PowerShell transcripts or Linux authentication logs. Verify host identity independently.
 
-Labels appear only for values shared across cases on this page. They are leads and can change with each selection. A missing label cannot rule out a match elsewhere. Changing the page clears approval for a new preview. An existing link keeps its frozen selection until disconnected or its 15 minutes expire.
+Labels appear only for values shared across cases on this page. They are leads and can change with each selection. A missing label cannot rule out a match elsewhere. Changing the page clears approval for a new preview. An existing link keeps its frozen selection until disconnected or either link limit is reached.
 
 ### Use an existing Codex or Claude Code login
 
-Choose **Codex**, **Claude Code** or **Other MCP client** and create a 15-minute link. STRATA serves a frozen read-only selection through the [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) on the same computer. STRATA never handles your subscription token. You ask questions inside your signed-in client, subject to that client’s account permissions and usage limits.
+Choose **Codex**, **Claude Code** or **Other MCP client**. Review the masked selection and set **Private link limits** before approving. Choose 1, 5 or 15 minutes and 1, 5, 20 or 100 tool requests. The defaults are 15 minutes and 20 requests. Changing either limit clears consent.
+
+The link ends at the first limit or on **Disconnect**. Each authenticated `tools/call` counts even if its arguments are invalid. Initialization and tool discovery are free and never extend the deadline. One request may return several records, so narrow the preview first. The server checks both limits immediately, even between status updates. An admitted request can finish after closure. Review a fresh preview to reconnect. Ending access cannot erase client copies.
+
+STRATA serves a frozen read-only selection through the [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) on the same computer. STRATA never handles your subscription token. You ask questions inside your signed-in client, subject to that client’s account permissions and usage limits.
 
 * For [Codex](https://developers.openai.com/codex/mcp/), add a Streamable HTTP server in MCP settings with the displayed URL, or copy the single-session CLI command. Use your own signed-in ChatGPT account.
 * For [Claude Code](https://code.claude.com/docs/en/mcp), copy the single-session command into a terminal in an empty directory. It supplies the link using the [inline MCP configuration option](https://code.claude.com/docs/en/cli-reference). Use a shell that preserves the quoted JSON.

@@ -675,6 +675,64 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("Open record in case B", opened.inner_text())
                 self.assertTrue(opened.locator("summary").evaluate("e=>e===document.activeElement"))
 
+    def test_private_link_limits(self):
+        from http.client import HTTPConnection
+        from urllib.parse import urlsplit
+
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.press("#reviewPage:visible", "Enter")
+                page.wait_for_selector("#aiConsent:enabled")
+                for name, initial, short in (("aiDuration", "900", "60"), ("aiCallLimit", "20", "1")):
+                    page.press("#aiConsent:enabled", "Space")
+                    self.assertTrue(page.is_enabled("#aiSubmit"))
+                    self.assertEqual(page.input_value("#"+name), initial)
+                    page.press("#"+name+" + .ftChoice", "Enter")
+                    page.keyboard.press("Home")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value("#"+name), short)
+                    self.assertFalse(page.is_checked("#aiConsent"))
+                    self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#aiConsent", "Space")
+                page.press("#aiSubmit:enabled", "Enter")
+                page.wait_for_selector("#endLink")
+                self.assertTrue(page.is_hidden("#aiLimits"))
+                self.assertTrue(page.locator("#aiLinkTitle").evaluate("e=>e===document.activeElement"))
+                self.assertIn("1 tool request left", page.inner_text("#agentState"))
+                self.assertIn("1 tool request left", page.inner_text("#aiRemaining"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                endpoint = urlsplit(page.input_value("#aiURL"))
+                self.assertTrue(endpoint.netloc == urlsplit(self.base).netloc and endpoint.path.startswith("/mcp/"))
+                payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "strata_summary", "arguments": {}}}
+                with closing(HTTPConnection("127.0.0.1", endpoint.port, timeout=5)) as conn:
+                    conn.request("POST", endpoint.path, json.dumps(payload), {"Content-Type": "application/json"})
+                    self.assertFalse(json.loads(conn.getresponse().read())["result"]["isError"])
+                page.evaluate("window.dispatchEvent(new Event('pageshow'))")
+                page.wait_for_selector("#endLink", state="hidden")
+                self.assertTrue(page.is_hidden("#aiActions"))
+                self.assertFalse(page.input_value("#aiURL") or page.input_value("#aiCommand"))
+                self.assertIn("private link ended", page.inner_text("#aiSummary"))
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                page.press("#aiPreview", "Enter")
+                page.wait_for_selector("#aiChoose:enabled")
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                page.press("#aiConsent", "Space")
+                page.press("#aiSubmit", "Enter")
+                page.wait_for_selector("#endLink")
+                page.goto(self.base)
+                page.wait_for_selector("#stopAgent")
+                self.assertIn("1 tool request left", page.inner_text("#managerLinkStatus"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#stopAgent", "Enter")
+                page.wait_for_selector("#managerAgent", state="hidden")
+
     def test_combined_mcp_page(self):
         for width in (340, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:

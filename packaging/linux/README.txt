@@ -17,7 +17,8 @@ Use Enter path in the manager if the picker is unavailable.
 
 AI review starts disconnected. Verify your authorization and Zero Data
 Retention requirements before connecting a model or sharing the private
-15-minute agent link. STRATA cannot check client or provider retention.
+agent link. Choose how long it lasts and how many tool requests to allow.
+STRATA cannot check client or provider retention.
 If you need to work offline, keep the link off and do not send prompts.
 Findings are stored in a separate plaintext .findings.sqlite in the case
 library. Back it up separately from the case database.
