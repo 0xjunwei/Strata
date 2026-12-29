@@ -793,3 +793,16 @@ test("APFS inode labels use little-endian bytes and keep directory clocks separa
   assert.ok(!page.apfsInodeClock({...row,action:"APFS directory entry added"}));
   assert.ok(!page.apfsInodeClock({...row,kind:"Linux ext4 metadata"}));
 });
+
+test("Journal v3 labels preserve stored bytes, separate sentinel IDs and escape source fields", () => {
+  const id="0800000000000300abcdef0123456789", parent="05000000000001000000000000000000";
+  const row={kind:"USN Journal",entity:"usn3:1:"+id,action:"Rename · old name",path:"a.txt",
+    details:JSON.stringify({"USN version":"3.0","File ID bytes":id,"Parent ID bytes":parent})};
+  const text=page.eventLabel(row,true);
+  for(const field of ["USN v3.0",id,"Parent "+parent]) assert.ok(text.includes(field));
+  assert.doesNotMatch(text,/NTFS/);
+  const invalid=page.eventLabel({...row,entity:"usn3:1:row-0",
+    details:JSON.stringify({"USN version":"3.<x>","Parent ID bytes":"<img>","ID status":"unusable"})},true);
+  assert.match(invalid,/Ungrouped/);
+  assert.doesNotMatch(invalid,/<img>|<x>/);
+});

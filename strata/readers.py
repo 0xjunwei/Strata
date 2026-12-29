@@ -118,8 +118,13 @@ REASONS = {
 }
 
 
+# FILE_ID_128 is a byte array, not an NTFS segment/sequence or a GUID.
+_USN_HEADERS = {2: struct.Struct("<QQqQIIIIHH"), 3: struct.Struct("<16s16sqQIIIIHH")}
+UNUSABLE_IDS = ("00" * 16, "ff" * 16)
+
+
 def usn(f, emit, warn, *, check=lambda: None):
-    """Read USN v2. Stop at the page boundary if a record length cannot be trusted."""
+    """Read USN v2 and v3. Stop at the page boundary if a record length cannot be trusted."""
     last_usn = None
     gap_start = None
     # NTFS retains logical offsets when old journal pages roll off.
@@ -152,19 +157,23 @@ def usn(f, emit, warn, *, check=lambda: None):
                 if length < 8 or length % 8 or pos + length > len(page):
                     raise ValueError("Invalid or truncated record length")
                 data = page[pos:pos+length]
-                if version != 2:
+                header = _USN_HEADERS.get(version)
+                if header is None:
                     warn(f"Unsupported USN v{version} at offset {offset}")
                     pos += length
                     continue
-                file_id, parent, number, ticks, mask, source, sid, attrs, n, start = struct.unpack_from(
-                    "<QQqQIIIIHH", data, 8)
+                if length < 8 + header.size:
+                    raise ValueError(f"Truncated USN v{version} header")
+                file_id, parent, number, ticks, mask, source, sid, attrs, n, start = header.unpack_from(data, 8)
                 locator = f"USN {number} · offset {offset}"
-                # The complete v2 header and aligned length fit this page. A bad
+                # The complete fixed header and aligned length fit this page. A bad
                 # filename cannot justify scanning inside the record for a new one.
                 try:
-                    if start < 60 or start % 2 or not n or n % 2 or start + n > length:
+                    if start < 8 + header.size or start % 2 or not n or n % 2 or start + n > length:
                         raise ValueError("Invalid filename bounds")
                     name = data[start:start+n].decode("utf-16-le")
+                    if version == 3 and any(c in name for c in ("\\", "/", "\0")):
+                        raise ValueError("Invalid filename component")
                 except ValueError as exc:
                     reason = "Invalid UTF-16 filename" if isinstance(exc, UnicodeDecodeError) else str(exc)
                     warn(f"{locator} · {reason}. Skipped record of {length} bytes")
@@ -176,11 +185,22 @@ def usn(f, emit, warn, *, check=lambda: None):
                 actions = [label for bit, label in REASONS.items() if mask & bit]
                 if mask & ~sum(REASONS):
                     actions.append("Other change")
-                meta = {"Parent reference": ref(parent), "Reason mask": hex(mask),
-                        "Attributes": hex(attrs), "Source info": hex(source), "Security ID": sid,
-                        "Record length": length, "USN": number}
+                meta = {"Reason mask": hex(mask), "Attributes": hex(attrs), "Source info": hex(source),
+                        "Security ID": sid, "Record length": length, "USN": number}
+                if version == 3:
+                    identity = file_id.hex()
+                    meta.update({"USN version": f"3.{minor}", "File ID bytes": identity,
+                                 "Parent ID bytes": parent.hex(), "USN": str(number),
+                                 "Filename offset": start, "Filename bytes": n,
+                                 "ID basis": "128-bit IDs in stored byte order. No MFT or parent path inference."})
+                    if identity in UNUSABLE_IDS:
+                        warn(f"{locator} · Unusable USN v3 file ID. Observation kept separately.")
+                        meta["ID status"] = "All zero or all ones. No grouping."
+                else:
+                    identity = ref(file_id)
+                    meta["Parent reference"] = ref(parent)
                 time = _filetime(ticks, meta, warn, locator)
-                emit(name, " + ".join(actions) or "Journal record", locator, meta, identity=ref(file_id), time=time)
+                emit(name, " + ".join(actions) or "Journal record", locator, meta, identity=identity, time=time)
                 pos += length
             except (ValueError, OverflowError, struct.error) as exc:
                 warn(f"Offset {offset}: {exc}. Skipped remainder of page")

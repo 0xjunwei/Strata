@@ -11,7 +11,7 @@ from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+SOURCE_FILTERS = EVENT_FILTERS | {"usn_file_id", "host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
                                  "link_anchor", "link_key", "ext4_owner", "inode_owner"}
 
 PAGE_SIZE = 75
@@ -373,7 +373,7 @@ def _filter(db, args, *, times_only=False):
                                    "AND fold_provider(e.details -> '$.Provider')=?"))
         params.append(provider.casefold())
         conditions["provider"] = provider
-    for key in ("kind", "activity", "status", "start", "end", "q", "file", "reference",
+    for key in ("kind", "activity", "status", "start", "end", "q", "file", "reference", "usn_file_id",
                 "family", "event_id", "record_id", "principal", "ip", "detail"):
         value = args.get(key)
         if key in SOURCE_FILTERS and key in args and (not isinstance(value, str) or not value.strip()):
@@ -442,6 +442,12 @@ def _filter(db, args, *, times_only=False):
         elif key == "file":
             value = int(value)
             clauses.append("e.entity=(SELECT entity FROM files WHERE id=?)")
+            params.append(value)
+        elif key == "usn_file_id":
+            value = value.lower()
+            if not re.fullmatch(r"[0-9a-f]{32}", value) or value in case.readers.UNUSABLE_IDS:
+                raise ValueError("Enter 32 hexadecimal digits from a USN v3 file ID, excluding all zeros or all Fs.")
+            clauses.append("""s.kind='USN Journal' AND e.entity='usn3:'||s.id||':'||?""")
             params.append(value)
         elif key == "reference":
             if not re.fullmatch(r"[0-9]{1,15}:[0-9]{1,5}", value):

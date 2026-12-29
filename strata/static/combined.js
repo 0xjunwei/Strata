@@ -53,11 +53,12 @@
               <option value="shared">Shared hashes only</option>
             </select></label>
             <label>Details contain<input name="detail" spellcheck="false" placeholder="Hash, URL or logon ID"></label>
+            <label class="journalFileID">USN v3 file ID<input name="usn_file_id" title="32 hexadecimal digits in stored order" placeholder="32 hex digits in stored order" pattern="[0-9a-fA-F]{32}" spellcheck="false" autocomplete="off"></label>
           </div>
           <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept. For clock differences, compare up to 25,000 PowerShell transcript rows.</p>
           <p id="combinedHostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
           <p id="combinedUidScope">Unix UID matches PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
-          <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. Search details to compare a value across sources.</p>
+          <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. USN v3 file IDs are local to a journal. Verify the source before linking matches.</p>
         </details>
         <div class="mergeRun">
           <button id="combinedRun" type="submit">Build timeline</button>
@@ -236,6 +237,8 @@
     return esc(value);
   }
   function eventLabel(r){
+    if(r.kind==="USN Journal" && r.entity?.startsWith("usn3:"))
+      return '<span class="mergeContext">'+esc(ident(r.entity))+'</span>';
     if(apfsInodeClock(r)){
       try{
         return '<span class="mergeContext">'+apfsOwnerContext(JSON.parse(r.details)).join(" · ")+'</span>';

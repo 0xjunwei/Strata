@@ -269,6 +269,10 @@ def _record(index, row, data, roles, mode):
         details.update(report.hive_fields(data, "SOFTWARE"))
     if kind in case.clock_settings.KINDS:
         details = case.clock_settings.citation(kind, data)
+    if kind == "USN Journal" and entity.startswith("usn3:"):
+        details.update({k: str(data[k]) for k in ("USN version", "File ID bytes", "Parent ID bytes", "ID basis",
+                        "ID status", "Filename offset", "Filename bytes", "Record length", "FILETIME", "FILETIME status",
+                        "Attributes", "Source info", "Security ID") if type(data.get(k)) in (str, int)})
     if kind == case.configured_names.WINDOWS:
         details.update({k: str(data[k]) for k in (*case.configured_names.FIELDS, "Select Current")})
         details.update(report.hive_fields(data, "SYSTEM"))
@@ -327,7 +331,7 @@ def _record(index, row, data, roles, mode):
 
 
 def _related(db, refs):
-    # Follow an NTFS segment AND sequence only inside this volume's case.
+    # Follow a full NTFS reference within this case or an opaque v3 ID within its source.
     if not refs:
         return
     history = case._has_paths(db)
@@ -336,7 +340,8 @@ def _related(db, refs):
     slots = ",".join("?" for _ in refs)
     yield from db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,e.details,
         {columns},s.path,s.sha256,e.entity FROM events e JOIN sources s ON s.id=e.source_id {join}
-        WHERE e.entity IN ({slots}) AND s.kind IN ('MFT','USN Journal')""", tuple(refs))
+        WHERE e.entity IN ({slots}) AND s.kind IN ('MFT','USN Journal')
+        AND (e.entity LIKE 'ntfs:%' OR (s.kind='USN Journal' AND e.entity LIKE 'usn3:'||s.id||':%'))""", tuple(refs))
 
 
 def _annotate_tree(record, stack):
@@ -471,7 +476,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     if data is None:
                         stats["ambiguous"] += 1
                         continue
-                    roles = {"Same case NTFS reference": row[-1]} if related else _match(mode, key, row, data)
+                    if related:
+                        role = "Same journal USN v3 file ID" if row[-1].startswith("usn3:") else "Same case NTFS reference"
+                        roles = {role: row[-1]}
+                    else:
+                        roles = _match(mode, key, row, data)
                     if not roles:
                         continue
                     record = _record(index, row, data, roles, mode)
@@ -484,10 +493,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     size += len(json.dumps(record))
                     if len(results) >= LIMIT or size > MAX_BYTES:
                         raise ValueError("Over 2,000 rows or 12 MiB. Narrow the selection or use the timeline.")
-                    if record["reference"] and re.fullmatch(r"ntfs:[0-9]+:[1-9][0-9]*", row[-1]):
+                    if record["reference"] and re.fullmatch(
+                            r"ntfs:[0-9]+:[1-9][0-9]*|usn3:[1-9][0-9]*:[a-f0-9]{32}", row[-1]):
                         refs.add(row[-1])
                         if len(refs) > 256:
-                            raise ValueError("Over 256 NTFS references. Choose a more specific path.")
+                            raise ValueError("Over 256 file references. Choose a more specific path.")
                     if mode in inode_owners.MODES:
                         # Group inside one case and source only. Preserve all clock observations.
                         owner_inodes.add((row[1], row[10], row[11], data["Inode"], data["Inode byte offset"]))

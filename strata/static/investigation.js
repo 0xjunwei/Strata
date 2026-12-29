@@ -92,7 +92,7 @@ function investigationPanel(cases){
     return '<section><strong>'+letter(i)+' '+literal(c.title)+'</strong>'+
       (c.shadow?'<p>Shadow copy · '+reviewTime(c.shadow.created)+'<br>'+literal(c.shadow.id)+'</p>':"")+
       '<p>'+num(c.direct)+countLabel+
-      (c.related?' · '+num(c.related)+' by NTFS reference':'')+' · '+num(c.undated)+' undated</p>'+
+      (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>'+
       (c.inode_count!=null?'<p class="inodeTotals">'+num(c.inode_count)+(c.inode_count===1?" inode":" inodes")+" · "+
         num(c.path_count)+(c.path_count===1?" path":" paths")+' within matches</p>':"")+
       (stages?'<div class="traceStages">'+stages+'</div>':"")+
@@ -159,7 +159,7 @@ function investigationPanel(cases){
       [r.stages.join(" · "),fields,packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
         packet && d["Transport payload bytes"]+" payload bytes",endpoints && endpoints!==r.path && endpoints,
         d.ServiceName,d["Transfer state"],d["Decode warning"]];
-    const event={"Case record":r.id,"Time (UTC)":r.time,"NTFS reference":r.reference,
+    const event={"Case record":r.id,"Time (UTC)":r.time,"File grouping":r.reference,
       "Historical path":r.historical_path,"Path status":r.path_status,...r.matches,...d};
     return '<article><div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
       '<time>'+reviewTime(r.time)+'</time></div>'+

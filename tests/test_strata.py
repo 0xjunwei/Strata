@@ -258,8 +258,8 @@ class CaseTests(unittest.TestCase):
 
     def test_unsupported_journal_and_precision(self):
         warnings = []
-        readers.usn(io.BytesIO(struct.pack("<IHH", 8, 3, 0)), self.fail, warnings.append)
-        self.assertIn("Unsupported USN v3", warnings[0])
+        readers.usn(io.BytesIO(struct.pack("<IHH", 8, 4, 0)), self.fail, warnings.append)
+        self.assertIn("Unsupported USN v4", warnings[0])
         self.assertEqual(readers.utc(sample.stamp("00:00")+9), "2026-03-12T00:00:00.0000009Z")
 
     def test_automatic_jump_list_compound_stream(self):

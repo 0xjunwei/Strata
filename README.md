@@ -380,6 +380,14 @@ Select **Explore demo case** in the case manager. A fresh demo contains 86 synth
 
 File history, Case timeline and Combined timeline show the full fractional second stored in the index. The digits after the decimal point may wrap below the whole seconds. Compare the source clock and time basis in the record details. Trailing zeroes in a normalized UTC timestamp do not establish the precision of the original clock.
 
+### Follow a Windows USN v3 file ID
+
+Import a raw, page-aligned `$J` as an extracted artifact. Open a change in **Case timeline**. Copy **File ID bytes** from the record, expand **Time coverage** and paste the 32 hexadecimal digits into **USN v3 file ID**. Keep the UTC range empty to include undated changes. **Open file history** follows that ID through different recorded names in the same journal. A filename investigation also checks these references within each case.
+
+STRATA reads [Microsoft’s USN_RECORD_V3](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-usn_record_v3) using the stored filename offset and length. The two 16-byte identifiers are shown in stored byte order. The filter matches the file ID only. A parent ID, an NTFS record and sequence, or the first eight bytes alone cannot establish a match. All-zero and all-ones file IDs remain separate observations with warnings. The recorded name stays visible with unresolved path status. An opaque record interrupts reconstruction of older v2 parent chains.
+
+**Combined timeline → More filters** compares the same bytes across cases and findings. Check the source hash, journal offset and volume independently. Matching IDs across cases are leads. A security ID does not identify the actor. This reader supports v2 and v3 entries in 4 KiB journal pages. It does not parse v4 extents or mount ReFS volumes. Reimport into a new case to examine previously skipped records.
+
 ## Build a timeline across cases
 
 In the case manager, open the first case. Choose **Combined timeline → Case to add → Add case**. Select two to eight cases in total, including the open one. Review each title and case letter. Expand a row and search its fields for a clock, identifier or warning. This search affects only that row. **Source and verification** identifies what was hashed, including the main browser database or a Zone.Identifier stream. **Finding** keeps analyst notes separate from the recorded fields. **Open record in case** returns you to the original case for a bookmark or note.
@@ -1462,7 +1470,7 @@ STRATA checks selected CSV files against the inspected file metadata through imp
 
 ## Import an extracted collection
 
-A FILETIME outside the supported UTC range in an MFT snapshot, USN v2 record or Recycle Bin metadata is retained as raw decimal ticks with a warning. Check **Evidence coverage** and the record locator. STRATA keeps the remaining fields and continues with the next bounded observation. A damaged journal record length can still prevent safe reading until the next page.
+A FILETIME outside the supported UTC range in an MFT snapshot, USN v2 or v3 record or Recycle Bin metadata is retained as raw decimal ticks with a warning. Check **Evidence coverage** and the record locator. STRATA keeps the remaining fields and continues with the next bounded observation. A damaged journal record length can still prevent safe reading until the next page.
 
 Use a directory of extracted files, preserving profile, volume and Recycle Bin folder context. Only supply artifacts from one volume and one acquisition. The importer rejects duplicate MFTs or journals but cannot independently verify that the remaining artifacts share a volume. It scans recursively by filename and skips symbolic links. Supply the journal's **named $J stream** as a separate file.
 
@@ -1500,7 +1508,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Input | What is extracted | Limits |
 | --- | --- | --- |
 | `$MFT`, `$MFT.bin`, `mft.bin` | Non-DOS file names, parent references, allocation state, $SI and $FN timestamps | Starts at record zero. Supports common 1, 2 and 4 KiB records with 512-byte fixups. Metadata appears under undated snapshots. |
-| `$J`, `$J.bin`, `$UsnJrnl:$J`, `$UsnJrnl_$J`, `$UsnJrnl.$J` | USN v2 names, file and parent IDs, times, change flags and offsets | Expects 4 KiB journal pages. Invalid filename bounds or encoding skip that record with a warning. An invalid record length stops parsing until the next page. Unsupported versions generate warnings. One record may combine multiple reasons. |
+| `$J`, `$J.bin`, `$UsnJrnl:$J`, `$UsnJrnl_$J`, `$UsnJrnl.$J` | USN v2 and v3 names, file and parent IDs, times, change flags and offsets | Expects 4 KiB journal pages. Invalid filename bounds or encoding skip that record with a warning. An invalid record length stops parsing until the next page. Unsupported versions generate warnings. One record may combine multiple reasons. |
 | [Zone.Identifier](#check-the-origin-of-a-downloaded-file) | Zone, recorded URLs, local references and browser download comparisons | The stream hash refers only to the metadata. No independent timestamp. |
 | Firefox `places.sqlite` | Visits, visit types, place IDs, timestamps and supported Windows download destination annotations | Main database only. A destination annotation is undated and can span several visits. |
 | `ActivitiesCache.db` | Activity identifiers, types, supported Windows application IDs and start/end clocks | Main database only. No payloads. Synced entries can describe another device. |

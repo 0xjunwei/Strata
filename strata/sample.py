@@ -31,6 +31,13 @@ def usn(name, file, mask, clock, number=1, seq=3, parent=5, directory=False):
                  number, stamp(clock), mask, 0, 0, 16 if directory else 32, len(text), 60) + text).ljust(size, b"\0")
 
 
+def usn3(name, file_id, parent_id, number=1, mask=0x100, ticks=None):
+    text = wide(name)
+    size = align(76 + len(text))
+    return (pack("<IHH16s16sqQIIIIHH", size, 3, 0, file_id, parent_id, number,
+                 stamp("12:00") if ticks is None else ticks, mask, 0, 0, 32, len(text), 76) + text).ljust(size, b"\0")
+
+
 def _resident(code, value, instance, name=""):
     label = wide(name)
     start = align(24 + len(label))

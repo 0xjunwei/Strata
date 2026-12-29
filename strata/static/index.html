@@ -229,6 +229,7 @@
           <label>IP address<input name="ip" placeholder="IPv4 or IPv6" spellcheck="false"></label>
           <label id="inodeFilter" hidden>Inode ownership<input name="inode_owner" placeholder="UID 42 or GID 20" spellcheck="false" autocapitalize="off"></label>
           <label>Details contain<input name="detail" placeholder="Hash, URL or logon ID" spellcheck="false"></label>
+          <label class="journalFileID">USN v3 file ID<input name="usn_file_id" title="32 hexadecimal digits in stored order" placeholder="32 hex digits in stored order" pattern="[0-9a-fA-F]{32}" spellcheck="false" autocomplete="off"></label>
         </div>
         <p id="hostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
         <p id="uidScope">Unix UID matches PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>

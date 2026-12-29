@@ -78,6 +78,19 @@ def _transcript_zone(root):
           "compare transcript clock interpretations without resolving skipped or repeated times")
 
 
+def _journal_v3(root):
+    folder = root / "journal"
+    folder.mkdir()
+    file_id, parent = bytes(range(16)), bytes(range(16, 32))
+    (folder / "$J").write_bytes(sample.usn3("change.txt", file_id, parent))
+    dest = root / "journal.sqlite"
+    case.build(folder, dest)
+    with closing(readonly(dest)) as db:
+        row, = timeline.page(db, {"usn_file_id": file_id.hex()})["records"]
+        check(row["path_status"] == "unresolved" and row["path"] == "change.txt"
+              and json.loads(row["details"])["Parent ID bytes"] == parent.hex(), "USN v3 byte order")
+
+
 def _unix_folders(root):
     import gzip
     from . import sample_unix, unix_artifacts
@@ -358,6 +371,7 @@ def run():
         _report_clocks(root)
         _transcript_zone(root)
         _library_clocks(root)
+        _journal_v3(root)
         _unix_folders(root)
         _ext4(root)
         _apfs(root)

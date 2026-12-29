@@ -691,6 +691,10 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             entity = f"{prefix}:{sid}:{identity}"
         elif kind in EXTRA:
             entity = f"artifact:{sid}:{count}"
+        elif kind == "USN Journal" and "File ID bytes" in meta:
+            # Scope opaque v3 IDs to one source, including when two sources share a hash.
+            key = f"row-{count}" if identity in readers.UNUSABLE_IDS else identity
+            entity = f"usn3:{sid}:{key}"
         elif kind == TRANSCRIPTS:
             # The header identifies a transcript session, not a process lifetime or a file.
             entity = f"transcript:{sid}:{meta['Session offset']}"

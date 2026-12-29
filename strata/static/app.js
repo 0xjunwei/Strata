@@ -66,7 +66,9 @@ function exactRecordId(details,locator){
   return n;
 }
 const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
-const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
+const ident = key => key.startsWith("usn3:") ?
+  (/^usn3:\d+:[a-f0-9]{32}$/.test(key) ? "USN v3 · "+key.split(":")[2] : "USN v3 · ungrouped") :
+  key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   /^(apfs|ext4):\d+:\d+$/.test(key) ? (key.startsWith("apfs:")?"APFS":"ext4")+" inode "+key.split(":")[2] :
   key.startsWith("artifact:") ? "Source observation" :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
@@ -728,11 +730,16 @@ function eventLabel(e, related) {
   }
   // A rename pair can also record a move. Keep the observed parent IDs visible
   // even when one of the parent paths is missing or ambiguous.
-  if (e.kind === "USN Journal" && e.action.includes("Rename")) {
-    const parent = JSON.parse(e.details)["Parent reference"];
-    if (parent) context.push("Parent "+esc(parent));
+  if(e.kind==="USN Journal" && (e.entity?.startsWith("usn3:") || e.action.includes("Rename"))){
+    const journal=JSON.parse(e.details);
+    const parent=journal["Parent ID bytes"] || journal["Parent reference"];
+    if(journal["USN version"]){
+      context.push("USN v"+esc(journal["USN version"]));
+      if(related) context.push(journal["ID status"]?"Ungrouped":"File "+esc(journal["File ID bytes"]));
+    }
+    if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && !isLogon && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && !shortcutKind(e.kind))
+  if (related && !isLogon && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -796,10 +803,13 @@ async function loadEvents(append=false){
   events=append?events.concat(batch):batch;
   const ntfs=f.entity.startsWith("ntfs:"), memory=f.entity.startsWith("memory:");
   const inode=/^(apfs|ext4):\d+:\d+$/.test(f.entity);
-  const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
+  const journal=f.entity.startsWith("usn3:");
+  const subtitle=journal?esc(ident(f.entity)):memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const visit=f.entity.startsWith("visit:");
   const explanation=f.entity.startsWith("transcript:") && !related?hints["PowerShell transcripts"]:visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"These observations share a current or former name. Verify the path, volume and file reference before linking them.":
+    journal?(f.entity.includes(":row-")?"The stored file ID is unusable. This observation is separate.":
+      "Same 128-bit file ID in one journal. Names may change. Verify the parent ID and source before linking records."):
     inode?esc(ident(f.entity))+" on one volume. Hard links share inode clocks. Check each name and parent separately.":
     f.entity.startsWith("artifact:")?"One source observation. Check the original record and corroborate related activity.":
     f.entity.startsWith("task:")?hints["Task definitions"]:

@@ -128,6 +128,9 @@
 .ftCase #filters .apply{display:flex;flex-wrap:wrap;min-width:0}
 .ftCase #eventFilters{min-width:0}
 .ftCase #eventFilters div{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+@container timelineFilters (width >= 490px){
+  .ftCase #eventFilters .journalFileID{grid-column:span 2}
+}
 @container timelineFilters (width < 510px){
   .ftCase #filters{grid-template-columns:minmax(0,1fr)}
 }

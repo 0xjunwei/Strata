@@ -115,6 +115,60 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("Whole seconds", results.inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_usn_v3_scoped_file_history(self):
+        from tests.test_usn_v3 import FILE, PARENT, OTHER, USN, rename
+
+        folder = self.case_file.parent / "journal"
+        folder.mkdir()
+        (folder / "$J").write_bytes(rename() + sample.usn3("other.txt", OTHER, FILE, USN+300))
+        dest = folder.with_suffix(".sqlite")
+        source, = case.build(folder, dest)["sources"]
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#eventFilters summary", "Enter")
+                field = page.locator("#filters [name=usn_file_id]")
+                field.fill(FILE.hex().upper())
+                field.press("Enter")
+                page.wait_for_selector('#json[href*="usn_file_id="]')
+                rows = page.locator("#results button.event")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("USN v3.0", rows.first.inner_text())
+                self.assertIn(PARENT.hex(), rows.first.inner_text())
+                self.assertTrue(rows.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for text in (str(USN), FILE.hex(), PARENT.hex(), "stored byte order", source["sha256"]):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                record.locator("#pivot").press("Enter")
+                page.wait_for_selector("#scopeFile")
+                self.assertIn(FILE.hex(), page.locator("#detail .subject").inner_text())
+                self.assertIn("one journal", page.locator("#detail .notice").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedMore summary", "Enter")
+                page.fill("#combinedForm [name=usn_file_id]", FILE.hex())
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details")
+                merged.nth(1).wait_for()
+                self.assertEqual(merged.count(), 2)
+                merged.first.locator("summary").first.press("Enter")
+                merged.first.locator(".mergeEvidence").wait_for()
+                for text in (FILE.hex(), PARENT.hex(), str(USN)):
+                    self.assertIn(text, merged.first.inner_text())
+                self.assertTrue(merged.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_folder_scan_review(self):
         from tests.test_folder_coverage import mixed
         import csv

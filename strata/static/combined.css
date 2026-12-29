@@ -35,6 +35,7 @@
 .mergeFields {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px 16px}
 #combinedForm>.mergeFields {grid-template-columns:1fr 1.3fr 1.2fr 1fr 1.45fr 1.45fr}
 #combinedMore {margin-top:3px}
+#combinedMore .journalFileID {grid-column:1/-1;max-width:440px}
 #combinedMore p {margin:8px 0 18px}
 .mergeRun {margin:2px 0 18px}
 .mergeRun p {flex:1 1 300px}
