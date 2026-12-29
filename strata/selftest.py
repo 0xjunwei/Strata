@@ -114,6 +114,11 @@ def _unix_folders(root):
         native, = clock.page(db, {"scope": "journal", "boot": sample_journal.BOOT})["records"]
         check(native["delta_seconds"] == "-3.000001" and "index slot" in native["current_locator"],
               "Native journal entry order and monotonic clock")
+        group, = boots.page(db, {"scope": "journal", "boot": sample_unix.JOURNAL_BOOT})["records"]
+        readings = boots.page(db, {"scope": "journal-entries", "source_id": group["source_id"],
+                                   "boot": group["boot_id"]})
+        check(group["entries"] == 4 and group["undated"] == 1 and group["latest"]["number"] == 2
+              and readings["records"][-1]["id"] == group["undated_example"]["id"], "Journal boot coverage")
         pairs = clock.page(db, {"scope": "journal", "boot": sample_unix.JOURNAL_BOOT})
         check([r["delta_seconds"] for r in pairs["records"]] == ["+3.000001", "-2.000002", None]
               and pairs["counts"]["paired"] == 3, "Adjacent journal clock differences")

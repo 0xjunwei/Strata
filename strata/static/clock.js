@@ -97,7 +97,11 @@
     const buttons=[], fields=[["Source",row.source],["SHA-256",row.sha256||"Unavailable"]];
     const reading=side=>row[side]?timestamp(row[side].slice(0,26)+"Z"):
       '<span class="clockMissing">'+(row[side+"_id"]?"Unresolved":"No marker")+'</span>';
-    if(journal) fields.push(["Boot ID",row.boot_id||"Unavailable"]);
+    if(journal){
+      fields.push(["Boot ID",row.boot_id||"Unavailable"]);
+      if(row.current_boot_id && row.current_boot_id!==row.boot_id)
+        fields.push(["Next entry · recorded boot ID",row.current_boot_id]);
+    }
     const markers=journal?[["previous","First"],["current","Next"]]:[["previous","OLD_TIME"],["current","NEW_TIME"]];
     for(const [side,marker] of markers){
       const id=row[side+"_id"];

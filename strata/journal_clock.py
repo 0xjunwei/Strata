@@ -9,7 +9,7 @@ LIMITATION = ("Difference = elapsed reception time minus elapsed monotonic time,
               "readings are compared. Suspend time, clock adjustments or an incomplete file can affect "
               "interpretation. Verify the host and boot independently. Timeline timestamps are unchanged.")
 DIRECTIONS = ("negative", "positive", "equal", "unknown")
-_SIDE = ("id", "locator", "entry_bytes", "status", "realtime_us", "monotonic_us")
+_SIDE = ("id", "boot_id", "locator", "entry_bytes", "status", "realtime_us", "monotonic_us")
 FIELDS = ("source_id", "source", "sha256", "boot_id", "pairing", "reason", "direction", "delta_seconds",
           "realtime_elapsed_us", "monotonic_elapsed_us",
           *(side + "_" + key if key else side for side in ("previous", "current") for key in ("", *_SIDE)))
@@ -21,6 +21,11 @@ def direction(micros):
 
 def valid_boot(value):
     return isinstance(value, str) and bool(re.fullmatch("[0-9a-fA-F]{32}", value)) and int(value, 16) != 0
+
+
+def same_boot(first, second):
+    """Compare only valid hexadecimal IDs. Preserve each original spelling in citations."""
+    return valid_boot(first) and valid_boot(second) and first.lower() == second.lower()
 
 
 def _unsigned(value):
@@ -158,7 +163,7 @@ def _comparison(first, second=None):
     return row, difference
 
 
-def _entries(db, columns, notices, max_rows, max_bytes, *, source_clock=False):
+def entries(db, columns, notices, max_rows, max_bytes, *, source_clock=False, pairing=False):
     # Use the existing source index. No migration or full timeline sort is required.
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='by_source'").fetchone():
         notices.append("Journal review requires the source index. Verify the case.")
@@ -175,7 +180,7 @@ def _entries(db, columns, notices, max_rows, max_bytes, *, source_clock=False):
         size += sum(len(v.encode()) for v in values if isinstance(v, str))
         if index >= max_rows or size > max_bytes:
             notices.append("Partial journal review and exports. The scan limit precedes filters" +
-                           ("." if source_clock else " and may split a pair."))
+                           (" and may split a pair." if pairing else "."))
             break
         item = _entry(*values, source_clock=source_clock)
         if not item:
@@ -186,7 +191,7 @@ def _entries(db, columns, notices, max_rows, max_bytes, *, source_clock=False):
 
 
 def source_comparisons(db, columns, notices, max_rows, max_bytes):
-    for item in _entries(db, columns, notices, max_rows, max_bytes, source_clock=True):
+    for item in entries(db, columns, notices, max_rows, max_bytes, source_clock=True):
         if item is None:
             continue
         row = {k: item[k] for k in ("id", "source_id", "source", "sha256", "locator", "entry_bytes", "boot_id",
@@ -210,9 +215,9 @@ def _successive(previous, item):
 def comparisons(db, columns, notices, max_rows, max_bytes):
     previous = None
     paired = False
-    for item in _entries(db, columns, notices, max_rows, max_bytes):
+    for item in entries(db, columns, notices, max_rows, max_bytes, pairing=True):
         adjacent = bool(previous and item and previous["source_id"] == item["source_id"]
-                        and previous["boot_id"] and previous["boot_id"] == item["boot_id"]
+                        and same_boot(previous["boot_id"], item["boot_id"])
                         and previous["number"] + 1 == item["number"]
                         and _successive(previous, item))
         if adjacent:

@@ -4490,6 +4490,80 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.is_hidden("#clockOriginIntro"))
                 self.assertEqual(page.input_value("#clockBoot"), "")
 
+    def test_journal_boot_groups(self):
+        from strata import boots, sample_journal
+        from strata.sample_unix import JOURNAL_BOOT, JOURNAL_CLOCKS, journal_reading, put
+
+        folder = self.case_file.parent / "boot-groups"
+        put(folder, "archive.journal", sample_journal.build(compact=True)[0])
+        put(folder, "journal.export", JOURNAL_CLOCKS + journal_reading(5, 2**64-1, None))
+        put(folder, "previous.journal-export", journal_reading(10, 3, JOURNAL_BOOT))
+        path = folder.with_suffix(".sqlite")
+        sources = case.build(folder, path, title="Journal review")["sources"]
+        sha = next(s["sha256"] for s in sources if s["path"].endswith("journal.export"))
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "boots")
+                groups = page.locator(".journalGroup")
+                groups.nth(3).wait_for()
+                self.assertEqual(page.get_attribute("#bootJournal", "aria-pressed"), "true")
+                self.assertIn("8 entries", page.inner_text("#bootCounts"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.fill("#journalBoot", "0"*32)
+                page.press("#journalBoot", "Enter")
+                page.wait_for_selector("#bootError:not(:empty)")
+                self.assertTrue(page.is_hidden("#bootExports"))
+                page.fill("#journalBoot", JOURNAL_BOOT.upper())
+                page.press("#journalBoot", "Enter")
+                page.wait_for_selector('#bootJSON[href*="boot='+JOURNAL_BOOT.upper()+'"]')
+                self.assertEqual(groups.count(), 2)
+                group = groups.filter(has_text=sha)
+                group.locator('[data-bound="latest"]').press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("Entry 2", page.inner_text("#record"))
+                self.assertIn("1735689604123457", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                group.locator("summary").press("Enter")
+                self.assertIn(sha, group.inner_text())
+                self.assertIn("1 undated", group.inner_text())
+                with patch.object(boots, "PAGE_SIZE", 2):
+                    group.locator("[data-journal-group]").press("Enter")
+                    page.wait_for_selector('#bootCSV[href*="scope=journal-entries"]')
+                    self.assertIn("1735689600123456", page.inner_text("#bootRows"))
+                    self.assertTrue(page.locator("#bootStatus").evaluate("e=>e===document.activeElement"))
+                    page.press("#bootNext:enabled", "Enter")
+                    page.wait_for_selector("#bootPrev:enabled")
+                    self.assertIn("Undated", page.inner_text("#bootRows"))
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                    for fmt in ("CSV", "JSON"):
+                        with page.expect_download() as download:
+                            page.press("#boot"+fmt, "Enter")
+                        payload = download.value.path().read_bytes()
+                        for value in (sha, "1735689600123456", "4000000"):
+                            self.assertIn(value.encode(), payload)
+                        self.assertNotIn(b"OMIT_TOKEN", payload)
+                        self.assertNotIn(b"previous.journal-export", payload)
+                    page.locator(".journalEntry button").last.press("Enter")
+                    page.wait_for_selector("#record[open]")
+                    self.assertIn("Entry 4", page.inner_text("#record"))
+                    page.keyboard.press("Escape")
+                    page.press("#journalBack", "Enter")
+                    page.wait_for_selector("[data-journal-group]:focus")
+                page.press("#journalMissing", "Space")
+                page.wait_for_selector('#bootCSV[href*="boot=missing"]')
+                self.assertEqual(groups.count(), 1)
+                groups.locator("[data-journal-group]").press("Enter")
+                page.wait_for_selector(".journalEntry")
+                self.assertIn(str(2**64-1), page.inner_text("#bootRows"))
+                page.press("#bootWindows", "Enter")
+                page.wait_for_selector('#bootJSON[href*="scope=all"]')
+                self.assertTrue(page.is_hidden("#journalFilter"))
+                self.assertNotIn("boot=", page.get_attribute("#bootJSON", "href"))
+
     def test_journal_elapsed_clocks(self):
         from strata.sample_unix import JOURNAL_BOOT, JOURNAL_CLOCKS, put
 
