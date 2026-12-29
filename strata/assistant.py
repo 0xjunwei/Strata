@@ -10,6 +10,8 @@ from . import bridge, case, combined, host_labels, notebook, providers, report, 
 from .manager import readonly
 
 TTL = 900
+LINK_SECONDS = (60, 300, TTL)
+CALL_LIMITS = (1, 5, 20, 100)
 MAX_BYTES = 96 * 1024
 PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
                "event_id", "record_id", "family", "pid", "ip", "principal", "detail", "zone_id"}
@@ -366,11 +368,17 @@ class Assistant:
         self.lock = threading.Lock()
         self.selections = {}
         self.active = None
+        self.link_id = 0
+
+    def _retire(self):
+        # Under the same lock as approval and access. Never renew the approved preview.
+        self.selections.pop(self.active["ticket"], None)
+        self.active = None
 
     def _expire(self):
         now = time.monotonic()
         if self.active and self.active["deadline"] <= now:
-            self.active = None
+            self._retire()
         for key in list(self.selections):
             if self.selections[key][0] <= now:
                 del self.selections[key]
@@ -380,9 +388,14 @@ class Assistant:
             self._expire()
             if not self.active or not secrets.compare_digest(self.active["token"], token):
                 raise PermissionError
+            link = self.active
             if called:
-                self.active["calls"] += 1
-            return self.active["snapshot"]
+                # Reserve each tools/call before dispatch, including invalid tool arguments.
+                # The last permitted request keeps its frozen snapshot. No later call can start.
+                link["calls"] += 1
+                if link["calls"] >= link["call_limit"]:
+                    self._retire()
+            return link["snapshot"]
 
     def remember(self, view, snapshot):
         ticket = secrets.token_urlsafe(24)
@@ -424,7 +437,8 @@ class Assistant:
                 return {"active": True, "here": view == link["view"], "client": link["client"],
                         **({"combined": True} if "combined" in link["snapshot"] else {}),
                         "seconds": max(0, int(link["deadline"] - time.monotonic())),
-                        "calls": link["calls"], "records": len(link["snapshot"]["records"])}
+                        "link_id": link["link_id"], "calls": link["calls"], "call_limit": link["call_limit"],
+                        "records": len(link["snapshot"]["records"])}
         if action in ("nearby", "clocks"):
             # Local inspection only. No client, provider, link creation or lifetime extension.
             expected = {"ticket", "offset"} if action == "clocks" else {"ticket", "index", "radius", "offset"}
@@ -461,10 +475,18 @@ class Assistant:
                     raise ValueError("Choose a supported MCP client.")
                 if self.active:
                     raise ValueError("Disconnect the active agent link first.")
+                seconds = args.get("seconds", TTL)
+                limit = args.get("call_limit", 20)
+                if type(seconds) is not int or seconds not in LINK_SECONDS:
+                    raise ValueError("Choose a link duration of 1, 5 or 15 minutes.")
+                if type(limit) is not int or limit not in CALL_LIMITS:
+                    raise ValueError("Choose a limit of 1, 5, 20 or 100 tool requests.")
                 token = secrets.token_urlsafe(32)
-                self.active = dict(token=token, deadline=time.monotonic()+TTL, view=view,
-                                   snapshot=snapshot, client=client, calls=0)
-                return {"token": token, "seconds": TTL}
+                self.link_id += 1
+                self.active = dict(token=token, deadline=time.monotonic()+seconds, view=view,
+                                   snapshot=snapshot, client=client, calls=0, call_limit=limit,
+                                   ticket=args["ticket"], link_id=self.link_id)
+                return {"token": token, "seconds": seconds, "call_limit": limit, "link_id": self.link_id}
         if action == "ask":
             payload = {"question": _question(args), "evidence": snapshot}
             answer = providers.complete(config, ANALYZE, json.dumps(payload, ensure_ascii=False))

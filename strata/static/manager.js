@@ -549,12 +549,35 @@ async function dismiss(){
 }
 $("view").onclick=async()=>{const target=job.url;await dismiss();go(target);};
 $("reset").onclick=dismiss;
+let sharingTimer, sharingRevision=0;
 async function sharingStatus(){
-  const state=await api("assistant-status");
+  clearTimeout(sharingTimer);
+  const revision=++sharingRevision;
+  let state;
+  try{state=await api("assistant-status");}
+  catch{
+    if(revision===sharingRevision && !$("managerAgent").hidden){
+      $("managerLinkStatus").textContent="AI link status unknown. Quit STRATA to stop the server.";
+      sharingTimer=setTimeout(sharingStatus,10000);
+    }
+    return;
+  }
+  if(revision!==sharingRevision) return;
   hidden("managerAgent",!state.active);
-  if(state.active) setTimeout(sharingStatus,10000);
+  if(state.active){
+    const left=state.call_limit-state.calls;
+    $("managerLinkStatus").textContent="AI review link · "+left+" tool request"+(left===1?"":"s")+" left · "+
+      (state.seconds<60?"Under 1 min":Math.ceil(state.seconds/60)+" min")+" remaining";
+    sharingTimer=setTimeout(sharingStatus,10000);
+  }
 }
-$("stopAgent").onclick=async()=>{await api("assistant-disconnect");hidden("managerAgent");};
+$("stopAgent").onclick=async()=>{
+  await api("assistant-disconnect");
+  ++sharingRevision;
+  clearTimeout(sharingTimer);
+  hidden("managerAgent");
+};
+document.addEventListener("visibilitychange",()=>{if(!document.hidden) sharingStatus();});
 window.addEventListener("pageshow",e=>{if(e.persisted) refresh();sharingStatus();});
 if(!host?.pick){
   hidden("quit",false);

@@ -35,6 +35,15 @@ nav button{white-space:nowrap}
 #review .aiRight .panel{min-width:0;padding:18px 2px 2px;border:0;box-shadow:none;border-radius:0;overflow-wrap:anywhere}
 #review .aiRight .panel+.panel{border-top:1px solid var(--line);padding-top:22px}
 #aiPreview,#forgetKey{margin-top:9px}
+#aiCount:empty{display:none}
+#aiLinkTitle,#aiPreview{scroll-margin-top:80px}
+#aiLimits{border:0;min-width:0;padding:0;margin:0 0 18px}
+#aiLimits legend{font-size:15px;font-weight:620;color:var(--ink);padding:0}
+#aiLimits>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:10px 16px}
+#aiLimits label{min-width:0;margin:10px 0 0}
+#aiLimits .ftChoice{width:100%;margin-top:6px;min-height:38px}
+#aiLimitHelp{margin:9px 0 0;color:var(--muted)}
+#aiRemaining{color:#254869;font-weight:580;font-variant-numeric:tabular-nums}
 #aiPrompt label{margin:0}
 #aiPrompt button{margin:7px 0 3px}
 #aiPrompt p{margin:4px 0 22px}

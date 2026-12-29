@@ -2,7 +2,9 @@
 import json
 import re
 import secrets
+import socket
 import sqlite3
+import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -173,6 +175,32 @@ def server(path=None, port=0, *, manager=None):
         def log_message(self, *args):
             pass
 
+        def finish_rejection(self):
+            # A close with unread POST data can reset a loopback connection on Windows
+            # before the caller sees the refusal. Send the response first, then use a
+            # bounded staged close (RFC 9112 section 9.6). Never parse rejected data.
+            self.close_connection = True
+            lengths = self.headers.get_all("Content-Length", [])
+            if (self.headers.get("Transfer-Encoding") is not None or len(lengths) != 1
+                    or not re.fullmatch("[0-9]{1,5}", lengths[0]) or not 1 <= int(lengths[0]) <= 32768):
+                return
+            remaining = int(lengths[0])
+            deadline = time.monotonic() + 0.1
+            try:
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)
+                while remaining:
+                    wait = deadline - time.monotonic()
+                    if wait <= 0:
+                        break
+                    self.connection.settimeout(wait)
+                    count = len(self.rfile.read1(min(8192, remaining)))
+                    if not count:
+                        break
+                    remaining -= count
+            except OSError:
+                pass  # The peer closed or stopped sending. The response is final.
+
         def respond(self, data, mime="application/json", status=200, *, allow=None):
             body = data if isinstance(data, bytes) else json.dumps(data).encode()
             self.send_response(status)
@@ -186,11 +214,16 @@ def server(path=None, port=0, *, manager=None):
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Content-Security-Policy",
                 "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
-            self.end_headers()
+            reject = status >= 400 and self.command == "POST" and not self.body_started
+            if reject:
+                self.send_header("Connection", "close")
             try:
+                self.end_headers()
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            except ConnectionError:
+                return
+            if reject:
+                self.finish_rejection()
 
         def route(self):
             address = f"127.0.0.1:{self.server.server_port}"
@@ -219,6 +252,7 @@ def server(path=None, port=0, *, manager=None):
                 size = int(self.headers.get("Content-Length", 0))
                 if not 1 <= size <= 32768:
                     raise ValueError
+                self.body_started = True
                 payload = json.loads(self.rfile.read(size))
                 called = isinstance(payload, dict) and payload.get("method") == "tools/call"
                 snapshot = assistant.access(key, called=called)
@@ -445,6 +479,7 @@ def server(path=None, port=0, *, manager=None):
                 self.respond({"error": "Unable to read this case."}, status=500)
 
         def do_POST(self):
+            self.body_started = False
             if self.path.startswith("/mcp/"):
                 return self.mcp()
             try:
@@ -461,6 +496,7 @@ def server(path=None, port=0, *, manager=None):
                 maximum = 800000 if match and match[2] == "indicators" else 32768
                 if not 1 <= size <= maximum:
                     raise ValueError("Invalid request size.")
+                self.body_started = True
                 args = json.loads(self.rfile.read(size))
                 if not isinstance(args, dict):
                     raise TypeError
