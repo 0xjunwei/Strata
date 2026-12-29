@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, inode_owners, instants, owner_inventory, quarantine, unix_accounts
+from . import host_labels, inode_owners, instants, journal_clock, owner_inventory, quarantine, unix_accounts
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -177,11 +177,12 @@ def _match(mode, key, row, data):
         if kind == case.unix_artifacts.LASTLOG2:
             values = {"User": data.get("User"), "Remote host": data.get("Remote host"), "Source": row[10]}
             return {role: value for role, value in values.items() if value == key}
-        if kind == case.unix_artifacts.NATIVE_JOURNAL:
-            return {label: key for label in ("System unit", "Boot ID", "Sequence ID", "File ID")
-                    if data.get(label) == key}
-        if kind == case.unix_artifacts.JOURNAL:
-            return {label: key for label in ("System unit", "Boot ID") if data.get(label) == key}
+        if kind in (case.unix_artifacts.NATIVE_JOURNAL, case.unix_artifacts.JOURNAL):
+            labels = ("System unit", "Sequence ID", "File ID") if kind == case.unix_artifacts.NATIVE_JOURNAL else ("System unit",)
+            matches = {label: key for label in labels if data.get(label) == key}
+            if journal_clock.same_boot(data.get("Boot ID"), key):
+                matches["Boot ID"] = data["Boot ID"]
+            return matches
         if kind in case.unix_artifacts.RELEASES:
             return {label: value for label, value in data.items()
                     if label in case.unix_artifacts.os_release.FIELDS and value == key}

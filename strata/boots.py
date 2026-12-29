@@ -1,4 +1,4 @@
-"""Review Windows startup evidence without inferring machine uptime or boot IDs."""
+"""Review Windows startup evidence and recorded Linux journal boot IDs without inferring uptime."""
 from bisect import bisect_left
 from collections import Counter, defaultdict
 import csv
@@ -7,7 +7,7 @@ import io
 import json
 import re
 
-from . import __version__, case, clock, evtx, timeline
+from . import __version__, case, clock, evtx, journal_boots, timeline
 from .log_coverage import computer_key, correlation_computer_key, valid_computer
 from .review import distinct_fields, json_rows
 
@@ -225,6 +225,10 @@ def _context(anchor, rows, notices):
 
 
 def _selection(db, args):
+    if args.get("scope") in journal_boots.SCOPES:
+        offset = _integer(args.get("offset", 0), 0, 999_999_999, "page offset")
+        source = _integer(args["source_id"], 1, 2**53 - 1, "source") if "source_id" in args else None
+        return journal_boots.selection(db, args, source, offset, MAX_ROWS, MAX_BYTES)
     if set(args) - {"scope", "offset", "anchor", "computer"}:
         raise ValueError("Unknown boot activity filter.")
     scope = args.get("scope", "all")
@@ -288,6 +292,8 @@ def export(db, args, fmt):
         title, = db.execute("SELECT title FROM info").fetchone()
         return json_rows(dict(data, case=title, strata=__version__,
                               exported_utc=datetime.now(timezone.utc).isoformat()), rows)
+    if data["scope"] in journal_boots.SCOPES:
+        return journal_boots.csv_rows(data, rows)
     return _csv(data, rows)
 
 

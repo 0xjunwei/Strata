@@ -171,7 +171,7 @@ def _selection(db, args):
         reader = {"journal-source": journal_clock.source_comparisons, "journal": journal_clock.comparisons,
                   "wtmp": wtmp_clock.comparisons}[scope]
         for row, micros in reader(db, _SELECT if journal else _COLUMNS, notices, MAX_ROWS, MAX_BYTES):
-            if source not in row["source"].casefold() or boot and boot != row["boot_id"]:
+            if source not in row["source"].casefold() or boot and not journal_clock.same_boot(boot, row["boot_id"]):
                 continue
             delta = micros * 10 if micros is not None else None
             label = journal_clock.direction(micros) if journal else _direction(delta)

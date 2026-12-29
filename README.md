@@ -189,6 +189,16 @@ python -m strata trace ./mac.sqlite --mode packages --value org.example.helper
 python -m unittest tests.test_package_history
 ```
 
+### Inspect Linux journal boot coverage
+
+Open **Boot activity → Linux journal** after importing native journals or binary-safe journal exports. Each row groups one recorded boot ID within one case source. An exact 32-digit hexadecimal boot ID matches either letter case in Boot activity, Clock changes and Investigation. Each entry keeps its original spelling. Unit names still match exactly. Identical IDs and even identical file hashes in other sources stay separate. **Without a usable ID** collects unassigned entries by source. It cannot tell you how many boots they represent.
+
+* Expand a source to check its path and SHA-256. The UTC bounds are the earliest and latest observed **reception** times. They cannot establish boot time, shutdown, continuous coverage, uptime or host identity. Click a bound to open its cited record. For ties STRATA links the first matching entry in source order.
+* Choose **View entries** for every reviewed entry in native index or export order, including ties and undated observations. Review the exact locator, length, native sequence where available and raw microsecond readings. Open a case record to save a finding. Use **Clock changes → Linux journal** for adjacent clock comparisons within a file.
+* **Export CSV** and **Export JSON** include all matching pages of the current view. Group exports cite the bounds and one undated example where available. Entry exports preserve each recorded boot ID and individual citation. Import counter and ID columns as text in spreadsheet software.
+
+Review scans up to 50,000 journal rows or 32 MiB of selected text, whichever comes first, **before** filtering. A partial scan can leave a group incomplete or omit entire sources. Check warnings and **Evidence coverage**. Older cases without the source index cannot supply this review. Opening a case never rebuilds the index or changes recorded times.
+
 ### Review native Linux journals
 
 Import a folder of lowercase .journal or .journal~ files or a supported ext4 volume. Open **Evidence coverage → Linux native journal**, check the source hash and warnings, and review the file in **Case timeline**. **Combined timeline → Investigation → Linux** matches exact system units, boot IDs, file IDs and sequence IDs. IDs describe recorded context. They cannot establish host identity or execution.
