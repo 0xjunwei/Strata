@@ -16,6 +16,8 @@ ELF = struct.Struct("<16sHHIQQQIHHHHHH")
 PROGRAM = struct.Struct("<II6Q")
 MACH = struct.Struct("<8I")
 SEGMENT = struct.Struct("<II16s4Q4I")
+_MACH_FIELDS = ("initprot", "maxprot", "initial_rwx", "maximum_rwx", "protection_warning")
+_MACH_SCOPE = "LC_SEGMENT_64 · initial and maximum"
 UNSUPPORTED = (b"PMDM", b"LiME", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
                b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf", b"\xbe\xba\xfe\xca", b"\xbf\xba\xfe\xca")
 
@@ -31,10 +33,30 @@ class Range:
     high: bool = False
     paddr: int | None = None
     permissions: str | None = None
+    protections: tuple[int, int] | None = None
 
     @property
     def address(self):
         return self.base + (self.size - self.length if self.high else 0)
+
+    def mach_fields(self):
+        if self.protections is None:
+            return {}
+        initial, maximum = self.protections
+
+        def label(bits):
+            # XNU vm_prot_t has a different bit order from ELF p_flags.
+            if bits & ~7:
+                return None
+            return "".join(c if bits & bit else "-" for bit, c in ((1, "r"), (2, "w"), (4, "x")))
+
+        warning = None
+        if (initial | maximum) & ~7:
+            warning = "Additional protection bits. Check raw values."
+        elif initial & ~maximum:
+            warning = "Initial permissions exceed maximum. Verify the segment header."
+        return dict(initprot=f"0x{initial:08x}", maxprot=f"0x{maximum:08x}",
+                    initial_rwx=label(initial), maximum_rwx=label(maximum), protection_warning=warning)
 
     def row(self):
         # Keep potentially large values exact in JavaScript and JSON exports.
@@ -43,7 +65,8 @@ class Range:
                 "file_offset": str(self.file) if self.length else None, "file_bytes": str(self.length),
                 "mapped_start": hex(self.address) if self.length else None,
                 "missing_bytes": str(self.size - self.length), "high_vm": self.high,
-                **({"p_paddr": hex(self.paddr), "permissions": self.permissions} if self.paddr is not None else {})}
+                **({"p_paddr": hex(self.paddr), "permissions": self.permissions} if self.paddr is not None else {}),
+                **self.mach_fields()}
 
 
 @dataclass(frozen=True)
@@ -58,17 +81,30 @@ class Layout:
         ordered = sorted(self.ranges, key=lambda r: r.base)
         covered = sum(r.length for r in ordered)
         gaps = sum(a.base + a.size < b.base for a, b in zip(ordered, ordered[1:]))
-        return {"Layout": self.name, "Address role": self.role, "Segments": len(ordered),
-                "File-backed bytes": str(covered), "Outside segments (bytes)": str(self.size - covered),
-                "Unbacked segment bytes": str(sum(r.size - r.length for r in ordered)),
-                "Address gaps between segments": gaps}
+        summary = {"Layout": self.name, "Address role": self.role, "Segments": len(ordered),
+                   "File-backed bytes": str(covered), "Outside segments (bytes)": str(self.size - covered),
+                   "Unbacked segment bytes": str(sum(r.size - r.length for r in ordered)),
+                   "Address gaps between segments": gaps}
+        if ordered and ordered[0].protections is not None:
+            summary["Mach-O protections"] = _MACH_SCOPE
+            summary["Segments with protection warnings"] = sum(
+                bool(r.mach_fields()["protection_warning"]) for r in ordered)
+        return summary
 
     def locate(self, region, offset):
+        mach = region.mach_fields()
+        fields = {}
+        if mach:
+            fields = {"Mach-O initprot": mach["initprot"], "Mach-O maxprot": mach["maxprot"],
+                      "Initial permissions": mach["initial_rwx"] or "Unresolved",
+                      "Maximum permissions": mach["maximum_rwx"] or "Unresolved"}
+            if mach["protection_warning"]:
+                fields["Protection warning"] = mach["protection_warning"]
         return {"Layout": self.name, "Segment": str(region.index), "Header offset": str(region.header),
                 "Segment file offset": str(region.file), "Segment file bytes": str(region.length),
                 "Address role": self.role, "Recorded address": hex(region.address + offset - region.file),
                 **({"ELF p_paddr": hex(region.paddr), "ELF flags": region.permissions}
-                   if region.paddr is not None else {})}
+                   if region.paddr is not None else {}), **fields}
 
 
 def _read(stream, offset, length):
@@ -174,14 +210,16 @@ def _mach(stream, size, check):
         if cmd == 0x19:  # LC_SEGMENT_64
             if width != SEGMENT.size:
                 raise ValueError("Expected a 72-byte Mach-O segment without sections.")
-            _, _, _, base, extent, file, backed, _, _, sections, flags = SEGMENT.unpack(_read(stream, pos, width))
+            _, _, _, base, extent, file, backed, maximum, initial, sections, flags = SEGMENT.unpack(
+                _read(stream, pos, width))
             if sections or flags & ~5:
                 raise ValueError("Unsupported Mach-O segment sections, flags or protection.")
             if not extent or base + extent > 1 << 64 or backed > extent or file + backed > size:
                 raise ValueError("Invalid or truncated Mach-O segment range.")
             if backed:
                 spans.append((file, backed))
-            ranges.append(Range(len(ranges)+1, pos, file, backed, base, extent, bool(flags & 1)))
+            ranges.append(Range(len(ranges)+1, pos, file, backed, base, extent, bool(flags & 1),
+                                protections=(initial, maximum)))
         elif cmd == 0x31 and width == 40:  # LC_NOTE, never interpret the payload
             file, backed = struct.unpack("<QQ", _read(stream, pos+24, 16))
             if file + backed > size:
@@ -294,7 +332,7 @@ def _number(raw):
     return value
 
 
-def _stored_range(raw, index, size, name):
+def _stored_range(raw, index, size, name, *, mach=False):
     """Validate the indexed coordinates before using them in either direction."""
     row = unique_metadata(raw) or {}
     base, last = (_number(row.get(k)) for k in ("address_start", "address_end"))
@@ -312,7 +350,12 @@ def _stored_range(raw, index, size, name):
         permissions = row.get("permissions")
         if not isinstance(permissions, str) or not re.fullmatch("[r-][w-][x-]", permissions):
             raise ValueError("Invalid ELF permissions in segment map.")
-    region = Range(index, header, file, length, base, last - base + 1, high, physical, permissions)
+    protections = None
+    if mach:
+        protections = _number(row.get("initprot")), _number(row.get("maxprot"))
+        if max(protections) >= 1 << 32:
+            raise ValueError("Invalid Mach-O protection value in segment map.")
+    region = Range(index, header, file, length, base, last - base + 1, high, physical, permissions, protections)
     if row != region.row():
         raise ValueError("Inconsistent segment map. Verify the case.")
     return region
@@ -346,6 +389,12 @@ def page(db, offset=0, limit=PAGE):
             or coverage["Segments"] != total or not isinstance(digest, str)
             or not re.fullmatch("[0-9a-fA-F]{64}", digest)):
         raise ValueError("Incomplete memory map.")
+    # Older maps omitted both words. Never infer zero permissions from missing fields.
+    mach = "Mach-O protections" in coverage
+    if (mach != ("Segments with protection warnings" in coverage)
+            or mach and (not name.startswith("Mach-O core") or coverage["Mach-O protections"] != _MACH_SCOPE
+                         or type(coverage["Segments with protection warnings"]) is not int)):
+        raise ValueError("Inconsistent Mach-O protection coverage.")
     # Check the complete bounded inventory before presenting even one page.
     # A conflicting mapping can occur on a different page or in a different order.
     rows = db.execute("""SELECT id,CASE WHEN length(CAST(fields AS BLOB))<=2048 THEN fields END
@@ -354,7 +403,7 @@ def page(db, offset=0, limit=PAGE):
     for i, (key, raw) in enumerate(rows, 1):
         if key != i:
             raise ValueError("Incomplete segment inventory.")
-        regions.append(_stored_range(raw, i, size, name))
+        regions.append(_stored_range(raw, i, size, name, mach=mach))
     _disjoint((r.base, r.size) for r in regions)
     _disjoint((r.file, r.length) for r in regions if r.length)
     summary = Layout("", name, role, tuple(regions), size).summary()
@@ -379,6 +428,8 @@ def export(db, fmt):
     writer = csv.writer(out)
     fields = ("segment", "header_offset", "address_start", "address_end", "file_offset", "file_bytes",
               "mapped_start", "missing_bytes", "high_vm", "p_paddr", "permissions")
+    if "Mach-O protections" in data["coverage"]:
+        fields += _MACH_FIELDS
     writer.writerow(["source", "sha256", "file_size", "layout", "address_role", *fields, "coverage_json"])
     report = data["coverage"]
     context = [data["source"], data["sha256"], data["file_size"], report["Layout"], report["Address role"]]
@@ -411,6 +462,7 @@ def _intervals(rows, address, size):
 
 def _parts(rows, address, size, start, stop):
     gap = "Outside declared ranges" if address else "Outside file-backed segments"
+    keys = _CITATION + (_MACH_FIELDS if "initprot" in rows[0] else ())
 
     def part(lo, hi, status, row=None):
         count = hi - lo
@@ -424,7 +476,7 @@ def _parts(rows, address, size, start, stop):
                     address_end=hex(addr + count - 1) if addr is not None else None,
                     file_offset=str(file) if file is not None else None,
                     file_end=str(file + count - 1) if file is not None else None,
-                    **{k: row.get(k) if row else None for k in _CITATION})
+                    **{k: row.get(k) if row else None for k in keys})
 
     cursor = start
     for low, high, status, row in _intervals(rows, address, size):

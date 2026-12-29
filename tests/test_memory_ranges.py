@@ -81,6 +81,66 @@ class MemoryRanges(unittest.TestCase):
         self.assertEqual(low["address_start"], "0x2000")
         self.assertEqual((beyond["status"], beyond["bytes"]), ("Outside capture", "2"))
         self.assertIsNone(beyond["address_start"])
+        for part in (hole, backed, tail):
+            self.assertEqual((part["initial_rwx"], part["maximum_rwx"]), ("rw-", "rwx"))
+            self.assertEqual((part["initprot"], part["maxprot"]), ("0x00000003", "0x00000007"))
+        self.assertEqual((low["initial_rwx"], low["maximum_rwx"]), ("r--", "r-x"))
+        self.assertIsNone(beyond["initprot"])
+        self.assertIsNone(beyond["maxprot"])
+        missing, _, gap = layout.lookup(db, address="0x1fff", length="3")["parts"]
+        self.assertEqual(missing["initial_rwx"], "---")
+        self.assertIsNone(gap["initial_rwx"])
+
+    def test_mach_protection_export_and_legacy_map(self):
+        raw = sample_tasks.core()
+        db = self.build("macos", raw)
+        selection = layout.lookup(db, file_offset="511", length="2")
+        for payload, index in ((layout.export(db, "csv"), 1), (layout.export_range(selection, "csv"), 1)):
+            rows = list(csv.DictReader(StringIO(payload.decode("utf-8-sig"))))
+            self.assertEqual(rows[index]["initial_rwx"], "rw-")
+            self.assertEqual(rows[index]["maxprot"], "0x00000007")
+            self.assertEqual(rows[index]["sha256"], sha256(raw).hexdigest())
+            self.assertNotIn(b"OMIT_", payload)
+        self.assertEqual(json.loads(layout.export_range(selection, "json")), selection)
+        self.assertEqual(json.loads(layout.export(db, "json")), layout.page(db))
+        # Simulate a pre-protection index with no new fields anywhere in the map.
+        with closing(sqlite3.connect(self.path)) as writable:
+            report = json.loads(writable.execute("SELECT report FROM memory_runs").fetchone()[0])
+            del report["Mach-O protections"], report["Segments with protection warnings"]
+            writable.execute("UPDATE memory_runs SET report=?", (json.dumps(report),))
+            for key, raw_row in writable.execute("SELECT id, fields FROM memory_segments").fetchall():
+                row = json.loads(raw_row)
+                for field in layout._MACH_FIELDS:
+                    del row[field]
+                writable.execute("UPDATE memory_segments SET fields=? WHERE id=?", (json.dumps(row), key))
+            writable.commit()
+        original = self.path.read_bytes()
+        with closing(readonly(self.path)) as legacy:
+            old = layout.lookup(legacy, address="0xffff800000000040")
+            self.assertEqual(old["lookup"]["file_offset"], "512")
+            self.assertNotIn("initprot", old["segment"])
+            for fmt in ("csv", "json"):
+                self.assertNotIn(b"initprot", layout.export(legacy, fmt))
+                self.assertNotIn(b"initprot", layout.export_range(layout.lookup(legacy, file_offset="511", length="2"), fmt))
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_reject_inconsistent_mach_protection_citations(self):
+        self.build("macos", sample_tasks.core())
+        with closing(sqlite3.connect(self.path)) as db:
+            row = json.loads(db.execute("SELECT fields FROM memory_segments WHERE id=2").fetchone()[0])
+            for change in (dict(initprot=True), dict(maxprot="0x100000000"), dict(initial_rwx="r-x"),
+                           dict(protection_warning="extra text"), dict(maxprot=None)):
+                db.execute("UPDATE memory_segments SET fields=? WHERE id=2", (json.dumps({**row, **change}),))
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    layout.page(db, limit=1)
+                db.rollback()
+            report = json.loads(db.execute("SELECT report FROM memory_runs").fetchone()[0])
+            for count in (False, "0", 1):
+                report["Segments with protection warnings"] = count
+                db.execute("UPDATE memory_runs SET report=?", (json.dumps(report),))
+                with self.assertRaises(ValueError):
+                    layout.lookup(db, address="0x1000")
+                db.rollback()
 
     def test_minidump_list_descriptor_order_and_nonpayload(self):
         db = self.build("windows", sample_tasks.minidump(wide=False))

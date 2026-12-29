@@ -352,6 +352,10 @@ The reader hashes the entire file and indexes the map without scanning minidump 
 
 For ELF, verify Linux provenance separately. STRATA uses p_vaddr for virtual addresses and preserves p_paddr as recorded. The [Linux process core writer](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c) sets p_paddr to zero. Permission flags alone cannot establish execution. STRATA skips note contents, including registers and process arguments. A user process core may have no matching Linux kernel banner. Support for these layouts does not establish support for arbitrary kernel crash dumps.
 
+**Mach-O segment protections.** For new macOS core imports, **Review segments** shows the initial (`initprot`) and maximum (`maxprot`) protections declared in each [LC_SEGMENT_64 header](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h). Compare the raw hexadecimal words with the [XNU read, write and execute flags](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_prot.h). For example, `rw-` initially and `rwx` at maximum do not establish that code ran or that any page was accessed.
+
+STRATA marks a word with additional bits as unresolved and warns when basic initial permissions exceed the declared maximum. Coverage counts affected segments. Segment and range exports retain both words, including for unbacked addresses within a segment. Gaps have no protection values. For a matching banner, check the cited segment, header offset, file offset and capture hash. Older indexes remain readable and unchanged. To recover protections missing from an older index, import the original capture into a new case.
+
 ### Check a memory range
 
 Open **Evidence coverage → Memory observations → Review segments**. Under **Locate a byte or range**, choose the recorded address type or **File offset**. Enter a start and, optionally, a byte count in decimal or hexadecimal with a `0x` prefix. Leave the count blank for the original single-byte lookup. Both inputs must fit unsigned 64-bit integers. Range counts must be positive and the final byte cannot exceed `0xffffffffffffffff`.

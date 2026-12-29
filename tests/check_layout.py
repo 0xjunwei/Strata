@@ -501,6 +501,7 @@ class WorkbenchLayout(unittest.TestCase):
         linux = sample_tasks.lime([(i, b"x") for i in range(26)])
         fixtures = [("linux", linux, "0", "26", 320),
                     ("macos", sample_tasks.core(), "0xffff80000000003e", "0x5", 1366),
+                    ("macos", sample_tasks.core(0x01000007), "0x1fff", "0x3", 320),
                     ("linux", sample_tasks.elf(), "0xffff800000000ffe", "0x1100", 320),
                     ("windows", sample_tasks.minidump(), "255", "0x15", 1366)]
         for i, (system, raw, start, count, width) in enumerate(fixtures):
@@ -529,6 +530,12 @@ class WorkbenchLayout(unittest.TestCase):
                 if axis == "file_offset":
                     panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
                 field.fill(start)
+                if system == "macos":
+                    self.assertIn("Initial · rw- · 0x00000003", panel.inner_text())
+                    self.assertIn("Maximum · rwx · 0x00000007", panel.inner_text())
+                    field.press("Enter")
+                    panel.locator("output").filter(has_text="Unbacked").wait_for()
+                    self.assertIn("Initial · ", panel.locator("output").inner_text())
                 length = panel.get_by_role("textbox", name="Byte count")
                 length.fill(count)
                 length.press("Enter")
@@ -536,6 +543,17 @@ class WorkbenchLayout(unittest.TestCase):
                 result.wait_for()
                 self.assertIn(expected["selection"]["file_backed_bytes"]+" of "+str(int(count, 0)),
                               panel.locator("output").inner_text())
+                if system == "macos":
+                    self.assertIn("initprot and maxprot", result.inner_text())
+                    self.assertEqual(result.inner_text().count("Initial · "), 2)
+                    if width == 320:
+                        self.assertIn("Maximum · r-x · 0x00000005", result.inner_text())
+                        self.assertNotIn("Initial · ", result.locator("article").last.inner_text())
+                    for fmt in ("csv", "json"):
+                        with page.expect_download() as event:
+                            panel.get_by_role("link", name="Export all segments as "+fmt.upper()).press("Enter")
+                        with closing(manager.readonly(dest)) as db:
+                            self.assertEqual(event.value.path().read_bytes(), memory_layout.export(db, fmt))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 if len(expected["parts"]) > 10:

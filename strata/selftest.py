@@ -160,6 +160,13 @@ def _task_exports(root):
         case.build(source, segmented, fmt="memory", memory_os=system)
         hit, = investigation.scan([segmented], "memory-banner")["records"]
         check(hit["details"]["Recorded address"] == address, "Segment mapping and isolation")
+        if system == "macos":
+            with closing(readonly(segmented)) as db:
+                segment = case.memory_layout.lookup(db, address=address)["segment"]
+            check(segment["initial_rwx"] == "rw-" and segment["maximum_rwx"] == "rwx"
+                  and segment["initprot"] == hit["details"]["Mach-O initprot"] == "0x00000003"
+                  and segment["maxprot"] == hit["details"]["Mach-O maxprot"] == "0x00000007",
+                  "Mach-O initial and maximum protections")
     source = root / "linux.core"
     source.write_bytes(sample_tasks.elf())
     dest = root / "elf.sqlite"

@@ -299,6 +299,27 @@ test("Defender labels distinguish reported actions, blocked settings and result 
   assert.deepEqual([...blocked], ["Blocked exclusion · example"]);
 });
 
+test("Mach-O protections preserve separate raw words and warn on unknown flags", () => {
+  const fields={initprot:"0x00000005",initial_rwx:"r-x",maxprot:"0x80000007",maximum_rwx:null,
+    protection_warning:"Check <raw> bits"};
+  const html=page.segmentProtection(fields);
+  assert.match(html,/Initial · r-x · 0x00000005/);
+  assert.match(html,/Maximum · Unresolved · 0x80000007/);
+  assert.match(html,/Check &lt;raw&gt; bits/);
+  assert.doesNotMatch(html,/ELF|rwx|<raw>/);
+  assert.equal(page.segmentProtection({}),"");
+  assert.match(page.machProtectionNote({Layout:"Mach-O core · arm64"}),/not indexed/);
+  assert.equal(page.machProtectionNote({Layout:"LiME v1"}),"");
+  const map={file_size:"12",coverage:{"Address role":"Virtual address","Mach-O protections":"LC_SEGMENT_64"},
+    segments:[{...fields,segment:1,address_start:"0x1000",address_end:"0x1003",mapped_start:"0x1000",
+      header_offset:"32",file_offset:"8",file_bytes:"4"}]};
+  const result=page.memoryRange(map,"address","0xfff","2");
+  assert.equal(result.parts[0].maxprot,null);
+  assert.equal(result.parts[1].maxprot,fields.maxprot);
+  assert.equal(result.parts[1].initial_rwx,"r-x");
+  assert.match(page.memoryByte(map,"offset","8"),/0x1000.*Initial · r-x.*Maximum · Unresolved/);
+});
+
 test("Map lookup handles exact physical and virtual addresses without rounding", () => {
   const map={file_size:"9007199254741000",coverage:{"Address role":"Virtual address"},segments:[
     {segment:1,address_start:"0xffff800000000000",address_end:"0xffff800000000043",

@@ -72,12 +72,12 @@ def core(cpu=0x0100000C):
     data = b"abc"+BANNERS["macos"]+b"\0"
     header = struct.pack("<8I", 0xFEEDFACF, cpu, 0, 4, 3, 216, 0, 0)
 
-    def segment(base, size, file, length, flags):
-        return struct.pack("<II16s4Q4I", 25, 72, b"OMIT_LABEL", base, size, file, length, 3, 3, 0, flags)
+    def segment(base, size, file, length, flags, maximum, initial):
+        return struct.pack("<II16s4Q4I", 25, 72, b"OMIT_LABEL", base, size, file, length, maximum, initial, 0, flags)
 
-    commands = (segment(0x1000, 4096, 0, 0, 0)
-                + segment(0xffff800000000000, len(data)+64, 512, len(data), 1)
-                + segment(0x2000, 1, 512+len(data), 1, 0))
+    commands = (segment(0x1000, 4096, 0, 0, 0, 0, 0)
+                + segment(0xffff800000000000, len(data)+64, 512, len(data), 1, 7, 3)
+                + segment(0x2000, 1, 512+len(data), 1, 0, 5, 1))
     return (header+commands+BANNERS["macos"]+b"\0").ljust(512, b"\0") + data + b"x"
 
 

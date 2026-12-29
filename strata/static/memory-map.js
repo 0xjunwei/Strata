@@ -1,5 +1,23 @@
 "use strict";
 
+function machProtectionLines(row){
+  if(row.initprot==null) return [];
+  return ["Initial · "+(row.initial_rwx || "Unresolved")+" · "+row.initprot,
+          "Maximum · "+(row.maximum_rwx || "Unresolved")+" · "+row.maxprot];
+}
+
+function segmentProtection(row){
+  if(row.permissions) return '<code>ELF flags '+esc(row.permissions)+' · p_paddr '+esc(row.p_paddr)+' (recorded only)</code>';
+  return machProtectionLines(row).map(text=>'<code>'+esc(text)+'</code>').join("")+
+    (row.protection_warning?'<p class="warning">'+esc(row.protection_warning)+'</p>':"");
+}
+
+function machProtectionNote(coverage){
+  if(!coverage.Layout?.startsWith("Mach-O core")) return "";
+  if(!coverage["Mach-O protections"]) return '<p>Segment protections were not indexed in this case.</p>';
+  return '<p>Mach-O header protections · initprot and maxprot. Verify actual access and execution separately.</p>';
+}
+
 $("families").addEventListener("click",async event=>{
   const button=event.target.closest("button[data-map]");
   if(!button) return;
@@ -23,13 +41,14 @@ $("families").addEventListener("click",async event=>{
     const count=segments.length===1?"Segment "+num(end):"Segments "+num(offset+1)+"–"+num(end);
     rows.innerHTML='<p tabindex="-1" role="status">'+count+" of "+num(total)+
       ' · Address ends are inclusive. File offsets are decimal.</p>'+
+      machProtectionNote(coverage)+
       '<div class="mapExports"><span>Export all segments</span>'+
       '<a download href="memory-map.csv" aria-label="Export all segments as CSV">CSV</a>'+
       '<a download href="memory-map.json" aria-label="Export all segments as JSON">JSON</a></div>'+
       (offset?page("Previous",Math.max(0,offset-25)):"")+(end<total?page("Next",end):"")+
       segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
         '<code>'+esc(r.address_start)+' – '+esc(r.address_end)+'</code>'+
-        (r.permissions?'<code>ELF flags '+esc(r.permissions)+' · p_paddr '+esc(r.p_paddr)+' (recorded only)</code>':"")+
+        segmentProtection(r)+
         '<p>'+header+' '+esc(r.header_offset)+' · '+esc(r.missing_bytes)+' unbacked bytes</p>'+
         (r.file_offset==null?'<p>No bytes in file</p>':
          '<p>File offset '+esc(r.file_offset)+' · '+esc(r.file_bytes)+(r.file_bytes==="1"?' byte':' bytes')+'</p>'+
@@ -104,7 +123,11 @@ function memoryRange(map,by,raw,count){
       address_end:addr==null?null:hex(addr+n-1n),file_offset:file==null?null:String(file),
       file_end:file==null?null:String(file+n-1n),segment:row?.segment??null,
       header_offset:row?.header_offset??null,high_vm:row?.high_vm??null,
-      p_paddr:row?.p_paddr??null,permissions:row?.permissions??null});
+      p_paddr:row?.p_paddr??null,permissions:row?.permissions??null,
+      ...(map.coverage["Mach-O protections"]?{
+        initprot:row?.initprot??null,maxprot:row?.maxprot??null,
+        initial_rwx:row?.initial_rwx??null,maximum_rwx:row?.maximum_rwx??null,
+        protection_warning:row?.protection_warning??null}:{})});
     cursor=end;
   }
   intervals.sort((a,b)=>a.lo<b.lo?-1:a.lo>b.lo?1:0);
@@ -123,9 +146,12 @@ function memoryRange(map,by,raw,count){
 function memoryByte(map,by,raw){
   try {
     const [p]=memoryRange(map,by,raw,"1").parts, label="Segment "+p.segment+" · ";
+    const extra=machProtectionLines(p);
+    if(p.protection_warning) extra.push(p.protection_warning);
+    const suffix=extra.length?" · "+extra.join(" · "):"";
     if(p.status==="File-backed")
-      return label+map.coverage["Address role"]+" "+p.address_start+" · File offset "+p.file_offset;
-    return p.status==="Unbacked"?label+"Unbacked. No file offset for this address.":p.status+".";
+      return label+map.coverage["Address role"]+" "+p.address_start+" · File offset "+p.file_offset+suffix;
+    return p.status==="Unbacked"?label+"Unbacked. No file offset for this address."+suffix:p.status+".";
   } catch(error){
     if(error instanceof RangeError) return error.message;
     throw error;
@@ -155,12 +181,13 @@ function showMemoryRange(panel,data,offset=0){
     '<button type="button" data-format="csv" aria-label="Export selected range as CSV">CSV</button>'+
     '<button type="button" data-format="json" aria-label="Export selected range as JSON">JSON</button></div>'+
     '<p tabindex="-1" role="status">Parts '+num(offset+1)+"–"+num(end)+" of "+num(parts.length)+'</p>'+
+    machProtectionNote(coverage)+
     (offset?button("Previous parts",offset-10):"")+(end<parts.length?button("Next parts",end):"")+
     parts.slice(offset,end).map(p=>'<article><strong>'+esc(p.status)+'</strong> · '+esc(p.bytes)+
       (p.bytes==="1"?" byte":" bytes")+line(coverage["Address role"],p.address_start,p.address_end)+
       line("File offset",p.file_offset,p.file_end)+
       (p.segment?'<p>Segment '+esc(p.segment)+' · '+header+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+
-      (p.permissions?'<code>ELF flags '+esc(p.permissions)+' · p_paddr '+esc(p.p_paddr)+' (recorded only)</code>':"")+
+      segmentProtection(p)+
       '</article>').join("");
   panel.onclick=event=>{
     const b=event.target.closest("button");
