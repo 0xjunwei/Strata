@@ -5,6 +5,15 @@ MAC = (b"TreeDepth,OFFSET,NAME,PID,UID,GID,Start Time,PPID,Args\r\n"
        b"0,0xffffba1000002222,Example Worker,73,501,20,2025-04-02 01:02:03.123456 ,1,OMIT_ARGS\r\n")
 
 
+def large_csv():
+    """An apparent process row inside excluded text must never become an observation."""
+    header = b"\xef\xbb\xbfPID,PPID,ImageFileName,CreateTime,CommandLine\r\n"
+    first = b'41,1,first.exe,2025-02-03T04:05:06Z,"OMIT_ONE\r\ncontinued"\r\n'
+    oversized = (b'42,1,large.exe,-,"' + b"X"*70000 + b'\r\n999,1,decoy.exe,-,OMIT_TWO\r\n""end"""\r\n')
+    last = b'43,1,after.exe,-,"OMIT_THREE"\r\n'
+    return header + first + oversized + last
+
+
 def folders(root):
     for system, raw in (("linux", LINUX), ("mac", MAC)):
         folder = root / (system + "-memory")

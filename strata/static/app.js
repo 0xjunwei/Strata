@@ -1019,6 +1019,7 @@ function evidenceDetails(container, row, data, caseLabel) {
                                                    "Time basis","Inferred year","Year evidence"]]);
   }
   if(row.kind==="Memory observations"){
+    special.push(["CSV location",["CSV first line","CSV last line","CSV byte offset","CSV row bytes"]]);
     special.push(["CSV timestamps",["Time basis","Recorded creation","Created (UTC)","Creation time status",
                                    "Recorded load","Loaded (UTC)","Load time status",
                                    "Recorded exit","Exited (UTC)","Exit time status","Lifetime warning"]]);
@@ -1433,6 +1434,24 @@ function sourceClockCoverage(s){
   return '<p class="clockBasis">'+policy+'</p><ul class="clockCounts" aria-label="Records by clock status">'+statuses.map(key=>
     '<li>'+key+' <strong>'+num(counts[key])+'</strong></li>').join("")+'</ul>';
 }
+function memoryCSVReport(s){
+  const r=s.memory_csv;
+  if(!r || s.kind!=="Memory observations") return "";
+  const counters=[["Indexed",r.indexed],["Oversized",r.oversized],["Invalid",r.invalid],["Excluded",r.excluded]];
+  const complete=r.status==="End of file";
+  if(!counters.every(([,n])=>Number.isSafeInteger(n) && n>=0) || r.indexed!==s.n ||
+     !Number.isSafeInteger(s.bytes) || s.bytes<0 || !Number.isSafeInteger(r.next_line) || r.next_line<1 || typeof r.status!=="string" ||
+     typeof r.next_byte!=="string" || !/^\d{1,19}$/.test(r.next_byte) || BigInt(r.next_byte)>BigInt(s.bytes) ||
+     (complete && r.next_byte!==String(s.bytes)))
+    return '<p class="warning">CSV coverage is inconsistent. Check the original export.</p>';
+  const label=complete?"Reached end of CSV":esc(r.status)+" · stopped at line "+num(r.next_line)+" · byte "+r.next_byte;
+  const action=s.n && Number.isSafeInteger(s.id) && s.id>0?
+    '<button type="button" data-memory-source="'+s.id+'" aria-label="Review indexed rows for '+esc(s.path)+'">Review indexed rows ›</button>':"";
+  return '<div class="memoryCSV"><strong>'+label+'</strong>'+
+    '<ul class="clockCounts" aria-label="CSV data rows">'+counters.map(([k,n])=>
+      '<li>'+k+' <strong>'+num(n)+'</strong></li>').join("")+'</ul>'+
+    '<p>Lines start at 1. Byte offsets start at 0 in the CSV, separate from memory addresses.</p>'+action+'</div>';
+}
 function minidumpSystem(report){
   if(typeof report?.Layout!=="string" || !report.Layout.startsWith("Minidump · ")) return "";
   const info=report.SystemInfoStream;
@@ -1463,11 +1482,11 @@ function gzipSource(s){
 }
 function coverageSource(s){
   const gzip=gzipSource(s);
-  if(gzip || s.memory_map_error || s.memory_run || ["Packet capture","Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  if(gzip || s.memory_csv || s.memory_map_error || s.memory_run || ["Packet capture","Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
-    const sourceClass=gzip?"clockSource gzipSource":s.memory_map_error || s.memory_run?"clockSource memorySource":
+    const sourceClass=gzip?"clockSource gzipSource":s.memory_csv || s.memory_map_error || s.memory_run?"clockSource memorySource":
       s.kind==="Linux journal export"?"clockSource journalSource":
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
@@ -1479,7 +1498,7 @@ function coverageSource(s){
       (s.memory_map_error?'<p class="warning mapError" role="alert">Memory map unavailable. The saved index or report '+
         'failed validation. Check the original capture and case before relying on addresses. '+
         'Reimport into a separate case to rebuild the map.</p>':"")+
-      (map?minidumpSystem(s.memory_run)+memoryMapControls(s.memory_run["Address role"])+
+      memoryCSVReport(s)+(map?minidumpSystem(s.memory_run)+memoryMapControls(s.memory_run["Address role"])+
         '<div class="mapMetrics">'+report+'</div>':report)+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
         (s.issues>warnings.length?' · first '+num(warnings.length)+' shown':'')+'</p>'+

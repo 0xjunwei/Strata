@@ -249,6 +249,23 @@ def _packet_clocks(root):
           and records[-1]["details"]["Capture block"] == "pcapng simple", "packet clock ordering")
 
 
+def _csv_boundaries(root):
+    from . import sample_tasks
+
+    folder = root / "csv-boundaries"
+    folder.mkdir()
+    raw = sample_tasks.large_csv()
+    (folder / "pslist.csv").write_bytes(raw)
+    dest = root / "csv-boundaries.sqlite"
+    source, = case.build(folder, dest)["sources"]
+    with closing(readonly(dest)) as db:
+        rows = timeline.page(db, {"memory_source": str(source["id"])})["records"]
+        check([row["name"] for row in rows] == ["first.exe", "after.exe"]
+              and source["memory_csv"]["oversized"] == 1 and rows[-1]["locator"] == "CSV row 7"
+              and int(json.loads(rows[-1]["details"])["CSV byte offset"]) == raw.index(b"43,1,after"),
+              "oversized Volatility CSV boundary")
+
+
 def _task_exports(root):
     from . import sample_tasks
     paths = []
@@ -388,6 +405,7 @@ def run():
         _ext4(root)
         _apfs(root)
         _packet_clocks(root)
+        _csv_boundaries(root)
         _task_exports(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"

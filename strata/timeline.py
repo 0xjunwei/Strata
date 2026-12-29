@@ -11,7 +11,7 @@ from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"usn_file_id", "host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+SOURCE_FILTERS = EVENT_FILTERS | {"memory_source", "usn_file_id", "host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
                                  "link_anchor", "link_key", "ext4_owner", "inode_owner"}
 
 PAGE_SIZE = 75
@@ -78,12 +78,16 @@ def _address(value):
 
 
 def _log_source(db, value):
+    return _source_id(db, value, case.EVENTS, "Windows log")
+
+
+def _source_id(db, value, kind, label):
     if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value):
         value = int(value)
     if type(value) is not int or not 0 < value < 2**63:
-        raise ValueError("Use a positive Windows log source ID.")
-    if not db.execute("SELECT 1 FROM sources WHERE id=? AND kind=?", (value, case.EVENTS)).fetchone():
-        raise ValueError("Choose a Windows log in this case.")
+        raise ValueError(f"Use a positive {label} source ID.")
+    if not db.execute("SELECT 1 FROM sources WHERE id=? AND kind=?", (value, kind)).fetchone():
+        raise ValueError(f"Choose a {label} in this case.")
     return value
 
 
@@ -348,6 +352,10 @@ def _filter(db, args, *, times_only=False):
         conditions["history_change"] = value
         clauses.append(_event_test("""json_extract(e.details,'$."History comparison"')=?"""))
         params.append(CHANGES[value])
+    if "memory_source" in args:
+        conditions["memory_source"] = _source_id(db, args["memory_source"], case.MEMORY, "memory export")
+        clauses.append("s.id=?")
+        params.append(conditions["memory_source"])
     if "log_source" in args:
         # Paths and event record numbers can recur in multiple collected logs.
         conditions["log_source"] = _log_source(db, args["log_source"])

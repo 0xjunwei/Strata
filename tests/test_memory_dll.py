@@ -72,9 +72,9 @@ class ModuleTests(unittest.TestCase):
         self.assertFalse(self.warnings)
         first, second = self.records
         self.assertEqual(first[0], ROW["Path"])
-        self.assertEqual(set(first[3]), {"PID", "Module path", "Context"})
+        self.assertEqual(set(first[3]), {"PID", "Module path", "Context", *memory.CSV_FIELDS})
         self.assertEqual(second[0], "orphan.dll")
-        self.assertEqual(set(second[3]), {"PID", "Module name", "Context"})
+        self.assertEqual(set(second[3]), {"PID", "Module name", "Context", *memory.CSV_FIELDS})
         self.assertIsNone(first[-1])
         self.assertIsNone(second[-1])
         del row["LoadTime"]

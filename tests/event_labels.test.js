@@ -816,3 +816,16 @@ test("Packet labels distinguish clockless captures, exact nanoseconds and older 
   assert.doesNotMatch(label({"Time status":"Finer than 100 ns","Ticks per second":"1000000000"}),/Nanosecond clock/);
   assert.doesNotMatch(label({"Capture block":"<img>","Time status":"<script>"}),/<img>|<script>/);
 });
+
+test("CSV coverage separates skipped and unexamined data and escapes source names", () => {
+  const r={status:"End of file",next_line:8,next_byte:"100",indexed:2,invalid:0,excluded:0,oversized:1};
+  const source={kind:"Memory observations",id:7,n:2,path:'<img src=x> "x"',bytes:100,memory_csv:r};
+  const render=changes=>page.memoryCSVReport({...source,memory_csv:{...r,...changes}});
+  assert.match(render({}),/data-memory-source="7"/);
+  assert.match(render({}),/Oversized <strong>1/);
+  assert.doesNotMatch(render({status:"<script>"}),/<img|<script>/);
+  assert.match(render({next_byte:"99"}),/inconsistent/);
+  for(const bad of [{indexed:3},{next_byte:"1e3"},{invalid:-1},{next_line:0},{excluded:false}])
+    assert.doesNotMatch(render(bad),/data-memory-source/);
+  assert.equal(page.memoryCSVReport({...source,memory_csv:undefined}),"");
+});

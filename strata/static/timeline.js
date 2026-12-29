@@ -291,6 +291,25 @@ function focusComputer(name){
   timelinePage();
   window.scrollTo(0,0);
 }
+$("families").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-memory-source]");
+  if(!button) return;
+  const source=info.sources.find(s=>s.id===Number(button.dataset.memorySource) && s.kind==="Memory observations");
+  if(!source) return;
+  initTimeline();
+  clearFilters();
+  logScope={memory_source:String(source.id),kind:source.kind};
+  $("kind").value=source.kind;
+  $("kind").disabled=true;
+  $("sourceScopeName").textContent="Source "+source.id+" · "+source.path;
+  $("sourceScopeProvider").textContent="Indexed CSV rows only. A shared PID does not establish identity.";
+  $("sourceScope").hidden=false;
+  $("backToCoverage").hidden=true;
+  $("removeLogScope").textContent="All sources ×";
+  timelinePage();
+  $("match").focus({preventScroll:true});
+  window.scrollTo(0,0);
+});
 function focusLog(source,record){
   initTimeline();
   clearFilters();

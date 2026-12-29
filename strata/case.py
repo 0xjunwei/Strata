@@ -76,6 +76,7 @@ CREATE TABLE info (title TEXT, demo INTEGER);
 CREATE TABLE sources (id INTEGER PRIMARY KEY, kind TEXT, path TEXT, bytes INTEGER, sha256 TEXT,
                       issues INTEGER DEFAULT 0, warnings TEXT DEFAULT '[]');
 CREATE TABLE browser_profiles (downloads INTEGER PRIMARY KEY, visits INTEGER UNIQUE);
+CREATE TABLE memory_csv (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
 CREATE TABLE source_clocks (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
 CREATE TABLE history_recovery (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
 CREATE TABLE events (id INTEGER PRIMARY KEY, source_id INTEGER, entity TEXT, name TEXT,
@@ -854,7 +855,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if raw_system:
                 options.update(system=raw_system, digest=digest, layout=layout)
             elif kind == MEMORY:
-                options.update(filename=label, provenance=provenance)
+                options.update(filename=label, provenance=provenance, csv_report={})
             if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS):
                 options["filename"] = label.rsplit("/", 1)[-1]
             if kind == TASK_XML:
@@ -903,8 +904,11 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                     clock_counts.clear()
                     warn("Input changed while reading. Records discarded")
                     options.pop("coverage", None)
+                    options.pop("csv_report", None)
                     if zones is not None:
                         zones.count = 0
+            if options.get("csv_report"):
+                db.execute("INSERT INTO memory_csv VALUES (?,?)", (sid, json.dumps(options["csv_report"])))
             if "coverage" in options:
                 options["tally"].save(db, sid, options["coverage"])
     except (sqlite3.Error, ImportCancelled):
@@ -1398,6 +1402,11 @@ def summary(db):
         for source in result["sources"]:
             if source["id"] in histories:
                 source["history"] = json.loads(histories[source["id"]])
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_csv'").fetchone():
+        reports = dict(db.execute("SELECT source_id,report FROM memory_csv"))
+        for source in result["sources"]:
+            if source["kind"] == MEMORY and source["id"] in reports:
+                source["memory_csv"] = json.loads(reports[source["id"]])
     memory_layout.attach_reports(db, result["sources"])
     # Read the original transcript-only inventory too. Never reconstruct
     # clock decisions for an older case from warnings or current rules.

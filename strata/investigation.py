@@ -312,7 +312,7 @@ def _record(index, row, data, roles, mode):
         if action == case.raw_memory.ACTION:
             details = {k: str(v) for k, v in case.raw_memory.citation(data).items()}
         elif action == case.memory.KERNEL:
-            details = {k: str(v) for k, v in case.memory.citation(data).items() if k in case.memory.KERNEL_FIELDS}
+            details = {k: str(v) for k, v in case.memory.citation(data).items() if k in (*case.memory.KERNEL_FIELDS, *case.memory.CSV_FIELDS)}
         elif action == case.memory.NETWORK:
             details.update({k: str(v) for k, v in case.memory.citation(data).items()
                             if k in case.memory.SOCKET_FIELDS or k == "Owner"})

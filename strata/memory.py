@@ -1,4 +1,5 @@
 """Read selected Volatility 3 CSV exports. Never open or interpret a memory image."""
+import codecs
 import csv
 import ipaddress
 import ntpath
@@ -24,6 +25,9 @@ _HEADERS = {
 }
 _ABSENT = {"", "-", "--", "n/a", "not applicable", "unreadable", "unparsable"}
 _ROW_LIMIT = 64 * 1024
+_SKIP_LIMIT = 4 * 1024**2
+_CONTENT = re.compile(r'[^,"\r\n]+')
+CSV_FIELDS = ("CSV first line", "CSV last line", "CSV byte offset", "CSV row bytes")
 _UNIX_ROWS = 250_000
 _UNIX_BYTES = 128 << 20
 UNIX_ACTIONS = {"linux": "Linux memory task observed", "mac": "macOS memory process observed"}
@@ -56,35 +60,74 @@ def supported(name):
         r"(?:^|[._ -])(?:pslist|psscan|pstree|sessions|netscan|netstat|dlllist|handles|svcscan|malfind)\.csv\Z", name))
 
 
-def _rows(stream, check, limit=None):
-    """Cap a logical CSV row including quoted multiline fields."""
-    remaining = _ROW_LIMIT
+class _CSVLimit(csv.Error):
+    """Only fixed reader messages may reach the source inventory."""
+
+
+def _rows(stream, check, report, limit=None):
+    """Use one strict CSV parser, even when discarding an oversized record.
+
+    Past the indexing limit, replace runs of ordinary text with one nonempty
+    marker. Quotes, commas and physical line endings reach the same parser
+    unchanged. No part of that row is returned for field interpretation.
+    """
+    offset = start = 0
+    first = 1
+    header = True
+    binary = True
+    structural = 0
+
+    def chunk():
+        nonlocal offset, binary
+        check()
+        raw = stream.readline(_ROW_LIMIT + 1)
+        if raw:
+            binary = isinstance(raw, bytes)
+            offset += len(raw)
+            if limit is not None and offset > limit:
+                raise _CSVLimit("Export exceeds byte limit")
+            if offset - start > _SKIP_LIMIT:
+                raise _CSVLimit("Record exceeds safe skip limit")
+        return raw
 
     def lines():
-        nonlocal remaining, limit
-        while True:
-            check()
-            line = stream.readline(remaining + 1)
-            if not line:
-                return
-            if limit is not None:
-                limit -= len(line)
-                if limit < 0:
-                    raise csv.Error("Export exceeds limit")
-            remaining -= len(line)
-            if remaining < 0:
-                raise csv.Error("Row exceeds limit")
-            line = line.decode("utf-8") if isinstance(line, bytes) else line
-            # Strip a BOM before csv.reader decides if the first field is quoted.
-            yield line.removeprefix("\ufeff") if first == 1 else line
+        nonlocal structural
+        while raw := chunk():
+            if offset - start <= _ROW_LIMIT:
+                line = raw.decode("utf-8") if binary else raw
+                yield line.removeprefix("\ufeff") if offset == len(raw) else line
+                continue
+            if header:
+                raise _CSVLimit("Header exceeds row limit")
+            # A chunk may split a UTF-8 character, escaped quote or CRLF.
+            # Feed only complete physical lines to csv.reader.
+            decoder = codecs.getincrementaldecoder("utf-8")() if binary else None
+            pieces = []
+            while True:
+                text = decoder.decode(raw, final=not raw) if binary else raw
+                piece = _CONTENT.sub("x", text)
+                structural += len(piece)
+                if structural > _ROW_LIMIT:
+                    raise _CSVLimit("Oversized record has too much CSV structure")
+                pieces.append(piece)
+                if not raw or text.endswith("\n"):
+                    break
+                raw = chunk()
+            yield "".join(pieces)
 
-    first = 1
     reader = csv.reader(lines(), strict=True)
     for row in reader:
+        size = offset - start
         if row:
-            yield first, row
+            span = {"CSV first line": first, "CSV last line": reader.line_num}
+            if binary:
+                span.update({"CSV byte offset": str(start), "CSV row bytes": size})
+            yield span, row if size <= _ROW_LIMIT else None
+            header = False
+        structural = 0
+        start = offset
         first = reader.line_num + 1
-        remaining = _ROW_LIMIT
+        report.update(next_line=first, next_byte=str(start) if binary else None)
 
 
 def _clock(value, role, meta, *, nanoseconds=False):
@@ -387,9 +430,20 @@ def _observation(kind, row):
     return path, action, {k: v for k, v in meta.items() if v is not None}, created
 
 
+def csv_citation(details):
+    """Only cite a complete, bounded span. A CSV offset never addresses capture memory."""
+    first, last, start, size = (details.get(key) for key in CSV_FIELDS)
+    if (type(first) is int and type(last) is int and 2 <= first <= last < 2**63
+            and isinstance(start, str) and re.fullmatch(r"[1-9][0-9]{0,18}", start)
+            and type(size) is int and last-first < size <= _ROW_LIMIT
+            and first-1 <= int(start) <= 2**63-1-size):
+        return {k: details[k] for k in CSV_FIELDS}
+    return {}
+
+
 def clock_citation(details):
     """Copy bounded stored clocks and row offsets without reinterpreting the case."""
-    fields = {}
+    fields = csv_citation(details)
     for key in ("Time basis", "Recorded creation", "Created (UTC)", "Creation time status",
                 "Recorded exit", "Exited (UTC)", "Exit time status", "Lifetime warning",
                 "Recorded load", "Loaded (UTC)", "Load time status"):
@@ -429,7 +483,7 @@ def citation(details):
         size = details.get("Size (bytes)")
         if type(size) is int and 0 <= size < 2**32:
             fields["Size (bytes)"] = size
-        return {k: v for k, v in fields.items() if k in KERNEL_FIELDS or k in provenance}
+        return {k: v for k, v in fields.items() if k in KERNEL_FIELDS or k in CSV_FIELDS or k in provenance}
     if details.get("Platform") in ("Linux", "macOS"):
         for key in ("Platform", "Task name", "Context", "CSV method"):
             value = details.get(key)
@@ -481,7 +535,7 @@ def citation(details):
     return fields
 
 
-def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=None):
+def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=None, csv_report=None):
     """Index only allowlisted fields. Warnings never include input row values."""
     system = re.search(r"(?:^|[._ -])(linux|mac)\.pslist(?:\.pslist)?\.csv\Z",
                        ntpath.basename(filename or "").casefold())
@@ -490,8 +544,9 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
     socket_file = _SOCKET_FILE.search(ntpath.basename(filename or "").casefold())
     sockets = (socket_file[1] or socket_file[2]) if socket_file else None
     bounded = system or kernel or sockets
-    rows = _rows(stream, check, _UNIX_BYTES if bounded else None)
-    excluded = 0
+    report = csv_report if csv_report is not None else {}
+    report.update(status="Header rejected", next_line=1, next_byte="0", indexed=0, oversized=0, invalid=0, excluded=0)
+    rows = _rows(stream, check, report, _UNIX_BYTES if bounded else None)
     try:
         _, header = next(rows, (0, []))
         fields = [re.sub(r"[ _]", "", h.strip().casefold()) for h in header]
@@ -521,12 +576,18 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
         elif method and expected.get(method, method) != kinds[0]:
             warn("Filename and Volatility CSV schema disagree. Check the export.")
             return
-        for number, (line, values) in enumerate(rows, 1):
+        for number, (span, values) in enumerate(rows, 1):
             if bounded and number > _UNIX_ROWS:
-                warn("Stopped at the Volatility CSV row limit.")
-                return
-            locator = f"CSV row {line}"
+                raise _CSVLimit("Export exceeds row limit")
+            locator = f"CSV row {span['CSV first line']}"
+            if values is None:
+                report["oversized"] += 1
+                where = (f" · byte {span['CSV byte offset']} · {span['CSV row bytes']} bytes"
+                         if "CSV byte offset" in span else "")
+                warn(f"{locator} · oversized record through line {span['CSV last line']} skipped{where}")
+                continue
             if len(values) != len(fields):
+                report["invalid"] += 1
                 warn(f"{locator} · skipped unexpected column count")
                 continue
             row = {k: None if v.strip().casefold() in _ABSENT else v.strip()
@@ -535,7 +596,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                 if sockets:
                     observation = _socket(sockets, row)
                     if observation is None:
-                        excluded += 1
+                        report["excluded"] += 1
                         continue
                     path, action, meta, created = observation
                 elif kernel:
@@ -552,6 +613,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                 if provenance:
                     meta.update(provenance)
             except (ValueError, OverflowError):
+                report["invalid"] += 1
                 warn(f"{locator} · skipped invalid memory observation")
                 continue
             for role in ("Creation", "Load", "Exit"):
@@ -560,12 +622,16 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                     warn(f"{locator} · {role} time has no UTC conversion ({reason})")
             if warning := meta.get("Lifetime warning"):
                 warn(f"{locator} · {warning}")
+            meta.update(span)
             emit(path, action, locator, meta, time=created)
-    except (csv.Error, UnicodeDecodeError):
-        warn("Stopped at malformed, oversized or non-UTF-8 Volatility CSV data")
+            report["indexed"] += 1
+        report["status"] = "End of file"
+    except (csv.Error, UnicodeDecodeError) as exc:
+        report["status"] = str(exc) if isinstance(exc, _CSVLimit) else "Malformed or non-UTF-8 record"
+        warn(f"Stopped at CSV row {report['next_line']} · {report['status']}")
     finally:
-        if excluded:
-            warn(f"Skipped {excluded} socket rows outside IPv4/IPv6 TCP and UDP coverage.")
+        if report["excluded"]:
+            warn(f"Skipped {report['excluded']} socket rows outside IPv4/IPv6 TCP and UDP coverage.")
 
 
 def sample():

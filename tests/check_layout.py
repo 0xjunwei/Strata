@@ -1307,6 +1307,58 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertNotIn("OMIT_SYNTHETIC_BODY", page.locator("body").inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_memory_csv_boundaries(self):
+        from strata import sample_tasks
+
+        folder = self.case_file.parent / "csv-coverage"
+        folder.mkdir()
+        raw = sample_tasks.large_csv()
+        (folder / "first-pslist.csv").write_bytes(raw)
+        (folder / "other-pslist.csv").write_bytes(b"PID,PPID,ImageFileName\r\n43,1,other.exe\r\n")
+        (folder / "broken-pslist.csv").write_bytes(b'PID,PPID,ImageFileName\r\n44,1,"OMIT_UNCLOSED\r\n')
+        path = folder.with_suffix(".sqlite")
+        sources = {s["path"]: s for s in case.build(folder, path)["sources"]}
+        source = sources["first-pslist.csv"]
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                cards = page.locator(".clockSource")
+                card = cards.filter(has_text=source["sha256"])
+                for text in ("Reached end of CSV", "Oversized 1", "through line 6", "1 dated · 1 undated"):
+                    self.assertIn(text, card.inner_text())
+                failed = cards.filter(has_text="broken-pslist.csv")
+                self.assertIn("stopped at line 2", failed.inner_text())
+                self.assertEqual(failed.locator("button[data-memory-source]").count(), 0)
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                card.locator("button[data-memory-source]").press("Enter")
+                page.wait_for_selector('#json[href*="memory_source="]')
+                self.assertIn("first-pslist.csv", page.inner_text("#sourceScope"))
+                rows = page.locator("#results button.event")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("after.exe", rows.last.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.last.press("Enter")
+                record = page.locator("#record[open]")
+                for text in ("CSV row 7", "CSV location", "CSV row bytes", str(raw.index(b"43,1,after")), source["sha256"]):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                page.press("#eventFilters summary", "Enter")
+                page.fill("#filters [name=pid]", "43")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="memory_source="][href*="pid=43"]')
+                self.assertEqual(rows.count(), 1)
+                page.press("#removeLogScope", "Enter")
+                page.wait_for_selector('#json[href*="pid=43"]:not([href*="memory_source="])')
+                self.assertEqual(rows.count(), 2)
+                self.assertNotIn("OMIT_", page.locator("body").inner_text())
+
     def test_memory_socket_reviewer(self):
         from strata import sample_tasks
 
