@@ -81,11 +81,12 @@ def identify(parts):
         return LASTLOG
     if tuple(parts[-4:]) == ("var", "lib", "lastlog", "lastlog2.db"):
         return LASTLOG2
-    if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", name):
+    log = name.removesuffix(".gz")
+    if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", log):
         return AUTH
-    if re.fullmatch(r"dpkg\.log(?:\.[0-9]+)?", name):
+    if re.fullmatch(r"dpkg\.log(?:\.[0-9]+)?", log):
         return DPKG
-    if re.fullmatch(r"[wb]tmp(?:\.[0-9]+|-[0-9]{8})?", name):
+    if re.fullmatch(r"[wb]tmp(?:\.[0-9]+|-[0-9]{8})?", log):
         return SESSIONS
     if name.endswith(".service") and tuple(parts[-3:-1]) in (("systemd", "system"), ("systemd", "user")):
         return SERVICE

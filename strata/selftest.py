@@ -53,12 +53,15 @@ def _transcript_zone(root):
 
 
 def _unix_folders(root):
+    import gzip
     from . import sample_unix, unix_artifacts
     paths = []
     for folder in sample_unix.fixtures(root):
         if folder.name == "linux":
             sample_unix.put(folder, "var/log/wtmp.1", sample_unix.CLOCK_PAIR)
             sample_unix.put(folder, "time.journal-export", sample_unix.JOURNAL_CLOCKS)
+            failed = sample_unix.wtmp(6, 120).replace(b"OMIT_TOKEN", bytes(10))
+            sample_unix.put(folder, "var/log/btmp.2.gz", gzip.compress(failed, mtime=0))
         sample_unix.put(folder, "unrecognized/scan.tracev3", b"")
         output = root / (folder.name + ".sqlite")
         scan = case.build(folder, output)["folder_coverage"]
@@ -76,6 +79,8 @@ def _unix_folders(root):
         entry, = timeline.page(db, {"kind": unix_artifacts.LASTLOG2, "principal": "Vale", "ip": "2001:db8::27"})["records"]
         check(entry["time"] == "2038-01-19T03:14:08.0000000Z" and entry["locator"] == "Lastlog2 · rowid 23"
               and json.loads(entry["details"])["PAM service"] == "sshd", "64-bit Linux lastlog2 entry")
+        failure, = db.execute("SELECT locator FROM events WHERE action='Failed login recorded'")
+        check(failure[0] == "Gzip · decoded log · Record 1 · byte offset 0", "Gzip login coordinates")
     for mode, kinds in unix_artifacts.PLATFORMS.items():
         if mode in ("ext4", "apfs", "releases", "hostnames"):
             continue

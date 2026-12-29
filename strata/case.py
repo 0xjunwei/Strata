@@ -18,7 +18,7 @@ from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, me
 from . import configured_names, network_profiles, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
-from . import folder_coverage, instants, memory_layout, raw_memory
+from . import folder_coverage, gzip_logs, instants, memory_layout, raw_memory
 from .paths import build_paths, _valid as valid_reference
 
 ZONE = zone.KIND
@@ -147,6 +147,7 @@ class _Progress:
         self.cancel = cancel
         self.next_update = 0
         self.nanoseconds = False
+        self.gzip_remaining = gzip_logs.MAX_TOTAL
 
     def check(self):
         if self.cancel is not None and self.cancel.is_set():
@@ -869,8 +870,17 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if browser:
                 first = db.execute("SELECT COALESCE(MAX(id), 0)+1 FROM events").fetchone()[0]
                 prior_issues = issues
+            if kind in (unix_artifacts.AUTH, unix_artifacts.DPKG, unix_artifacts.SESSIONS) and label.endswith(".gz"):
+                progress("Validating gzip log", force=False)
+                decoded, fields = gzip_logs.decode(data, size, digest, progress)
+
+                def decoded_emit(path, action, locator, meta, **kwargs):
+                    emit(path, action, gzip_logs.PREFIX + locator, {**meta, **fields}, **kwargs)
+
+                with decoded:
+                    reader(decoded, decoded_emit, lambda message: warn(gzip_logs.PREFIX + message), **options)
             # Minidumps contribute a hashed segment map only. No content parser or timeline events.
-            if not isinstance(layout, memory_layout.Minidump):
+            elif not isinstance(layout, memory_layout.Minidump):
                 reader(data, emit, warn, **options)
             if browser:
                 browser_report["comparison"] = history_recovery.compare(
@@ -888,6 +898,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options["tally"].save(db, sid, options["coverage"])
     except (sqlite3.Error, ImportCancelled):
         raise
+    except gzip_logs.InvalidLog as exc:
+        warn(str(exc))
     except Exception as exc:  # Isolate corrupt inputs and report failures in the source inventory.
         if raw_system or kind in unix_artifacts.DISKS:
             raise

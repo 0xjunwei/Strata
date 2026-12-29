@@ -196,6 +196,8 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("14 records", page.locator("#jobMessage").inner_text())
                 if width == 320:
                     page.click("#reset")
+                    # Let the manager finish dismissing the job before this page closes.
+                    page.locator("#job").wait_for(state="hidden")
 
     def check_native_export(self, button, name, fmt, payload):
         # Exercise the Mac handler contract and compare bytes with the real
@@ -1163,6 +1165,8 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("4 records", page.locator("#jobMessage").inner_text())
                 if width == 320:
                     page.click("#reset")
+                    # Let the manager finish dismissing the job before this page closes.
+                    page.locator("#job").wait_for(state="hidden")
 
     def test_windows_configured_name_replay(self):
         for width in (320, 1366):
@@ -2494,6 +2498,45 @@ class WorkbenchLayout(unittest.TestCase):
                 page.wait_for_selector("#chronology")
                 start, end = [page.input_value("#filters [name="+key+"]") for key in ("start", "end")]
                 self.assertTrue(start and start < end)
+
+    def test_gzip_log_coordinates(self):
+        from tests.test_gzip_logs import packed
+        from strata.sample_unix import CLOCK_PAIR, put
+
+        folder = self.case_file.parent / "rotations"
+        put(folder, "var/log/wtmp.2.gz", packed(CLOCK_PAIR))
+        put(folder, "var/log/wtmp.3.gz", packed(CLOCK_PAIR)[:-4])
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                family = page.locator("#families details").filter(has_text="wtmp.3.gz")
+                family.locator("summary").press("Enter")
+                family.get_by_text("Incomplete gzip member", exact=False).wait_for()
+                self.assertIn("Byte offsets refer to the decoded log", family.inner_text())
+                self.assertIn("No records indexed", family.inner_text())
+                self.assertTrue(family.locator(".sources").evaluate("e=>e.scrollHeight<=e.clientHeight+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.navigate(page, "clock")
+                rows = page.locator("#clockRows")
+                rows.locator(".clockEntry summary").press("Enter")
+                self.assertIn("Gzip · decoded log · Record 2 · byte offset 384", rows.inner_text())
+                self.assertTrue(rows.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.locator('[data-clock-marker="current"]').press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                self.assertIn("Decoded SHA-256", record.inner_text())
+                self.assertIn("Original gzip file", record.inner_text())
+                self.assertNotIn("OMIT_", record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertFalse(errors)
 
     def test_linux_clock_markers_and_interval(self):
         from strata.sample_unix import CLOCK_PAIR, put, wtmp

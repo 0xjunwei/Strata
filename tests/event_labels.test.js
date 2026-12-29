@@ -47,6 +47,17 @@ test("ext4 clocks show whole seconds and unresolved status without interpreting 
 });
 runInNewContext(readFileSync(join(__dirname, "../strata/static/capture-check.js"), "utf8"), page);
 
+test("Gzip coverage labels decoded offsets and escapes paths and warnings", () => {
+  const s={kind:"Linux authentication",path:"<test>/auth.log.3.gz",n:0,issues:1,warnings:'["<invalid>"]'};
+  const html=page.coverageSource(s);
+  assert.match(html,/SHA-256 cover the gzip file/);
+  assert.match(html,/offsets refer to the decoded log/);
+  assert.match(html,/&lt;test&gt;/);
+  assert.match(html,/&lt;invalid&gt;/);
+  assert.equal(page.gzipSource({...s,kind:"Linux cron"}),false);
+  assert.equal(page.gzipSource({...s,path:"auth.log.2"}),false);
+});
+
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
   const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");

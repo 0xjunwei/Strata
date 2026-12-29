@@ -29,7 +29,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
-| Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
+| Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
 | Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
 | Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
@@ -50,6 +50,14 @@ python -m strata ingest ./mac-collection ./mac.sqlite
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
+
+### Review compressed Linux logs
+
+Use **New case → Folder** or import a supported ext4 volume. Leave gzip files intact. STRATA recognizes `auth.log`, `secure`, `wtmp`, `btmp` and their numeric or date rotations, plus `dpkg.log` and its numeric rotations, with an optional lowercase `.gz` suffix. Examples include `auth.log.2.gz`, `secure-20250131.gz`, `wtmp.1.gz` and `dpkg.log.4.gz`.
+
+Check **Evidence coverage** for warnings. Source size and SHA-256 describe the original compressed file. Each decoded observation includes the decoded length and SHA-256 in its details. A **Gzip · decoded log** locator counts lines or records from one and byte offsets from zero in the decompressed bytes. On ext4, check the inode fields separately. The gzip filename, modification time and rotation suffix never supply a host, event date or timezone. Only adjacent markers within one decoded wtmp file can form a clock comparison.
+
+STRATA validates one [gzip member](https://www.rfc-editor.org/rfc/rfc1952) in memory before indexing records. It checks CRC32 and decoded length. Truncation, multiple members, trailing bytes and failed validation leave a warning and no records for that source. Limits are 64 MiB compressed and 96 MiB decoded per log, with 512 MiB of decoded bytes across the import, including work on rejected streams. The existing record and line limits still apply. STRATA writes no decompressed log to disk.
 
 ### Review Linux lastlog2 entries
 
@@ -103,7 +111,7 @@ Choose **New case → Artifact folder** for a collection or **Disk image** for a
 
 | Input | Observations | Time and scope |
 | --- | --- | --- |
-| [Debian dpkg log](https://manpages.debian.org/bookworm/dpkg/dpkg.1.en.html) · `dpkg.log` or uncompressed numbered rotations such as `dpkg.log.1` | Install, upgrade, configure, trigger processing, disappear, remove, purge and package status records. The line and byte offset identify the record. Startup commands and configuration file decisions are excluded. | Local wall time to seconds. The log supplies no UTC offset. Clear UTC bounds to see these rows. Review the reported state separately from each action. An available version may never have been installed. |
+| [Debian dpkg log](https://manpages.debian.org/bookworm/dpkg/dpkg.1.en.html) · `dpkg.log` or numbered rotations such as `dpkg.log.1` and `dpkg.log.2.gz` | Install, upgrade, configure, trigger processing, disappear, remove, purge and package status records. The line and byte offset identify the record. Startup commands and configuration file decisions are excluded. | Local wall time to seconds. The log supplies no UTC offset. Clear UTC bounds to see these rows. Review the reported state separately from each action. An available version may never have been installed. |
 | macOS `Library/Receipts/InstallHistory.plist` | One observation per supported entry, with display name, version, installer label and package identifiers when present. The locator is the zero-based index in the root array. | UTF-8 XML dates ending in Z retain up to nine fractional digits. [Binary plist](https://github.com/apple-oss-distributions/CF/blob/main/CFBinaryPList.c) dates retain the original eight bytes in hex. Conversion uses the shortest round-trip decimal value in seconds since 2001-01-01 UTC. Missing, invalid, out-of-range and finer-than-nanosecond dates stay undated. |
 
 Verify the collection path independently. An extracted file can be identified by basename alone. Package history cannot establish who initiated an installation, whether software is still present or whether it ran. Similar names across hosts are leads. The default AI preview masks software labels. Explicit details may disclose names, versions, identifiers and clocks.
@@ -928,7 +936,7 @@ python -m strata clocks ./windows.sqlite --scope windows --direction backward
 
 ### Linux wtmp clock readings
 
-Import an extracted `wtmp` or uncompressed rotation, or a supported ext4 volume. Select **Linux wtmp**. Expand **Raw clocks and locations** to verify the original file hash, record numbers, byte offsets and signed seconds and microseconds in `ut_tv`. Open either case row to check its source or save a finding. In **Combined timeline → Investigation → Linux**, search for `OLD_TIME` or `NEW_TIME` to compare individual readings across cases.
+Import an extracted `wtmp` or [rotation](#review-compressed-linux-logs), or a supported ext4 volume. Select **Linux wtmp**. Expand **Raw clocks and locations** to verify the original file hash, record numbers, byte offsets and signed seconds and microseconds in `ut_tv`. Open either case row to check its source or save a finding. In **Combined timeline → Investigation → Linux**, search for `OLD_TIME` or `NEW_TIME` to compare individual readings across cases.
 
 STRATA uses the [Linux utmp record types](https://man7.org/linux/man-pages/man5/utmp.5.html) for the supported little-endian 384-byte layout. It compares type 4 (`OLD_TIME`) immediately followed by type 3 (`NEW_TIME`) in physical file order. An intervening record, even an ignored one, breaks the pair. It never pairs across sources or uses `btmp` for clock changes. A negative difference means the new reading is earlier. Verify the layout and source independently. Adjacent records alone cannot establish the correct time, intent or drift between hosts.
 

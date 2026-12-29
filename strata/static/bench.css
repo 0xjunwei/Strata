@@ -339,6 +339,11 @@
 .mapExports{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:8px 0 12px}
 @container families (max-width:370px){.mapExports span{flex-basis:100%}}
 .mapExports a{display:inline-block;padding:9px 11px;border:1px solid #c8d6e5;border-radius:5px;color:#153d65;font-weight:600}
+.sources.gzipSources:not([tabindex]){max-height:none;overflow:visible}
+.sources.gzipSources:focus-visible{outline:2px solid #18639a;outline-offset:-2px}
+.gzipSources .clockSource.gzipSource{align-items:stretch;gap:4px;text-align:left;line-height:1.55}
+.gzipSources .gzipSource code{overflow-wrap:anywhere;margin:0;line-height:1.55}
+.gzipSources .gzipSource .clockBasis{margin-top:4px}
 .mappedFamily{scroll-margin-top:68px}
 .mappedFamily>.sources{max-height:none;overflow:visible}
 .mapMetrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px 20px;border-top:1px solid #d9e3ed}

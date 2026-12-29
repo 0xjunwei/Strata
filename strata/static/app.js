@@ -1270,16 +1270,22 @@ function coverageValue(value){
     return '<bdi class="coverageHash">'+value.match(/.{16}/g).join("<wbr>")+'</bdi>';
   return esc(String(value));
 }
+function gzipSource(s){
+  return typeof s.path==="string" && s.path.endsWith(".gz") &&
+    ["Linux authentication","Linux login accounting","Linux dpkg history"].includes(s.kind);
+}
 function coverageSource(s){
-  if(s.memory_map_error || s.memory_run || ["Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  const gzip=gzipSource(s);
+  if(gzip || s.memory_map_error || s.memory_run || ["Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
-    const sourceClass=s.memory_map_error || s.memory_run?"clockSource memorySource":
+    const sourceClass=gzip?"clockSource gzipSource":s.memory_map_error || s.memory_run?"clockSource memorySource":
       s.kind==="Linux journal export"?"clockSource journalSource":
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
-    const report=s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream").map(([label,value])=>
+    const report=gzip?'<p class="clockBasis">Size and SHA-256 cover the gzip file. Byte offsets refer to the decoded log.</p>':
+      s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream").map(([label,value])=>
       '<code>'+esc(label)+' · '+coverageValue(value)+'</code>').join(""):sourceClockCoverage(s);
     return '<div class="'+sourceClass+'"><span><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
       ' bytes</span><code>SHA-256 '+coverageValue(s.sha256 || "Unavailable")+'</code>'+
@@ -1378,9 +1384,11 @@ function coverage(){
       n?"Snapshot or undated reference":mapped?esc(mapped.Layout):"No dated records";
     const total=mapped && !n?num(mapped.Segments)+(mapped.Segments===1?" segment":" segments"):
       num(n)+(n===1?" record":" records");
+    const rotations=sources.some(gzipSource);
+    const scroll=rotations && sources.length>3?' tabindex="0" role="region" aria-label="'+esc(k)+' sources"':'';
     return '<details'+(mapped || failedMap?' class="mappedFamily"':'')+'><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
       '<span class="total">'+total+'</span><span class="badge '+(["Parsed","Mapped"].includes(label)?"ok":"")+'">'+label+
-      '</span></summary><div class="sources'+(browserKind(k)?' historySources':'')+'"><p>'+esc(hint)+'</p>'+
+      '</span></summary><div class="sources'+(rotations?' gzipSources':browserKind(k)?' historySources':'')+'"'+scroll+'><p>'+esc(hint)+'</p>'+
       (n && shortcutKind(k)?'<div class="originTop"><button type="button" data-link-review="'+esc(k)+'" aria-label="Review in timeline · '+esc(k)+'">Review in timeline ›</button></div>':"")+
       (sources.length?(k==="Zone.Identifier"?zoneInventory(sources,n):sources.map(coverageSource).join("")):
         '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
