@@ -20,7 +20,7 @@ def mixed(root):
     put(root, "var/log/wtmp", CLOCK_PAIR)
     put(root, "etc/cron.d/watch", b"@reboot River OMIT_COMMAND\n")
     # Names test discovery only. The stubs are not valid native records.
-    for path in ("var/log/journal/OMIT_NAME.journal", ".fseventsd/0000000000000001",
+    for path in ("var/log/journal/OMIT_NAME.journal", ".fseventsd/fseventsd-uuid",
                  "private/var/db/diagnostics/Persist/0000000000000001.tracev3"):
         put(root, path, b"OMIT_CONTENT\x00\xff")
 

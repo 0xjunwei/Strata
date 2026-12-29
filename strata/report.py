@@ -16,6 +16,8 @@ _LIMITS = {
                         "independently. Origin and data hosts can differ.",
     "Linux Audit authentication": "A reported authentication or login result cannot establish a completed session. "
                                   "Verify the node, clock and account against independent sources.",
+    "macOS FSEvents": "Coalesced changes are possible. The recorded flags cannot establish a precise time, "
+                      "actor or rename pair. Compare identifiers only within a verified volume history.",
     "macOS Safari downloads": "List entries can have separate added and finished clocks. Verify file contents, transfer "
                                "outcome and any subsequent activity independently.",
     "Windows OS version": "A Windows product label can be stale. Check the build values and hive view. "

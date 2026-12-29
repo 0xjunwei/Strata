@@ -328,6 +328,10 @@
         return labels.length?'<span class="mergeContext">'+labels.join(" · ")+'</span>':"";
       }catch{return "";}
     }
+    if(r.kind==="macOS FSEvents"){
+      try{return '<span class="mergeContext">'+fsEventLabels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
+      catch{return "";}
+    }
     if(r.kind==="Linux lastlog2"){
       try{return '<span class="mergeContext">'+lastlog2Labels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
       catch{return "";}

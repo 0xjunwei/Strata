@@ -479,18 +479,18 @@ def _filter(db, args, *, times_only=False):
             # Match the name at this observation, not every alias for its file.
             db.create_function("fold_text", 1, str.casefold, deterministic=True)
             expr = "COALESCE(h.path,e.path)" if has_paths else "e.path"
-            posix = "/" in value and db.execute("SELECT 1 FROM sources WHERE kind IN (?,?)", case.unix_artifacts.DISKS).fetchone()
-            needle = (value if posix else value.replace("/", "\\")).casefold()
+            needles = case.path_needles(db, value)
             # Narrow by distinct paths before touching the journal. The final
             # condition below still checks each individual historical name.
-            if (has_paths and len(needle) >= 3 and not any(args.get(k) for k in
+            if (has_paths and len(needles[0]) >= 3 and not any(args.get(k) for k in
                     ("file", "reference", "start", "end", *SOURCE_FILTERS))
                     and args.get("kind") in (None, "", "MFT", "USN Journal")
                     and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_paths'").fetchone()):
-                clauses.append("e.entity IN (SELECT entity FROM search_paths WHERE instr(folded,?))")
-                params.append(needle)
-            clauses.append(f"instr(fold_text({expr}),?)")
-            params.append(needle)
+                targets = " OR ".join("instr(folded,?)" for _ in needles)
+                clauses.append(f"e.entity IN (SELECT entity FROM search_paths WHERE {targets})")
+                params.extend(needles)
+            clauses.append("(" + " OR ".join(f"instr(fold_text({expr}),?)" for _ in needles) + ")")
+            params.extend(needles)
         conditions[key] = value
     if conditions.get("end") and conditions.get("start", "") > conditions["end"]:
         raise ValueError("End precedes start.")

@@ -2626,6 +2626,57 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertFalse(errors)
                 self.assertEqual(remote, [])
 
+    def test_fsevents_keyboard_and_citations(self):
+        from tests.test_fsevents import LOG, NAME
+        from strata.sample_unix import put
+
+        folder = self.case_file.parent / "events"
+        put(folder, ".fseventsd/" + NAME, LOG)
+        path = folder.with_suffix(".sqlite")
+        case.build(folder, path, title="Synthetic volume changes")
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.fill("#match", "Example/change-C")
+                page.press("#match", "Enter")
+                page.wait_for_selector('#json[href*="change-C"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("Node 18446744073709551611", rows.first.inner_text())
+                self.assertIn("No per-event timestamp", rows.first.inner_text())
+                rows.first.press("Enter")
+                panel = page.locator("#record[open]")
+                panel.wait_for()
+                for marker in ("Volume activity", "Decoded page", "0xfffffffe", "3SLD", "byte offset 102",
+                               "18446744073709551611", "Example/change-C", "Decoded SHA-256"):
+                    self.assertIn(marker, panel.inner_text())
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                for key in ("m", "ArrowDown", "ArrowDown", "Enter"):
+                    page.keyboard.press(key)
+                self.assertEqual(page.input_value("#traceMode"), "macos")
+                page.fill("#traceValue", "18446744073709551611")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.nth(1).wait_for()
+                self.assertEqual(hits.count(), 2)
+                hits.first.locator("summary").press("Enter")
+                self.assertIn("18446744073709551611", hits.first.inner_text())
+                self.assertIn("Source SHA-256", hits.first.inner_text())
+                self.assertTrue(hits.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_safari_downloads_keyboard_and_citations(self):
         from strata.sample_unix import SAFARI_DOWNLOADS, put
 
@@ -2916,7 +2967,7 @@ class WorkbenchLayout(unittest.TestCase):
         from strata.sample_unix import fixtures
 
         for folder, option, target, expected in zip(fixtures(self.case_file.parent),
-                ("Linux · journal, logins, Audit, services and cron", "macOS · Safari, privacy and system records"), ("River", "org.example.demo"),
+                ("Linux · journal, logins, Audit, services and cron", "macOS · FSEvents, Safari, privacy and system records"), ("River", "org.example.demo"),
                 ("SSH authentication accepted", "launchd job configured")):
             path = folder.with_suffix(".sqlite")
             case.build(folder, path)

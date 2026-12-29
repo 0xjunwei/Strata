@@ -181,6 +181,10 @@ def _match(mode, key, row, data):
                 return {"Package and architecture": key} if key == path else {}
         if kind == case.unix_artifacts.AUDIT:
             return {role: data[role] for role in ("User", "SourceIp", "Audit node") if data.get(role) == key}
+        if kind == case.unix_artifacts.FSEVENTS:
+            fields = {"Name": name, "Source": row[10], "Target": path,
+                      "FSEvent ID": data.get("FSEvent ID"), "Node ID": data.get("Node ID")}
+            return {role: value for role, value in fields.items() if value == key}
         if kind == case.unix_artifacts.DOWNLOADS:
             return {role: data[role] for role in ("Web host", "Destination name") if data.get(role) == key}
         values = {"Name": name, "Source": row[10], "Target": path, **{k: data.get(k) for k in (
@@ -307,6 +311,9 @@ def _record(index, row, data, roles, mode):
     elif kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
+    if kind == case.unix_artifacts.FSEVENTS:
+        details.update({k: str(v) for k, v in data.items()
+                        if k in case.unix_artifacts.fsevents.FIELDS and type(v) in (str, int)})
     if kind == quarantine.KIND:
         details.update({k: data[k] for k in quarantine.FIELDS if isinstance(data.get(k), str)})
     if kind == case.apfs.KIND and action == case.apfs.ENTRY:
@@ -577,6 +584,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    if mode == "linux" else
                    "Privacy settings do not prove use. Quarantine and launchd records do not prove execution. "
                    "Check the original database for WAL changes."))
+    if mode == "macos" and any(row["kind"] == case.unix_artifacts.FSEVENTS for row in results):
+        limits += (" FSEvents flags may combine changes and carry no event time. "
+                   "Verify the volume history before comparing event or node IDs.")
     if mode in ("ext4", "apfs"):
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
     if mode in inode_owners.MODES:
