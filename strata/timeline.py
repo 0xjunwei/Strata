@@ -24,6 +24,7 @@ ACTIONS = {
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download", *case.unix_artifacts.safari_downloads.ACTIONS.values()),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
+    case.unix_artifacts.launchd.MODE: (case.unix_artifacts.launchd.ACTION,),
     case.unix_artifacts.systemd_timers.MODE: (case.unix_artifacts.systemd_timers.ACTION,
                                              case.unix_artifacts.systemd_timers.RESET),
     case.hosts_file.MODE: (case.hosts_file.ACTION,),
@@ -54,6 +55,7 @@ ACTIONS = {
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
 _ACTIVITY_SOURCES = {"apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
+                     case.unix_artifacts.launchd.MODE: case.unix_artifacts.LAUNCH,
                      case.unix_artifacts.systemd_timers.MODE: case.unix_artifacts.systemd_timers.KIND,
                      case.hosts_file.MODE: case.hosts_file.KIND,
                      "network-interfaces": case.unix_artifacts.mac_interfaces.KIND,
@@ -128,7 +130,8 @@ def _log_match(raw, source, key, needle, path, action, time=None, locator=None):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
-    if source == case.unix_artifacts.systemd_timers.KIND:
+    if source == case.unix_artifacts.systemd_timers.KIND or (
+            source == case.unix_artifacts.LAUNCH and action == case.unix_artifacts.launchd.ACTION):
         return 0
     if source == case.hosts_file.KIND:
         return int(key == "ip" and case.hosts_file.verified(action, time, locator, path, fields)

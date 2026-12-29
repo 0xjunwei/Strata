@@ -42,7 +42,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | `var/lib/lastlog/lastlog2.db` | [lastlog2 account entries](#review-linux-lastlog2-entries), Unix seconds, terminal, remote host and PAM service | Current main database only. No WAL replay, account mapping or session inference. |
 | `systemd/system/*.timer` and `systemd/user/*.timer` | [Timer settings and resets](#compare-linux-systemd-timers), target units and service leads | Undated assignments from one file at a time. No trigger calculation or execution inference. |
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
-| `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
+| `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML job labels, settings and [launchd schedules](#review-macos-launchd-schedules) | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | `Library/Preferences/SystemConfiguration/NetworkInterfaces.plist` | [macOS network interfaces](#compare-macos-network-interfaces), BSD names and six-byte MAC addresses | Undated configuration. Check addresses against independent sources. |
 | macOS `Library/Preferences/SystemConfiguration/preferences.plist` | [Configured names](#compare-configured-names) and their individual plist keys | Binary or XML plist up to 2 MiB. Network service settings are excluded. |
 | `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid, timestamp and separate origin and data hosts from LSQuarantineEvent | Main database only. No WAL recovery, full URLs or inferred execution. |
@@ -59,6 +59,27 @@ python -m strata ingest ./mac-collection ./mac.sqlite
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
+
+### Review macOS launchd schedules
+
+Import a folder or supported APFS volume containing regular plist files under `LaunchAgents` or `LaunchDaemons`. Open **Case timeline → Activity → macOS launchd schedules** and select a row to inspect its fields or save a finding. The original job summary stays available under the **macOS launchd** source. Older imports only recorded the presence of trigger keys. Import the original source into a **new case** to index their values.
+
+Under **Combined timeline → Investigation → macOS · launchd schedules**, compare all settings or enter an exact case-sensitive job label, filename, source path, directory name or trigger key. Expand a row for the plist SHA-256, key, array index and available APFS identifiers. The index is zero-based and always refers to the original array, even when another entry is malformed.
+
+```sh
+python -m strata trace ./mac.sqlite --mode launchd-schedules --value LaunchAgents --format csv
+python -m strata trace ./mac.sqlite ./peer.sqlite --mode launchd-schedules --value StartCalendarInterval --format json
+```
+
+| Recorded key | What to check |
+| --- | --- |
+| `StartInterval` | A duration in seconds. STRATA accepts integers from 1 through 2,147,483,647. It cannot determine a starting time. |
+| `StartCalendarInterval` | A dictionary or array of up to 64 dictionaries. Month 1–12, day 1–31, weekday 0–7, hour 0–23 and minute 0–59 are preserved independently. Missing fields are wildcards. Both 0 and 7 mean Sunday. |
+| `Disabled` | A recorded Boolean flag. Check job state and any overrides separately. |
+
+Both triggers can appear in one file. Consult [launchd.plist(5)](https://www.manpagez.com/man/5/launchd.plist/) for trigger semantics. STRATA keeps these rows undated. It does not evaluate calendar combinations, calculate UTC times or infer that the job ran. Matching labels can belong to different jobs on different hosts.
+
+Check **Evidence coverage** for issues. Invalid fields or unknown calendar keys cause the whole affected entry to be withheld and flagged. Empty and oversized arrays receive a single warning row. Malformed XML structures, unknown elements, duplicate keys and XML nesting beyond 64 levels prevent indexing the plist. Commands, arguments and environment contents are excluded. Treat job labels and schedules in exports as sensitive.
 
 ### Compare Linux systemd timers
 

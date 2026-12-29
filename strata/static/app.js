@@ -518,6 +518,7 @@ function browserExportWarning(filters){
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
   if(filters.kind==="Windows DHCP settings" || filters.activity==="dhcp") return " Addresses and interface identifiers can be sensitive. Verify network use separately.";
+  if(filters.kind==="macOS launchd" || filters.activity==="launchd-schedules") return " Job labels and settings can be sensitive. Verify execution separately.";
   if(filters.kind==="Linux systemd timers" || filters.activity==="systemd-timers") return " Unit names and schedules may be sensitive. Verify actual execution separately.";
   if(filters.kind==="Hosts file mappings" || filters.activity==="hosts-file") return " Static mappings can expose internal names and addresses. They do not establish network activity.";
   if(filters.kind==="macOS network interfaces" || filters.activity==="network-interfaces") return " MAC addresses can be sensitive. Interface settings alone cannot establish identity or use.";
@@ -577,6 +578,19 @@ function dhcpLabels(d){
     d.DhcpServer && "Server "+d.DhcpServer,
     d["Scheduled expiry (UTC)"] && "Scheduled expiry "+dhcpClock(d["Scheduled expiry (UTC)"])+" UTC",
     d.Review].filter(Boolean);
+}
+function launchdSetting(d){
+  if(d.Review) return d.Review;
+  if(d.Trigger==="StartInterval") return d.Seconds+(d.Seconds===1?" second":" seconds");
+  if(!d["Omitted fields"]) return "Check source";
+  return ["Month","Day","Weekday","Hour","Minute"].filter(k=>d[k]!=null)
+    .map(k=>k+" "+d[k]).join(" · ") || "All fields omitted";
+}
+function launchdLabels(d){
+  const suffix=d["Array index"]!=null?"["+d["Array index"]+"]":"";
+  const labels=[d.Label,d.Trigger+suffix,launchdSetting(d)];
+  if(typeof d.Disabled==="boolean") labels.push("Disabled = "+d.Disabled);
+  return labels;
 }
 function timerLabels(d){
   const setting=d.Setting===""?"List reset":d.Setting;
@@ -692,6 +706,8 @@ function eventLabel(e, related) {
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "", isLogon = false;
+  if(e.kind==="macOS launchd" && e.action==="launchd schedule setting")
+    context.push(...launchdLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux systemd timers") context.push(...timerLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Hosts file mappings") context.push(...mappingLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS network interfaces") context.push(...interfaceLabels(JSON.parse(e.details)).map(esc));
@@ -810,7 +826,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && e.action!=="launchd schedule setting" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -1359,7 +1375,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.action==="launchd schedule setting" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

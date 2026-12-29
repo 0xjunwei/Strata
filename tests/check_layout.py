@@ -2724,6 +2724,83 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(value.encode(), data)
                     self.assertNotIn(b"OMIT_TOKEN", data)
 
+    def test_launchd_schedule_review(self):
+        from tests.test_launchd import fixtures, AGENT, DAEMON
+        from hashlib import sha256
+
+        first, second = fixtures(self.case_file.parent / "launchd-schedules")
+        url = self.base + self.app.register(first)
+        digest = sha256(AGENT).hexdigest()
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="macOS launchd").press("Enter")
+                self.assertIn(digest, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("m")
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "launchd-schedules")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=launchd-schedules"]')
+                event = page.locator("#results button.event").filter(has_text="StartCalendarInterval[0]")
+                self.assertIn("Hour 0", event.inner_text())
+                self.assertIn("Disabled = true", event.inner_text())
+                event.press("Enter")
+                page.wait_for_selector("#record[open]")
+                for text in (digest, "Root dictionary · StartCalendarInterval[0]", "Omitted fields", "Month, Day"):
+                    self.assertIn(text, page.inner_text("#record"))
+                for control in ("#pivot", "#programPivot", "#taskPivot"):
+                    self.assertTrue(page.is_hidden(control))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "launchd-schedules")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(4).wait_for()
+                self.assertIn("5 schedule settings", page.inner_text("#traceStatus"))
+                self.assertIn("300 seconds", rows.first.inner_text())
+                self.assertIn("Check warnings", page.inner_text("#traceCoverage"))
+                page.fill("#traceValue", "StartCalendarInterval")
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.press("#traceValue", "Enter")
+                rows.nth(3).wait_for()
+                self.assertEqual(rows.count(), 4)
+                summaries = rows.locator("summary.launchdLine")
+                for item in summaries.all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for text in ("Array index 0", "LaunchAgents", "Disabled = true", "Weekday 7", "Minute 0"):
+                    self.assertIn(text, summaries.first.inner_text())
+                self.assertIn("Unsupported value omitted", summaries.nth(1).inner_text())
+                self.assertIn("LaunchDaemons", summaries.last.inner_text())
+                self.assertIn("Weekday 0", summaries.last.inner_text())
+                self.assertNotIn("Array index", summaries.last.inner_text())
+                summaries.first.press("Enter")
+                details = page.locator("#traceRows .interfaceRow[open]")
+                for text in (digest, "StartCalendarInterval[0]", "Omitted fields", "Binary plist"):
+                    self.assertIn(text, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in (digest, sha256(DAEMON).hexdigest(), "StartCalendarInterval[2]", "Weekday"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"StartInterval", data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+
     def test_systemd_timer_review(self):
         from tests.test_systemd_timers import fixtures, TIMER, SERVICE
         from hashlib import sha256

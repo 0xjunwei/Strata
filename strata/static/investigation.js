@@ -40,6 +40,7 @@ function investigationPanel(cases){
     ["macos","macOS · FSEvents, Safari, privacy and system records","Exact user, UID 501, path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)"],
     ["hosts-file","Hosts file mappings","Name or IP address (optional)"],
     ["network-interfaces","macOS · network interfaces","BSD name or MAC address (optional)"],
+    ["launchd-schedules","macOS · launchd schedules","Exact job label, plist name, directory or trigger (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
     ["host-label","Recorded host label · logs and settings","Full host name, including any suffix"],
@@ -103,6 +104,10 @@ function investigationPanel(cases){
     for(const fmt of ["CSV","JSON"]) $("trace"+fmt).removeAttribute("href");
   }
   const inventories={
+    "launchd-schedules":{action:"Review schedules",noun:"schedule setting",
+      empty:"No matching schedules. Check the filter and coverage. Older imports may record trigger presence only.",
+      style:"launchdLine",labels:["Job label","Directory","Trigger","Recorded fields"],
+      values:d=>[d.Label,d.Directory,d.Trigger==="StartInterval"?"Interval":"Calendar",launchdSetting(d)]},
     "systemd-timers":{action:"Review timers",noun:"timer setting",empty:"No matching timer settings. Check the unit files and filter.",
       style:"timerLine",labels:["Timer","Directive","Recorded setting","Target unit"],
       values:d=>[d.Timer,d.Directive,d.Setting===""?"List reset":d.Setting,d["Target unit"]||"Unresolved"]},
@@ -218,6 +223,10 @@ function investigationPanel(cases){
       const d=r.details;
       const values=view.values(d,r);
       const notes=[];
+      if(result.mode==="launchd-schedules"){
+        if(typeof d.Disabled==="boolean") notes[0]="Disabled = "+d.Disabled;
+        if(d["Array index"]!=null) notes[2]="Array index "+d["Array index"];
+      }
       if(result.mode==="systemd-timers"){
         notes[1]="Line "+d.Line;
         if(d["Reset at"]) notes[2]="Cleared at "+d["Reset at"].split(" · ")[0];
@@ -227,7 +236,8 @@ function investigationPanel(cases){
       const cells=values.map((v,i)=>'<span><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      return '<details class="reviewSource interfaceRow"><summary class="'+style+'">'+
+      const review=result.mode==="launchd-schedules" && d.Review?" needsReview":"";
+      return '<details class="reviewSource interfaceRow"><summary class="'+style+review+'">'+
         '<span>'+letter(r.case_index)+' R'+r.id+'</span>'+cells+warning+
         '</summary>'+reviewFields({...r,event:{"Case record":r.id,...d}})+'</details>';
     }).join("");
@@ -269,6 +279,7 @@ function investigationPanel(cases){
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
       (r.kind==="Linux journal export" || r.kind==="Linux native journal")?
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
+      r.action==="launchd schedule setting"?launchdLabels(d):
       r.kind==="Linux systemd timers"?timerLabels(d):
       r.kind==="Hosts file mappings"?mappingLabels(d):
       r.kind==="macOS network interfaces"?interfaceLabels(d):
