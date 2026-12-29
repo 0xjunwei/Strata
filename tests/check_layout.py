@@ -2323,12 +2323,30 @@ class WorkbenchLayout(unittest.TestCase):
                 self.navigate(page, "coverage")
                 page.locator("#families summary").filter(has_text="Windows DHCP settings").press("Enter")
                 self.assertIn(sha, page.inner_text("#families"))
+                pending = []
+                route = url+"timeline?*"
+                page.route(route, pending.append)
+                self.navigate(page, "relationships")
+                page.wait_for_selector("#relID:disabled")
+                self.assertTrue(page.is_disabled("#relForm [type=submit]"))
+                self.assertEqual(len(pending), 1)
+                pending.pop().continue_()
+                page.unroute(route)
+                page.fill("#relID", "1")
+                page.press("#relID", "Enter")
+                page.wait_for_selector("#relFocus:focus")
+                for label in ("DHCP client IPv4", "DHCP server IPv4"):
+                    self.assertIn(label, page.inner_text("#relKeys"))
 
                 def select_dhcp(form):
-                    page.press(form+" [name=activity]+.ftChoice", "Enter")
-                    for key in ("w", "ArrowDown", "Enter"):
-                        page.keyboard.press(key)
-                    self.assertEqual(page.input_value(form+" [name=activity]"), "dhcp")
+                    selector = form+" [name=activity]"
+                    options = page.locator(selector+" option").evaluate_all("opts=>opts.map(o=>o.value)")
+                    page.press(selector+"+.ftChoice", "Enter")
+                    page.keyboard.press("End")
+                    for _ in range(options[::-1].index("dhcp")):
+                        page.keyboard.press("ArrowUp")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value(selector), "dhcp")
 
                 self.navigate(page, "timeline")
                 select_dhcp("#filters")
@@ -4348,7 +4366,7 @@ class WorkbenchLayout(unittest.TestCase):
                 active = page.locator("#selectedFilters")
                 self.assertIn("2026-03-12 07:58:00", active.inner_text())
                 self.assertIn("2026-03-12 08:00:00", active.inner_text())
-                self.assertIn("4 matching records", page.inner_text("#matches"))
+                self.assertIn("5 matching records", page.inner_text("#matches"))
                 self.assertIn("exclude undated", page.inner_text("#exportNote"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 for fmt in ("csv", "json"):
@@ -4360,7 +4378,9 @@ class WorkbenchLayout(unittest.TestCase):
                     else:
                         export = json.loads(data)
                         self.assertEqual(export["filters"], {"start": "2026-03-12T07:58:00", "end": "2026-03-12T08:00:00"})
-                        self.assertEqual(len(export["records"]), 4)
+                        self.assertEqual(len(export["records"]), 5)
+                        lease, = [r for r in export["records"] if r["kind"] == "Windows DHCP settings"]
+                        self.assertEqual(lease["time"], "2026-03-12T08:00:00.0000000Z")
                         self.assertEqual([(r["locator"], r["sha256"]) for r in export["records"]],
                                          [(r["locator"], r["sha256"]) for r in csvrows])
                 page.press('[data-remove-filter="end"]', "Enter")
