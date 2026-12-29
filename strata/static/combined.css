@@ -121,7 +121,7 @@
 #investigation form,#tracePager,.traceStages,.traceTop {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 #investigation form {align-items:end;margin:12px 0}
 #investigation form details {min-width:0;max-width:100%}
-#investigation form details[open] {flex-basis:100%;display:grid;gap:6px}
+#investigation form details[open]:not([hidden]) {flex-basis:100%;display:grid;gap:6px}
 #investigation form details[open] summary {display:flex}
 #investigation form details summary {padding:9px 2px}
 #investigation label {flex:1 1 215px}
@@ -164,6 +164,71 @@
   #traceRows time {flex-basis:100%}
   #traceRows .reviewSource dl {display:block}
   #traceRows .reviewSource dd {margin:3px 0 10px}
+}
+
+/* Inventory rows stay with their volume and expand to independent citations. */
+#traceReport.diskInventory {margin-top:18px;border-top:1px solid var(--line)}
+.diskInventory .traceTools,.volumeHeading {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.diskInventory .traceTools {justify-content:space-between;padding-top:10px}
+#traceStatus.inventoryReady {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+#inventoryTitle {font-size:15px;font-weight:620;color:var(--ink)}
+#traceReport.diskInventory .exports {margin:0}
+#traceReport.diskInventory .exports a {background:white;border:1px solid var(--field)}
+.diskInventory #traceLimits {margin:6px 0}
+.diskInventory #traceCoverage {display:block;margin:0}
+#traceCoverage .inventoryScope>summary {justify-content:start;min-height:38px;align-items:center;padding:6px 0}
+.caseScope {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
+.diskInventory #traceRows {gap:0;margin-top:10px}
+.volumeHeading {background:#e2ebf4;border-block:1px solid #cad8e5;color:#193656;padding:10px 12px}
+.ownerGroup+.volumeHeading {margin-top:18px}
+.volumeHeading>span:last-child {font:12px/1.5 var(--mono);color:#405a73;margin-left:auto}
+#traceRows .volumeHeading .mergeKey {background:#315573;color:white}
+#traceCoverage .inventoryScope>summary:focus-visible {outline-offset:-2px}
+#traceRows .ownerLine {display:grid;align-items:center;gap:14px;padding:10px 12px;
+  grid-template-columns:100px 72px 90px minmax(0,1fr) minmax(0,1.2fr) 16px}
+#traceRows .ownerHead {color:#425a71;font-weight:580;font-size:12px;padding-block:7px;border-bottom:1px solid var(--line)}
+.ownerLine>:nth-child(2),.ownerLine>:nth-child(3) {text-align:right;font-variant-numeric:tabular-nums}
+.ownerLine>:nth-child(4) {padding-inline-start:12px}
+.ownerGroup {background:white;border-bottom:1px solid var(--line);min-width:0}
+#traceRows .ownerGroup>summary {min-height:48px;color:#1d354e;font-weight:450;font-size:13px}
+#traceRows .ownerGroup>summary:hover,#traceRows .ownerGroup[open]>summary {background:#edf5fc}
+#traceRows .ownerGroup[open] {box-shadow:inset 3px 0 #356891}
+.ownerLine bdi {font:13px/1.5 var(--mono)}
+.ownerLine strong bdi {font-weight:630;color:#164b7a}
+.ownerLine .ownerPath bdi {font-size:12.5px;color:#435971}
+#traceRows .ownerLine>span {color:#243e57}
+#traceRows .ownerLine .ownerWarning {display:block;font:550 12px/1.5 system-ui;color:#894211}
+.ownerLine .missingName {color:#536980}
+.ownerGroup>summary>*>span:first-child:not(.missingName) {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#traceRows .ownerGroup>summary::after {content:"";grid-area:1/6;justify-self:center;width:7px;height:7px;border:solid #355b7c;
+  border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#traceRows .ownerGroup[open]>summary::after {transform:rotate(225deg)}
+#traceRows .ownerGroup summary:focus-visible {outline-offset:-3px}
+.ownerEvidence {padding:4px 14px 10px}
+.ownerEvidence .reviewSource {margin:0}
+.ownerEvidence .reviewSource+.reviewSource {border-top:1px solid var(--line)}
+#traceRows .ownerEvidence summary {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 14px;align-items:center;padding:10px 4px}
+#traceRows .ownerEvidence summary>span:first-child {color:#1e4668;font-weight:580}
+#traceRows .ownerEvidence summary>span>span {display:block;color:#445d74;font-weight:440;font-size:12px}
+.ownerEvidence summary>span+span {font:12px/1.6 var(--mono);color:#3e556d}
+@container (max-width:760px) {
+  .volumeHeading>span:last-child {margin-left:0;flex-basis:100%}
+  #traceRows .ownerHead {display:none}
+  #traceRows .ownerGroup>summary {grid-template-columns:minmax(0,1fr) auto 14px;gap:5px 10px;padding:12px}
+  #traceRows .ownerGroup>summary::after {grid-area:1/3}
+  .ownerGroup>summary>*>span:first-child:not(.missingName) {position:static;clip-path:none;width:auto;height:auto;overflow:visible}
+  .ownerLine>:nth-child(2),.ownerLine>:nth-child(3) {font-size:12px;color:#435971}
+  .ownerLine>:nth-child(3) {grid-area:2/2}
+  .ownerLine>:nth-child(4) {grid-area:3/1/4/4;padding:0}
+  .ownerLine>:nth-child(5) {grid-area:4/1/5/4}
+  #traceRows .ownerLine .ownerWarning {margin-top:2px}
+  #traceRows .ownerGroup .ownerNames span:first-child,#traceRows .ownerGroup .ownerPath span:first-child {font-size:12px}
+  .ownerLine>:first-child {grid-row:1/3;align-self:start}
+  #traceRows .ownerLine .ownerNames {border-top:1px solid #e2eaf1;padding-top:6px;margin-top:3px}
+  .ownerEvidence {padding-inline:10px}
+  #traceRows .ownerEvidence summary {grid-template-columns:minmax(0,1fr) 14px;gap:4px}
+  .ownerEvidence summary>span+span {grid-area:2/1}
+  .ownerEvidence summary::after {grid-area:1/2}
 }
 
 /* Selected clock readings belong only to the reviewed combined timeline. */

@@ -187,6 +187,9 @@ def _ext4(root):
     output = root / "ext4.sqlite"
     summary = case.build(path, output)
     check(summary["image"]["serial"] == sample_ext4.UUID_TEXT, "ext4 volume")
+    inventory = investigation.scan([output], "disk-uids")
+    check(inventory["cases"][0]["owner_inodes"] == 2 and inventory["cases"][0]["checked_clocks"] == 12,
+          "ext4 UID inventory counts hard links and repeated clocks once per inode")
     verified = disk_check.verify(output, path, 1)
     check(verified["result"] == "Matched" and verified["observed_sha256"] == summary["image"]["parts"][0]["sha256"],
           "physical disk input SHA-256")
