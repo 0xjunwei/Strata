@@ -258,6 +258,9 @@
         return clock.length?'<span class="mergeContext">'+clock.join(" · ")+'</span>':"";
       }catch{return "";}
     }
+    if(timezoneKind(r.kind)){
+      return '<span class="mergeContext">'+timezoneLabels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';
+    }
     if(r.kind==="macOS APFS metadata" && r.action==="APFS directory entry added"){
       try{return '<span class="mergeContext">'+apfsEntryContext(JSON.parse(r.details)).join(" · ")+'</span>';}
       catch{return "";}

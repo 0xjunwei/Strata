@@ -20,6 +20,8 @@ _LIMITS = {
                                "outcome and any subsequent activity independently.",
     "Windows OS version": "A Windows product label can be stale. Check the build values and hive view. "
                           "The shared key last write cannot date installation.",
+    "Windows timezone settings": "Verify the SYSTEM hive view. A shared key time cannot date a timezone change.",
+    "Linux timezone declaration": "This text file can be stale. Verify the active timezone independently.",
     "Windows computer names": "A SYSTEM key timestamp can reflect other changes. Verify the hive view, "
                               "the active name and any rename independently.",
     "BAM/DAM": "SID-associated activity can reflect process start or exit. A package identifier cannot establish a file path.",
@@ -54,7 +56,7 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
-    if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles", "Windows shutdown clock"):
+    if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles", "Windows shutdown clock", "Windows timezone settings"):
         return "Main hive SHA-256"
     return "Zone.Identifier stream SHA-256" if kind == "Zone.Identifier" else "Source SHA-256"
 

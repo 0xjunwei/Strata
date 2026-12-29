@@ -113,6 +113,8 @@ const hints = {
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
   "Windows network profiles":"Both profile clocks lack a UTC offset. A key last write can reflect other changes. Verify host and network independently. The profile name alone cannot identify a network or a user.",
   "Windows shutdown clock":"ShutdownTime is a stored SYSTEM value. Check the hive view, host and nearby events. A shared key write can reflect other changes. The value alone cannot prove a clean shutdown.",
+  "Windows timezone settings":"Check the selected SYSTEM control set and hive view. A key last write cannot date a change. No timestamps were converted using this setting.",
+  "Linux timezone declaration":"The text setting can differ from the active timezone. No timestamps were converted using this declaration.",
   "Windows OS version":"Windows product labels can be stale. Verify the build numbers and UBR separately. A key timestamp cannot date installation.",
   "Linux OS release":"Compare declarations in /etc and /usr/lib separately. Verify the booted OS and check for containers.",
   "Linux hostname":"Static file setting. Question marks are unexpanded template characters. Check for overrides and containers.",
@@ -261,7 +263,7 @@ function registryLogFields(logs){
 }
 function reviewSource(row){
   const label=row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
-    ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock"].includes(row.kind)?"Main hive SHA-256":
+    ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":
     row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
   const fields={...row.event,...(row.kind==="Registry services"?row.service:{})};
   const details=Object.entries(fields).flatMap(([key,value])=>
@@ -528,6 +530,15 @@ function networkProfileLabels(data){
     return label+" · "+String(stamp).replace(/^(\d{4}-\d\d-\d\d)T/,"$1 ")+" local"+(status==="Local · weekday mismatch"?" · weekday mismatch":"");
   });
 }
+function timezoneKind(kind){
+  return kind==="Windows timezone settings" || kind==="Linux timezone declaration";
+}
+function timezoneLabels(d){
+  const labels=["Configuration only",d["Control set"] || d.Setting];
+  if(Number.isInteger(d["Bias (minutes)"])) labels.push("Base bias "+d["Bias (minutes)"]+" min");
+  if(d.DynamicDaylightTimeDisabled===1) labels.push("Dynamic daylight time disabled");
+  return labels.filter(Boolean);
+}
 function versionKind(kind){
   return ["Windows OS version","Linux OS release","macOS system version"].includes(kind);
 }
@@ -561,6 +572,7 @@ function eventLabel(e, related) {
     context.push(...[d["Control set"],d["Time status"]].filter(Boolean).map(esc));
   }
   if(e.kind==="Linux Audit authentication") context.push(...auditLabels(JSON.parse(e.details),e.path).map(esc));
+  if(timezoneKind(e.kind)) context.push(...timezoneLabels(JSON.parse(e.details)).map(esc));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
   if(e.kind==="Linux ext4 metadata") context.push(...ext4ClockContext(JSON.parse(e.details)));
@@ -1020,7 +1032,10 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["ProfileName","Profile GUID","Category code"].map(key=>[key,data[key]]) : row.kind==="Windows shutdown clock" ?
     ["Time status","FILETIME","Value bytes (hex)","Time basis","Data offset in hive view","Registry key",
       "Value name","Select Current","Control set","Key last write (UTC)","Key last write FILETIME"].map(key=>[key,data[key]]) :
-    row.kind==="Windows OS version" ?
+    timezoneKind(row.kind) ?
+    ["Declared timezone","Setting","Control set","Registry key","Key last write (UTC)","Byte offset",
+      "Bias (minutes)","StandardBias (minutes)","DaylightBias (minutes)","ActiveTimeBias (minutes)",
+      "Bias convention","DynamicDaylightTimeDisabled"].map(key=>[key,data[key]]) : row.kind==="Windows OS version" ?
     ["ProductName","DisplayVersion","EditionID","InstallationType","CurrentBuild","CurrentBuildNumber","UBR",
       "Registry key","Value names"].map(key=>[key,data[key]]) : row.kind==="Windows computer names" ? [
     ["Configured name",row.path],["Name role",data["Name role"]],["Control set",data["Control set"]],
@@ -1054,7 +1069,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
-  if(["Windows OS version","Windows network profiles","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
+  if(timezoneKind(row.kind) || ["Windows OS version","Windows network profiles","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
   const combined=row.case_index!=null;
   const groups=[
     ["Main hive and replay",differences],
@@ -1090,7 +1105,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Source and verification",[
       ["Source",row.source], ["Record locator",row.locator],
       [browser?"Main database SHA-256":zone?"Stream SHA-256":
-        ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
+        ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
   container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+
@@ -1134,7 +1149,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

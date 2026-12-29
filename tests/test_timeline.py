@@ -193,9 +193,11 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(report["strata"], __version__)
         self.assertEqual(report["filters"], {"reference": "8:3", "activity": "rename"})
         sources = report["case"]["sources"]
-        self.assertEqual(sum(s["kind"] not in case.EXTRA for s in sources), 33)
+        self.assertEqual(sum(s["kind"] not in case.EXTRA for s in sources), 34)
         profile, = [s for s in sources if s["kind"] == case.network_profiles.KIND]
         self.assertEqual((profile["n"], profile["undated"]), (1, 1))
+        zone, = [s for s in sources if s["kind"] == case.clock_settings.WINDOWS]
+        self.assertEqual(zone["n"], 1)
         names, = [s for s in sources if s["kind"] == case.configured_names.WINDOWS]
         self.assertEqual(names["n"], 1)
         self.assertCountEqual([s["kind"] for s in sources if s["kind"] in case.EXTRA],

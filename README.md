@@ -32,6 +32,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
 | Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
 | Linux `audit.log` and uncompressed numeric rotations | [Audit authentication and login results](#review-linux-audit-authentication) with serial, reported IDs, node and literal address | Selected text records only. Authentication alone cannot establish a session. |
+| Linux `etc/timezone` | [Timezone declaration](#review-timezone-declarations), line and byte offset | One text setting. No automatic conversion. |
 | Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
@@ -950,6 +951,21 @@ The comparison uses Windows event `Computer`, PowerShell transcript header `Mach
 Use a complete ASCII name containing a letter. The comparison ignores case and one final DNS dot, preserves the recorded spelling and performs no lookups. `DEMO` and `demo.invalid` remain separate. Addresses and placeholders such as `localhost` are excluded. Masked MCP host groups still require identical spelling in eligible log fields from different cases.
 
 Names can be reused, relayed or spoofed. Check the source hash, locator, clock and independent host evidence before connecting records. A configured name can differ from the running system.
+
+### Review timezone declarations
+
+Import a Windows `SYSTEM` hive with its matching logs or a Linux folder containing `etc/timezone`. In **Case timeline → Activity → Timezone declarations**, leave UTC bounds empty. Open a row to inspect the original setting, locator, SHA-256 and caveats. The demo includes a replayed Windows example. In **Combined timeline**, use the same activity for findings and exports or choose **Investigation → Timezone declarations** for a comparison with explicit source fields.
+
+```sh
+python -m strata trace ./windows.sqlite ./linux.sqlite --mode timezones
+python -m strata trace ./windows.sqlite --mode timezones --value "Eastern Standard Time" --format csv
+```
+
+The optional value matches the complete, case-sensitive name. Every declaration stays undated. Check the system, user, acquisition and relevant date independently before selecting a transcript zone. These settings never supply conversion rules, choose a transcript offset or modify a case. Import a new case to index them.
+
+- **Windows.** STRATA follows a unique `Select\Current` to `ControlSetNNN\Control\TimeZoneInformation`. It reads a literal `TimeZoneKeyName` REG_SZ up to 256 bytes, including trailing NUL padding, with a printable ASCII key of up to 127 characters. Missing, malformed or ambiguous selections have no fallback. The shared key last write and raw FILETIME cannot date a timezone change. Verify the main hive, replayed view and transaction logs separately.
+- **Bias values.** Optional `Bias`, `StandardBias`, `DaylightBias` and `ActiveTimeBias` DWORDs are shown as signed minutes. Windows adds the applicable bias to local time to obtain UTC. The base bias can require seasonal adjustments. A stored active bias or `DynamicDaylightTimeDisabled` flag cannot establish the rules for an earlier event. STRATA does not map Windows keys to IANA zones. See [Microsoft’s dynamic timezone information](https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/ns-timezoneapi-dynamic_time_zone_information).
+- **Linux.** The regular text file is limited to 64 KiB. The parser accepts one ASCII name of up to 128 characters in slash-separated components made of letters, digits, underscores, plus signs or hyphens. Blank lines and full-line comments are ignored. The line and byte offset point to the name. STRATA checks syntax only, performs no lookup and never follows a localtime symlink. The file may be stale, overridden or absent. Compare the active system configuration separately.
 
 ### Compare configured names
 

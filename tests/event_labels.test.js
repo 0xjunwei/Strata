@@ -706,3 +706,14 @@ test("Host labels preserve role, suffix, spelling and escaped source text", () =
   assert.equal(label("Linux authentication",{Computer:"<host>"}),"Authentication log · &lt;host&gt;");
   assert.equal(label("Linux hostname",{"Name role":"Static host name"}),"Configuration · Static host name");
 });
+
+test("timezone declarations distinguish signed bias from offsets and missing fields", () => {
+  assert.equal(page.timezoneKind("Windows timezone settings"),true);
+  assert.equal(page.timezoneKind("Linux timezone declaration"),true);
+  assert.equal(page.timezoneKind("PowerShell transcripts"),false);
+  assert.deepEqual([...page.timezoneLabels({"Control set":"ControlSet002","Bias (minutes)":-345,
+    DynamicDaylightTimeDisabled:1})],["Configuration only","ControlSet002","Base bias -345 min",
+    "Dynamic daylight time disabled"]);
+  assert.deepEqual([...page.timezoneLabels({"Bias (minutes)":0})],["Configuration only","Base bias 0 min"]);
+  assert.deepEqual([...page.timezoneLabels({Setting:"etc/timezone"})],["Configuration only","etc/timezone"]);
+});

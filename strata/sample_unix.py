@@ -118,6 +118,7 @@ SAFARI_DOWNLOADS = plistlib.dumps({"DownloadHistory": [
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
     put(linux, "journal.export", JOURNAL)
+    put(linux, "etc/timezone", b"Asia/Kathmandu\n")
     put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")
     put(mac, "Library/Preferences/SystemConfiguration/preferences.plist", plistlib.dumps({
         "System": {"System": {"ComputerName": "Lab Desk", "HostName": "lab-node.example"},

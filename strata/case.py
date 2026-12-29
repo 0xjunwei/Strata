@@ -15,7 +15,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, memory, pca, prefetch, readers, srum, transfers, userassist
-from . import configured_names, network_profiles, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
+from . import clock_settings, configured_names, network_profiles, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
 from . import folder_coverage, gzip_logs, instants, memory_layout, raw_memory, registry_shutdown
@@ -43,10 +43,10 @@ SERVICES = "Registry services"
 STARTUP = "Registry startup"
 PROFILES = "Registry profiles"
 REGISTRY = (STARTUP, SERVICES, PROFILES)
-REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE, TASK_CACHE, configured_names.WINDOWS, registry_version.KIND, network_profiles.KIND, registry_shutdown.KIND)
+REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE, TASK_CACHE, configured_names.WINDOWS, registry_version.KIND, network_profiles.KIND, registry_shutdown.KIND, clock_settings.WINDOWS)
 # One physical hive can support several independent artifact inventories.
 HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP, TASK_CACHE, registry_version.KIND, network_profiles.KIND),
-                SERVICES: (BAM, configured_names.WINDOWS, registry_shutdown.KIND)}
+                SERVICES: (BAM, configured_names.WINDOWS, registry_shutdown.KIND, clock_settings.WINDOWS)}
 HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
@@ -64,6 +64,7 @@ READERS = {**EXTRA, "MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
            registry_shutdown.KIND: registry_shutdown.read,
+           clock_settings.WINDOWS: clock_settings.windows,
            configured_names.WINDOWS: registry_names.read, registry_version.KIND: registry_version.read,
            network_profiles.KIND: network_profiles.read,
            PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read,
@@ -672,7 +673,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             path = name + (" · " + title[:300] if title else "")
         elif kind == EVENTS and meta.get("Category") == network_profiles.FAMILY:
             name = path  # A recorded profile label may itself contain slashes.
-        elif kind in (unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND):
+        elif kind in (unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
             name = (path.rsplit("/", 1)[-1] or "/") if kind in unix_artifacts.DISKS else readers.target_name(path)

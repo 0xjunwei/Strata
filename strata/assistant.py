@@ -93,7 +93,7 @@ def _record(row, args):
         result.update(path="[network profile]", entity="source observation")
         return result
     if (row["kind"] in case.unix_artifacts.READERS or row["kind"] in case.unix_artifacts.DISKS
-            or row["kind"] in (case.configured_names.WINDOWS, case.registry_version.KIND)):
+            or row["kind"] in (case.configured_names.WINDOWS, case.registry_version.KIND, case.clock_settings.WINDOWS)):
         # Login rows use an account name in the local target column. Never
         # disclose it through a filename or path toggle.
         result.update(path="[" + row["kind"] + "]", entity="source observation")
@@ -101,7 +101,11 @@ def _record(row, args):
             result.update({k: row[k] for k in ("locator", "sha256")})
             data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
             if isinstance(data, dict):
-                if row["kind"] == case.registry_version.KIND:
+                if row["kind"] in case.clock_settings.KINDS:
+                    if case.clock_settings.verified(row["kind"], row["action"], row["time"], row["locator"],
+                                                    row["path"], data):
+                        result["details"] = case.clock_settings.citation(row["kind"], data)
+                elif row["kind"] == case.registry_version.KIND:
                     fields = case.registry_version.verified_fields(row["action"], row["time"], row["locator"],
                                                                    row["path"], data)
                     if fields:

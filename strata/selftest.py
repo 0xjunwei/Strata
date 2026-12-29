@@ -115,7 +115,7 @@ def _unix_folders(root):
         failure, = db.execute("SELECT locator FROM events WHERE action='Failed login recorded'")
         check(failure[0] == "Gzip · decoded log · Record 1 · byte offset 0", "Gzip login coordinates")
     for mode, kinds in unix_artifacts.PLATFORMS.items():
-        if mode in ("ext4", "apfs", "releases", "hostnames"):
+        if mode in ("ext4", "apfs", "releases", "hostnames", "timezones"):
             continue
         records = investigation.scan(paths, mode)["records"]
         check({row["kind"] for row in records} == set(kinds) and
@@ -127,6 +127,8 @@ def _unix_folders(root):
           and journal[0]["details"]["Monotonic microseconds"] == "123456"
           and journal[0]["locator"] == "Entry 1 · byte offset 0" and "OMIT_TOKEN" not in str(journal),
           "Linux journal reception time, boot scope and exclusions")
+    zone, = investigation.scan(paths, "timezones", "Asia/Kathmandu")["records"]
+    check(zone["time"] is None and zone["locator"] == "Line 1 · byte offset 0", "Linux timezone declaration")
     releases = investigation.scan(paths, "releases")["records"]
     settings = investigation.scan(paths, "hostnames", "lab-node.example")["records"]
     check({r["kind"] for r in settings} == set(unix_artifacts.HOSTNAMES)
@@ -359,6 +361,9 @@ def run():
         versions = investigation.scan([out], "releases", "26100")["records"]
         check(len(versions) == 1 and versions[0]["time"] is None and versions[0]["details"]["UBR"] == 1234
               and versions[0]["locator"] == case.registry_version.KEY, "Windows SOFTWARE version declaration")
+        zone, = investigation.scan([out], "timezones", "Eastern Standard Time")["records"]
+        check(zone["time"] is None and zone["details"]["DaylightBias (minutes)"] == -60
+              and zone["details"]["Registry view"] == "Replayed", "Windows timezone setting")
         recovery = next(s["registry"] for s in info["sources"] if s["kind"] == case.SERVICES)
         check(recovery["state"] == "replayed" and recovery["applied"] == 1
               and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")

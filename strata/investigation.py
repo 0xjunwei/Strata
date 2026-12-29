@@ -122,6 +122,12 @@ def _match(mode, key, row, data):
         if mode == "network-profiles" and kind == case.network_profiles.KIND:
             return case.network_profiles.match(action, row[5], row[6], path, data, key)
         return {}
+    if kind in case.clock_settings.KINDS:
+        if kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
+            return {}
+        if not case.clock_settings.verified(kind, action, row[5], row[6], path, data):
+            return {}
+        return {data["Setting"]: path} if not key or key == path else {}
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
     host_search = kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.DOWNLOADS, case.unix_artifacts.LASTLOG2, quarantine.KIND) and mode in ("ip", "domain")
@@ -255,6 +261,8 @@ def _record(index, row, data, roles, mode):
     if kind == case.network_profiles.KIND:
         details = case.network_profiles.fields(data)
         details.update(report.hive_fields(data, "SOFTWARE"))
+    if kind in case.clock_settings.KINDS:
+        details = case.clock_settings.citation(kind, data)
     if kind == case.configured_names.WINDOWS:
         details.update({k: str(data[k]) for k in (*case.configured_names.FIELDS, "Select Current")})
         details.update(report.hive_fields(data, "SYSTEM"))
@@ -528,6 +536,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                   "Verify the booted system and host independently. Containers and alternate volumes may differ.")
     if mode == "host-label":
         limits = host_labels.LIMITS
+    if mode == "timezones":
+        limits = case.clock_settings.LIMITS
     if mode == "hostnames":
         limits = ("Clear UTC bounds to include undated settings. Compare each name and role separately. "
                   "Display names, local host names and templates may differ from the active host name. "

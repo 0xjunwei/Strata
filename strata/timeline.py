@@ -26,6 +26,7 @@ ACTIONS = {
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
     "privacy": (case.unix_artifacts.tcc.ACTION,),
     "os-version": ("Linux release declared", "macOS version declared", case.registry_version.ACTION),
+    "timezone-setting": (case.clock_settings.ACTION,),
     "configured-name": (case.configured_names.ACTION,),
     "apfs-entry": (case.apfs.ENTRY,),
     "zone": (zone.ACTION,),

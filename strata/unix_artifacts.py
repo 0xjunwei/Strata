@@ -13,7 +13,7 @@ from . import tcc
 from . import quarantine as quarantine_events
 from . import linux_audit
 from . import safari_downloads
-from . import artifact_databases, configured_names, downloads, install_history, instants, os_release, registry_version
+from . import artifact_databases, clock_settings, configured_names, downloads, install_history, instants, os_release, registry_version
 
 JOURNAL = journal_export.KIND
 AUTH = "Linux authentication"
@@ -39,13 +39,13 @@ SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, AUDIT, JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
+LINUX = (AUTH, AUDIT, JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
 MACOS = (LAUNCH, QUARANTINE, PRIVACY, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,),
-             "releases": RELEASES, "hostnames": configured_names.KINDS}
+             "releases": RELEASES, "hostnames": configured_names.KINDS, "timezones": clock_settings.KINDS}
 CONFIGS = (SERVICE, CRON, LAUNCH)
 FIELDS = frozenset((
     *linux_audit.FIELDS,
@@ -76,6 +76,8 @@ def identify(parts):
     name = parts[-1]
     if name == "journal.export" or name.endswith(".journal-export"):
         return JOURNAL
+    if tuple(parts[-2:]) == ("etc", "timezone"):
+        return clock_settings.LINUX
     if tuple(parts[-2:]) == ("etc", "hostname"):
         return configured_names.LINUX
     if tuple(parts[-4:]) == ("Library", "Preferences", "SystemConfiguration", "preferences.plist"):
@@ -620,6 +622,7 @@ def safari(stream, emit, warn, *, check):
 
 
 READERS = {AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+           clock_settings.LINUX: clock_settings.linux,
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,

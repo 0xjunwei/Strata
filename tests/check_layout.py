@@ -1289,8 +1289,8 @@ class WorkbenchLayout(unittest.TestCase):
 
                 def select_entries(form):
                     page.press(form+" [name=activity]+.ftChoice", "Enter")
-                    for key in ("o", "ArrowDown", "ArrowDown", "Enter"):
-                        page.keyboard.press(key)
+                    page.keyboard.type("apfs")
+                    page.keyboard.press("Enter")
                     self.assertEqual(page.input_value(form+" [name=activity]"), "apfs-entry")
 
                 select_entries("#filters")
@@ -1788,6 +1788,67 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(entries.count(), 4)
                 self.assertIn("Configuration · Host name", page.inner_text("#combinedRows"))
                 self.assertTrue(page.locator("#combinedRows").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_timezone_declarations(self):
+        from strata.sample_unix import fixtures
+
+        linux, _ = fixtures(self.case_file.parent)
+        peer = linux.with_suffix(".sqlite")
+        case.build(linux, peer, title="Timezone file")
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8500)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.type("timez")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "timezone-setting")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=timezone-setting"]')
+                row = page.locator("#results button.event")
+                self.assertIn("Eastern Standard Time", row.inner_text())
+                self.assertIn("Base bias 300 min", row.inner_text())
+                row.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for text in ("Main hive SHA-256", "Key last write FILETIME", "TimeZoneKeyName",
+                             "DaylightBias (minutes)", "-60", "No timestamps were converted"):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(peer))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.type("timez")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "timezones")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.nth(1).wait_for()
+                self.assertEqual(hits.count(), 2)
+                self.assertIn("Asia/Kathmandu", hits.last.inner_text())
+                self.assertIn("Clear UTC bounds", page.inner_text("#traceLimits"))
+                hits.first.locator("summary").press("Enter")
+                for text in ("Main hive SHA-256", "Key last write FILETIME", "ControlSet001", "Replayed"):
+                    self.assertIn(text, hits.first.inner_text())
+                self.assertTrue(hits.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.locator("#investigation summary").first.press("Enter")
+                page.press("#combinedForm [name=activity]+.ftChoice", "Enter")
+                page.keyboard.type("timez")
+                page.keyboard.press("Enter")
+                page.press("#combinedRun", "Enter")
+                page.wait_for_selector("#combinedJson[href]")
+                merged = page.locator("#combinedRows details")
+                merged.nth(1).wait_for()
+                self.assertEqual(merged.count(), 2)
+                self.assertIn("Configuration only", merged.first.inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
     def test_windows_version_review(self):
