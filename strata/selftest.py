@@ -51,8 +51,10 @@ def _unix_folders(root):
     for folder in sample_unix.fixtures(root):
         if folder.name == "linux":
             sample_unix.put(folder, "var/log/wtmp.1", sample_unix.CLOCK_PAIR)
+        sample_unix.put(folder, "unrecognized/scan.tracev3", b"")
         output = root / (folder.name + ".sqlite")
-        case.build(folder, output)
+        scan = case.build(folder, output)["folder_coverage"]
+        check(scan["tracev3"] == 1 and scan["unrecognized"] >= 1, "Folder scan exclusions")
         paths.append(output)
     with closing(readonly(paths[0])) as db:
         change, = clock.page(db, {"scope": "wtmp"})["records"]

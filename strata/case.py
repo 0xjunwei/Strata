@@ -18,7 +18,7 @@ from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, me
 from . import configured_names, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
-from . import instants, memory_layout, raw_memory
+from . import folder_coverage, instants, memory_layout, raw_memory
 from .paths import build_paths, _valid as valid_reference
 
 ZONE = zone.KIND
@@ -285,7 +285,12 @@ def _companion(kind, name, siblings):
 
 
 def _link(path):
-    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+    if os.name == "nt":
+        try:
+            return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        except FileNotFoundError:
+            return False
+    return path.is_symlink()
 
 
 def _regular(st):
@@ -330,11 +335,13 @@ def _local_history(path):
     return history_recovery.Inputs(entries, mains == 1, stable)
 
 
-def collect(root, *, check=lambda: None):
+def collect(root, *, check=lambda: None, counts=None):
     def fail(exc):
         raise exc
     root = Path(root)
     found = []
+    if counts is None:
+        counts = folder_coverage.start()
     for folder, dirs, files in os.walk(root, onerror=fail):
         check()
         siblings = {}
@@ -347,12 +354,23 @@ def collect(root, *, check=lambda: None):
             if entry[:2].lower() == "$r" and not _link(Path(folder) / entry):
                 _bin_name(siblings, entry)
         in_bin = any(x.casefold() == "$recycle.bin" for x in Path(folder).parts)
+        before = len(dirs)
         dirs[:] = sorted(d for d in dirs if not _link(Path(folder) / d)
                          and not (in_bin and d.casefold().startswith("$r")))
+        counts["pruned_dirs"] += before - len(dirs)
+        counts["entries"] += len(files)
+        in_fsevents = any(part.casefold() == ".fseventsd"
+                          for part in (root.name, *Path(folder).relative_to(root).parts))
+        # Classify after matching companions, regardless of sibling sort order.
+        pending, companions = set(), set()
         for name in sorted(files):
             check()
             p = Path(folder) / name
-            if p.is_symlink() or not p.is_file() or (in_bin and name.casefold().startswith("$r")):
+            if not _regular(p.lstat()):
+                counts["skipped"] += 1
+                continue
+            pending.add(name)
+            if in_bin and name.casefold().startswith("$r"):
                 continue
             relative = p.relative_to(root).parts
             if kind := (unix_artifacts.identify(relative) or identify(p)):
@@ -371,6 +389,25 @@ def collect(root, *, check=lambda: None):
                                            if HIVE_LOGS.get(f.casefold()) == name.casefold()
                                            and not _link(p.parent / f) and (p.parent / f).is_file()))
                 found.append((kind, p, partner))
+                pending.remove(name)
+                counts["primary"] += 1
+                if kind in HIVES:
+                    companions.update(log.name for log in partner)
+                elif kind == BROWSER:
+                    companions.update(member.name for member in partner.members)
+                elif kind == "Recycle Bin" and isinstance(partner, str):
+                    companions.add(partner)
+        for name in pending:
+            check()
+            key = name.casefold()
+            if name in companions:
+                counts["companions"] += 1
+            elif in_bin and key.startswith("$r"):
+                counts["skipped"] += 1
+            else:
+                counts["unrecognized"] += 1
+                sidecar = key in HIVE_LOGS or key in HISTORY_SIDECARS
+                counts[folder_coverage.hint(key, in_fsevents, sidecar)] += 1
     if sum(k == "MFT" for k, _, _ in found) > 1 or sum(k == "USN Journal" for k, _, _ in found) > 1:
         raise ValueError("Use one volume per case. Multiple $MFT or $J inputs found")
     return found
@@ -1111,7 +1148,7 @@ def _publish(staging, output, progress):
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
           title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True,
           history_mode="wal", command_lines=False, firewall_offset=None, transcript_offset=None, transcript_zone=None,
-          volatility=False, shadow=None, memory_os=None):
+          volatility=False, shadow=None, memory_os=None, expected_primary=None):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
@@ -1123,7 +1160,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
         raise ValueError("Registry replay must be a boolean.")
     root = Path(root).absolute()
     output = Path(output).absolute()
-    if root.is_symlink() or not (root.is_file() or root.is_dir()):
+    if _link(root) or not (root.is_file() or root.is_dir()):
         raise ValueError("Supply a regular image file or an extracted evidence directory")
     if shadow is not None:
         shadow = ntfs_history.store_id(shadow)
@@ -1159,9 +1196,14 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
         if volume is not None or fmt != "auto":
             raise ValueError("--volume and --format apply only to images")
         progress("Scanning evidence directory")
-        inputs = collect(root, check=progress.check)
+        counts = folder_coverage.start()
+        inputs = collect(root, check=progress.check, counts=counts)
+        if expected_primary is not None and [p for _, p, _ in inputs] != expected_primary:
+            raise ValueError("Folder inputs changed after inspection. Inspect the folder again.")
         if not inputs:
-            raise ValueError("No supported artifacts found. See README for filenames")
+            raise ValueError("No supported artifacts found. " + " ".join(folder_coverage.describe(counts)))
+    elif expected_primary is not None:
+        raise ValueError("The selected directory changed. Inspect it again.")
     if output.is_symlink() or output.exists():
         raise FileExistsError(f"Case already exists: {output}")
     # Keep incomplete cases private. Publish with a non-overwriting hard link on success.
@@ -1228,6 +1270,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                 if memory_dir is not None:
                     _ingest_memory(db, memory_dir, memory_inputs, progress)
             else:
+                folder_coverage.save(db, counts)
                 for i, (kind, p, partner) in enumerate(inputs, 1):
                     progress(f"Reading {kind} · input {i:,} of {len(inputs):,}", force=i == 1)
                     if kind in HIVES:
@@ -1288,6 +1331,9 @@ def _has_paths(db):
 
 def summary(db):
     result = rows(db, "SELECT * FROM info")[0]
+    if (counts := folder_coverage.read(db)) is not None:
+        result["folder_coverage"] = counts
+        result["folder_notes"] = folder_coverage.describe(counts)
     result["files"] = db.execute("SELECT COUNT(*) FROM files").fetchone()[0]
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_totals'").fetchone():
         # Older cases have only the range and total. Never rescan their event tables for this count.

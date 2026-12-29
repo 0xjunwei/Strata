@@ -221,6 +221,8 @@ def main():
                                  transcript_offset=args.transcript_offset, transcript_zone=args.transcript_zone,
                                  registry_replay=args.registry_replay, history_mode=args.history_mode,
                                  progress=lambda msg: print(msg, flush=True))
+            for line in summary.get("folder_notes", ()):
+                print("Folder scan · " + line)
             if summary["path_counts"]:
                 print("Paths · " + " · ".join(f"{n:,} {k}" for k, n in summary["path_counts"].items()))
             for kind in summary["kinds"]:

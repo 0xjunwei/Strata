@@ -350,6 +350,7 @@ def server(path=None, port=0, *, manager=None):
                     body = report.render(data) if route.endswith(".html") else json.dumps(data, indent=2).encode()
                     return self.download((body,), route)
                 if not source or route not in ("summary", "memory-map", "files", "history", "related", "timeline", "lineage", "file", "record",
+                                               "folder-coverage.csv", "folder-coverage.json",
                                                "memory-map.csv", "memory-map.json", "timeline.csv", "timeline.json", "histogram",
                                                "programs", "programs.csv", "programs.json",
                                                "tasks", "tasks.csv", "tasks.json", "task-process",
@@ -371,6 +372,11 @@ def server(path=None, port=0, *, manager=None):
                         if v[0] or k in ("log_source", "history_source", "history_change", "zone_id",
                                         "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer")}
                 with closing(readonly(source)) as db:
+                    if route in ("folder-coverage.csv", "folder-coverage.json"):
+                        from . import folder_coverage
+                        if values:
+                            raise ValueError("Folder totals cover the whole scan. Remove filters.")
+                        return self.download((folder_coverage.export(db, route.split(".")[1]),), route)
                     if route in ("memory-map.csv", "memory-map.json"):
                         if values:
                             raise ValueError("Memory map exports include all segments. Remove filters.")

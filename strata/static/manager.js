@@ -292,8 +292,8 @@ function showVolumes(data) {
   status.append(heading,kind!=="folder"?
     bytes(data.size)+" · "+data.count+" input file"+(data.count===1?"":"s")+
     (data.volumes.length>1?" · Select one volume":""):
-    data.count+" artifact file"+(data.count===1?"":"s")+
-    (data.registry_logs?" · "+data.registry_logs+" adjacent Registry log"+(data.registry_logs===1?"":"s"):" found"));
+    data.folder_summary+
+    (data.registry_logs?" "+data.registry_logs+" adjacent Registry log"+(data.registry_logs===1?"":"s"):""));
   target.replaceChildren(status);
   const notes = [...(data.warnings || [])];
   if(data.volumes.some(v=>v.filesystem==="ext4")){
@@ -310,7 +310,7 @@ function showVolumes(data) {
   if (data.member) notes.unshift("ZIP member · "+data.member+" · STRATA verifies the disk during import without extracting a copy.");
   for (const text of notes) {
     const note=document.createElement("p");
-    note.className="sourceNote";
+    note.className="sourceNote"+(kind==="folder"?" folderNotice":"");
     note.textContent=text;
     target.append(note);
   }
@@ -484,9 +484,11 @@ function renderJob(entry){
   message("phase",({running:"Creating case",done:"Case created",failed:"Import failed",cancelled:"Import stopped"})[job.state]);
   message("jobTitle",job.title);
   message("jobPath",job.path);
+  const outside=job.outside || job.pruned?
+    " · "+job.outside+" entries outside selection · "+job.pruned+" directories excluded. See Evidence coverage.":"";
   const issues=job.issues?" · "+job.issues+(job.issues===1?" issue":" issues")+". Review Evidence coverage.":"";
   const segments=job.segments?" · "+job.segments+" memory segment"+(job.segments===1?"":"s")+" mapped":"";
-  message("jobMessage",done?job.records.toLocaleString("en-US")+" record"+(job.records===1?"":"s")+" indexed"+segments+issues:job.message);
+  message("jobMessage",done?job.records.toLocaleString("en-US")+" record"+(job.records===1?"":"s")+" indexed"+segments+outside+issues:job.message);
   hidden("progress",!active);
   $("progress").removeAttribute("value");
   const percent=job.message.match(/· (\d+)%/);
