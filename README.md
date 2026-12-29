@@ -613,6 +613,21 @@ For ELF, verify Linux provenance separately. STRATA uses p_vaddr for virtual add
 
 STRATA marks a word with additional bits as unresolved and warns when basic initial permissions exceed the declared maximum. Coverage counts affected segments. Segment and range exports retain both words, including for unbacked addresses within a segment. Gaps have no protection values. For a matching banner, check the cited segment, header offset, file offset and capture hash. Older indexes remain readable and unchanged. To recover protections missing from an older index, import the original capture into a new case.
 
+### Account for the bytes in a Mach-O core
+
+For a new macOS arm64 or x86_64 core import, open **Evidence coverage → Memory observations → Review segments → Review Mach-O file coverage**. To trace a single byte, select **File offset** and leave the count blank. The lookup stays in the browser. The case index supplies the table even if the capture is offline.
+
+```sh
+python -m strata memory-map ./mac.sqlite --mach-file all
+python -m strata memory-map ./mac.sqlite --mach-file commands --format csv
+python -m strata memory-map ./mac.sqlite --mach-file notes
+```
+
+- **All bytes** shows every byte once, in file order. **Outside segments** (`outside`) includes the header, load commands, external note data and unclassified gaps. Unclassified bytes have no established purpose.
+- **Commands** lists zero-based command indexes and decimal offsets. Follow an `LC_NOTE` reference to **Note data** for its file range. An empty note has a command row only. STRATA excludes note contents, owner strings, segment names and thread states from the index.
+- **Segment data** (`loads`) alone has virtual addresses. With `SG_HIGHVM`, stored bytes occupy the high end of the segment. All ends are inclusive. A thread command or an executable permission alone cannot establish execution.
+- CSV and JSON cover every matching page. Use the capture, map and command index hashes to compare results. The command digest covers structural fields only. **Verify capture** checks the original file and compares its structure with the saved index. Older cases stay unchanged. Import into a new case to add missing command coverage.
+
 ### Account for the bytes in an ELF core
 
 Open **Evidence coverage → Memory observations → Review segments → Review ELF file coverage** after a Linux ELF32 or ELF64 import. The table follows file order, including regions that have no virtual address. Enter a single **File offset** with the byte count blank to identify the containing region. Offset queries stay in the browser.

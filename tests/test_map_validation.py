@@ -22,6 +22,9 @@ def legacy(db):
     db.execute("DROP TABLE memory_map_checks")
     report = json.loads(db.execute("SELECT report FROM memory_runs").fetchone()[0])
     del report["Map checksum version"]
+    db.execute("DROP TABLE IF EXISTS memory_mach_commands")
+    for key in layout.mach_file.summary(()):
+        report.pop(key, None)
     db.execute("DROP TABLE IF EXISTS memory_elf_notes")
     for key in ("PT_NOTE file bytes", "Empty PT_NOTE headers", "PT_NOTE index SHA-256"):
         report.pop(key, None)

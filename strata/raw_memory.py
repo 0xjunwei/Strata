@@ -105,7 +105,27 @@ def citation(details):
         or k == "Banner bytes" and type(v) is int and 0 < v <= WIDTH)}
     if fields.get("Layout", "").startswith(("ELF32 core", "ELF64 core")):
         fields.update(_elf_citation(details))
+    if fields.get("Layout") in ("Mach-O core · arm64", "Mach-O core · x86_64"):
+        fields.update(_mach_citation(details))
     return fields
+
+
+def _mach_citation(details):
+    from .memory_layout import LIMIT as COMMAND_LIMIT, MACH, MAX_COMMAND_BYTES, SEGMENT
+
+    flags = details.get("Mach-O segment flags")
+    values = [details.get(k) for k in ("Mach-O command index", "Segment", "Header offset")]
+    if (not isinstance(flags, str) or not re.fullmatch(r"0x0000000[0145]", flags)
+            or any(not isinstance(v, str) or not re.fullmatch(r"0|[1-9][0-9]{0,7}", v) for v in values)):
+        return {}
+    slot, segment, header = map(int, values)
+    # Earlier segment commands have fixed size. Other commands are at least 16 bytes.
+    prior = slot - segment + 1
+    extra = header - MACH.size - (segment - 1) * SEGMENT.size
+    if (not 1 <= segment <= slot + 1 <= COMMAND_LIMIT or header % 8 or extra < prior * 16
+            or not prior and extra or header + SEGMENT.size > MACH.size + MAX_COMMAND_BYTES):
+        return {}
+    return {"Mach-O command index": str(slot), "Mach-O segment flags": flags}
 
 
 def _elf_citation(details):
