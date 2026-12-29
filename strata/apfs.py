@@ -386,7 +386,8 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
                     warn(f"Container byte {offset} · oversized path omitted")
                     continue
                 queue.append((child, (*parts, name), number, offset, raw_time))
-        elif stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)) in unix_artifacts.MACOS:
+        elif stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)) in (
+                *unix_artifacts.MACOS, unix_artifacts.hosts_file.KIND):
             try:
                 raw = fs.contents(inode, runs[_u64(inode, 8)])
             except ValueError as exc:

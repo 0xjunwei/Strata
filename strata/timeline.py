@@ -24,6 +24,7 @@ ACTIONS = {
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download", *case.unix_artifacts.safari_downloads.ACTIONS.values()),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
+    case.hosts_file.MODE: (case.hosts_file.ACTION,),
     "network-interfaces": (case.unix_artifacts.mac_interfaces.ACTION,),
     "privacy": (case.unix_artifacts.tcc.ACTION,),
     "os-version": ("Linux release declared", "macOS version declared", case.registry_version.ACTION),
@@ -51,6 +52,7 @@ ACTIONS = {
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
 _ACTIVITY_SOURCES = {"apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
+                     case.hosts_file.MODE: case.hosts_file.KIND,
                      "network-interfaces": case.unix_artifacts.mac_interfaces.KIND,
                      "privacy": case.unix_artifacts.PRIVACY,
                      "uploaded": case.transfers.KIND, "transcript": case.TRANSCRIPTS,
@@ -123,6 +125,9 @@ def _log_match(raw, source, key, needle, path, action, time=None, locator=None):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
+    if source == case.hosts_file.KIND:
+        return int(key == "ip" and case.hosts_file.verified(action, time, locator, path, fields)
+                   and _address(fields["Recorded IP"]) == needle)
     if source == case.registry_dhcp.KIND:
         return int(key == "ip" and case.registry_dhcp.verified(action, time, locator, path, fields)
                    and any(value == needle for _, value in case.registry_dhcp.addresses(fields)))

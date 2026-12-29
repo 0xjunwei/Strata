@@ -218,6 +218,8 @@ def _search(db, wanted, progress, stopped):
         warnings.append(TRANSFER_CAUTION)
     if any("Module name" in b["by_field"] or "Module path" in b["by_field"] for b in result):
         warnings.append(MODULE_CAUTION)
+    if any(case.hosts_file.KIND in b["by_source"] for b in result):
+        warnings.append(case.hosts_file.CONTEXT)
     if any(case.registry_dhcp.KIND in b["by_source"] for b in result):
         warnings.append(case.registry_dhcp.CONTEXT)
     if ambiguous_srum:

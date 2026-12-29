@@ -133,6 +133,7 @@ const hints = {
   "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
+  "Hosts file mappings":"Undated static names and addresses. Verify actual resolution and connections separately.",
   "macOS network interfaces":"Undated interface inventory. A recorded address can differ from one used on Wi-Fi. Check the source and host independently.",
   "macOS privacy settings":"TCC main database only. The UTC time marks a row change. Settings do not prove effective permission or use. Check database scope and WAL separately.",
   "macOS quarantine":"Launch Services main database only. Origin and data hosts come from separate URL fields. Check WAL coverage. Verify network activity, file receipt and execution independently.",
@@ -516,6 +517,7 @@ function browserExportWarning(filters){
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
   if(filters.kind==="Windows DHCP settings" || filters.activity==="dhcp") return " Addresses and interface identifiers can be sensitive. Verify network use separately.";
+  if(filters.kind==="Hosts file mappings" || filters.activity==="hosts-file") return " Static mappings can expose internal names and addresses. They do not establish network activity.";
   if(filters.kind==="macOS network interfaces" || filters.activity==="network-interfaces") return " MAC addresses can be sensitive. Interface settings alone cannot establish identity or use.";
   if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
   if(["macOS Safari history","macOS quarantine"].includes(filters.kind)) return " Host names can be sensitive. Main database only.";
@@ -573,6 +575,9 @@ function dhcpLabels(d){
     d.DhcpServer && "Server "+d.DhcpServer,
     d["Scheduled expiry (UTC)"] && "Scheduled expiry "+dhcpClock(d["Scheduled expiry (UTC)"])+" UTC",
     d.Review].filter(Boolean);
+}
+function mappingLabels(d){
+  return ["Line "+d.Line+" · Name "+d["Name position"],"Undated configuration"];
 }
 function interfaceLabels(d){
   const type=d["Address type"];
@@ -678,6 +683,7 @@ function eventLabel(e, related) {
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "", isLogon = false;
+  if(e.kind==="Hosts file mappings") context.push(...mappingLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS network interfaces") context.push(...interfaceLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS privacy settings") context.push(...privacyLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows DHCP settings") context.push(...dhcpLabels(JSON.parse(e.details)).map(esc));
@@ -794,7 +800,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -1343,7 +1349,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

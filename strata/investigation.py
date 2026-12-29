@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, inode_owners, instants, journal_clock, mac_interfaces, owner_inventory, quarantine, unix_accounts
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, mac_interfaces, owner_inventory, quarantine, unix_accounts
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -135,6 +135,10 @@ def _match(mode, key, row, data):
         return {}
     if mode == "host-label":
         return host_labels.match(kind, action, row[5], row[6], path, data, key)
+    if mode == hosts_file.MODE or kind == hosts_file.KIND:
+        if kind != hosts_file.KIND or mode not in (hosts_file.MODE, "domain", "ip"):
+            return {}
+        return hosts_file.match(data, key if mode == hosts_file.MODE else (mode, key))
     if mode == mac_interfaces.MODE or kind == mac_interfaces.KIND:
         if mode not in ("macos", mac_interfaces.MODE) or kind != mac_interfaces.KIND:
             return {}
@@ -342,7 +346,11 @@ def _record(index, row, data, roles, mode):
         details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
     elif kind == mac_interfaces.KIND:
         details = {k: data[k] for k in mac_interfaces.FIELDS if k in data}
-    if kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND):
+    elif kind == hosts_file.KIND:
+        details = {k: data[k] for k in hosts_file.FIELDS}
+        if isinstance(data.get("NTFS reference"), str) and re.fullmatch(r"ntfs:[0-9]{1,15}:[0-9]{1,5}", data["NTFS reference"]):
+            details["NTFS reference"] = data["NTFS reference"]
+    if kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND, hosts_file.KIND):
         for key in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
             if type(data.get(key)) in (int, str):
                 details[key] = str(data[key])
@@ -476,6 +484,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = timeline.uid_number(value) if value else None
     elif mode == "dhcp":
         key = case.registry_dhcp.query(value)
+    elif mode == hosts_file.MODE:
+        if start or end:
+            raise ValueError("Hosts file mappings are undated. Clear the UTC range.")
+        key = hosts_file.query(value)
     elif mode == mac_interfaces.MODE:
         if start or end:
             raise ValueError("Interface settings are undated. Clear the UTC range.")
@@ -560,6 +572,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     validator = None
                     if row[1] == mac_interfaces.KIND and mode in ("macos", mac_interfaces.MODE):
                         validator = mac_interfaces.verified
+                    elif row[1] == hosts_file.KIND and mode in (hosts_file.MODE, "ip", "domain"):
+                        validator = hosts_file.verified
                     elif row[1] == case.registry_dhcp.KIND and mode in ("dhcp", "ip", "registry"):
                         validator = case.registry_dhcp.verified
                     if validator:
@@ -618,14 +632,15 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["undated"] += 1
                 elif mode == "host-label":
                     consume(host_labels.rows(db))
-                elif mode in (mac_interfaces.MODE, "dhcp"):
-                    source = mac_interfaces.KIND if mode == mac_interfaces.MODE else case.registry_dhcp.KIND
+                elif mode in (mac_interfaces.MODE, hosts_file.MODE, "dhcp"):
+                    source = {mac_interfaces.MODE: mac_interfaces.KIND, hosts_file.MODE: hosts_file.KIND,
+                              "dhcp": case.registry_dhcp.KIND}[mode]
                     consume(db.execute("""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
                                          CASE WHEN length(CAST(e.details AS BLOB))<=? THEN e.details END,
                                          NULL,NULL,s.path,s.sha256,e.entity
                                          FROM sources s CROSS JOIN events e ON e.source_id=s.id
                                          WHERE s.kind=? ORDER BY s.id,e.id""",
-                                       (8192 if source == mac_interfaces.KIND else 65536, source)))
+                                       (65536 if source == case.registry_dhcp.KIND else 8192, source)))
                 elif mode == "unix-uid":
                     marks = ",".join("?" for _ in timeline.UID_KINDS)
                     consume(db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
@@ -703,6 +718,13 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
         limits = (limits + " " if mode == "macos" else "") + mac_interfaces.CONTEXT
+    if mode == hosts_file.MODE:
+        hosts_file.annotate(results)
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
+        limits = hosts_file.CONTEXT + " Counts and case letters apply to each name in the filtered results only."
+    elif any(r["kind"] == hosts_file.KIND for r in results):
+        limits += " " + hosts_file.CONTEXT
     if mode == "dhcp":
         limits = ("UTC bounds filter by lease obtained time and exclude undated rows. "
                   + case.registry_dhcp.CONTEXT)
