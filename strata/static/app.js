@@ -132,6 +132,7 @@ const hints = {
   "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
+  "macOS network interfaces":"Undated interface inventory. A recorded address can differ from one used on Wi-Fi. Check the source and host independently.",
   "macOS privacy settings":"TCC main database only. The UTC time marks a row change. Settings do not prove effective permission or use. Check database scope and WAL separately.",
   "macOS quarantine":"Launch Services main database only. Origin and data hosts come from separate URL fields. Check WAL coverage. Verify network activity, file receipt and execution independently.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
@@ -269,6 +270,9 @@ function registryLogFields(logs){
   ]);
 }
 function reviewSource(row){
+  return '<details class="reviewSource"><summary>Source and verification</summary>'+reviewFields(row)+'</details>';
+}
+function reviewFields(row){
   const label=row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
     ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":
     row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
@@ -287,9 +291,9 @@ function reviewSource(row){
     ...Object.entries(extra || {}),
     ["Source",row.source],["Record locator",row.locator],
     [label,row.sha256 || "Unavailable"],...Object.entries(row.history || {})];
-  return '<details class="reviewSource"><summary>Source and verification</summary><dl>'+
+  return '<dl>'+
     entries.filter(([,value])=>value!=null && value!=="").map(([key,value])=>
-      '<dt>'+esc(key)+'</dt><dd><bdi>'+esc(value)+'</bdi></dd>').join("")+'</dl></details>';
+      '<dt>'+esc(key)+'</dt><dd><bdi>'+esc(value)+'</bdi></dd>').join("")+'</dl>';
 }
 function wallClockSummary(row){
   if(row.kind==="Cloud transfers" && row.transfer){
@@ -509,6 +513,7 @@ function browserExportWarning(filters){
   if(filters.kind==="macOS Safari downloads") return " Safari hosts and destination names can be sensitive.";
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
+  if(filters.kind==="macOS network interfaces" || filters.activity==="network-interfaces") return " MAC addresses can be sensitive. Interface settings alone cannot establish identity or use.";
   if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
   if(["macOS Safari history","macOS quarantine"].includes(filters.kind)) return " Host names can be sensitive. Main database only.";
   if(filters.activity==="visit" || filters.kind==="Browser visits" || filters.kind==="Firefox Places")
@@ -556,6 +561,11 @@ function browserLabels(kind,data){
 function packetLabels(d){
   return [d["Capture block"],d.Interface && "Interface "+d.Interface,
     d["Time status"] || (d["Ticks per second"]==="1000000000" && "Nanosecond clock")].filter(Boolean);
+}
+function interfaceLabels(d){
+  const type=d["Address type"];
+  return [type==="Missing" || type==="Unsupported"?"MAC address · "+type:type,
+    d["Same address in cases"]?"Same address in "+d["Same address in cases"]:"Undated configuration"].filter(Boolean);
 }
 function privacyLabels(d){
   return [d["Client bundle ID"] && d["TCC service"],d["Stored decision"] && "Stored · "+d["Stored decision"],
@@ -656,6 +666,7 @@ function eventLabel(e, related) {
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "", isLogon = false;
+  if(e.kind==="macOS network interfaces") context.push(...interfaceLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS privacy settings") context.push(...privacyLabels(JSON.parse(e.details)).map(esc));
   const profile=e.kind==="Windows network profiles";
   if(profile) context.push(...networkProfileLabels(JSON.parse(e.details)).map(esc));
@@ -770,7 +781,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -1306,7 +1317,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
 from . import fsevents, journal_export, native_journal
-from . import tcc, unix_accounts
+from . import mac_interfaces, tcc, unix_accounts
 from . import quarantine as quarantine_events
 from . import linux_audit
 from . import safari_downloads
@@ -42,7 +42,7 @@ EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
 LINUX = (unix_accounts.PASSWD, AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
-MACOS = (unix_accounts.DSLOCAL, LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
+MACOS = (unix_accounts.DSLOCAL, mac_interfaces.KIND, LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
@@ -93,6 +93,8 @@ def identify(parts):
         return configured_names.LINUX
     if tuple(parts[-4:]) == ("Library", "Preferences", "SystemConfiguration", "preferences.plist"):
         return configured_names.MACOS
+    if tuple(parts[-4:]) == mac_interfaces.LOCATION:
+        return mac_interfaces.KIND
     if tuple(parts[-2:]) == ("etc", "os-release") or tuple(parts[-3:]) == ("usr", "lib", "os-release"):
         return RELEASE
     if tuple(parts[-4:]) == ("System", "Library", "CoreServices", "SystemVersion.plist"):
@@ -638,5 +640,5 @@ READERS = {unix_accounts.PASSWD: unix_accounts.passwd, unix_accounts.DSLOCAL: un
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
-           PRIVACY: tcc.read, FSEVENTS: fsevents.read, NATIVE_JOURNAL: native_journal.read,
+           mac_interfaces.KIND: mac_interfaces.read, PRIVACY: tcc.read, FSEVENTS: fsevents.read, NATIVE_JOURNAL: native_journal.read,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

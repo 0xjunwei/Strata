@@ -24,6 +24,7 @@ ACTIONS = {
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download", *case.unix_artifacts.safari_downloads.ACTIONS.values()),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
+    "network-interfaces": (case.unix_artifacts.mac_interfaces.ACTION,),
     "privacy": (case.unix_artifacts.tcc.ACTION,),
     "os-version": ("Linux release declared", "macOS version declared", case.registry_version.ACTION),
     "timezone-setting": (case.clock_settings.ACTION,),
@@ -49,6 +50,7 @@ ACTIONS = {
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
 _ACTIVITY_SOURCES = {"apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
+                     "network-interfaces": case.unix_artifacts.mac_interfaces.KIND,
                      "privacy": case.unix_artifacts.PRIVACY,
                      "uploaded": case.transfers.KIND, "transcript": case.TRANSCRIPTS,
                      "network-profiles": case.network_profiles.KIND, "profile-events": case.EVENTS}

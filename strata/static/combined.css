@@ -167,18 +167,18 @@
 }
 
 /* Inventory rows stay with their volume and expand to independent citations. */
-#traceReport.diskInventory {margin-top:18px;border-top:1px solid var(--line)}
-.diskInventory .traceTools,.volumeHeading {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
-.diskInventory .traceTools {justify-content:space-between;padding-top:10px}
+#traceReport:is(.diskInventory,.interfaceInventory) {margin-top:18px;border-top:1px solid var(--line)}
+:is(.diskInventory,.interfaceInventory) .traceTools,.volumeHeading {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+:is(.diskInventory,.interfaceInventory) .traceTools {justify-content:space-between;padding-top:10px}
 #traceStatus.inventoryReady {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
 #inventoryTitle {font-size:15px;font-weight:620;color:var(--ink)}
-#traceReport.diskInventory .exports {margin:0}
-#traceReport.diskInventory .exports a {background:white;border:1px solid var(--field)}
-.diskInventory #traceLimits {margin:6px 0}
-.diskInventory #traceCoverage {display:block;margin:0}
+#traceReport:is(.diskInventory,.interfaceInventory) .exports {margin:0}
+#traceReport:is(.diskInventory,.interfaceInventory) .exports a {background:white;border:1px solid var(--field)}
+:is(.diskInventory,.interfaceInventory) #traceLimits {margin:6px 0}
+:is(.diskInventory,.interfaceInventory) #traceCoverage {display:block;margin:0}
 #traceCoverage .inventoryScope>summary {justify-content:start;min-height:38px;align-items:center;padding:6px 0}
 .caseScope {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
-.diskInventory #traceRows {gap:0;margin-top:10px}
+:is(.diskInventory,.interfaceInventory) #traceRows {gap:0;margin-top:10px}
 .volumeHeading {background:#e2ebf4;border-block:1px solid #cad8e5;color:#193656;padding:10px 12px}
 .ownerGroup+.volumeHeading {margin-top:18px}
 .volumeHeading>span:last-child {font:12px/1.5 var(--mono);color:#405a73;margin-left:auto}
@@ -287,4 +287,28 @@
 @container (max-width:700px){
   #diskPairs article {grid-template-columns:minmax(0,1fr);gap:5px}
   #diskComparison {padding-inline:10px}
+}
+
+/* Compare recorded interface addresses without implying a connection time. */
+.interfaceInventory .inventoryScope .interfaceCase {display:inline-flex;align-items:baseline;flex-wrap:wrap;max-width:100%;gap:5px;margin-left:6px}
+.interfaceInventory .inventoryScope summary>span {min-width:0;overflow-wrap:anywhere}
+.interfaceInventory .inventoryScope summary bdi {font-weight:480;color:#354e69}
+#traceRows .interfaceRow {background:white;margin:0;border-bottom:1px solid var(--line)}
+#traceRows .interfaceLine {display:grid;align-items:center;grid-template-columns:118px minmax(90px,.8fr) 174px minmax(150px,1.3fr) minmax(94px,.75fr) 14px;
+  gap:6px 14px;line-height:1.6;padding:12px;color:#233e58;font-weight:450}
+#traceRows .interfaceHead {background:#f1f5f9;font-weight:600;color:#3c556e;font-size:12px;padding-block:8px}
+#traceRows .interfaceRow summary:hover,#traceRows .interfaceRow[open] summary {background:#eaf2fa}
+#traceRows .interfaceRow summary::after {grid-area:1/6;justify-self:center;content:"";width:7px;height:7px;border:solid #355b7c;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#traceRows .interfaceRow[open] summary::after {transform:rotate(225deg)}
+#traceRows .interfaceRow dl {border-radius:0}
+.interfaceLine>:nth-child(3) bdi,.interfaceLine>:nth-child(2) bdi {font:13px/1.6 var(--mono);color:#183b60}
+.interfaceLine>:last-child bdi {font-weight:620;color:#174f80}
+.interfaceLine>span:not(:first-child)>span {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+@container (max-width:790px){
+  #traceRows .interfaceHead {display:none}
+  #traceRows .interfaceRow summary {grid-template-columns:minmax(0,1fr) 14px;gap:5px 10px;padding:12px 6px}
+  .interfaceLine>span {grid-column:1}
+  .interfaceLine>span:not(:first-child) {display:grid;grid-column:1/-1;grid-template-columns:86px minmax(0,1fr);align-items:baseline;gap:9px}
+  .interfaceLine>span:not(:first-child)>span {position:static;clip-path:none;width:auto;height:auto;overflow:visible;color:#50657a;font-size:12px}
+  #traceRows .interfaceRow summary::after {grid-area:1/2}
 }
