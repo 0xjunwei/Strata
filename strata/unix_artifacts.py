@@ -11,10 +11,12 @@ from xml.parsers.expat import ExpatError
 from . import journal_export
 from . import tcc
 from . import quarantine as quarantine_events
+from . import linux_audit
 from . import artifact_databases, configured_names, downloads, install_history, instants, os_release, registry_version
 
 JOURNAL = journal_export.KIND
 AUTH = "Linux authentication"
+AUDIT = linux_audit.KIND
 SESSIONS = "Linux login accounting"
 CLOCK_READING = "Linux clock reading recorded"
 CLOCK_TYPES = {4: "OLD_TIME", 3: "NEW_TIME"}
@@ -35,7 +37,7 @@ SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
+LINUX = (AUTH, AUDIT, JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
 MACOS = (LAUNCH, QUARANTINE, PRIVACY, INSTALL, SYSTEM_VERSION, SAFARI, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
@@ -44,6 +46,7 @@ PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,),
              "releases": RELEASES, "hostnames": configured_names.KINDS}
 CONFIGS = (SERVICE, CRON, LAUNCH)
 FIELDS = frozenset((
+    *linux_audit.FIELDS,
     *os_release.FIELDS, *configured_names.FIELDS, *journal_export.FIELDS,
     "Computer", "User", "Program", "SourceIp", "SourcePort", "Method", "Invalid user reported",
     "Log PID", "Session ID", "UID", "Time status", "Time basis", "Recorded timestamp", "UTC offset",
@@ -85,6 +88,8 @@ def identify(parts):
     log = name.removesuffix(".gz")
     if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", log):
         return AUTH
+    if re.fullmatch(r"audit\.log(?:\.[0-9]+)?", name):
+        return AUDIT
     if re.fullmatch(r"dpkg\.log(?:\.[0-9]+)?", log):
         return DPKG
     if re.fullmatch(r"[wb]tmp(?:\.[0-9]+|-[0-9]{8})?", log):
@@ -609,7 +614,7 @@ def safari(stream, emit, warn, *, check):
     artifact_databases._database(stream, emit, warn, check, _safari_rows)
 
 
-READERS = {AUTH: auth, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+READERS = {AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,

@@ -100,6 +100,10 @@ def _unix_folders(root):
         pairs = clock.page(db, {"scope": "journal", "boot": sample_unix.JOURNAL_BOOT})
         check([r["delta_seconds"] for r in pairs["records"]] == ["+3.000001", "-2.000002", None]
               and pairs["counts"]["paired"] == 3, "Adjacent journal clock differences")
+        auth, = timeline.page(db, {"kind": unix_artifacts.AUDIT, "principal": "Brook", "ip": "192.0.2.41"})["records"]
+        check(auth["time"] == "2025-01-01T00:00:00.0170000Z" and auth["action"] == "Audit authentication failed"
+              and json.loads(auth["details"])["Audit serial"] == "72" and "OMIT_TOKEN" not in auth["details"],
+              "Audit result, clock and excluded payloads")
         change, = clock.page(db, {"scope": "wtmp"})["records"]
         check(change["delta_seconds"] == "-300.000001" and change["current_id"] != change["previous_id"],
               "Linux wtmp clock readings")

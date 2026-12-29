@@ -14,6 +14,8 @@ _LIMITS = {
                               "The clock cannot establish a clean shutdown or identify the next boot.",
     "macOS quarantine": "Launch Services main database only. Verify file receipt, network activity and execution "
                         "independently. Origin and data hosts can differ.",
+    "Linux Audit authentication": "A reported authentication or login result cannot establish a completed session. "
+                                  "Verify the node, clock and account against independent sources.",
     "Windows OS version": "A Windows product label can be stale. Check the build values and hive view. "
                           "The shared key last write cannot date installation.",
     "Windows computer names": "A SYSTEM key timestamp can reflect other changes. Verify the hive view, "

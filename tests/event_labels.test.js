@@ -69,6 +69,15 @@ test("Quarantine labels escape both host roles and distinguish legacy records", 
   assert.match(page.browserExportWarning({kind:"macOS quarantine"}),/sensitive/);
 });
 
+test("Audit labels escape node text, preserve serial digits and avoid PID attribution", () => {
+  const details=JSON.stringify({"Record type":"USER_AUTH","Audit serial":"9007199254740993",
+    "Audit node":"<lab>","Log PID":"1234",SourceIp:"2001:db8::41",Command:"OMIT_TOKEN"});
+  const html=page.eventLabel({kind:"Linux Audit authentication",action:"Audit authentication failed",path:"Brook",details},false);
+  for(const label of ["Serial 9007199254740993","Node &lt;lab&gt;","Address 2001:db8::41","Brook","USER_AUTH"])
+    assert.ok(html.includes(label));
+  assert.doesNotMatch(html,/<lab>|1234|OMIT_TOKEN/);
+});
+
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
   const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");

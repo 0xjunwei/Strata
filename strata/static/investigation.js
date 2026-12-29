@@ -10,7 +10,7 @@ function investigationPanel(cases){
     ["tcp","TCP endpoint","Address and port"],["task","Scheduled task","Full task name"],
     ["service","Service","Service name"],["registry","Registry","Registry key"],
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
-    ["linux","Linux · journal, logins, services and cron","Exact unit, boot ID, user, UID 42, host or IP (optional)"],
+    ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
     ["macos","macOS · Safari, privacy and system records","Exact bundle ID, service, decision, web host or label (optional)"],
@@ -138,6 +138,7 @@ function investigationPanel(cases){
       r.kind==="macOS install history"?
       [d["Display version"] && "Version "+d["Display version"],d["Installer label"],d["Time status"],
        r.matches["Package identifier"]]:
+      r.kind==="Linux Audit authentication"?auditLabels(d,r.path):
       ["linux","macos","ext4","apfs"].includes(result.mode)?
       [d.Inode && "Inode "+d.Inode,d["Clock field"]==="date_added" && "Parent inode "+d["Parent inode"],
         d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
@@ -149,7 +150,8 @@ function investigationPanel(cases){
       "Historical path":r.historical_path,"Path status":r.path_status,...r.matches,...d};
     return '<article><div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
       '<time>'+reviewTime(r.time)+'</time></div>'+
-      '<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":d["Name role"]?"Configuration only":r.host || "Source computer unrecorded")+'</p>'+
+      '<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":d["Name role"]?"Configuration only":
+        r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>'+
       '<div class="traceTarget">'+literal(r.historical_path || r.path)+'</div>'+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
       (release || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+

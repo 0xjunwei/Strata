@@ -31,6 +31,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | --- | --- | --- |
 | Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
 | Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
+| Linux `audit.log` and uncompressed numeric rotations | [Audit authentication and login results](#review-linux-audit-authentication) with serial, reported IDs, node and literal address | Selected text records only. Authentication alone cannot establish a session. |
 | Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
@@ -74,6 +75,15 @@ Import an extracted folder containing the Library tree above or a supported APFS
 * Compare [TCC databases](https://www.macforensics.app/en/artifacts/tcc-db) separately. Check system versus per-user scope and target restrictions independently. A stored setting alone cannot establish effective permission, actual access, execution or who made a change.
 * The [access schema](https://www.tccparser.com/en/blog/tcc-access-table-schema-versions) matters. Code 1 means Unknown in `auth_value` and Allowed in legacy `allowed`. STRATA rejects tables with both decision fields. Only positive, in-range integer `last_modified` Unix seconds date a row modification. Missing, zero or unusable times remain undated.
 * Only the main database is read. Check WAL coverage separately. Review warnings for unsupported services and the 100,000-row scan limit. Client paths, signing data and indirect identifiers are omitted. Bundle IDs can still be sensitive in exports and opt-in details.
+
+### Review Linux Audit authentication
+
+Import a folder with `var/log/audit/audit.log`, a file named `audit.log.1` or similar, or a supported ext4 image. In **Case timeline → Artifact**, choose **Linux Audit authentication**. Use **Account or SID** for the exact case-sensitive account and **IP address** for a literal IPv4 or IPv6 address. For example, with synthetic data, use `python -m strata trace ./linux.sqlite --mode linux --value Brook`.
+
+* STRATA reads [Linux Audit](https://github.com/linux-audit/audit-userspace) text records with a numeric `msg=audit(seconds.milliseconds:serial)` header, a single quoted message and a `success` or `failed` result. It keeps `USER_AUTH` and `USER_LOGIN` separate, including records sharing a serial. A successful authentication alone cannot establish a completed login or command execution.
+* **Record clock** preserves the recorded Unix time and precision. Unsupported numeric precision and out-of-range times remain undated. Check **Evidence coverage** for malformed, duplicate or unsupported fields. The source digest, line number and zero-based byte offset identify the record. A serial can recur across hosts and boots.
+* Compare the reported account (`acct`, a simple quoted name or ASCII name encoded in hexadecimal) and account ID (`id`) separately from the emitting process UID (`uid`), login UID (`auid`) and audit session (`ses`). Unset identifiers remain labelled. STRATA performs no account or hostname lookup. It excludes command text, arguments, executable paths, enrichment data and unrelated records such as `EXECVE`.
+* In **Combined timeline → Investigation**, use **Linux** for exact account, node or address text. Use **IP address** for normalized address matches. A reported node is a label. Verify the host independently. Matching addresses are leads and cannot identify a person. PID searches do not treat an Audit writer PID as a process identity.
 
 ### Review Safari visits
 

@@ -104,6 +104,7 @@ const hints = {
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
   "Linux journal export":"Journal reception times only. Verify boot IDs and system clocks independently. Messages and arguments are omitted. A unit label does not prove execution.",
   "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
+  "Linux Audit authentication":"USER_AUTH and USER_LOGIN results only. Verify the node and account separately. A result cannot establish a completed session. Commands, arguments and enriched fields are omitted.",
   "Linux login accounting":"Selected Linux 384-byte little-endian wtmp and btmp records. Verify the layout. Compare adjacent wtmp clock markers in Clock changes.",
   "Linux lastlog":"Latest recorded slot per numeric UID, using the 292-byte little-endian layout. Verify the account and session independently.",
   "Linux lastlog2":"One editable last-login entry per account in the main database. WAL changes are excluded. Check account reuse, session logs and the remote host separately.",
@@ -524,6 +525,11 @@ function versionLabels(kind,d){
   return [d["Distribution ID"] && "ID "+d["Distribution ID"],version && "Version "+version,
     d["Version extra"],build && "Build "+build].filter(Boolean);
 }
+function auditLabels(data,target){
+  return [data["Record type"]!==target && data["Record type"],data["Audit serial"] && "Serial "+data["Audit serial"],
+    data["Audit node"] && "Node "+data["Audit node"],data.SourceIp && "Address "+data.SourceIp,
+    data["Account ID"] && "Account ID "+data["Account ID"],data["Time status"]].filter(Boolean);
+}
 function eventLabel(e, related) {
   const status = pathLabels.get(e.path_status);
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
@@ -536,6 +542,7 @@ function eventLabel(e, related) {
     const d=JSON.parse(e.details);
     context.push(...[d["Control set"],d["Time status"]].filter(Boolean).map(esc));
   }
+  if(e.kind==="Linux Audit authentication") context.push(...auditLabels(JSON.parse(e.details),e.path).map(esc));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
   if(e.kind==="Linux ext4 metadata") context.push(...ext4ClockContext(JSON.parse(e.details)));
@@ -786,6 +793,11 @@ function evidenceDetails(container, row, data, caseLabel) {
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
   const special=[];
+  if(row.kind==="Linux Audit authentication"){
+    special.push(["Audit result",["Record type","Audit result","Audit node","SourceIp","User","Account encoding","Account ID"]],
+                 ["Record clock",["Recorded timestamp","Recorded precision","Time basis","Time status","Audit serial"]],
+                 ["Reported identifiers",["Log PID","Audit UID","Login UID","Audit session","Context"]]);
+  }
   if(row.kind==="Linux ext4 metadata"){
     hint="Inode clocks can be shared by hard links. Verify the generation and volume. Field offsets start at the inode byte offset. Precision cannot establish clock accuracy.";
     special.push(["Inode clock",["Time status","Recorded timestamp","Precision","Time basis","Unix seconds","Nanoseconds"]],
@@ -957,7 +969,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       }
     }
   }
-  const subject = transcript ? [] : row.kind==="Windows network profiles" ?
+  const subject = transcript || row.kind==="Linux Audit authentication" ? [] : row.kind==="Windows network profiles" ?
     ["ProfileName","Profile GUID","Category code"].map(key=>[key,data[key]]) : row.kind==="Windows shutdown clock" ?
     ["Time status","FILETIME","Value bytes (hex)","Time basis","Data offset in hive view","Registry key",
       "Value name","Select Current","Control set","Key last write (UTC)","Key last write FILETIME"].map(key=>[key,data[key]]) :
@@ -1076,7 +1088,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
   const nonFile=e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
-    "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication"].includes(e.kind);
+    "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
     program=details.NewProcessName || details.Image;

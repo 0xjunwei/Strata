@@ -98,6 +98,13 @@ def safari(path):
             """)
 
 
+AUDIT = (b'type=EXECVE msg=audit(1735689600.016:71): argc=1 a0="OMIT_TOKEN"\r\n'
+         b'node=lab-a type=USER_AUTH msg=audit(1735689600.017:72): pid=31 uid=0 auid=4294967295 ses=4294967295 '
+         b'msg=\'op=PAM:authentication acct="Brook" exe="/OMIT_TOKEN" addr=192.0.2.41 terminal=ssh res=failed\'\r\n'
+         b'type=USER_LOGIN msg=audit(1735689601.820:73): pid=31 uid=0 auid=1002 ses=8 '
+         b'msg=\'op=login id=1002 exe="/OMIT_TOKEN" hostname=? addr=2001:db8::41 res=success\'\x1dUID="OMIT_TOKEN"\n')
+
+
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
     put(linux, "journal.export", JOURNAL)
@@ -113,6 +120,7 @@ def fixtures(root):
         {"ProductName": "Example OS", "ProductVersion": "14.2", "ProductBuildVersion": "23X001"},
         fmt=plistlib.FMT_BINARY))
     put(linux, "var/log/dpkg.log.1", DPKG)
+    put(linux, "var/log/audit/audit.log", AUDIT)
     put(mac, "Library/Receipts/InstallHistory.plist", HISTORY)
     put(linux, "var/log/auth.log", (
         b"2025-01-02T00:15:01.1234567+05:45 lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2: OMIT_TOKEN\r\n"

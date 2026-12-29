@@ -166,6 +166,8 @@ def _search(db, wanted, progress, stopped):
                         "Corroborate local network activity independently.")
     if sources.get(quarantine.KIND) and kinds.intersection(("ip", "domain")):
         warnings.append(quarantine.CAUTION)
+    if sources.get(case.unix_artifacts.AUDIT) and "ip" in kinds:
+        warnings.append(case.unix_artifacts.linux_audit.CAUTION)
     if sources.get(case.ZONE) and kinds.intersection(("ip", "domain", "filename", "path", "sha256")):
         warnings.append("Zone.Identifier is editable, undated metadata. An exported filename may differ from the "
                         "original. Verify transfers and connections independently. Stream hashes identify metadata only.")

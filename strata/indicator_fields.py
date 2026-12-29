@@ -502,6 +502,12 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
                 if kind in kinds:
                     yield kind, host, label
         return
+    if source_kind == case.unix_artifacts.AUDIT:
+        # A literal address in an authentication record is a lead. The target is not a filename.
+        expected = case.unix_artifacts.linux_audit.action(details.get("Record type"), details.get("Audit result"))
+        if expected and action == expected:
+            yield from _addresses(kinds, details, (("SourceIp", None),))
+        return
     if source_kind == case.unix_artifacts.SAFARI:
         host = _text(details, "Web host")
         if (action == case.unix_artifacts.SAFARI_VISIT and details.get("Scheme") in ("http", "https")

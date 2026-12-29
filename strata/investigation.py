@@ -123,7 +123,8 @@ def _match(mode, key, row, data):
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
     host_search = kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2, quarantine.KIND) and mode in ("ip", "domain")
-    if not host_search and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
+    audit_address = kind == case.unix_artifacts.AUDIT and mode == "ip"
+    if not (host_search or audit_address) and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
                             or kind in (case.configured_names.WINDOWS, case.registry_version.KIND)):
         if mode != "packages" and kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
             return {}
@@ -163,6 +164,8 @@ def _match(mode, key, row, data):
                     return {label: key}
             if mode == "packages":
                 return {"Package and architecture": key} if key == path else {}
+        if kind == case.unix_artifacts.AUDIT:
+            return {role: data[role] for role in ("User", "SourceIp", "Audit node") if data.get(role) == key}
         values = {"Name": name, "Source": row[10], "Target": path, **{k: data.get(k) for k in (
             "Computer", "User", "Remote host", "SourceIp", "Label", "Agent", "Agent bundle ID")}}
         if kind == quarantine.KIND and action == quarantine.ACTION:
@@ -523,6 +526,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")
     if any(r["kind"] == quarantine.KIND for r in results):
         limits += " " + quarantine.CAUTION + " Main database only. Check WAL coverage."
+    if any(r["kind"] == case.unix_artifacts.AUDIT for r in results):
+        limits += (" Audit results are reports. A matching account, node or address cannot establish "
+                   "a common identity or a completed session.")
     if any(r["kind"] == case.unix_artifacts.SAFARI for r in results):
         limits += (" Safari history uses the main database only. A URL host is a mention. "
                    "Verify load flags, synchronization and device of origin separately.")

@@ -1358,6 +1358,65 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(field, hit.inner_text())
                 self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_linux_audit_review(self):
+        from strata.sample_unix import AUDIT, put
+
+        root = self.case_file.parent
+        paths = []
+        for host in ("lab-a", "lab-b"):
+            put(root / host, "audit.log.1", AUDIT.replace(b"lab-a", host.encode()).replace(b"Brook", b"Example.exe"))
+            path = root / (host + ".sqlite")
+            case.build(root / host, path, title=host)
+            paths.append(path)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#kind+.ftChoice", "Enter")
+                page.get_by_role("option", name="Linux Audit authentication", exact=True).click()
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="kind=Linux"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("Account ID 1002", rows.last.inner_text())
+                self.assertIn("Serial 72", rows.first.inner_text())
+                rows.first.scroll_into_view_if_needed()
+                rows.first.press("Enter")
+                panel = page.locator("#record[open]")
+                panel.wait_for()
+                for field in ("Record clock", "1735689600.017", "Login UID", "Unset (4294967295)", "byte offset"):
+                    self.assertIn(field, panel.inner_text())
+                for button in ("pivot", "programPivot", "pidPivot", "sessionPivot"):
+                    self.assertTrue(page.is_hidden("#"+button))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(paths[1]))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("l")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "linux")
+                page.fill("#traceValue", "Example.exe")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows")
+                hits.locator("article").nth(1).wait_for()
+                hits.locator("article").first.scroll_into_view_if_needed()
+                self.assertEqual(hits.locator("article").count(), 2)
+                for marker in ("Node lab-a", "Node lab-b", "Address 192.0.2.41"):
+                    self.assertIn(marker, hits.inner_text())
+                hits.locator("summary").first.press("Enter")
+                self.assertIn("Source SHA-256", hits.inner_text())
+                self.assertNotIn("OMIT_TOKEN", hits.inner_text())
+                self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_configured_names_keyboard_and_cross_case(self):
         from strata.sample_unix import fixtures
 
@@ -1983,7 +2042,7 @@ class WorkbenchLayout(unittest.TestCase):
         from strata.sample_unix import fixtures
 
         for folder, option, target, expected in zip(fixtures(self.case_file.parent),
-                ("Linux · journal, logins, services and cron", "macOS · Safari, privacy and system records"), ("River", "org.example.demo"),
+                ("Linux · journal, logins, Audit, services and cron", "macOS · Safari, privacy and system records"), ("River", "org.example.demo"),
                 ("SSH authentication accepted", "launchd job configured")):
             path = folder.with_suffix(".sqlite")
             case.build(folder, path)
