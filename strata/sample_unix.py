@@ -148,6 +148,8 @@ def fixtures(root):
         b"Feb  3 13:12:11 lab sshd[11]: pam_unix(sshd:session): session opened for user River(uid=1001) by (uid=0)\n"
         b"2025-01-01T18:30:02Z lab sshd-session[12]: Failed password for invalid user river from 2001:db8::2 port 52110 ssh2\n"
         b"2025-01-01T18:30:03Z lab sudo[99]: River : COMMAND=OMIT_TOKEN\n"))
+    put(linux, "etc/systemd/system/watch.timer",
+        b"[Unit]\r\nDescription=OMIT_TOKEN\r\n[Timer]\r\nOnBootSec=10min\r\nOnCalendar=\r\nOnCalendar=daily\r\n")
     put(linux, "etc/systemd/system/watch.service",
         b"[Service]\nUser=River\nType=simple\nExecStart=/opt/test OMIT_TOKEN\nEnvironment=OMIT_TOKEN\n")
     put(linux, "etc/cron.d/watch", b"SECRET=OMIT_TOKEN\r\n@reboot River OMIT_TOKEN\n")

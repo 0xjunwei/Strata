@@ -90,6 +90,9 @@ def _record(row, args):
     if row["kind"] == "USN Journal" and row["entity"].startswith("usn3:"):
         result["entity"] = "Journal-local USN v3 observation"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
+    if row["kind"] == case.unix_artifacts.systemd_timers.KIND:
+        result.update(path="[systemd timer]", entity="source observation")
+        return result
     if row["kind"] == case.hosts_file.KIND:
         result.update(path="[hosts file mapping]", entity="source observation")
         return result

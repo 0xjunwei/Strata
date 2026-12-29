@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
 from . import fsevents, journal_export, native_journal
-from . import hosts_file, mac_interfaces, tcc, unix_accounts
+from . import hosts_file, mac_interfaces, systemd_timers, tcc, unix_accounts
 from . import quarantine as quarantine_events
 from . import linux_audit
 from . import safari_downloads
@@ -41,14 +41,14 @@ SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (unix_accounts.PASSWD, AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
+LINUX = (unix_accounts.PASSWD, AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, systemd_timers.KIND, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
 MACOS = (unix_accounts.DSLOCAL, mac_interfaces.KIND, LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,),
              "releases": RELEASES, "hostnames": configured_names.KINDS, "timezones": clock_settings.KINDS}
-CONFIGS = (SERVICE, CRON, LAUNCH)
+CONFIGS = (SERVICE, systemd_timers.KIND, CRON, LAUNCH)
 FIELDS = frozenset((
     *linux_audit.FIELDS,
     *os_release.FIELDS, *configured_names.FIELDS, *journal_export.FIELDS,
@@ -114,8 +114,11 @@ def identify(parts):
         return DPKG
     if re.fullmatch(r"[wb]tmp(?:\.[0-9]+|-[0-9]{8})?", log):
         return SESSIONS
-    if name.endswith(".service") and tuple(parts[-3:-1]) in (("systemd", "system"), ("systemd", "user")):
-        return SERVICE
+    if tuple(parts[-3:-1]) in (("systemd", "system"), ("systemd", "user")):
+        if name.endswith(".timer"):
+            return systemd_timers.KIND
+        if name.endswith(".service"):
+            return SERVICE
     if tuple(parts[-2:]) == ("etc", "crontab") or (tuple(parts[-3:-1]) == ("etc", "cron.d")
                                                    and re.fullmatch(r"[a-zA-Z0-9_-]+", name)):
         return CRON
@@ -642,6 +645,6 @@ READERS = {unix_accounts.PASSWD: unix_accounts.passwd, unix_accounts.DSLOCAL: un
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
-           hosts_file.KIND: hosts_file.read,
+           hosts_file.KIND: hosts_file.read, systemd_timers.KIND: systemd_timers.read,
            mac_interfaces.KIND: mac_interfaces.read, PRIVACY: tcc.read, FSEVENTS: fsevents.read, NATIVE_JOURNAL: native_journal.read,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

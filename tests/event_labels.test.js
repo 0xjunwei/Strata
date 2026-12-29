@@ -1126,3 +1126,20 @@ test("Hosts file rows show position and escape untrusted labels without implying
   assert.doesNotMatch(bad,/<img>|<script>/);
   assert.match(bad,/&lt;img&gt;/);
 });
+
+test("Timer settings distinguish reset, default and unresolved targets", () => {
+  const event={kind:"Linux systemd timers",action:"Timer setting recorded",path:"weekly.timer"};
+  const label=d=>page.eventLabel({...event,details:JSON.stringify(d)},true);
+  const entry={Directive:"OnBootSec",Setting:"5min","Reset at":"Line 6 · byte offset 65",
+    "Target basis":"Filename default","Target unit":"weekly.service"};
+  const value=label(entry);
+  assert.match(value,/OnBootSec · 5min/);
+  assert.match(value,/Cleared at Line 6 · byte offset 65/);
+  assert.match(value,/weekly\.service \(default\)/);
+  assert.doesNotMatch(value,/executed|started|enabled/i);
+  assert.match(label({Directive:"OnCalendar",Setting:""}),/List reset.*Target unresolved/);
+  assert.equal(label({Directive:"Unit",Setting:"one.service","Target unit":"one.service"}).split("one.service").length,2);
+  const bad=label({...entry,Setting:"<img>","Reset at":"<iframe>","Target unit":"<script>"});
+  assert.doesNotMatch(bad,/<img>|<iframe>|<script>/);
+  assert.match(bad,/&lt;iframe&gt;/);
+});
