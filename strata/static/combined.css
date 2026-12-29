@@ -109,6 +109,10 @@
   #combinedView .mergePick button {padding-block:4px}
 }
 
+@container (max-width:400px){
+  #combinedForm .mergeFields {grid-template-columns:minmax(0,1fr);gap:10px}
+}
+
 /* Investigation controls share the case picker but have independent results. */
 #investigation {margin:14px 0;overflow-wrap:anywhere}
 #investigation>details {border:1px solid var(--line);border-radius:9px;background:#f5f8fb;padding:0 14px}

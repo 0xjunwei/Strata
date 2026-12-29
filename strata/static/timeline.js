@@ -9,6 +9,7 @@ function initTimeline(){
   if($("kind").options.length===1 && info){
     for(const kind of info.kinds) $("kind").add(new Option(kind,kind));
   }
+  $("ext4Filter").hidden=!info?.kinds.includes("Linux ext4 metadata");
   page("timeline");
 }
 
@@ -67,6 +68,13 @@ async function timelinePage(offset=0){
   $("matches").textContent="Searching…";
   $("results").replaceChildren();
   const filters=Object.fromEntries([...new FormData($("filters"))].filter(([,value])=>value));
+  if(filters.ext4_owner && !validOwner(filters.ext4_owner)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline(ownerError);
+    $("filters").elements.ext4_owner.focus();
+    return;
+  }
   if(filters.zone_id==="other" && $("zoneNumber").value){
     const id=$("zoneNumber").value;
     if(!/^[0-9]{1,10}$/.test(id) || Number(id)<5 || Number(id)>4294967295){
@@ -142,6 +150,7 @@ async function timelinePage(offset=0){
     activity.draw(filters,total,request);
     if(filters.uid || filters.pid) warnTimeline((filters.uid?uidNotice(filters.uid):"")+
       (filters.pid?"PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. Sysmon 8 and 10 can match either source or target PID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.":""));
+    if(filters.ext4_owner) warnTimeline(ownerHint);
     const range=num(offset+1)+"–"+num(offset+records.length);
     $("matches").textContent=num(total)+" matching record"+(total===1?"":"s")+
       (total>size?" · Showing "+range:"")+

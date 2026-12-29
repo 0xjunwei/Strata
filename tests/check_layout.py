@@ -2375,6 +2375,65 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth"))
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
+    def test_ext4_ownership_filters(self):
+        from tests.test_ext4_ownership import build, image, UID, GID
+
+        path, _ = build(self.case_file.parent, "volume", image())
+        other, _ = build(self.case_file.parent, "swapped", image(GID, UID))
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(url)
+                for tab, form, more, rows, link in (
+                        ("timeline", "#filters", "#eventFilters", "#results", "#json"),
+                        ("combined", "#combinedForm", "#combinedMore", "#combinedRows", "#combinedJson")):
+                    self.navigate(page, tab)
+                    if tab == "combined":
+                        page.fill("#combinedPath", str(other))
+                        page.press("#combinedPath", "Enter")
+                        page.wait_for_selector("#combinedRun:enabled")
+                    page.press(more+" > summary", "Enter")
+                    field = page.locator(form).get_by_label("ext4 ownership", exact=True)
+                    field.fill("UID 4294967295")
+                    field.press("Enter")
+                    page.get_by_text("Enter UID or GID followed", exact=False).first.wait_for()
+                    self.assertTrue(field.evaluate("e=>document.activeElement===e"))
+                    self.assertTrue(page.locator(link).is_hidden())
+                    if width == 320:
+                        self.assertGreater(field.evaluate("e=>e.clientWidth"), 200)
+                    field.fill(f"uid {UID}")
+                    self.assertTrue(page.locator(form).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    field.press("Enter")
+                    page.locator(link+'[href*="ext4_owner="]').wait_for()
+                    result = page.locator(rows)
+                    for text in (f"Owner UID {UID}", f"Group GID {GID}", "/linked.log", "/auth.log"):
+                        self.assertIn(text, result.inner_text())
+                    notice = page.locator("#combinedNotice" if tab == "combined" else "#filterWarning")
+                    self.assertIn("Stored inode ownership only", notice.inner_text())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                    with page.expect_download() as event:
+                        page.press(link, "Enter")
+                    data = json.loads(event.value.path().read_bytes())
+                    self.assertEqual(data["filters"]["ext4_owner"], f"UID {UID}")
+                    self.assertEqual(len(data["records"]), 8)
+                    self.assertTrue(all(r["details"]["UID high (+120)"] == 32769 for r in data["records"]))
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.press("#investigation summary >> nth=0", "Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.get_by_role("option", name="Linux · ext4 ownership", exact=True).click()
+                page.fill("#traceValue", f"GID {GID}")
+                page.press("#traceRun", "Enter")
+                page.locator("#traceRows summary").first.press("Enter")
+                trace = page.locator("#traceRows")
+                self.assertIn("UID high (+120)", trace.inner_text())
+                self.assertIn("Inode 11", trace.inner_text())
+                self.assertIn("Hard links", page.inner_text("#traceLimits"))
+                self.assertTrue(trace.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_investigation_trace_and_offline_choice(self):
         for width, zoom in ((320, 1), (390, 1), (1220, 1.5), (1440, 1)):
             with self.subTest(width=width), closing(self.browser.new_page(

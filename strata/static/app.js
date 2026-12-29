@@ -87,7 +87,7 @@ const fileIcon = name => {
     (type==="sheet"?'<path d="M7 12h9v8H7z M7 16h9 M11.5 12v8"/>':'<path d="M7 13h9M7 17h7"/>')+'</svg></span>';
 };
 const hints = {
-  "Linux ext4 metadata":"Allocated inode times from the selected volume. Verify hard links and clock precision. No journal replay or deleted file recovery.",
+  "Linux ext4 metadata":"Allocated inode times from the selected volume. Owner and group are snapshots. No actor is established. Verify hard links and clock precision. No journal replay or deleted file recovery.",
   "macOS APFS metadata":"Current volume only. Check the UUID, checkpoint, inode and nanosecond precision. No snapshots or sealed volumes.",
   "Task definitions":"Task files show settings at collection. Check the event log to establish activity. Commands exclude arguments.",
   "Registry TaskCache":"Tree and Tasks keys map registered names to IDs. Check the same hive and its recovery status before interpreting differences.",
@@ -418,6 +418,24 @@ function transferClockContext(data){
   else if(data["Time status"]) items.push(esc(data["Time status"]));
   return items;
 }
+const ownerHint="Stored inode ownership only. A clock does not date ownership or identify an actor. Hard links and clocks repeat IDs. Older cases may lack owner fields.";
+const ownerError="Enter UID or GID followed by a decimal ID from 0 to 4294967294.";
+function validOwner(value){
+  const match=/^(?:UID|GID) +([0-9]{1,10})$/i.exec(value);
+  return !!match && Number(match[1])<4294967295;
+}
+function ext4OwnerContext(data){
+  if(data?.["Creator OS code"]!==0) return ["Ownership unavailable"];
+  const labels=[];
+  for(const [name,lo,hi] of [["Owner UID","UID low (+2)","UID high (+120)"],
+                             ["Group GID","GID low (+24)","GID high (+122)"]]){
+    const value=data[name];
+    if(Number.isInteger(value) && value>=0 && value<4294967295 &&
+       data[lo]===value%65536 && data[hi]===Math.floor(value/65536)) labels.push(name+" "+value);
+  }
+  return labels.length?["Snapshot",...labels]:["Ownership unavailable"];
+}
+
 function memoryClockContext(data){
   const items=[];
   if(data["Lifetime warning"]) items.push(esc(data["Lifetime warning"]));
@@ -607,7 +625,10 @@ function eventLabel(e, related) {
     context.push(...uidContext(e));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
-  if(e.kind==="Linux ext4 metadata") context.push(...ext4ClockContext(JSON.parse(e.details)));
+  if(e.kind==="Linux ext4 metadata"){
+    try{const d=JSON.parse(e.details);context.push(...ext4ClockContext(d),...ext4OwnerContext(d));}
+    catch{context.push("Ownership unavailable");}
+  }
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
   if(e.kind==="macOS APFS metadata" && e.action==="APFS directory entry added")
     context.push(...apfsEntryContext(JSON.parse(e.details)));

@@ -203,6 +203,21 @@ Choose **Undated only** to check invalid nanoseconds and all-zero creation field
 
 Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of directory and selected file data. Each directory is limited to 16 MiB and each selected file to 64 MiB. Synthetic tests cover raw volumes, MBR, GPT and a single raw ZIP member. The 0.24.0 candidate packages do not include these development readers.
 
+### Check ext4 ownership
+
+After importing a supported disk image, open **Case timeline → Time coverage** and enter `UID 42` or `GID 20` in **ext4 ownership**. Use **More filters** in the combined timeline to compare cases or saved findings. For a focused report, open **Investigation → Linux · ext4 ownership** or run
+
+```sh
+python -m strata trace ./volume.sqlite --mode ext4-owner --value "UID 42"
+python -m strata trace ./volume.sqlite --mode ext4-owner --value "GID 20" --format csv
+```
+
+Each match is a clock row for an allocated directory entry. A single inode can have several clocks and names. Compare the volume hash, filesystem UUID, inode number, generation, directory offsets and locator before counting files. Date bounds select inode clocks. They cannot date ownership, identify who changed a file or prove a login. Treat a matching account number in another source as a lead and check host, user namespace and reuse. An embedded log's session user is separate from its inode owner.
+
+On Linux-created volumes, STRATA combines the two little-endian 16-bit words for each ID. Check the [superblock](https://docs.kernel.org/filesystems/ext4/super.html) creator code at volume byte 1096 and the [inode](https://docs.kernel.org/filesystems/ext4/inodes.html) words at offsets +2 and +120 for UID and +24 and +122 for GID. Add these offsets to the **Inode byte offset** within the volume. A partition's image offset is separate.
+
+Search accepts decimal IDs from 0 through 4294967294. The all-ones value retains raw words with a warning. Other creator codes retain clocks and a coverage warning. Missing, inconsistent or duplicate fields and parser details over 256 KiB are excluded from ownership searches. Older cases remain unchanged. To recover missing fields, import the source into a separate new case.
+
 ### Inspect an APFS container
 
 Use **New case → Disk image**. Identify the container by partition and byte offset, then select a volume by its APFS slot and UUID. Use the volume number shown by `inspect` for the CLI. A container with several readable volumes has a separate selector for each one. The source size and SHA-256 cover the shared container partition. They can be identical across sibling cases. Verify the volume UUID, container UUID, checkpoint and volume transaction IDs (XIDs), inode and container-relative offsets under **Source and verification**. Launchd and quarantine files read from the tree have separate file hashes.

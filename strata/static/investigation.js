@@ -12,6 +12,7 @@ function investigationPanel(cases){
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
     ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
+    ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42"],
     ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
     ["macos","macOS · Safari, privacy and system records","Exact bundle ID, service, decision, web host or label (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
@@ -74,7 +75,7 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
+    value.required=mode.value==="ext4-owner" || !/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -143,6 +144,9 @@ function investigationPanel(cases){
       [d["Display version"] && "Version "+d["Display version"],d["Installer label"],d["Time status"],
        r.matches["Package identifier"]]:
       r.kind==="Linux Audit authentication"?auditLabels(d,r.path):
+      r.kind==="Linux ext4 metadata"?
+      [d.Inode && "Inode "+d.Inode,d["Owner UID"] && "Owner UID "+d["Owner UID"],
+       d["Group GID"] && "Group GID "+d["Group GID"],d["Time status"]]:
       ["linux","macos","ext4","apfs"].includes(result.mode)?
       [d.Inode && "Inode "+d.Inode,d["Clock field"]==="date_added" && "Parent inode "+d["Parent inode"],
         d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
@@ -179,6 +183,11 @@ function investigationPanel(cases){
     e.preventDefault();
     if(run.disabled || !cases.length) return;
     reset();
+    if(mode.value==="ext4-owner" && !validOwner(value.value)){
+      status.textContent=ownerError;
+      value.focus();
+      return;
+    }
     const current=revision;
     run.disabled=true;
     stop.hidden=false;

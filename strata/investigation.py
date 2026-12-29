@@ -114,6 +114,11 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == "ext4-owner":
+        role, number = key
+        if kind == case.ext4.KIND and case.ext4.owner_match(action, row[6], data, role, number):
+            return {"Stored inode " + role: str(number)}
+        return {}
     if mode == "host-label":
         return host_labels.match(kind, action, row[5], row[6], path, data, key)
     if mode == "network-profiles" or kind == case.network_profiles.KIND:
@@ -271,6 +276,9 @@ def _record(index, row, data, roles, mode):
                    if k in data}
         details["Context"] = case.registry_version.CONTEXT
         details.update(report.hive_fields(data, "SOFTWARE"))
+    if kind == case.ext4.KIND:
+        details.update({k: str(v) for k, v in data.items()
+                        if k in case.ext4.OWNER_FIELDS and type(v) in (str, int)})
     if kind == case.unix_artifacts.PRIVACY:
         details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
         for key in ("Inode", "Inode byte offset", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
@@ -391,6 +399,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 key = ("ip", observables.key("ip", value))
             except ValueError:
                 key = ("filename", observables.key("filename", value))
+    elif mode == "ext4-owner":
+        key = case.ext4.owner_query(value)
     elif mode in ("packages", "network-profiles") or mode in case.unix_artifacts.PLATFORMS:
         key = value
     elif mode == "artifacts" or mode in DIRECTORY_MODES:
@@ -453,7 +463,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         when = row[5]
                         if not when or (first and when < first) or (last and when > last):
                             continue
-                    data = host_labels.metadata(row[7]) if mode == "host-label" else review.unique_metadata(row[7])
+                    data = (case.ext4.owner_metadata(row[7]) if mode == "ext4-owner"
+                            else host_labels.metadata(row[7]) if mode == "host-label" else review.unique_metadata(row[7]))
                     if data is None:
                         stats["ambiguous"] += 1
                         continue
@@ -485,6 +496,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
             try:
                 if mode == "host-label":
                     consume(host_labels.rows(db))
+                elif mode == "ext4-owner":
+                    consume(db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
+                                       {case.ext4.DETAILS_SQL},NULL,NULL,s.path,s.sha256,e.entity
+                                       FROM sources s CROSS JOIN events e ON e.source_id=s.id
+                                       WHERE s.kind=? ORDER BY s.id,e.id""", (case.ext4.MAX_DETAILS, case.ext4.KIND)))
                 else:
                     for _, sql, params in indicators._queries(db, {(mode, key)}):
                         consume(db.execute(sql, params))
@@ -521,8 +537,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    if mode == "linux" else
                    "Privacy settings do not prove use. Quarantine and launchd records do not prove execution. "
                    "Check the original database for WAL changes."))
-    if mode in ("ext4", "apfs"):
+    if mode in ("ext4", "ext4-owner", "apfs"):
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
+    if mode in ("ext4", "ext4-owner"):
+        limits += " " + case.ext4.OWNER_LIMITS
     if mode == "network-profiles":
         case.network_profiles.annotate(results)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:

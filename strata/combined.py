@@ -14,7 +14,7 @@ from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, case, instants, notebook, report, review, timeline
+from . import __version__, case, ext4, instants, notebook, report, review, timeline
 from . import transcript_comparison, transcripts
 from .manager import readonly
 
@@ -25,7 +25,7 @@ _HASH_COLUMN = timeline.FIELDS.index("sha256")
 _HASH_LIMITS = ("Compare recorded source SHA-256 values only across the filtered selection. "
                 "A match cannot establish a common host, identical events or independent corroboration. "
                 "Compare database sidecars, hive replay, parser settings and clock interpretations separately.")
-FILTERS = frozenset(("q", "detail", "kind", "activity", "time_scope", "start", "end", "event_id",
+FILTERS = frozenset(("ext4_owner", "q", "detail", "kind", "activity", "time_scope", "start", "end", "event_id",
                      "record_id", "family", "pid", "uid", "principal", "ip", "computer", "host_label", "provider"))
 _LIMITS = ("UTC ordering uses indexed times, including conversions from local clocks. "
            "Check the recorded clock and time basis. Ties follow case order and then case row ID. "
@@ -178,6 +178,8 @@ def _selection(paths, args, book):
                               "Check the host, namespace and time for UID reuse before attributing activity.")
     # Page position never restricts a full export. Bind annotations only if the
     # analyst chose to share them. Do not include library paths in the response.
+    if "ext4_owner" in filters:
+        context["limits"] += " " + ext4.OWNER_LIMITS
     token = json.dumps([context, list(map(str, paths)), stamps, notes], sort_keys=True)
     context["fingerprint"] = hashlib.sha256(token.encode()).hexdigest()
     if "reviewed" in args and args["reviewed"] != context["fingerprint"]:

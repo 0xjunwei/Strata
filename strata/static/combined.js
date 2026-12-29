@@ -45,6 +45,7 @@
             <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="combinedUidScope"></label>
             <label>Account or SID<input name="principal" spellcheck="false" placeholder="Exact name or SID"></label>
             <label>IP address<input name="ip" spellcheck="false" placeholder="IPv4 or IPv6"></label>
+            <label>ext4 ownership<input name="ext4_owner" placeholder="UID 42 or GID 20" spellcheck="false" autocapitalize="off"></label>
             <label class="sourceMatchChoice">Source SHA-256<select name="source_match" aria-describedby="sourceMatchHelp">
               <option value="">No comparison</option>
               <option value="mark">Mark shared hashes</option>
@@ -256,6 +257,10 @@
           r.kind==="Cloud transfers"?transferClockContext:memoryClockContext;
         const data=JSON.parse(r.details);
         const clock=format(data);
+        if(r.kind==="Linux ext4 metadata"){
+          const line=labels=>'<span class="mergeContext">'+labels.join(" · ")+'</span>';
+          return (clock.length?line(clock):"")+line(ext4OwnerContext(data));
+        }
         if(r.kind==="Memory observations"){
           clock.push(...uidContext(r,data));
           if(data.PID!=null && !pidInTaskLabel(r,data)) clock.unshift("PID "+esc(data.PID));
@@ -413,6 +418,13 @@
   }
   async function build(offset=0){
     if(cases.length<2 || picking) return;
+    if(form.elements.ext4_owner.value && !validOwner(form.elements.ext4_owner.value)){
+      clear(ownerError);
+      controls.open=true;
+      $("combinedMore").open=true;
+      form.elements.ext4_owner.focus();
+      return;
+    }
     if(form.elements.host_label.value && !validHostLabel(form.elements.host_label.value)){
       clear("Enter a complete ASCII host name with a letter. Omit placeholders, IP addresses and spaces.");
       controls.open=true;
@@ -495,7 +507,7 @@
       $("combinedNotice").textContent=(data.filters.host_label?"Names can be reused. Confirm host identity separately. ":"")+
         (data.filters.uid?uidNotice(data.filters.uid):"")+(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"Expand two records to compare times. Check converted clocks and time bases. Ties follow case order. "+
         "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.")+
-        browserExportWarning(data.filters);
+        browserExportWarning(data.filters)+(data.filters.ext4_owner?" "+ownerHint:"");
       $("combinedNotice").hidden=false;
       $("combinedPager").hidden=!offset && !data.more;
       $("combinedPrev").disabled=!offset;

@@ -768,3 +768,15 @@ test("Unix UID labels distinguish the recorded role and preserve PAM digits", ()
   assert.equal(task({Platform:"macOS",UID:42}),"");
   assert.equal(task({Platform:"Linux",UID:42,EUID:"<script>"}),"Task UID 42");
 });
+
+test("ext4 ownership labels require the stored high and low ID words", () => {
+  const data={"Creator OS code":0,"Owner UID":2147549226,"UID low (+2)":42,"UID high (+120)":32769,
+    "Group GID":0,"GID low (+24)":0,"GID high (+122)":0};
+  assert.equal(page.ext4OwnerContext(data).join(" / "),"Snapshot / Owner UID 2147549226 / Group GID 0");
+  assert.equal(page.ext4OwnerContext({...data,"Creator OS code":1})[0],"Ownership unavailable");
+  assert.equal(page.ext4OwnerContext({})[0],"Ownership unavailable");
+  for(const value of [42,"2147549226","<script>",false,null])
+    assert.doesNotMatch(page.ext4OwnerContext({...data,"Owner UID":value}).join(),/UID|script/);
+  for(const text of ["UID 0","gid 42","UID 4294967294"]) assert.ok(page.validOwner(text));
+  for(const text of ["42","uid 4294967295","UID -1","uid ４２","GID 3.5"]) assert.ok(!page.validOwner(text));
+});

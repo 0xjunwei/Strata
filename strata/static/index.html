@@ -227,6 +227,7 @@
           <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="uidScope"></label>
           <label>Account or SID<input name="principal" placeholder="Exact name or SID" spellcheck="false"></label>
           <label>IP address<input name="ip" placeholder="IPv4 or IPv6" spellcheck="false"></label>
+          <label id="ext4Filter" hidden>ext4 ownership<input name="ext4_owner" placeholder="UID 42 or GID 20" spellcheck="false" autocapitalize="off"></label>
           <label>Details contain<input name="detail" placeholder="Hash, URL or logon ID" spellcheck="false"></label>
         </div>
         <p id="hostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>

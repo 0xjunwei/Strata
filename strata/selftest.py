@@ -176,6 +176,8 @@ def _ext4(root):
               "ext4 creation seconds without an extra word")
         unresolved = timeline.page(db, {"kind": unix_artifacts.EXT4, "time_scope": "undated"})
         check(unresolved["total"] == 3, "ext4 invalid fraction on two links and unset root creation")
+        check(timeline.page(db, {"ext4_owner": "UID 0", "q": "/linked.log"})["total"] == 4,
+              "ext4 inode ownership by path")
 
 
 def _apfs(root):

@@ -8,9 +8,10 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from struct import unpack_from
 from uuid import UUID
+import re
 import stat
 
-from . import unix_artifacts
+from . import review, unix_artifacts
 
 KIND = unix_artifacts.EXT4
 MAX_NODES = 100_000
@@ -35,6 +36,82 @@ def _u16(data, pos):
 
 def _u32(data, pos):
     return unpack_from("<I", data, pos)[0]
+
+
+# s_creator_os lives at +72 in the superblock. The upper words are part of
+# Linux i_osd2, inside the original 128 bytes even on larger inodes.
+_OWNER_WORDS = {"UID": ("Owner UID", 2, 120), "GID": ("Group GID", 24, 122)}
+OWNER_BASIS = "Stored inode snapshot. No ownership time or actor is established."
+OWNER_LIMITS = ("Each result is an inode clock. Hard links and multiple clocks can repeat one owner. "
+                "Ownership is a snapshot. Verify host, namespace and ID reuse. Older cases may lack owner fields.")
+OWNER_FIELDS = {"Creator OS code", "Ownership basis", "Owner UID", "Group GID",
+                "UID low (+2)", "UID high (+120)", "GID low (+24)", "GID high (+122)"}
+MAX_DETAILS = 256 * 1024
+DETAILS_SQL = """CASE WHEN typeof(e.details)='text' AND length(CAST(e.details AS BLOB))<=?
+                 THEN CAST(e.details AS BLOB) END"""
+
+
+def _ownership(inode, creator, loc, warn):
+    fields = {"Creator OS code": creator}
+    if creator != 0:
+        fields["Ownership basis"] = "Unsupported creator OS. No Linux owner fields interpreted."
+        return fields
+    fields["Ownership basis"] = OWNER_BASIS
+    for role, (name, low, high) in _OWNER_WORDS.items():
+        lo, hi = _u16(inode, low), _u16(inode, high)
+        fields[f"{role} low (+{low})"] = lo
+        fields[f"{role} high (+{high})"] = hi
+        value = lo | hi << 16
+        if value == 0xffffffff:
+            warn(f"{loc} · reserved {role} value · raw words retained")
+        else:
+            fields[name] = value
+    return fields
+
+
+def owner_query(value):
+    m = re.fullmatch(r"(UID|GID) +([0-9]{1,10})", value, re.ASCII | re.I) if isinstance(value, str) else None
+    if not m or int(m[2]) >= 0xffffffff:
+        raise ValueError("Enter UID or GID followed by a decimal ID from 0 to 4294967294.")
+    return m[1].upper(), int(m[2])
+
+
+def owner_match(action, locator, fields, role, number):
+    """Require the stored ID, its two words and the inode citation to agree."""
+    if not fields or type(fields.get("Creator OS code")) is not int or fields["Creator OS code"] != 0:
+        return False
+    if not isinstance(action, str) or not isinstance(locator, str):
+        return False
+    clock = re.fullmatch(r"ext4 (modification|metadata change|access|creation) (?:time|field)", action)
+    if not clock:
+        return False
+    inode, pos = fields.get("Inode"), fields.get("Inode byte offset")
+    if type(inode) is not int or type(pos) is not int or inode < 1 or pos < 0:
+        return False
+    base, extra = {"modification": (16, 136), "metadata change": (12, 132),
+                   "access": (8, 140), "creation": (144, 148)}[clock[1]]
+    prefix = f"Inode {inode} · volume byte {pos} · field +{base}"
+    if locator not in (prefix, prefix + f" · extra +{extra}") or fields.get("Ownership basis") != OWNER_BASIS:
+        return False
+    name, low, high = _OWNER_WORDS[role]
+    for key, expected in ((name, number), (f"{role} low (+{low})", number & 0xffff),
+                          (f"{role} high (+{high})", number >> 16)):
+        if type(fields.get(key)) is not int or fields[key] != expected:
+            return False
+    return True
+
+
+def owner_metadata(raw):
+    if isinstance(raw, bytes):
+        try:
+            return review.unique_metadata(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            pass
+    return None
+
+
+def matches_raw(action, locator, raw, role, number):
+    return owner_match(action, locator, owner_metadata(raw), role, number)
 
 
 def probe(sb, size):
@@ -82,6 +159,7 @@ class _Reader:
         self.size = stream.seek(0, 2)
         s = self.read(1024, 1024)
         self.uuid = probe(s, self.size)
+        self.creator = _u32(s, 72)
         flags = _u32(s, 96)
         if not self.uuid or not flags & 2 or flags & ~SUPPORTED_INCOMPAT:
             raise ValueError("Unsupported ext4 incompatible features or directory format")
@@ -207,6 +285,8 @@ class _Reader:
 
 def read(stream, emit, warn, *, check, artifact):
     fs = _Reader(stream, check)
+    if fs.creator:
+        warn(f"ext4 creator OS code {fs.creator} · Linux inode ownership unavailable")
     if fs.dirty:
         warn("Unclean ext4 volume. No journal replay. Corroborate all metadata.")
     queue = deque([(2, (), 0, 0)])
@@ -230,7 +310,7 @@ def read(stream, emit, warn, *, check, artifact):
                 raise ValueError("Invalid inode field size")
             meta = {"Filesystem UUID": fs.uuid, "Inode": number, "Inode generation": _u32(inode, 100),
                     "Inode byte offset": pos, "Size": size, "Mode": oct(mode), "Links": _u16(inode, 26),
-                    "Directory": directory}
+                    "Directory": directory, **_ownership(inode, fs.creator, loc, warn)}
             if len(inode) > 128:
                 meta["i_extra_isize"] = extra
                 if extra % 4:
