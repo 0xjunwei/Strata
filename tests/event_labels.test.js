@@ -1224,3 +1224,13 @@ test("Windows error report labels retain event roles and escape module names", (
   assert.doesNotMatch(label(fields),/<img>|FILETIME|undefined/);
   assert.match(label({"Time basis":"Zero EventTime"}),/Zero EventTime/);
 });
+
+test("Core reports distinguish received and reported times without assigning a signal by number", () => {
+  const data={"Time status":"Missing","Crash clock":"Recorded UTC","Crash UTC":"2025-01-01T00:00:00.1234560Z",
+    COREDUMP_PID:"42",COREDUMP_SIGNAL:"11",COREDUMP_COMM:"<test>",COREDUMP_TRUNCATED:"1"};
+  const text=page.journalContext(data).join(" ");
+  assert.match(text,/Missing reception time.*&lt;test&gt;.*PID 42.*signal 11.*Crash 2025-01-01T00:00:00.1234560Z.*Truncated dump/);
+  assert.doesNotMatch(text,/SIGSEGV|<test>|undefined/);
+  assert.match(page.journalContext({"Crash clock":"Repeated"}).join(" "),/Repeated crash clock/);
+  assert.doesNotMatch(page.journalContext({COREDUMP_PID:"42"}).join(" "),/PID/);
+});

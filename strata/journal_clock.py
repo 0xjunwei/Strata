@@ -1,7 +1,7 @@
 """Compare reception with source or monotonic readings in one journal file."""
 import re
 
-from . import journal_export as journal, native_journal as native
+from . import core_report, journal_export as journal, native_journal as native
 from .review import unique_metadata
 
 LIMITATION = ("Difference = elapsed reception time minus elapsed monotonic time, in native index or export order. "
@@ -137,6 +137,27 @@ def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches, kin
                 reception_fields=count, sequence=sequence, identity=identity, **origin)
 
 
+def linux_rows(db, kinds=None):
+    """Validate core report citations in both the dedicated and general Linux investigations."""
+    sources = kinds or (journal.KIND, native.KIND)
+    marks = ",".join("?" for _ in sources)
+    scope = "" if kinds else " AND e.action=?"
+    params = sources if kinds else (*sources, core_report.ACTION)
+    rows = db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
+                          CASE WHEN e.action!=? OR length(CAST(e.details AS BLOB))<=8192 THEN e.details END,
+                          NULL,NULL,s.path,s.sha256,e.entity,s.id,s.bytes
+                          FROM sources s CROSS JOIN events e ON e.source_id=s.id
+                          WHERE s.kind IN ({marks}){scope} ORDER BY s.id,e.id""",
+                      (core_report.ACTION, *params))
+    for row in rows:
+        if row[4] != core_report.ACTION or _entry(
+                row[0], row[13], row[5], row[7], row[10], row[11], row[6], row[14], True, row[1], source_clock=True):
+            yield row[:13]
+        else:
+            # Keep rejected rows in the investigation's ambiguity count.
+            yield (*row[:7], None, *row[8:13])
+
+
 def _comparison(first, second=None):
     row = {k: first[k] for k in ("source_id", "source", "sha256", "boot_id")}
     for side, entry in (("previous", first), ("current", second)):
@@ -171,12 +192,12 @@ def entries(db, columns, notices, max_rows, max_bytes, *, source_clock=False, pa
     kinds = (journal.KIND, native.KIND)
     if db.execute("SELECT 1 FROM sources WHERE kind IN (?,?) AND issues>0 LIMIT 1", kinds).fetchone():
         notices.append("Journal imports have warnings. Check Evidence coverage for unresolved or skipped entries.")
-    query = columns + """,CASE WHEN typeof(s.bytes)='integer' THEN s.bytes END,e.action=?,s.kind
+    query = columns + """,CASE WHEN typeof(s.bytes)='integer' THEN s.bytes END,e.action IN (?,?),s.kind
                          FROM events e INDEXED BY by_source
                          JOIN sources s ON s.id=e.source_id WHERE e.source_id IN (SELECT id FROM sources WHERE kind IN (?,?))
                          ORDER BY e.source_id,e.id LIMIT ?"""
     size = skipped = 0
-    for index, values in enumerate(db.execute(query, (journal.ACTION, *kinds, max_rows+1))):
+    for index, values in enumerate(db.execute(query, (journal.ACTION, core_report.ACTION, *kinds, max_rows+1))):
         size += sum(len(v.encode()) for v in values if isinstance(v, str))
         if index >= max_rows or size > max_bytes:
             notices.append("Partial journal review and exports. The scan limit precedes filters" +

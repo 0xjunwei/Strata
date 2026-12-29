@@ -11,7 +11,7 @@ def distinct_fields(pairs):
 
 def record_details(kind, raw):
     """Reject conflicting fields when interpreting typed observations."""
-    if kind in ("Windows Error Reporting", "macOS crash reports", "macOS launchd", "Linux systemd timers", "Hosts file mappings", "macOS network interfaces", "macOS quarantine", "Cloud transfers", "Registry services", "macOS Safari history", "macOS Safari downloads", "Windows computer names",
+    if kind in ("Linux native journal", "Linux journal export", "Windows Error Reporting", "macOS crash reports", "macOS launchd", "Linux systemd timers", "Hosts file mappings", "macOS network interfaces", "macOS quarantine", "Cloud transfers", "Registry services", "macOS Safari history", "macOS Safari downloads", "Windows computer names",
                 "Windows OS version", "Windows network profiles", "Windows DHCP settings", "Windows shutdown clock", "Windows timezone settings", "Linux timezone declaration"):
         return json.loads(raw, object_pairs_hook=distinct_fields)
     return json.loads(raw)

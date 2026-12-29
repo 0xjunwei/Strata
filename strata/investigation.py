@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
+from . import __version__, case, combined, core_report, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
 from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, mac_crashes, mac_interfaces, owner_inventory, quarantine, systemd_timers, unix_accounts, wer
 
@@ -135,6 +135,10 @@ def _match(mode, key, row, data):
         return {}
     if mode == "host-label":
         return host_labels.match(kind, action, row[5], row[6], path, data, key)
+    if action == core_report.ACTION and mode in (core_report.MODE, "linux"):
+        hits = core_report.match(data, key)
+        if mode == core_report.MODE or hits:
+            return hits
     if kind == wer.KIND:
         return wer.match(data, key) if mode == wer.MODE else {}
     if kind == mac_crashes.KIND:
@@ -382,6 +386,8 @@ def _record(index, row, data, roles, mode):
     elif kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
+    if action == core_report.ACTION and mode in (core_report.MODE, "linux"):
+        details.update({k: data[k] for k in core_report.FIELDS if k in data})
     if kind == case.unix_artifacts.NATIVE_JOURNAL:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.native_journal.FIELDS and type(v) in (str, int)})
@@ -509,6 +515,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = timeline.uid_number(value) if value else None
     elif mode == "dhcp":
         key = case.registry_dhcp.query(value)
+    elif mode == core_report.MODE:
+        if value and (len(value) > 32 or not value.isascii() or not value.isprintable()):
+            raise ValueError("Use a process name, PID label, signal name or number label, or boot ID.")
+        key = value
     elif mode == wer.MODE:
         if value and (len(value) > 255 or not value.isprintable()):
             raise ValueError("Use a WER application, event type, fault module, exception code or report ID.")
@@ -618,7 +628,13 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["ambiguous"] += 1
                         continue
                     validator = None
-                    if row[1] == wer.KIND and mode == wer.MODE:
+                    if row[4] == core_report.ACTION and mode in (core_report.MODE, "linux"):
+                        native = row[1] == case.unix_artifacts.NATIVE_JOURNAL
+                        if (not (native or row[1] == case.unix_artifacts.JOURNAL)
+                                or not core_report.verified(data, row[5], native=native)):
+                            stats["ambiguous"] += 1
+                            continue
+                    elif row[1] == wer.KIND and mode == wer.MODE:
                         validator = wer.verified
                     elif row[1] == mac_crashes.KIND and mode in ("macos", mac_crashes.MODE):
                         validator = mac_crashes.verified
@@ -692,6 +708,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         results.append(record)
                         stats["direct"] += 1
                         stats["undated"] += 1
+                elif mode in (core_report.MODE, "linux"):
+                    consume(journal_clock.linux_rows(db, case.unix_artifacts.LINUX if mode == "linux" else None))
                 elif mode == "host-label":
                     consume(host_labels.rows(db))
                 elif mode in (wer.MODE, mac_crashes.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, launchd.MODE, "dhcp"):
@@ -788,6 +806,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
         limits = (limits + " " if mode == "macos" else "") + mac_interfaces.CONTEXT
+    if mode == core_report.MODE:
+        limits = core_report.CONTEXT + " PIDs can recur. Check the reporting namespace and signal architecture."
     if mode == wer.MODE:
         wer.annotate(results)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:

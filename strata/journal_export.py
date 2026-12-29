@@ -2,6 +2,8 @@
 from datetime import datetime, timedelta
 import re
 
+from . import core_report
+
 KIND = "Linux journal export"
 ACTION = "Journal entry recorded"
 BASIS = "__REALTIME_TIMESTAMP · journal reception · Unix microseconds UTC"
@@ -27,7 +29,7 @@ class _FramingError(ValueError):
 
 def _entry(stream, start, check):
     # Bound memory even for repeated fields. Retain at most two samples for each realtime field.
-    values, counts = {}, {}
+    values, counts, report = {}, {}, core_report.Fields()
     for index in range(MAX_FIELDS + 1):
         check()
         remaining = min(start + MAX_ENTRY, MAX_BYTES) - stream.tell()
@@ -42,7 +44,7 @@ def _entry(stream, start, check):
             raise _FramingError("Incomplete or oversized field")
         end = stream.tell()
         if line == b"\n":
-            return values, counts, end - start
+            return values, counts, end - start, report
         if index == MAX_FIELDS:
             raise _FramingError("Field count limit reached")
         name, delimiter, value = line[:-1].partition(b"=")
@@ -68,6 +70,8 @@ def _entry(stream, start, check):
                 length -= len(chunk)
             if stream.read(1) != b"\n":
                 raise _FramingError("Missing binary terminator")
+        if name in core_report.KEYS:
+            report.note(name, value if delimiter else None, end - len(line))
         if name in _SELECTED:
             counts[name] = counts.get(name, 0) + 1
             if counts[name] <= (2 if name in (_REALTIME, _SOURCE) else 1):
@@ -138,8 +142,9 @@ def read(stream, emit, warn, *, check):
             return
         if entry is None:
             return
-        values, counts, size = entry
-        if not counts:
+        values, counts, size, report = entry
+        core = report.selected(loc, warn)
+        if not counts and not core:
             warn(loc + " · no supported journal metadata. Entry skipped.")
             continue
         meta = {"Time basis": BASIS, "Precision": "Microseconds", "Record number": index,
@@ -149,6 +154,9 @@ def read(stream, emit, warn, *, check):
         if when is None:
             warn(loc + " · " + status + " reception timestamp. Entry undated.")
         add_fields(meta, values, counts, loc, warn)
-        emit(meta.get("System unit", f"Journal entry {index}"), ACTION, loc, meta, time=when)
+        if core:
+            report.apply(meta, when, loc, warn, native=False)
+        emit(meta.get("System unit", f"Journal entry {index}"), core_report.ACTION if core else ACTION,
+             loc, meta, time=when)
     if stream.read(1):
         warn("Journal entry limit reached. Remaining entries omitted.")

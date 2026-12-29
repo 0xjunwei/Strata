@@ -1,10 +1,11 @@
 """Match typed, source-specific PID roles. A number never identifies a lifetime."""
 import json
 
-from . import case, defender, evtx, pid_events
+from . import case, core_report, defender, evtx, journal_export, native_journal, pid_events
 from .review import distinct_fields
 
-KINDS = (case.EVENTS, case.MEMORY, case.firewall.KIND, case.TRANSCRIPTS, case.unix_artifacts.mac_crashes.KIND)
+JOURNALS = (journal_export.KIND, native_journal.KIND)
+KINDS = (*JOURNALS, case.EVENTS, case.MEMORY, case.firewall.KIND, case.TRANSCRIPTS, case.unix_artifacts.mac_crashes.KIND)
 _ACTIONS = {
     case.unix_artifacts.mac_crashes.KIND: set(case.unix_artifacts.mac_crashes.ACTIONS.values()),
     case.MEMORY: {"Memory process observed", "Memory module observed", "Memory session context",
@@ -64,8 +65,21 @@ def matches(source, action, raw, pid):
 
 def recorded(source, action, raw):
     """Return a primary subject PID or a specifically identified writer / resource PID."""
+    if source in JOURNALS and action != core_report.ACTION:
+        return None
     d = _details(source, raw)
     if d is None:
+        return None
+    if source in JOURNALS:
+        if "COREDUMP_PID" not in d:
+            return None
+        raw_clock = d.get("Recorded timestamp")
+        when = None
+        if isinstance(raw_clock, str) and raw_clock.isascii() and raw_clock.isdigit() and len(raw_clock) <= 20:
+            if source == journal_export.KIND or int(raw_clock):
+                when, _ = journal_export.unix_utc(raw_clock)
+        if core_report.verified(d, when, native=source == native_journal.KIND):
+            return int(d["COREDUMP_PID"])
         return None
     if source != case.EVENTS:
         if action not in _ACTIONS[source]:

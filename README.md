@@ -287,7 +287,7 @@ Import a folder of lowercase .journal or .journal~ files or a supported ext4 vol
 
 The reader follows the global index in regular and compact [systemd Journal File Format](https://systemd.io/JOURNAL_FILE_FORMAT/) files. Cite the SHA-256, one-based entry number, zero-based index slot byte offset, ENTRY byte offset and length. The slot points to the ENTRY object. Sequence numbers and microsecond counters remain exact decimal strings. Reception time orders the UTC timeline. A zero or unrepresentable reception time remains undated. Use **Clock changes → Linux journal** for adjacent monotonic comparisons and **Journal source time** for source-to-reception differences.
 
-Only the selected plain system unit, transport and source clock fields are projected. Compressed DATA could conceal a duplicate, so an entry referencing it retains only ENTRY metadata and a warning. Messages, arguments, credentials and arbitrary fields are excluded from stored results. Online state, extra unindexed ENTRY objects and malformed entries are reported. An invalid global index rejects the file. A bad entry is omitted and breaks clock pairing. No recovery of orphaned records, hash table verification or seal verification is attempted.
+The reader selects plain system unit, transport, source clock and [core dump report](#review-linux-core-dump-reports) fields. Compressed DATA could conceal a duplicate, so an entry referencing it retains only ENTRY metadata and a warning. Messages, arguments, credentials and arbitrary fields are excluded from stored results. Online state, extra unindexed ENTRY objects and malformed entries are reported. An invalid global index rejects the file. A bad entry is omitted and breaks clock pairing. No recovery of orphaned records, hash table verification or seal verification is attempted.
 
 Limits per file are 128 MiB, two million objects, 250,000 entries, 1,024 references per entry and four million references total. Exceeding the total reference limit stops the scan with a warning. The file size limit on the image reader also applies.
 
@@ -304,11 +304,26 @@ Open **Evidence coverage → Linux journal export** to compare dated and undated
 | `__MONOTONIC_TIMESTAMP` and `_BOOT_ID` | Boot-relative microseconds and a boot identifier. Compare monotonic readings only within an independently verified boot. |
 | `_SYSTEMD_UNIT` and `_TRANSPORT` | Selected plain unit names and transport labels. A unit label alone cannot prove execution, process identity or host identity. |
 
-The reader skips binary values by declared length. It excludes messages, command lines, cursor strings, host names, machine IDs and PIDs. Explicit AI detail sharing can expose boot IDs and unit names. Unsupported or repeated unit, transport, boot and monotonic fields are omitted with a warning. An entry needs at least one selected field and a terminating blank line. Broken framing stops parsing before the damaged entry. Earlier complete entries remain available. Limits per export are 250,000 entries and 256 MiB of parsing, with 1,024 fields, 8 MiB per entry and 64 KiB per text line. The full export is hashed. The ext4 reader additionally limits individual files to 64 MiB.
+The reader skips binary values by declared length. It excludes messages, command lines, cursor strings, host names, machine IDs and sender PIDs. [Core dump reports](#review-linux-core-dump-reports) can identify the reported subject PID. Explicit AI detail sharing can expose boot IDs and unit names. Unsupported or repeated unit, transport, boot and monotonic fields are omitted with a warning. An entry needs at least one selected field and a terminating blank line. Broken framing stops parsing before the damaged entry. Earlier complete entries remain available. Limits per export are 250,000 entries and 256 MiB of parsing, with 1,024 fields, 8 MiB per entry and 64 KiB per text line. The full export is hashed. The ext4 reader additionally limits individual files to 64 MiB.
 
 ```sh
 python -m strata trace ./linux.sqlite --mode linux --value example.service
 python -m unittest tests.test_journal_export
+```
+
+### Review Linux core dump reports
+
+Import a native journal or binary-safe journal export from a folder or supported ext4 volume into a **new case**. In **Case timeline → Activity → Linux core dump reports**, open a report to compare its journal reception timestamp with the kernel-reported crash clock. The PID filter uses `COREDUMP_PID`. The service unit and sender belong to the reporting context. Existing cases remain unchanged.
+
+Under **Combined timeline → Investigation → Linux · core dump reports**, compare the two clocks side by side. Leave the filter blank or enter an exact recorded process name, boot ID, `PID 42`, `Signal 11` or `SIGSEGV`. Signal names and numbers are independent fields. Check the architecture before interpreting a number. Expand a row and choose **Compare this boot ID** to replace the search while retaining UTC bounds. A repeated ID can come from another copy of the journal. Check the host, PID namespace, source and boot before relating records.
+
+- One journal entry remains one observation. **Reception** controls UTC order, bounds, findings and coverage. `COREDUMP_TIMESTAMP` is a separate decimal count of Unix microseconds. A missing, zero, repeated, invalid or out-of-range crash timestamp stays unresolved. A valid crash clock cannot date an entry with unknown reception. A crash after reception triggers a warning.
+- STRATA requires one plain [systemd-coredump message ID](https://man7.org/linux/man-pages/man8/systemd-coredump.8.html) (`fc2e22bc6ee647b6b90729ab34a250b1`). This field is a claim in the journal. Duplicate or unsupported subject and signal fields are omitted. The reader accepts a restricted ASCII `COREDUMP_COMM` up to 15 bytes, a positive PID, numeric signal and code, signal name and explicit truncation flag. Native entries referencing compressed fields retain only ENTRY metadata.
+- Cite the source hash, entry locator and zero-based field offsets. Native offsets point to DATA objects. Export offsets point to field names. No dump content, file paths from the report, arguments, environment or stack traces are retained. Independently [check the signal note in a candidate ELF core](#review-a-linux-elf-signal-note). The journal cannot establish that the dump was saved, is complete or matches a particular file.
+
+```sh
+python -m strata trace ./linux.sqlite --mode linux-coredumps --value 'PID 42' --format csv
+python -m strata trace ./linux.sqlite ./peer.sqlite --mode linux-coredumps --value SIGABRT --format json
 ```
 
 ### Inspect an ext4 volume

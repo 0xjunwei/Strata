@@ -108,7 +108,7 @@ const hints = {
   "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
   "Linux native journal":"Only entries linked by the file index are shown. Verify boot IDs, source integrity and system clocks separately. Unit labels do not establish execution. Message bodies and arguments are excluded.",
-  "Linux journal export":"Journal reception times only. Verify boot IDs and system clocks independently. Messages and arguments are omitted. A unit label does not prove execution.",
+  "Linux journal export":"Journal reception orders the timeline. Verify boot IDs and system clocks independently. Messages and arguments are omitted. A unit label does not prove execution.",
   "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
   "Linux Audit authentication":"USER_AUTH and USER_LOGIN results only. Verify the node and account separately. A result cannot establish a completed session. Commands, arguments and enriched fields are omitted.",
   "Linux login accounting":"Selected Linux 384-byte little-endian wtmp and btmp records. Verify the layout. Compare adjacent wtmp clock markers in Clock changes.",
@@ -402,12 +402,19 @@ function serviceLabels(data){
   if(data.SubjectUserName) labels.push("Installing subject · "+data.SubjectUserName);
   return labels;
 }
+function coreLabels(d){
+  if(!d["Crash clock"]) return [];
+  const signal=[d.COREDUMP_SIGNAL_NAME,d.COREDUMP_SIGNAL && "signal "+d.COREDUMP_SIGNAL].filter(Boolean);
+  return [d.COREDUMP_COMM,d.COREDUMP_PID && "PID "+d.COREDUMP_PID,...signal,
+    d["Crash UTC"]?"Crash "+d["Crash UTC"]:d["Crash clock"]+" crash clock",
+    d.COREDUMP_TRUNCATED==="1" && "Truncated dump",d["Clock review"]].filter(Boolean);
+}
 function journalContext(data){
   const status=data["Time status"];
   const clock=status==="Recorded UTC"?"Reception UTC":
     status==="Outside UTC range"?"Reception outside UTC range":
     ["Missing","Invalid","Repeated"].includes(status)?status+" reception time":"Unresolved reception time";
-  return [clock,data.Transport && "Transport "+esc(data.Transport),
+  return [clock,...coreLabels(data).map(esc),data.Transport && "Transport "+esc(data.Transport),
     data["Sequence number"] && "Sequence "+esc(data["Sequence number"]),
     data["Compressed fields"]?"Entry clocks only":""].filter(Boolean);
 }
@@ -520,6 +527,7 @@ function browserExportWarning(filters){
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
   if(filters.kind==="Windows DHCP settings" || filters.activity==="dhcp") return " Addresses and interface identifiers can be sensitive. Verify network use separately.";
+  if(filters.activity==="linux-coredumps") return " Process labels and boot IDs may be sensitive. UTC filters use reception time.";
   if(filters.kind==="Windows Error Reporting" || filters.activity==="wer") return " Application names and report identifiers can be sensitive.";
   if(filters.kind==="macOS crash reports" || filters.activity==="macos-crashes") return " Process names and incident IDs may be sensitive.";
   if(filters.kind==="macOS launchd" || filters.activity==="launchd-schedules") return " Job labels and settings can be sensitive. Verify execution separately.";
@@ -1266,7 +1274,11 @@ function evidenceDetails(container, row, data, caseLabel) {
       }
     }
   }
-  const subject = row.kind==="Windows Error Reporting" ?
+  const core=row.action==="Core dump reported" && ["Linux journal export","Linux native journal"].includes(row.kind);
+  const subject = core ?
+    ["COREDUMP_COMM","COREDUMP_PID","COREDUMP_SIGNAL_NAME","COREDUMP_SIGNAL","COREDUMP_CODE","COREDUMP_TRUNCATED",
+      "Crash UTC","COREDUMP_TIMESTAMP","Crash clock","Clock review","Boot ID","Core report context"].map(key=>[key,data[key]]) :
+    row.kind==="Windows Error Reporting" ?
     ["Application","EventType","EventTime","Time basis","Fault Module Name","Exception Code","ReportIdentifier"]
       .map(key=>[key,data[key]]) : row.kind==="macOS crash reports" ?
     ["Process","PID","Incident","Exception","Signal","Clock field","Recorded timestamp","Time basis","Clock review"]
@@ -1312,12 +1324,12 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
-  if(timezoneKind(row.kind) || ["Windows Error Reporting","macOS crash reports","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
+  if(core || timezoneKind(row.kind) || ["Windows Error Reporting","macOS crash reports","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
   const combined=row.case_index!=null;
   const groups=[
     ["Main hive and replay",differences],
     ["Observation",[
-      ["Activity",row.action], [row.kind==="Windows DHCP settings"?"Lease obtained (UTC)":shortcut && row.time && data["DestList last modified"]?"Entry modified (UTC)":"Time (UTC)",
+      ["Activity",row.action], [core?"Reception (UTC)":row.kind==="Windows DHCP settings"?"Lease obtained (UTC)":shortcut && row.time && data["DestList last modified"]?"Entry modified (UTC)":"Time (UTC)",
         row.time || (registry?"Undated snapshot":"Undated")],
       ...(recovered?[["Registry view",data["Registry view"]],["Caution",data["Registry recovery note"]]]:[]),
       ...subject,
@@ -1436,6 +1448,8 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     !/^(?:[0-9]{1,10}|0[xX][0-9a-fA-F]{1,16})$/.test(pid) || !(Number(pid)>0 && Number(pid)<=4294967295);
   let number;
   if(["PowerShell transcripts","Memory observations","Firewall records","macOS crash reports"].includes(e.kind)) number=details.PID;
+  if(e.action==="Core dump reported" && ["Linux journal export","Linux native journal"].includes(e.kind))
+    number=details.COREDUMP_PID;
   if(e.kind==="Windows events" && channel===provider+"/operational"){
     if(["powershellcore","microsoft-windows-powershell"].includes(provider) && [4103,4104].includes(eventID))
       number=details.Execution_ProcessID;
