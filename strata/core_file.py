@@ -24,6 +24,38 @@ def partition(size, spans, gap):
     return result
 
 
+def split_selection(parts, regions):
+    """Intersect the selected file offsets with a validated file partition in one pass."""
+    inventory = iter(regions)
+    region = next(inventory, None)
+    for part in parts:
+        start, end = int(part["file_offset"]), int(part["file_end"])
+        while start <= end:
+            while region and int(region["file_end"]) < start:
+                region = next(inventory, None)
+            if part["status"] == "Outside capture":
+                current = {}
+                last = end
+            else:
+                if not region or int(region["file_offset"]) > start:
+                    raise ValueError("Incomplete file region coverage.")
+                current = region
+                last = min(end, int(current["file_end"]))
+                # A command can reference a segment without containing mapped bytes.
+                if current["mapped_start"] is not None:
+                    if (current["segment"] != part["segment"] or last != end
+                            or start != int(part["file_offset"])):
+                        raise ValueError("Inconsistent mapped file region.")
+                elif part["segment"] is not None:
+                    raise ValueError("Unexpected mapping outside segment data.")
+            yield dict(part, file_offset=str(start), file_end=str(last), bytes=str(last-start+1),
+                       region_kind=current.get("kind"), region_offset=current.get("file_offset"),
+                       region_end=current.get("file_end"), region_command_index=current.get("command_index"),
+                       region_program_header_index=current.get("program_header_index"),
+                       region_header_offset=current.get("command_offset", current.get("header_offset")))
+            start = last + 1
+
+
 def review(db, args, *, full, name, marker, filters, interpretation):
     from . import memory_layout
 

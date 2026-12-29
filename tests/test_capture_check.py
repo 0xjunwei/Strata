@@ -288,6 +288,26 @@ class CaptureCheck(unittest.TestCase):
             self.assertTrue(all(r["range_sha256"] == "" for r in csv.DictReader(StringIO(csv_data))))
             self.assertNotIn(sha256(data[:3]+data[4:]).hexdigest(), str(report))
 
+    def test_core_file_hashes_exclude_commands_notes_and_unclassified_bytes(self):
+        for system, raw, file, kind in (("macos", sample_tasks.mach_commands(), 512, "Note data"),
+                                        ("linux", sample_tasks.elf(), 4096, "PT_NOTE")):
+            src, path = self.build(system, system, raw)
+            query = dict(file_offset="0", length=str(file+3), whole_range=True)
+            report = verify.verify(path, src, query)
+            self.assertEqual(report["result"], "Matched")
+            span = report["range"]
+            self.assertEqual(span["file_backed_bytes"], "3")
+            self.assertIsNone(span["range_sha256"])
+            self.assertIn(kind, [p["region_kind"] for p in span["parts"]])
+            self.assertEqual(span["parts"][-1]["part_sha256"], sha256(b"abc").hexdigest())
+            self.assertTrue(all(p["part_sha256"] is None for p in span["parts"][:-1]))
+            rows = list(csv.DictReader(StringIO(verify.export(report, "csv").decode("utf-8-sig"))))
+            self.assertEqual([r["region_kind"] for r in rows], [p["region_kind"] for p in span["parts"]])
+            self.assertNotIn(b"OMIT_", verify.export(report, "json"))
+            whole = verify.verify(path, src, dict(query, file_offset=str(file+1), length="2"))["range"]
+            self.assertEqual(whole["range_sha256"], sha256(b"bc").hexdigest())
+            self.assertEqual(whole["parts"][0]["region_offset"], str(file))
+
     def test_elf_and_mach_whole_range_requires_file_backing(self):
         for system, raw, start in (("macos", sample_tasks.core(), 0xffff800000000040),
                                    ("linux", sample_tasks.elf(), 0xffff800000001000)):

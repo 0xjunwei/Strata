@@ -1212,6 +1212,83 @@ class WorkbenchLayout(unittest.TestCase):
                 panel.get_by_role("button", name="Back to segments").press("Enter")
                 panel.get_by_role("button", name="Review address gaps").wait_for()
 
+    def test_core_range_boundaries(self):
+        from strata import memory_layout, sample_tasks
+
+        for width, system, raw, start, count in (
+                (1366, "macos", sample_tasks.mach_commands(), "103", "412"),
+                (320, "linux", sample_tasks.elf32(), "257", "3842"),
+                (1366, "linux", sample_tasks.elf(), "55", "4050"),
+                (320, "macos", sample_tasks.mach_commands(), "413", "208")):
+            src = self.case_file.parent / f"{system}-{width}.core"
+            dest = src.with_suffix(".sqlite")
+            src.write_bytes(raw)
+            case.build(src, dest, fmt="memory", memory_os=system, title="Core review")
+            src.rename(src.with_suffix(".offline"))
+            with closing(manager.readonly(dest)) as db:
+                expected = memory_layout.lookup(db, file_offset=start, length=count)
+            with self.subTest(width=width, system=system), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                requests = []
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.on("request", lambda r: requests.append((r.method, r.url)))
+                page.set_default_timeout(9000)
+                page.goto(self.base + self.app.register(dest))
+                self.navigate(page, "coverage")
+                panel = page.locator(".memoryMap")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
+                panel.get_by_role("textbox", name="Start").fill(start)
+                length = panel.get_by_role("textbox", name="Byte count")
+                length.fill(count)
+                length.press("Enter")
+                result = panel.locator(".mapSelection")
+                result.wait_for()
+                note = result.locator("article").filter(has_text="PT_NOTE" if system == "linux" else "Note data")
+                self.assertIn("Program header 0" if system == "linux" else "Command 1 at offset 104", note.inner_text())
+                self.assertIn("No virtual address", note.inner_text())
+                self.assertIn("Full region", result.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                part = expected["continuity"]["longest_start_part"]
+                result.get_by_role("button", name=f"Longest run · Part {part}").press("Enter")
+                focused = result.locator("article:focus")
+                self.assertIn(expected["parts"][part-1]["address_start"], focused.inner_text())
+                self.assertIn("SG_HIGHVM" if system == "macos" else "PT_LOAD", focused.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as event:
+                        result.get_by_role("button", name="Export selected range as "+fmt.upper()).press("Enter")
+                    payload = event.value.path().read_bytes()
+                    self.assertNotIn(b"OMIT_", payload)
+                    if fmt == "json":
+                        self.assertEqual(json.loads(payload), expected)
+                    else:
+                        self.assertEqual(payload, memory_layout.export_range(expected, fmt))
+                self.assertEqual([(m, u.split("?")[-1]) for m, u in requests if "memory-map?" in u],
+                                 [("GET", "offset=0"), ("GET", "all=1")])
+                length.fill("1")
+                self.assertTrue(result.is_hidden())
+                if width == 320 and system == "macos":
+                    page.get_by_role("button", name="Verify capture…").press("Enter")
+                    form = page.locator("#captureForm")
+                    form.get_by_label("Local capture path").fill(str(src.with_suffix(".offline")))
+                    form.get_by_label("Hash a memory range").press("Space")
+                    form.get_by_role("radio", name="Virtual address").press("ArrowRight")
+                    form.get_by_label("Range start").fill(start)
+                    form.get_by_label("Byte count").fill(count)
+                    form.get_by_label("Also hash the whole range").press("Space")
+                    form.get_by_role("button", name="Start verification").press("Enter")
+                    form.get_by_role("status").filter(has_text="Range coverage · Partial").wait_for()
+                    self.assertIn("Whole range SHA-256 withheld", form.inner_text())
+                    checked = form.locator(".rangeHashes article")
+                    self.assertEqual(checked.count(), len(expected["parts"]))
+                    self.assertIn("Command 1 at offset 104", checked.first.inner_text())
+                    self.assertIn("No hash", checked.first.inner_text())
+                    self.assertIn("Part SHA-256", checked.nth(part-1).inner_text())
+                    self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_memory_range_coverage(self):
         from strata import memory_layout, sample_tasks
 

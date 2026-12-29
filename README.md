@@ -737,6 +737,12 @@ STRATA checks the indexed segment map without reopening the capture. In the GUI,
 | Outside file-backed segments | File offsets lie inside the capture but outside the mapped bytes, for example in a header, note or padding. |
 | Outside capture | The requested offsets reach or exceed the file size. |
 
+**Trace a selection across core file boundaries.** For ELF and Mach-O cases with indexed file coverage, choose **File offset** and enter a byte count. STRATA splits the selection at every region boundary. For example, a range starting in a note and ending in captured memory can include intervening unclassified bytes. Only the mapped part has a virtual address. A load command that points to stored data has no mapping of its own.
+
+- File offsets and byte counts describe the selected portion. **Full region** gives the inclusive source bounds when the selection clips a region. The command or program header index is zero-based.
+- CSV and JSON carry `region_kind`, `region_offset`, `region_end`, `region_header_offset` and the applicable `region_command_index` or `region_program_header_index`. Beyond the file these fields are empty. A note reference never supplies segment permissions.
+- **Verify capture** uses the same boundaries. Only mapped parts receive hashes. If a selection crosses more than 256 parts, narrow it before verification. Address queries and older cases without file coverage keep the existing segment boundaries.
+
 **Check continuity before using a file offset.** A full count of file-backed bytes can still span separate file locations. In **Evidence coverage → Memory observations → Review segments**, enter a start and byte count. The result summarizes the complete selection. Use the jump buttons to focus a numbered part, including parts on another page.
 
 | Mapping | Meaning |

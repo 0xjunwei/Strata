@@ -208,7 +208,8 @@ def verify(path, capture, selection=None, *, progress=lambda *args: None, stoppe
         with closing(readonly(path)) as db:
             data = memory_layout.flat_input(db)
             if data is None:
-                data = memory_layout.page(db, limit=memory_layout.LIMIT)
+                data = memory_layout.page(db, limit=memory_layout.LIMIT,
+                                          file_regions=isinstance(selection, dict) and "file_offset" in selection)
             elif selection is not None:
                 raise ValueError("Range hashes require an indexed segment map. Verify the whole file instead.")
     except OSError:

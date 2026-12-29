@@ -437,6 +437,22 @@
 .mapLookup .mapContinuity button{max-width:100%;text-align:left;white-space:normal;line-height:1.4;padding:7px 10px}
 .mapSelection article:focus{outline:2px solid #245988;outline-offset:-2px;background:#f5f9ff}
 .mapSelection strong{color:#153d65}
+.mapSelection{container-type:inline-size}
+.mapSelection article.corePart{padding:10px 8px;color:#425d76;font-variant-numeric:tabular-nums}
+.mapSelection .corePart>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 14px;padding:0}
+.corePart>div+div{margin-top:3px}
+.corePart bdi{margin-left:auto;color:#203f5d}
+.mapSelection .corePart code{margin:0;color:#193c5c;font:13px/1.55 var(--mono)}
+.mapSelection .corePart>code:first-of-type{margin-top:5px}
+@container (min-width:700px){
+  .mapSelection .corePart>div{display:grid;grid-template-columns:30% 1fr auto}
+  .corePart .regionCitation{grid-column:2/-1;grid-row:1}
+  .corePart>div+div>span:last-child{grid-column:1;grid-row:1}
+}
+@container (max-width:699px){
+  .corePart>div>code{order:1;flex-basis:100%}
+  .corePart>div>span{flex-basis:100%}
+}
 .mapLookup output:not(:empty){display:block;margin-top:10px;font:13px/1.6 var(--mono);color:#163c5e;overflow-wrap:anywhere}
 .clockSource>code bdi{display:inline-block;vertical-align:top;max-width:100%;overflow-wrap:anywhere;line-height:1.5}
 @media(max-width:540px){.clockSource>code bdi{max-width:min(100%,32ch)}}

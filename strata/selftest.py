@@ -363,6 +363,10 @@ def _task_exports(root):
                 from . import mach_file
                 segment = case.memory_layout.lookup(db, address=address)["segment"]
                 note, = mach_file.review(db, {"scope": "notes"})["intervals"]
+                parts = case.memory_layout.lookup(db, file_offset="415", length="98")["parts"]
+                check([p["region_kind"] for p in parts] == ["Note data", "Unclassified", "Segment data"]
+                      and parts[0]["address_start"] is None and parts[-1]["address_start"] == "0xffff800000000040",
+                      "Core file range boundaries")
                 check(note["command_index"] == 1 and note["file_offset"] == "400"
                       and note["mapped_start"] is None and hit["details"]["Mach-O command index"] == "3",
                       "Mach-O note exclusions and command order")

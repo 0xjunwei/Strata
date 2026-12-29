@@ -8,7 +8,7 @@ import re
 import sqlite3
 import struct
 
-from . import mach_file, windows_bitmap as bitmap
+from . import core_file, mach_file, windows_bitmap as bitmap
 from .review import unique_metadata
 
 LIMIT = 4096
@@ -1092,7 +1092,7 @@ _CITATION = ("segment", "header_offset", "high_vm", "p_paddr", "permissions")
 
 def lookup(db, *, address=None, file_offset=None, length=None):
     """Translate an indexed byte or partition a range. Never open the capture."""
-    data = page(db, limit=LIMIT, file_regions=file_offset is not None and length is None)
+    data = page(db, limit=LIMIT, file_regions=file_offset is not None)
     return select(data, address=address, file_offset=file_offset, length=length)
 
 
@@ -1121,6 +1121,8 @@ def select(data, *, address=None, file_offset=None, length=None):
                 or item["status"] == "File-backed" and mach_file.MARKER in data["coverage"]):
             result["file_region"] = next(r for r in regions if int(r["file_offset"]) <= start <= int(r["file_end"]))
         return dict(result, lookup=match, segment=segments[item["segment"]-1] if item["segment"] else None)
+    if regions and not by_address:
+        parts = list(core_file.split_selection(parts, regions))
     fmt = hex if by_address else str
     stored = sum(int(p["bytes"]) for p in parts if p["status"] == "File-backed")
     selection = dict(axis="address" if by_address else "file_offset", start=fmt(start), end=fmt(stop-1),

@@ -116,11 +116,17 @@ class MachFile(unittest.TestCase):
         notes = b"".join(struct.pack("<II16xQQ", 49, 40, start + i * 2, 1) for i in range(n))
         _, dest = self.build(header + segment + notes + b"\0" * (2 * n + 1))
         with closing(readonly(dest)) as db:
+            parts = layout.lookup(db, file_offset="0", length=str(start+n*2+1))["parts"]
+            self.assertEqual(len(parts), 12288)
+            self.assertEqual(parts[-1]["region_command_index"], 0)
             tail = mach_file.review(db, {"scope": "all", "offset": "12275"})
             self.assertEqual(tail["total"], 1 + layout.LIMIT + n * 2 + 1)
             self.assertEqual(tail["intervals"][-1]["kind"], "Segment data")
             with self.assertRaises(ValueError):
                 mach_file.review(db, {"scope": "commands", "offset": "12275"})
+        with patch.object(capture_check, "_capture_path", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "256 parts"):
+                capture_check.verify(dest, dest.with_suffix(".core"), dict(file_offset="0", length=str(start)))
 
     def test_filter_pages_exports_and_no_hidden_data(self):
         raw = many_commands()
