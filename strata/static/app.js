@@ -89,6 +89,7 @@ const fileIcon = name => {
     (type==="sheet"?'<path d="M7 12h9v8H7z M7 16h9 M11.5 12v8"/>':'<path d="M7 13h9M7 17h7"/>')+'</svg></span>';
 };
 const hints = {
+  "Packet capture":"Check the interface, clock basis and packet hash. An undated packet stands alone. Traffic cannot prove receipt or process ownership.",
   "Linux ext4 metadata":"Allocated inode times from the selected volume. Owner and group are snapshots. No actor is established. Verify hard links and clock precision. No journal replay or deleted file recovery.",
   "macOS APFS metadata":"Current volume only. Owner and group describe the stored inode. Check the UUID, checkpoint, inode and nanosecond precision. No snapshots or sealed volumes.",
   "Task definitions":"Task files show settings at collection. Check the event log to establish activity. Commands exclude arguments.",
@@ -539,6 +540,10 @@ function browserLabels(kind,data){
   }
   return [...labels,data["History view"],data["History comparison"]].filter(Boolean).map(esc);
 }
+function packetLabels(d){
+  return [d["Capture block"],d.Interface && "Interface "+d.Interface,
+    d["Time status"] || (d["Ticks per second"]==="1000000000" && "Nanosecond clock")].filter(Boolean);
+}
 function privacyLabels(d){
   return [d["Client bundle ID"] && d["TCC service"],d["Stored decision"] && "Stored · "+d["Stored decision"],
     d["Client form"]!=="Bundle identifier" && d["Client form"],
@@ -639,6 +644,7 @@ function eventLabel(e, related) {
   if(e.kind==="Linux authentication" || e.kind==="Linux lastlog")
     context.push(...uidContext(e));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
+  if(e.kind==="Packet capture") context.push(...packetLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
   if(apfsInodeClock(e)){
     try{context.push(...apfsOwnerContext(JSON.parse(e.details)));}
@@ -739,7 +745,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && !isLogon && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && !shortcutKind(e.kind))
+  if (related && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -1411,13 +1417,15 @@ function browserInventory(s,issues){
     (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
 }
 function sourceClockCoverage(s){
-  const clock=s.transcript_clock || s.transfer_clock || s.firewall_clock || s.journal_clock;
+  const clock=s.packet_clock || s.transcript_clock || s.transfer_clock || s.firewall_clock || s.journal_clock;
   if(!clock?.basis || !clock.counts) return "";
   const {basis,counts}=clock;
   const policy=[basis["Time basis"],basis["IANA zone"],basis["Timezone database"],basis["UTC offset"]]
     .filter(Boolean).map(esc).join(" · ");
   const statuses=["Unique","Fixed offset","Undated","Ambiguous","Skipped","Outside UTC range",
     "Recorded UTC","Missing","Repeated","Invalid",
+    "Exact UTC","No timestamp in simple packet block","Invalid or ambiguous interface options",
+    "Fraction outside recorded second","Not an exact nanosecond",
     "Inferred UTC","No same-day reference","Insufficient independent references","Conflicting years"]
     .filter(key=>Number.isSafeInteger(counts[key]) && counts[key]>0);
   if(statuses.reduce((n,key)=>n+counts[key],0)!==s.n)
@@ -1455,7 +1463,7 @@ function gzipSource(s){
 }
 function coverageSource(s){
   const gzip=gzipSource(s);
-  if(gzip || s.memory_map_error || s.memory_run || ["Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  if(gzip || s.memory_map_error || s.memory_run || ["Packet capture","Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";

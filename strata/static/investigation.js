@@ -46,7 +46,8 @@ function investigationPanel(cases){
     '<div id="traceReport" hidden><div class="exports"><a id="traceCSV" download>Export CSV</a>'+
     '<a id="traceJSON" download>Export JSON</a></div>'+
     '<p id="traceLimits"></p><div id="traceCoverage"></div>'+
-    '<details id="traceFlows" hidden><summary>Packet flows · transport payload bytes</summary><div></div></details>'+
+    '<details id="traceFlows" hidden><summary>Packet flows · transport payload bytes</summary>'+
+    '<div tabindex="0" role="region" aria-label="Matched packet flows"></div></details>'+
     '<div id="tracePager"><button type="button" id="tracePrev">← Previous</button>'+
     '<span id="traceRange"></span><button type="button" id="traceNext">Next →</button></div>'+
     '<div id="traceRows"></div></div></details>';
@@ -104,6 +105,11 @@ function investigationPanel(cases){
       (Object.keys(c.hosts).map(literal).join(", ") || "Unrecorded")+'</p><p>'+
       Object.entries(c.inputs).map(([k,n])=>literal(k)+" × "+num(n)).join(" · ")+'</p></details></section>';
   }
+  function flowTimes(f){
+    if(f.first===null) return '<p class="flowUnknown">Undated · isolated packet</p>';
+    const clock=(label,t)=>'<span>'+label+'</span><time>'+reviewTime(t)+'</time>';
+    return f.packets===1?clock("Observed UTC",f.first):clock("First UTC",f.first)+clock("Last UTC",f.last);
+  }
   function item(r){
     const d=r.details, fields=Object.keys(r.matches).map(k=>esc(k)).join(" · ");
     const task=["Linux memory task observed","macOS memory process observed"].includes(r.action);
@@ -156,7 +162,7 @@ function investigationPanel(cases){
       [d.Inode && "Inode "+d.Inode,d["Clock field"]==="date_added" && "Parent inode "+d["Parent inode"],
         d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
         d.Terminal,d["Remote host"],d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
-      [r.stages.join(" · "),fields,packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
+      [r.stages.join(" · "),fields,...(packet?packetLabels(d):[]),packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
         packet && d["Transport payload bytes"]+" payload bytes",endpoints && endpoints!==r.path && endpoints,
         d.ServiceName,d["Transfer state"],d["Decode warning"]];
     const event={"Case record":r.id,"Time (UTC)":r.time,"File grouping":r.reference,
@@ -220,9 +226,9 @@ function investigationPanel(cases){
       $("traceFlows").hidden=!result.flows.length;
       $("traceFlows").querySelector("div").innerHTML=result.flows.map(f=>'<article>'+
         letter(f.case_index)+' <strong>'+esc(f.protocol)+' · flow '+esc(f.flow)+'</strong> · '+num(f.packets)+
-        ' packets<p>'+literal(f.source)+'</p>A · '+literal(f.a)+'<br>B · '+literal(f.b)+
+        (f.packets===1?' packet<p>':' packets<p>')+literal(f.source)+'</p>A · '+literal(f.a)+'<br>B · '+literal(f.b)+
         '<p>A → B · '+num(f.ab)+' bytes &nbsp; B → A · '+num(f.ba)+' bytes</p>'+
-        reviewTime(f.first)+' to '+reviewTime(f.last)+'</article>').join("");
+        flowTimes(f)+'</article>').join("");
       for(const fmt of ["CSV","JSON"]) $("trace"+fmt).href="investigation."+fmt.toLowerCase()+"?job="+encodeURIComponent(job);
       renderPage(0);
       report.hidden=false;

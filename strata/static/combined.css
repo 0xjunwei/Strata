@@ -134,8 +134,12 @@
 #traceReport .exports {margin-block:10px;flex-wrap:wrap}
 #traceCoverage .inodeTotals {font-weight:600;color:#234663}
 #traceCoverage {margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
-#traceFlows article {padding-block:12px;border-block-start:1px solid var(--line);overflow-wrap:anywhere}
-#traceFlows>div {max-height:48vh;overflow:auto}
+#traceFlows>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:10px;max-height:52vh;overflow:auto}
+#traceFlows article {min-width:0;padding:12px;border:1px solid var(--line);background:white;border-radius:7px;overflow-wrap:anywhere}
+#traceFlows article p {margin:5px 0}
+#traceFlows article>span {display:block;margin-top:6px;font-weight:550}
+#traceFlows article time {display:block;width:auto;font:12.5px/1.5 var(--mono);color:#34536e}
+#traceFlows article .flowUnknown {color:#913914;font-weight:550}
 #traceCoverage section,#traceRows article {min-width:0;border-radius:7px;padding:14px;border:1px solid var(--line);background:white}
 #traceCoverage summary {padding-bottom:2px}
 #traceCoverage .warning {color:#913914}

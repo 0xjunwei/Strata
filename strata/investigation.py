@@ -37,7 +37,8 @@ QueryResults|QueryStatus|SubStatus|AuthenticationPackageName|WorkstationName|Pri
 
 for code in directory.EVENTS:
     DETAILS.update(directory.roles(code))
-DETAILS.update(("Packet SHA-256", "Interface", "Wire bytes", "Captured bytes", "IP bytes", "VLAN", "TCP flags",
+DETAILS.update(("Capture block", "Interface block offset", "Recorded seconds", "Recorded fraction",
+                "Resolution basis", "Offset basis", "Packet SHA-256", "Interface", "Wire bytes", "Captured bytes", "IP bytes", "VLAN", "TCP flags",
                 "Transport payload bytes", "Flow", "Direction", "Recorded ticks", "Ticks per second", "Interface offset (s)",
                 "Time status", "DNS ID", "Question type", "DNS role", "Response code", "Answer count", "Decode warning",
                 "SMB2 command", "SMB2 role", "Message ID", "SMB2 status", "Transfer state", "Evidence", "Client",
@@ -613,7 +614,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         flow["packets"] += 1
         flow["last"] = r["time"]
     if flows:
-        limits += (" Flow counts cover matched packets only. A is the first observed endpoint. Transport payload "
+        limits += (" Flow counts cover matched packets only. Each undated packet stands alone. A is the first observed endpoint. Transport payload "
                    "counts include retransmissions. A tuple cannot identify a process or prove receipt.")
     return dict(version=__version__, start=first, end=last, flows=list(flows.values()), generated=datetime.now(timezone.utc).isoformat(), mode=mode, value=value,
                 cases=cases, records=results, stages=stages, limits=limits)

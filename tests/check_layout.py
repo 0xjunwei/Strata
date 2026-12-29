@@ -1231,6 +1231,82 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertNotIn("OMIT_", panel.inner_text())
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_packet_clock_coverage(self):
+        folder = self.case_file.parent / "packets"
+        folder.mkdir()
+        (folder / "sample.pcapng").write_bytes(sample.capture())
+        dest = folder.with_suffix(".sqlite")
+        source, = case.build(folder, dest)["sources"]
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Packet capture").press("Enter")
+                card = page.locator(".clockSource").filter(has_text=source["sha256"])
+                self.assertIn("3 dated · 1 undated", card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                rows.nth(3).wait_for()
+                self.assertIn("No timestamp in simple packet block", rows.last.inner_text())
+                self.assertIn("Nanosecond clock", rows.first.inner_text())
+                self.assertTrue(rows.last.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.nth(1).press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for text in ("1700000002000000101", "if_tsresol 0x09", "if_tsoffset", "Packet offset 152",
+                             source["sha256"]):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                page.press("#eventFilters summary", "Enter")
+                page.press("#filters [name=time_scope]+.ftChoice", "Enter")
+                page.keyboard.press("u")
+                page.keyboard.press("Enter")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="time_scope=undated"]')
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("pcapng simple", rows.first.inner_text())
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("n")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "network")
+                page.press("#traceRun", "Enter")
+                panel = page.locator("#traceRows")
+                panel.locator("article").nth(3).wait_for()
+                self.assertIn("No timestamp in simple packet block", panel.inner_text())
+                page.press("#traceFlows summary", "Enter")
+                page.keyboard.press("Tab")
+                self.assertTrue(page.locator("#traceFlows [role=region]").evaluate("e=>e===document.activeElement"))
+                page.keyboard.press("End")
+                page.wait_for_function("""() => {
+                    const region = document.querySelector('#traceFlows [role=region]');
+                    return region.scrollTop + region.clientHeight >= region.scrollHeight - 1;
+                }""")
+                flows = page.locator("#traceFlows")
+                self.assertIn("Undated · isolated packet", flows.inner_text())
+                self.assertIn("2023-11-14T22:13:20.000000101Z", flows.text_content())
+                self.assertTrue(flows.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedMore summary", "Enter")
+                page.fill("#combinedForm [name=ip]", "192.0.2.1")
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details").filter(has_text="Packet capture")
+                merged.nth(3).wait_for()
+                self.assertIn("pcapng simple", merged.last.inner_text())
+                merged.last.locator("summary").first.press("Enter")
+                merged.last.locator(".mergeEvidence").wait_for()
+                self.assertIn("Packet offset 232", merged.last.inner_text())
+                self.assertNotIn("OMIT_SYNTHETIC_BODY", page.locator("body").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_memory_socket_reviewer(self):
         from strata import sample_tasks
 

@@ -38,6 +38,27 @@ def usn3(name, file_id, parent_id, number=1, mask=0x100, ticks=None):
                  stamp("12:00") if ticks is None else ticks, mask, 0, 0, 32, len(text), 76) + text).ljust(size, b"\0")
 
 
+def capture():
+    """Exact nanoseconds around an undated pcapng simple packet, no live capture."""
+    def block(kind, body):
+        body += bytes(-len(body) % 4)
+        return pack("<II", kind, len(body)+12) + body + pack("<I", len(body)+12)
+
+    section = block(0x0a0d0d0a, pack("<IHHq", 0x1a2b3c4d, 1, 0, -1))
+    options = pack("<HHB3xHHqHH", 9, 1, 9, 14, 8, -2, 0, 0)
+    interface = block(1, pack("<HHI", 101, 0, 0)+options)
+    body = b"OMIT_SYNTHETIC_BODY"
+    udp = pack(">HHHH", 40000, 40001, 8+len(body), 0) + body
+    frame = pack(">BBHHHBBHII", 69, 0, 20+len(udp), 1, 0, 64, 17, 0, 0xc0000201, 0xc0000202) + udp
+    size = len(frame)
+
+    def enhanced(ns):
+        high, low = divmod(1_700_000_002_000_000_000 + ns, 1 << 32)
+        return block(6, pack("<5I", 0, high, low, size, size) + frame)
+
+    return section + interface + enhanced(100) + enhanced(101) + block(3, pack("<I", size)+frame) + enhanced(102)
+
+
 def _resident(code, value, instance, name=""):
     label = wide(name)
     start = align(24 + len(label))

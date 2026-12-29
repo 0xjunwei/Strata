@@ -35,7 +35,7 @@ USERASSIST = "UserAssist"
 BAM = "BAM/DAM"
 AMCACHE = "Amcache"
 TRANSCRIPTS = transcripts.KIND
-CLOCK_FIELDS = {unix_artifacts.JOURNAL: "journal_clock",
+CLOCK_FIELDS = {packets.KIND: "packet_clock", unix_artifacts.JOURNAL: "journal_clock",
                 TRANSCRIPTS: "transcript_clock", transfers.KIND: "transfer_clock", firewall.KIND: "firewall_clock"}
 TASK_XML = "Task definitions"
 TASK_CACHE = "Registry TaskCache"
@@ -742,13 +742,18 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if not clock_counts:
                 if kind == transfers.KIND:
                     clock_basis["Time basis"] = transfers.CLOCK_POLICY
+                elif kind == packets.KIND:
+                    clock_basis["Time basis"] = "Unix UTC from capture clocks. UTC order requires an exact nanosecond conversion."
                 else:
                     clock_basis.update({key: meta[key] for key in
                                         ("Time basis", "IANA zone", "Timezone database") if key in meta})
                     fixed = {firewall.KIND: firewall_offset, TRANSCRIPTS: transcript_offset}.get(kind)
                     if fixed is not None:
                         clock_basis["UTC offset"] = fixed
-            status = meta["Time status" if kind in (transfers.KIND, unix_artifacts.JOURNAL) else "Local time status"]
+            if kind == packets.KIND:
+                status = "Exact UTC" if time else meta["Time status"]
+            else:
+                status = meta["Time status" if kind in (transfers.KIND, unix_artifacts.JOURNAL) else "Local time status"]
             clock_counts[status] = clock_counts.get(status, 0) + 1
         if comparison:
             comparison.observe(row_id, path, action, locator, meta, time)

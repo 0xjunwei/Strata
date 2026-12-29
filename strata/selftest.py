@@ -237,6 +237,18 @@ def _profile_events(root):
         and "OMIT_TOKEN" not in str(records), "NetworkProfile UTC events and same-case Registry leads")
 
 
+def _packet_clocks(root):
+    folder = root / "synthetic-packets"
+    folder.mkdir()
+    (folder / "sample.pcapng").write_bytes(sample.capture())
+    path = root / "packets.sqlite"
+    case.build(folder, path)
+    records = investigation.scan([path], "network")["records"]
+    check([r["time"] for r in records] == ["2023-11-14T22:13:20.0000001Z", "2023-11-14T22:13:20.000000101Z",
+                                          "2023-11-14T22:13:20.000000102Z", None]
+          and records[-1]["details"]["Capture block"] == "pcapng simple", "packet clock ordering")
+
+
 def _task_exports(root):
     from . import sample_tasks
     paths = []
@@ -375,6 +387,7 @@ def run():
         _unix_folders(root)
         _ext4(root)
         _apfs(root)
+        _packet_clocks(root)
         _task_exports(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"

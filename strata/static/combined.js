@@ -237,6 +237,12 @@
     return esc(value);
   }
   function eventLabel(r){
+    if(r.kind==="Packet capture"){
+      try{
+        const fields=packetLabels(JSON.parse(r.details));
+        return fields.length?'<span class="mergeContext">'+fields.map(esc).join(" · ")+'</span>':"";
+      }catch{return "";}
+    }
     if(r.kind==="USN Journal" && r.entity?.startsWith("usn3:"))
       return '<span class="mergeContext">'+esc(ident(r.entity))+'</span>';
     if(apfsInodeClock(r)){

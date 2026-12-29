@@ -806,3 +806,13 @@ test("Journal v3 labels preserve stored bytes, separate sentinel IDs and escape 
   assert.match(invalid,/Ungrouped/);
   assert.doesNotMatch(invalid,/<img>|<x>/);
 });
+
+test("Packet labels distinguish clockless captures, exact nanoseconds and older unresolved clocks", () => {
+  const label=fields=>page.eventLabel({kind:"Packet capture",path:"example.invalid",action:"DNS request",
+    details:JSON.stringify(fields)},false);
+  const row=label({"Capture block":"pcapng simple",Interface:"0:0","Time status":"No timestamp"});
+  assert.match(row,/pcapng simple · Interface 0:0 · No timestamp/);
+  assert.match(label({"Ticks per second":"1000000000"}),/Nanosecond clock/);
+  assert.doesNotMatch(label({"Time status":"Finer than 100 ns","Ticks per second":"1000000000"}),/Nanosecond clock/);
+  assert.doesNotMatch(label({"Capture block":"<img>","Time status":"<script>"}),/<img>|<script>/);
+});
