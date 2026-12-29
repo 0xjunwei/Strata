@@ -127,18 +127,26 @@
 .ftCase #chronology .filters{container:timelineFilters / inline-size}
 .ftCase #filters .apply{display:flex;flex-wrap:wrap;min-width:0}
 .ftCase #eventFilters{min-width:0}
-.ftCase #eventFilters div{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.ftCase #eventFilters div{grid-template-columns:repeat(auto-fit,minmax(min(100%,218px),1fr))}
+.ftCase #eventFilters fieldset:first-of-type div{grid-template-columns:repeat(auto-fit,minmax(min(100%,246px),1fr))}
 @container timelineFilters (width >= 490px){
-  .ftCase #eventFilters .journalFileID{grid-column:span 2}
+  .ftCase #eventFilters div:has(#inodeFilter[hidden]) .journalFileID{grid-column:span 2}
+}
+@container timelineFilters (width >= 720px){
+  .ftCase #eventFilters fieldset:has([name=host_label]) div{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @container timelineFilters (width < 510px){
-  .ftCase #filters{grid-template-columns:minmax(0,1fr)}
+  .ftCase #filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .ftCase #filters .timelineSearch,.ftCase #filters .apply{grid-column:1/-1}
+  .ftCase #filters .apply button[type="submit"]{flex:1}
+  .ftCase #eventFilters summary span{display:none}
+  .ftCase #filters .apply button{min-height:38px}
 }
 @container timelineFilters (510px <= width < 930px){
   .ftCase #filters{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container timelineFilters (width >= 930px){
-  .ftCase #filters{grid-template-columns:minmax(225px,1.2fr) minmax(225px,1.12fr) repeat(2,minmax(0,1fr))}
+  .ftCase #filters{grid-template-columns:minmax(230px,1.35fr) repeat(2,minmax(195px,1fr)) auto}
 }
 /* Workbench */
 .ftShell #inventory>.panel{margin:0 0 20px;padding:20px 22px;border:none;background:#f5f7fa}
@@ -241,7 +249,21 @@
 [data-look=bench] .ftChoiceOption[aria-selected=true]{color:#194e81}
 [data-look=bench] .ftChoice[aria-expanded=true],[data-look=bench] .ftChoice:focus{border-color:var(--accent);box-shadow:0 0 0 2px #377ec324}
 [data-look=bench] .ftChoiceMenu{border-radius:9px;padding:6px}
-[data-look=bench] #filters{gap:16px 18px}
+[data-look=bench] #filters{gap:12px 16px}
+[data-look=bench] #chronology .filters{padding:14px 16px 5px;border-radius:6px}
+[data-look=bench] #chronology #eventFilters[open]{padding-bottom:10px}
+[data-look=bench] #chronology .resultBar{margin:10px 0 12px;gap:4px 12px}
+[data-look=bench] #chronology .resultBar p{margin:0}
+[data-look=bench] #chronology #activityScale{padding:14px 0 9px}
+@media(max-width:600px){
+  [data-look=bench] #chronology .heading{padding:14px 0;gap:8px}
+  [data-look=bench] #chronology .filters{padding:11px 10px 3px}
+  [data-look=bench] #chronology #filters{gap:10px}
+  [data-look=bench] #chronology #filters input,[data-look=bench] #chronology #filters .ftChoice{margin-top:4px}
+  #chronology #exports{gap:6px}
+  #chronology #exports :is(a,button){min-height:36px;padding:6px 8px;font-size:12px}
+  #chronology .chartTop{gap:3px 8px}
+}
 [data-look=bench] .filters,[data-look=bench] #pairForm,[data-look=bench] #ancestry .treeFilters{padding:18px 20px;background:#f5f7fa;border:0}
 [data-look=bench] #filters input,[data-look=bench] #filters .ftChoice,[data-look=bench] #filters .apply button{margin-top:7px;min-height:36px;height:36px}
 [data-look=bench] #filters .apply button{margin-top:0}
@@ -421,6 +443,16 @@
   .ftCase #explorer .layout{display:block}
   .ftCase #explorer aside{position:static;margin-bottom:16px}
   .ftCase #explorer #files{max-height:152px;min-height:0}
+}
+/* Align the UTC label with the full timestamp, including nine fractional digits. */
+@container observations (min-width:900px){
+  .ftCase #results .event time{width:146px}
+  .ftCase #results .event time small{display:inline}
+  .ftCase #results .day{grid-template-columns:181px minmax(0,1fr) auto}
+  .ftCase #results .day span:nth-child(2){display:block}
+  .ftCase #results .event .tag{width:134px;flex:none}
+  .ftCase #results .event .action{padding-block:9px}
+  .ftCase #results .event+.event{box-shadow:inset 0 1px #e7edf3}
 }
 @container observations (max-width:610px){
   .ftCase :is(#detail,#results) .event{

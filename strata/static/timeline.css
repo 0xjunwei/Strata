@@ -25,12 +25,30 @@
 .recordTools{padding:0 22px 16px}
 #results:empty{display:none}
 #eventFilters{grid-column:1/-1;border-top:1px solid var(--line)}
-#eventFilters summary{display:block;cursor:pointer;padding:14px 0 0;color:var(--green);font-size:13px;font-weight:580}
-#eventFilters summary:before{content:"▸  "}
-#eventFilters[open] summary:before{content:"▾  "}
+#eventFilters summary{display:flex;align-items:center;justify-content:start;gap:10px;cursor:pointer;
+  padding:9px 2px;min-height:38px;color:var(--green);font-size:13px;font-weight:580;scroll-margin-top:calc(var(--bar) + 8px)}
+#eventFilters summary span{font-size:12px;color:var(--muted);font-weight:420}
+#eventFilters summary:before{content:"";width:6px;height:6px;flex:none;border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+#eventFilters[open] summary:before{transform:rotate(45deg)}
 #eventFilters summary:after{display:none}
+#eventFilters fieldset{border:0;margin:12px 0 20px;min-width:0;padding:0}
+#eventFilters legend{padding:0;color:var(--ink);font-size:14px;font-weight:620}
+#eventFilters #applyDetails{padding:9px 14px;background:var(--green);color:white;font-weight:580;min-height:38px}
+#eventFilters :is(input,.ftChoice){scroll-margin-top:calc(var(--bar) + 35px)}
+#timelineSelection{border-top:1px solid var(--line);padding:10px 0 6px;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}
+#selectionTitle{font-size:12px;color:var(--ink)}
+#selectedFilters{list-style:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;padding:0;min-width:0}
+#selectedFilters li{min-width:0;max-width:100%}
+#selectedFilters button{display:flex;max-width:100%;gap:6px;align-items:baseline;min-height:34px;
+  border:1px solid #bbcddd;background:white;color:#1b405e;text-align:left;padding:6px 9px;font-size:12px;line-height:1.5}
+#selectedFilters button span{font-weight:560;color:#4b6278}
+#selectedFilters button bdi{min-width:0;font:12px/1.5 var(--mono);overflow-wrap:anywhere;white-space:break-spaces}
+#selectedFilters button::after{content:"×";font-size:16px;line-height:1;color:#3c5f80;margin-left:auto}
+#selectedFilters button:hover{background:#e5eff8;border-color:#7a9cbf}
+#chronology :is(summary,button,a):focus-visible{outline:2px solid #205c97;outline-offset:2px}
 #eventFilters div{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:12px;padding:14px 0 8px}
-#eventFilters p{font-size:12px}
+#eventFilters p{font-size:12px;color:var(--muted);margin:6px 0;line-height:1.55}
 .tabs .toCase{color:var(--green);margin-left:auto;font-size:13px}
 .toCase+.utc{margin-left:0}
 #chronology .event{min-height:65px}

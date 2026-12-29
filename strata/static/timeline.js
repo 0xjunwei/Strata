@@ -1,5 +1,5 @@
 "use strict";
-let timelineResult=null, scopeId=null, logScope=null, timelineRequest=0;
+let timelineResult=null, scopeId=null, logScope=null, timelineRequest=0, timelineDirty=false;
 const zoneGroupFields=new Map([["host","HostUrl"],["referrer","ReferrerUrl"],["digest","Stream SHA-256"]]);
 const linkGroupFields=new Map([["tracker","Tracker IDs"],["birth","Birth IDs"],["machine","Tracker machine"],
   ["serial","Volume serial"],["share","Network share"]]);
@@ -66,14 +66,70 @@ $("families").addEventListener("click",event=>{
   window.scrollTo(0,0);
 });
 
+// Show only conditions that produced the current rows. File, log and group
+// restrictions keep their own source controls above the form.
+const timelineFieldLabels={
+  q:"Search",kind:"Artifact",activity:"Activity",status:"Path evidence",start:"From UTC",end:"To UTC",
+  reference:"NTFS reference",time_scope:"Time coverage",zone_id:"Zone ID",host_label:"Host label",
+  pid:"Process ID",uid:"Unix UID",principal:"Account or SID",ip:"IP address",detail:"Details",
+  usn_file_id:"USN v3 file ID",inode_owner:"Inode ownership",family:"Event family",event_id:"Event IDs",
+  record_id:"EVTX record ID",computer:"Computer"
+};
+function timelineFieldValue(key,value,control){
+  if(key==="start" || key==="end") return value.replace("T"," ")+(value.length===16?":00":"");
+  if(key==="zone_id" && value!=="other") return value;
+  return control.selectedOptions?.[0]?.textContent || value;
+}
+function showTimelineSelection(filters){
+  const list=$("selectedFilters"), form=$("filters");
+  list.replaceChildren();
+  for(const [key,label] of Object.entries(timelineFieldLabels)){
+    const field=form.elements.namedItem(key), value=filters[key];
+    if(!value || !field || field.disabled) continue;
+    const row=document.createElement("li"), button=document.createElement("button");
+    const name=document.createElement("span"), content=document.createElement("bdi");
+    const display=timelineFieldValue(key,value,field);
+    const clearsZone=filters.zone_id && ((key==="kind" && filters.activity!=="zone") ||
+      (key==="activity" && filters.kind!=="Zone.Identifier"));
+    name.textContent=label;
+    content.textContent=display;
+    button.type="button";
+    button.dataset.removeFilter=key;
+    button.title="Remove "+label+(clearsZone?" and Zone ID":"")+" · "+display;
+    button.setAttribute("aria-label",button.title);
+    button.append(name,content);
+    button.onclick=()=>{
+      // Don't silently submit a stale control after another edit or query.
+      if(!timelineResult || !button.isConnected) return;
+      field.value="";
+      if(key==="family") familyHint();
+      filterChanged();
+      $("eventFilters").querySelector("summary").focus({preventScroll:true});
+      form.requestSubmit();
+    };
+    row.append(button);
+    list.append(row);
+  }
+  $("timelineSelection").hidden=!list.childElementCount;
+}
+function hideTimelineSelection(){
+  $("timelineSelection").hidden=true;
+  $("selectedFilters").replaceChildren();
+  $("exports").hidden=true;
+  for(const id of ["csv","json"]) $(id).removeAttribute("href");
+}
 function filterChanged(){
+  timelineDirty=true;
   syncArtifactHints();
   activity.clear();
   ++timelineRequest;
-  $("exports").hidden=true;
+  hideTimelineSelection();
   $("pager").hidden=true;
   $("results").replaceChildren();
-  $("matches").textContent="Apply filters to update results.";
+  const pending=$("eventFilters").querySelectorAll("input[name],select[name]");
+  const count=Array.from(pending).filter(field=>field.value && !field.disabled).length;
+  $("matches").textContent="Apply filters to update results."+
+    (count?" "+num(count)+(count===1?" advanced condition set.":" advanced conditions set."):"");
   $("filterWarning").hidden=true;
   $("exportNote").textContent="";
   timelineResult=null;
@@ -94,7 +150,7 @@ async function timelinePage(offset=0){
   $("activityScale").hidden=true;
   timelineResult=null;
   $("pager").hidden=true;
-  $("exports").hidden=true;
+  hideTimelineSelection();
   $("matches").textContent="Searching…";
   $("results").replaceChildren();
   const filters=Object.fromEntries([...new FormData($("filters"))].filter(([,value])=>value));
@@ -126,25 +182,30 @@ async function timelinePage(offset=0){
     filterChanged();
     $("eventFilters").open=true;
     warnTimeline("Enter a positive process ID such as 3280 or 0xcd0.");
+    $("filters").elements.pid.focus();
     return;
   }
   if(filters.host_label && !validHostLabel(filters.host_label)){
     filterChanged();
     $("eventFilters").open=true;
     warnTimeline("Enter a complete ASCII host name with a letter. Omit placeholders, IP addresses and spaces.");
+    $("filters").elements.host_label.focus();
     return;
   }
   if(filters.computer && !validComputer(filters.computer)){
     filterChanged();
     $("eventFilters").open=true;
     warnTimeline("Enter the recorded Computer name in up to 255 characters without spaces or control characters. A dash alone is a missing name.");
+    $("filters").elements.computer.focus();
     return;
   }
   if(filters.event_id){
     const ids=filters.event_id.split(",").map(code=>code.trim());
     if(ids.length>16 || ids.some(code=>!/^\d{1,5}$/.test(code)||Number(code)>65535)){
       filterChanged();
+      $("eventFilters").open=true;
       warnTimeline("Use up to 16 comma-separated Windows event IDs, each from 0 to 65535.");
+      $("filters").elements.event_id.focus();
       return;
     }
   }
@@ -154,7 +215,9 @@ async function timelinePage(offset=0){
     const [record,sequence]=filters.reference.split(":").map(Number);
     if(!Number.isInteger(record) || !Number.isInteger(sequence) || record>=2**48 || sequence>=2**16){
       filterChanged();
+      $("eventFilters").open=true;
       warnTimeline("Use a valid NTFS record and sequence number, such as 8:3.");
+      $("reference").focus();
       return;
     }
   }
@@ -162,11 +225,14 @@ async function timelinePage(offset=0){
     filterChanged();
     $("eventFilters").open=true;
     warnTimeline("Clear both UTC bounds to review undated records.");
+    $("filters").elements.start.focus();
     return;
   }
   if(filters.start && filters.end && Date.parse(filters.start+"Z")>Date.parse(filters.end+"Z")){
     filterChanged();
+    $("eventFilters").open=true;
     warnTimeline("Choose an end time at or after the start.");
+    $("end").focus();
     return;
   }
   const dated=filters.start || filters.end || filters.time_scope==="dated";
@@ -175,12 +241,14 @@ async function timelinePage(offset=0){
   try {
     const result=await api("timeline",{...filters,offset});
     if(request!==timelineRequest) return;
+    timelineDirty=false;
+    showTimelineSelection(filters);
     timelineResult={...result,filters:{...filters,offset}};
     const {records,total,page_size:size}=result;
     activity.draw(filters,total,request);
     if(filters.uid || filters.pid) warnTimeline((filters.uid?uidNotice(filters.uid):"")+
       (filters.pid?"PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. Sysmon 8 and 10 can match either source or target PID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.":""));
-    if(filters.inode_owner) warnTimeline(ownerHint);
+    if(filters.inode_owner) warnTimeline(($("filterWarning").textContent+" "+ownerHint).trim());
     const range=num(offset+1)+"–"+num(offset+records.length);
     $("matches").textContent=num(total)+" matching record"+(total===1?"":"s")+
       (total>size?" · Showing "+range:"")+
@@ -202,6 +270,8 @@ async function timelinePage(offset=0){
     for(const fmt of ["csv","json"]) $(fmt).href="timeline."+fmt+"?"+params;
   } catch {
     if(request!==timelineRequest) return;
+    timelineResult=null;
+    hideTimelineSelection();
     $("matches").textContent="";
     warnTimeline(filters.source_id?"Check this case source and the selected filters. Return to coverage to review the input.":
       filters.zone_anchor?"Check the source record and filters, or clear the stream match.":
@@ -210,6 +280,8 @@ async function timelinePage(offset=0){
   }
 }
 function clearFilters(){
+  timelineDirty=false;
+  $("eventFilters").open=false;
   activity.clear();
   $("filters").reset();
   syncArtifactHints();
@@ -396,6 +468,7 @@ function openWindow(start,end){
   clearFilters();
   $("start").value=start;
   $("end").value=end;
+  $("eventFilters").open=true;
   timelinePage();
   $("start").focus({preventScroll:true});
   $("start").scrollIntoView({block:"center"});
@@ -418,10 +491,27 @@ async function pivotFile(event){
 }
 $("timeline").onclick=()=>{
   initTimeline();
-  if(!timelineResult) timelinePage();
+  if(!timelineResult && !timelineDirty) timelinePage();
 };
 $("filters").addEventListener("input",filterChanged);
-$("filters").onsubmit=e=>{e.preventDefault();timelinePage();};
+$("filters").addEventListener("invalid",event=>{
+  if($("eventFilters").contains(event.target)) $("eventFilters").open=true;
+},true);
+$("filters").onsubmit=async e=>{
+  e.preventDefault();
+  const panel=$("eventFilters"), focus=document.activeElement;
+  const pending=timelinePage(), request=timelineRequest;
+  await pending;
+  if(timelineResult && request===timelineRequest && panel.open && focus===document.activeElement){
+    panel.open=false;
+    if(panel.contains(focus)){
+      const summary=panel.querySelector("summary");
+      summary.focus({preventScroll:true});
+      summary.scrollIntoView({block:"nearest"});
+    }
+  }
+};
+$("applyDetails").onclick=()=>$("filters").requestSubmit();
 $("resetFilters").onclick=()=>{clearFilters();timelinePage();};
 $("removeScope").onclick=()=>{scopeId=null;$("reference").disabled=false;$("scope").hidden=true;timelinePage();};
 $("viewWindow").onclick=()=>{
