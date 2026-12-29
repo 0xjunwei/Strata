@@ -84,6 +84,11 @@ def _record(row, args):
         result.update({k: row[k] for k in ("sha256", "locator")})
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
+    if row["kind"] == case.network_profiles.KIND:
+        # A profile label can contain a personal or location name. A paths
+        # toggle must not reveal it. Citations remain separately opt-in.
+        result.update(path="[network profile]", entity="source observation")
+        return result
     if (row["kind"] in case.unix_artifacts.READERS or row["kind"] in case.unix_artifacts.DISKS
             or row["kind"] in (case.configured_names.WINDOWS, case.registry_version.KIND)):
         # Login rows use an account name in the local target column. Never

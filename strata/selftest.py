@@ -145,6 +145,14 @@ def _apfs(root):
               and entry["time"] == "2024-07-03T09:46:40.0000000Z", "APFS directory entry clock")
 
 
+def _network_profiles(output):
+    with closing(readonly(output)) as db:
+        row, = timeline.page(db, {"activity": "network-profiles", "time_scope": "undated"})["records"]
+        fields = json.loads(row["details"])
+        check(row["time"] is None and fields["DateLastConnected"] == "2025-11-02T01:30:00.123"
+              and "OMIT_TOKEN" not in row["details"], "NetworkList local profile clocks")
+
+
 def _task_exports(root):
     from . import sample_tasks
     paths = []
@@ -250,6 +258,7 @@ def run():
             check(pf["event"]["FILETIME"] == str(sample.stamp("09:10:00"))
                   and pf["event"]["Decoded slot offset"] == 128 and pf["event"]["Decoded run count offset"] == 200,
                   "Prefetch run slot clock and offsets")
+        _network_profiles(out)
         versions = investigation.scan([out], "releases", "26100")["records"]
         check(len(versions) == 1 and versions[0]["time"] is None and versions[0]["details"]["UBR"] == 1234
               and versions[0]["locator"] == case.registry_version.KEY, "Windows SOFTWARE version declaration")

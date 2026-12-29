@@ -114,6 +114,10 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == "network-profiles" or kind == case.network_profiles.KIND:
+        if mode == "network-profiles" and kind == case.network_profiles.KIND:
+            return case.network_profiles.match(action, row[5], row[6], path, data, key)
+        return {}
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
     host_search = kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2) and mode in ("ip", "domain")
@@ -235,6 +239,9 @@ def _record(index, row, data, roles, mode):
     if time is not None and not instants.canonical(time):
         raise ValueError("Noncanonical case time. Check the original record before combining cases.")
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
+    if kind == case.network_profiles.KIND:
+        details = case.network_profiles.fields(data)
+        details.update(report.hive_fields(data, "SOFTWARE"))
     if kind == case.configured_names.WINDOWS:
         details.update({k: str(data[k]) for k in (*case.configured_names.FIELDS, "Select Current")})
         details.update(report.hive_fields(data, "SYSTEM"))
@@ -359,7 +366,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 key = ("ip", observables.key("ip", value))
             except ValueError:
                 key = ("filename", observables.key("filename", value))
-    elif mode == "packages" or mode in case.unix_artifacts.PLATFORMS:
+    elif mode in ("packages", "network-profiles") or mode in case.unix_artifacts.PLATFORMS:
         key = value
     elif mode == "artifacts" or mode in DIRECTORY_MODES:
         key = observables.windows_key(value)
@@ -488,6 +495,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    "Check the original database for WAL changes."))
     if mode in ("ext4", "apfs"):
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
+    if mode == "network-profiles":
+        limits = "Clear UTC bounds to include profiles. " + case.network_profiles.CONTEXT
     if mode == "releases":
         limits = ("Clear UTC bounds to see undated version declarations. Compare each file separately. "
                   "Windows labels can be stale. Check build values independently. Key timestamps cannot date installation. "

@@ -1180,6 +1180,65 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertNotIn("OMIT_TOKEN", page.locator("body").inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_network_profile_review(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+
+                def select_profiles(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    page.keyboard.press("w")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "network-profiles")
+
+                select_profiles("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=network-profiles"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 1)
+                for value in ("Example / Guest", "Created", "02:30:00.000 local", "Last connected", "01:30:00.123 local"):
+                    self.assertIn(value, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.press("Enter")
+                dialog = page.locator("#record[open]")
+                dialog.wait_for()
+                for value in ("Recorded profile clocks", "DateLastConnected SYSTEMTIME", "Main hive SHA-256",
+                              "Undated snapshot", "Profile GUID", "Key last write FILETIME", "offset unknown"):
+                    self.assertIn(value, dialog.inner_text())
+                self.assertNotIn("OMIT_TOKEN", dialog.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(dialog.locator("#programPivot").is_hidden())
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                for key in ("n", "ArrowDown", "Enter"):
+                    page.keyboard.press(key)
+                self.assertEqual(page.input_value("#traceMode"), "network-profiles")
+                page.fill("#traceValue", "Example / Guest")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                for value in ("DateCreated SYSTEMTIME", "Main hive SHA-256", "Last connected", "No replay recorded"):
+                    self.assertIn(value, hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                select_profiles("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                matches = page.locator("#combinedRows details")
+                matches.first.wait_for()
+                self.assertIn("01:30:00.123 local", matches.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with page.expect_download() as download:
+                    page.press("#combinedJson", "Enter")
+                report = json.loads(download.value.path().read_bytes())
+                self.assertTrue(all(r["time"] is None and r["kind"] == "Windows network profiles"
+                                    for r in report["records"]))
+
     def test_windows_version_review(self):
         for width in (320, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:

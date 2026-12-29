@@ -72,6 +72,14 @@ test("APFS directory clocks distinguish parents and keep case text inert", () =>
                "2024-07-03<wbr>T09:46:40Z&lt;test&gt;");
 });
 
+test("profile clocks label local time and keep missing and inconsistent readings distinct", () => {
+  const labels=page.networkProfileLabels({DateCreated:"2025-11-02T01:30:00.123",
+    "DateCreated status":"Local · weekday mismatch","DateLastConnected status":"Missing"});
+  assert.equal(labels[0],"Created · 2025-11-02 01:30:00.123 local · weekday mismatch");
+  assert.equal(labels[1],"Last connected · Missing");
+  assert.doesNotMatch(labels.join(" "),/UTC|2025.*Z/);
+});
+
 test("older JSON revivers retain the integer spelling of SRUM counters", () => {
   const legacy = { ...page, JSON: {
     parse: (raw,revive) => revive ? JSON.parse(raw,(k,v)=>revive(k,v)) : JSON.parse(raw)

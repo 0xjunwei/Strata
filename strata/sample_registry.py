@@ -121,7 +121,7 @@ def amcache():
     }, timestamp=_time(9, 15, 0))
 
 
-def software(*, tasks=False, version=False):
+def software(*, tasks=False, version=False, profiles=False):
     keys = {
         PROFILE: {"ProfileImagePath": r"C:\Users\Casey"},
         RUN: {"ExampleMonitor": EXAMPLE},
@@ -130,6 +130,8 @@ def software(*, tasks=False, version=False):
         keys[r"Microsoft\Windows NT\CurrentVersion"] = {
             "ProductName": "Example Windows", "EditionID": "Professional", "InstallationType": "Client",
             "DisplayVersion": "24H2", "CurrentBuild": "26100", "CurrentBuildNumber": "26100", "UBR": 1234}
+    if profiles:
+        keys[NETWORK_KEY] = network_values()
     if tasks:
         cache = r"Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache"
         guid = "{D3425C13-15BA-46F3-8840-3D33A5821EB9}"
@@ -188,3 +190,17 @@ def pending_service():
     before, after = system(start=3, activity=True), system(activity=True)
     main = transaction_header(before, "SYSTEM", 61, 60) + before[512:]
     return main, transaction_log("SYSTEM", before, after, 60)
+
+
+NETWORK_KEY = r"Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles\{00000000-0000-4000-8000-000000000101}"
+
+
+def network_values(last_hour=1):
+    return {"ProfileName": "Example / Guest", "Category": 0,
+            "DateCreated": pack("<8H", 2025, 3, 0, 9, 2, 30, 0, 0),
+            "DateLastConnected": pack("<8H", 2025, 11, 0, 2, last_hour, 30, 0, 123),
+            "Description": "OMIT_TOKEN"}
+
+
+def network_profiles(*, last_hour=1):
+    return hive({NETWORK_KEY: network_values(last_hour)}, timestamp=_time(8, 50, 0))

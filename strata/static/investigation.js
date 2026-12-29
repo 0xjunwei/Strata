@@ -18,6 +18,7 @@ function investigationPanel(cases){
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
     ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
+    ["network-profiles","Windows · network profiles","Exact profile name or {GUID} (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
     ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)"],
@@ -117,6 +118,7 @@ function investigationPanel(cases){
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
       d["Name role"]?[d["Name role"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
+      r.kind==="Windows network profiles"?[...networkProfileLabels(d),d["Registry view"],d["Hive comparison"]]:
       release?versionLabels(r.kind,d):
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
       r.kind==="Linux journal export"?
@@ -146,7 +148,7 @@ function investigationPanel(cases){
       '<time>'+reviewTime(r.time)+'</time></div>'+
       '<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":d["Name role"]?"Configuration only":r.host || "Source computer unrecorded")+'</p>'+
       '<div class="traceTarget">'+literal(r.historical_path || r.path)+'</div>'+
-      (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(" · ")+'</p>':"")+
+      (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
       (release || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
       reviewSource({...r,observed:r.kind==="Linux lastlog2"?null:r.path,event})+'</article>';

@@ -298,7 +298,7 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. A fresh demo contains 84 synthetic timeline records, including 26 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 85 synthetic timeline records, including 26 Windows events and one Windows network profile. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
@@ -727,6 +727,19 @@ Open **Registry** in the demo. For a real investigation, import a disk or an ext
 4. **Order by → Latest key change** uses the [Registry key last-write time](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regqueryinfokeyw). Multiple values can share the same timestamp. The case timeline and exports keep these observations undated and preserve the key time in the record details. Time filters exclude undated records. CSV and JSON export the entire filtered selection, including each source locator and hive SHA-256.
 
 A zero key timestamp means the clock is unavailable. If the key FILETIME falls outside the supported UTC range, STRATA preserves its unsigned decimal value in record details and exports, warns in coverage and withholds comparison for that reader. Check any separate activity time on its own merits.
+
+### Review Windows network profiles
+
+Open a fresh demo or import a supported NTFS image or an extracted `SOFTWARE` hive. Keep its matching transaction logs together. Under **Case timeline → Activity → Windows network profiles**, clear UTC bounds. Open a row to inspect the key, profile GUID, recorded label, category code and both clock fields. **Combined timeline → Investigation → Windows · network profiles** compares exact, case-sensitive names or brace-delimited GUIDs. Leave the search blank for all profiles. Use a new case for older imports.
+
+```sh
+python -m strata trace ./host-a.sqlite ./host-b.sqlite --mode network-profiles --value "Example / Guest"
+```
+
+- Each row is one [NetworkList profile key](https://learn.microsoft.com/en-us/troubleshoot/windows-client/networking/domain-joined-machines-cannot-detect-domain-profile) under `Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles`. A label can change or repeat. It cannot establish the same network, host, Wi-Fi access point or user. These settings do not describe a live connection or its duration.
+- `DateCreated` and `DateLastConnected` are interpreted as local [SYSTEMTIME](https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-systemtime) values through milliseconds. Neither carries a UTC offset. Both stay outside the UTC sequence. Key last write is separate and can reflect changes to other values. Check original logs and host clock rules independently.
+- STRATA retains the 16 bytes of each supported binary clock as hex. It flags missing, all-zero, malformed and inconsistent readings. A weekday mismatch leaves the calendar fields visible. Review the main hive hash, replayed view and log hashes before comparing cases. The reader checks up to 4,096 profiles and 65,536 values in total, with up to 4,096 values per profile. Corruption, duplicates or limits can leave coverage incomplete.
+- Profile names can expose sensitive locations in findings and exports. AI previews mask the profile label even when paths are selected. Explicit citations may include a GUID in the Registry locator.
 
 ### Compare the main hive and transaction logs
 

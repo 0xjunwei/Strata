@@ -110,6 +110,7 @@ const hints = {
   "Linux systemd services":"Service file metadata only. Drop-ins, enabled state and execution are not inferred.",
   "Linux cron":"System cron entries. A configured schedule does not prove a run.",
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
+  "Windows network profiles":"Both profile clocks lack a UTC offset. A key last write can reflect other changes. Verify host and network independently. The profile name alone cannot identify a network or a user.",
   "Windows OS version":"Windows product labels can be stale. Verify the build numbers and UBR separately. A key timestamp cannot date installation.",
   "Linux OS release":"Compare declarations in /etc and /usr/lib separately. Verify the booted OS and check for containers.",
   "Linux hostname":"Static file setting. Question marks are unexpanded template characters. Check for overrides and containers.",
@@ -257,7 +258,7 @@ function registryLogFields(logs){
 }
 function reviewSource(row){
   const label=row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
-    ["Registry services","Windows computer names","Windows OS version"].includes(row.kind)?"Main hive SHA-256":
+    ["Registry services","Windows computer names","Windows OS version","Windows network profiles"].includes(row.kind)?"Main hive SHA-256":
     row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
   const fields={...row.event,...(row.kind==="Registry services"?row.service:{})};
   const details=Object.entries(fields).flatMap(([key,value])=>
@@ -482,6 +483,14 @@ function prefetchLabels(data){
     data["FILETIME status"]!=="Recorded UTC" && data["FILETIME status"],
     data["Run count"]!=null && "Recorded count "+data["Run count"]].filter(Boolean).map(esc);
 }
+function networkProfileLabels(data){
+  return [["DateCreated","Created"],["DateLastConnected","Last connected"]].map(([key,label])=>{
+    const status=data[key+" status"];
+    const stamp=data[key];
+    if(!stamp) return label+" · "+(status || "Unavailable");
+    return label+" · "+String(stamp).replace(/^(\d{4}-\d\d-\d\d)T/,"$1 ")+" local"+(status==="Local · weekday mismatch"?" · weekday mismatch":"");
+  });
+}
 function versionKind(kind){
   return ["Windows OS version","Linux OS release","macOS system version"].includes(kind);
 }
@@ -503,6 +512,8 @@ function eventLabel(e, related) {
   const context = [];
   let logon = "", isLogon = false;
   if(e.kind==="macOS privacy settings") context.push(...privacyLabels(JSON.parse(e.details)).map(esc));
+  const profile=e.kind==="Windows network profiles";
+  if(profile) context.push(...networkProfileLabels(JSON.parse(e.details)).map(esc));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
   if(e.kind==="Linux ext4 metadata") context.push(...ext4ClockContext(JSON.parse(e.details)));
@@ -592,7 +603,7 @@ function eventLabel(e, related) {
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
     '<small><bdi class="event-path">'+esc(e.historical_path || e.path)+'</bdi>'+
-    (context.length ? ' · '+context.join(" · ") : "")+'</small>';
+    (profile ? "<br>"+context.join("<br>") : context.length ? ' · '+context.join(" · ") : "")+'</small>';
 }
 let info, files=[], selected, mode="history", events=[], more=false, listRequest=0, eventRequest=0;
 async function api(route, params={}) {
@@ -757,6 +768,12 @@ function evidenceDetails(container, row, data, caseLabel) {
                  ["On-disk clock words",["Inode byte offset","i_extra_isize","Seconds offset in inode","Seconds word",
                                          "Extra offset in inode","Extra word","Epoch bits"]]);
   }
+  if(row.kind==="Windows network profiles"){
+    special.push(["Recorded profile clocks",["Time basis","DateCreated","DateCreated status","DateCreated SYSTEMTIME",
+                                            "DateLastConnected","DateLastConnected status","DateLastConnected SYSTEMTIME"]],
+                 ["SOFTWARE key",["Registry key","Value names","Key last write FILETIME","Key last write (UTC)",
+                                  "Key last write FILETIME status"]]);
+  }
   const scheduler=row.kind==="Windows events" && schedulerCode(data);
   if(scheduler){
     if(["107","108","109","110","118","119","153","322","324","325"].includes(scheduler))
@@ -906,7 +923,8 @@ function evidenceDetails(container, row, data, caseLabel) {
       }
     }
   }
-  const subject = transcript ? [] : row.kind==="Windows OS version" ?
+  const subject = transcript ? [] : row.kind==="Windows network profiles" ?
+    ["ProfileName","Profile GUID","Category code"].map(key=>[key,data[key]]) : row.kind==="Windows OS version" ?
     ["ProductName","DisplayVersion","EditionID","InstallationType","CurrentBuild","CurrentBuildNumber","UBR",
       "Registry key","Value names"].map(key=>[key,data[key]]) : row.kind==="Windows computer names" ? [
     ["Configured name",row.path],["Name role",data["Name role"]],["Control set",data["Control set"]],
@@ -940,7 +958,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
-  if(row.kind==="Windows OS version") subject.forEach(([key])=>shown.add(key));
+  if(row.kind==="Windows OS version" || row.kind==="Windows network profiles") subject.forEach(([key])=>shown.add(key));
   const combined=row.case_index!=null;
   const groups=[
     ["Main hive and replay",differences],
@@ -976,7 +994,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Source and verification",[
       ["Source",row.source], ["Record locator",row.locator],
       [browser?"Main database SHA-256":zone?"Stream SHA-256":
-        ["Registry services","Windows computer names","Windows OS version"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
+        ["Registry services","Windows computer names","Windows OS version","Windows network profiles"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
   container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+

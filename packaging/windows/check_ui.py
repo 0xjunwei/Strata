@@ -170,16 +170,20 @@ def check(exe, root, manager, url):
         listed, = (r for r in rows if r["name"] == "Receipts.zip")
         if len(rows) != 2 or listed["details"]["Attribute list FILEs"] != ["6:3", "10:2"]:
             raise RuntimeError("Incorrect extension FILE provenance or scoped export.")
+    with client.open(base + "timeline.json?activity=network-profiles&time_scope=undated", timeout=15) as response:
+        network, = json.load(response)["records"]
+        if network["time"] is not None or network["details"]["DateLastConnected"] != "2025-11-02T01:30:00.123":
+            raise RuntimeError("Incorrect NetworkList profile clock.")
     anchor = check_links(client, base)
     target = base + "#record="
     render(exe, root / "process-inspector", target + str(child["id"]),
-           (b'id="sessionQuery"', b'id="pidForm"', b"84 records", b'<strong dir="auto">Northwind</strong>',
+           (b'id="sessionQuery"', b'id="pidForm"', b"85 records", b'<strong dir="auto">Northwind</strong>',
             b'<input name="pid"', b'<option value="transcript">',
             b'<dialog id="record" open', b'<button id="pidPivot">', b'NewProcessId', b'0xcd0'))
     render(exe, root / "shortcut-inspector", target + str(anchor),
            (b'<dialog id="record" open', b'Budget Q1.xlsx', b'data-link-compare',
             b'Find related links', b'Shell Link tracker', b'LAB-DESK', b'Tracker file ID'))
-    print(f"{exe.name} rendered the 84-record demo. Session, PID, transcript, SYSTEM name, Defender, browser history, "
+    print(f"{exe.name} rendered the 85-record demo. Session, PID, transcript, SYSTEM name, Defender, browser history, "
           "stream and shortcut checks passed.")
 
 
