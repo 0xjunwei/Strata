@@ -525,10 +525,11 @@ def server(path=None, port=0, *, manager=None):
                             return self.respond(searches.action(view, args["job"], args["action"]))
                         if operation == "capture-check":
                             from . import capture_check
-                            required = set(args) - {"elf_signal", "elf_threads", "selection"}
+                            required = set(args) - {"elf_signal", "elf_threads", "minidump_threads", "selection"}
                             if (required != {"action", "capture"}
                                     or type(args.get("elf_signal", False)) is not bool
                                     or type(args.get("elf_threads", False)) is not bool
+                                    or type(args.get("minidump_threads", False)) is not bool
                                     or not isinstance(args["capture"], str)
                                     or not Path(args["capture"]).is_absolute()):
                                 raise ValueError("Choose a local capture with a full path.")
@@ -536,7 +537,8 @@ def server(path=None, port=0, *, manager=None):
                                 capture_check.validate_selection(args["selection"])
                             return self.respond(searches.start(view, capture_check.verify, source, args["capture"],
                                                                args.get("selection"), args.get("elf_signal", False),
-                                                               args.get("elf_threads", False)))
+                                                               args.get("elf_threads", False),
+                                                               args.get("minidump_threads", False)))
                         if operation == "disk-check":
                             from . import disk_check
                             if (set(args) != {"action", "file", "part", "expected"}

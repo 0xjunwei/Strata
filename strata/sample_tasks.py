@@ -208,13 +208,25 @@ def complete_dump(runs=((1, 1), (4, 2))):
     return bytes(buf)
 
 
-def minidump(*, wide=True, system_info=False, exception_address=None):
+def dump_thread_list(*records, extended=False):
+    """Synthetic (TID, stack base, byte count, RVA) records with ignored field markers."""
+    import struct
+
+    data = bytearray(struct.pack("<I", len(records)))
+    for tid, base, length, rva in records:
+        data += struct.pack("<I20sQII8s", tid, b"OMIT_TEB", base, length, rva, b"OMIT_CTX")
+        if extended:
+            data += b"OMIT_BACKING".ljust(16, b"\0")
+    return bytes(data)
+
+
+def minidump(*, wide=True, system_info=False, exception_address=None, threads=None, extended=False):
     """Synthetic memory list with two disjoint virtual ranges in descending order."""
     import struct
 
     first, second = b"OMIT_PAYLOAD!", b"ABC\r\nZ"
     high = 0xffff800000002000
-    count = 3 if exception_address is None else 4
+    count = 3 + int(exception_address is not None) + int(threads is not None)
     header = struct.pack("<4s5IQ", b"MDMP", 0x5678a793, count, 32, 0, 1700000000, 2 if wide else 0)
     if wide:
         records = struct.pack("<6Q", 2, 256, high, len(first), 0x4000, len(second))
@@ -224,6 +236,8 @@ def minidump(*, wide=True, system_info=False, exception_address=None):
     directory = struct.pack("<9I", 10, 13, 160, *system, 9 if wide else 5, len(records), 96)
     if exception_address is not None:
         directory += struct.pack("<III", 6, 168, 384)
+    if threads is not None:
+        directory += struct.pack("<III", 8 if extended else 3, len(threads), 576)
     data = (header + directory).ljust(96, b"\0") + records
     data = data.ljust(160, b"\0") + b"OMIT_COMMENT\0"
     if not wide:
@@ -237,4 +251,6 @@ def minidump(*, wide=True, system_info=False, exception_address=None):
         exception = struct.pack("<4IQQII", 1044, 0, 0xc0000005, 1, 0xffffffffffffffff, exception_address, 2, 0)
         exception += struct.pack("<QQ", 0, 0x4001) + b"OMIT_PARAMETERS".ljust(104, b"\0")
         data = data.ljust(384, b"\0") + exception + struct.pack("<II", 12, 552) + b"OMIT_CONTEXT"
+    if threads is not None:
+        data = data.ljust(576, b"\0") + threads
     return data

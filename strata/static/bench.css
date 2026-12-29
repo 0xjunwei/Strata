@@ -637,34 +637,35 @@
 .captureCheck form button[type=submit]{background:#194973;border-color:#194973;color:white}
 .captureCheck button:disabled{opacity:.55}
 .captureCheck .signalOpt label{margin-bottom:0}
-.captureCheck :is(#signalHelp,#threadHelp){margin:0 0 12px 24px;color:#425d76}
-/* Thread notes use aligned numeric columns with a citation under each disclosure. */
-.captureResult .elfThreads{container:threads / inline-size;background:white;margin:12px 0;font-variant-numeric:tabular-nums}
-.elfThreads .threadTools,.elfThreads .threadNav{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;padding:0}
-.elfThreads .threadTools label{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-height:36px;color:#213c56;font-weight:600;margin:0}
-.elfThreads .threadTools input[type=search]{font:14px var(--mono);width:15ch;max-width:100%;padding:7px;border:1px solid #8da6bc;border-radius:4px;min-height:36px}
-.elfThreads .threadNav{gap:6px;padding:8px 0;color:#455f78}
-.elfThreads .threadNav span{margin-right:auto}
-.elfThreads .threadList{padding:0;margin-bottom:8px}
-.elfThreads .threadFields,.elfThreads .threadHead{display:grid;grid-template-columns:1fr 1fr 1.45fr 1.65fr;gap:4px 12px}
-.elfThreads .threadHead{background:#edf3f8;font-size:12px;color:#36536d;padding:8px 32px 8px 8px}
-#inventory #families .elfThreads .threadList summary{display:grid;grid-template-columns:minmax(0,1fr) 16px;gap:8px;padding:8px;border-bottom:1px solid #dbe4ec;font:13px/1.5 var(--mono);color:#24415b;min-height:42px}
-.elfThreads .threadList summary::after{color:#245887}
-.elfThreads .threadFields>span:first-child{font-weight:700;color:#133d64}
-.elfThreads .threadFields small{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-.elfThreads .threadList summary:hover,.elfThreads .threadList details[open]{background:#f2f7fc}
-.elfThreads .threadList details code{display:block;padding:3px 8px}
-.elfThreads .threadFlag{color:#8b420d;font:600 13px/1.5 system-ui,sans-serif}
-.elfThreads summary .threadFlag{display:block;margin-top:4px}
+.captureCheck :is(#signalHelp,#threadHelp,#dumpThreadHelp){margin:0 0 12px 24px;color:#425d76}
+/* Thread records use aligned numeric columns with a citation under each disclosure. */
+.captureResult .threadReview{container:threads / inline-size;background:white;margin:12px 0;font-variant-numeric:tabular-nums}
+.threadReview .threadTools,.threadReview .threadNav{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;padding:0}
+.threadReview .threadTools label{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-height:36px;color:#213c56;font-weight:600;margin:0}
+.threadReview .threadTools input[type=search]{font:14px var(--mono);width:15ch;max-width:100%;padding:7px;border:1px solid #8da6bc;border-radius:4px;min-height:36px}
+.threadReview .threadNav{gap:6px;padding:8px 0;color:#455f78}
+.threadReview .threadNav span{margin-right:auto}
+.threadReview .threadList{padding:0;margin-bottom:8px}
+.threadReview .threadFields,.threadReview .threadHead{display:grid;grid-template-columns:1fr 1fr 1.45fr 1.65fr;gap:4px 12px}
+.threadReview .threadHead{background:#edf3f8;font-size:12px;color:#36536d;padding:8px 32px 8px 8px}
+#inventory #families .threadReview .threadList summary{display:grid;grid-template-columns:minmax(0,1fr) 16px;gap:8px;padding:8px;border-bottom:1px solid #dbe4ec;font:13px/1.5 var(--mono);color:#24415b;min-height:42px}
+.threadReview .threadList summary::after{color:#245887}
+.threadReview .threadFields>span:first-child{font-weight:700;color:#133d64}
+.threadReview .threadFields small{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.threadReview .threadList summary:hover,.threadReview .threadList details[open]{background:#f2f7fc}
+.threadReview .threadList details code{display:block;padding:3px 8px}
+.threadReview p strong{white-space:nowrap}
+.threadReview .threadFlag{text-wrap:balance;color:#8b420d;font:600 13px/1.5 system-ui,sans-serif}
+.threadReview summary .threadFlag{display:block;margin-top:4px}
 @container threads (max-width:610px){
- .elfThreads .threadHead{display:none}
- #inventory #families .elfThreads .threadList summary{padding:10px 0;align-items:start}
- .elfThreads .threadFields{grid-template-columns:1fr 1fr;gap:6px 8px}
- .elfThreads .threadFields small{display:block;position:static;clip-path:none;width:auto;height:auto;font:12px/1.5 system-ui,sans-serif;color:#465f78}
+ .threadReview .threadHead{display:none}
+ #inventory #families .threadReview .threadList summary{padding:10px 0;align-items:start}
+ .threadReview .threadFields{grid-template-columns:1fr 1fr;gap:6px 8px}
+ .threadReview .threadFields small{display:block;position:static;clip-path:none;width:auto;height:auto;font:12px/1.5 system-ui,sans-serif;color:#465f78}
 }
 @container threads (max-width:285px){
- .elfThreads .threadFields{display:block}
- .elfThreads .threadFields>span{display:flex;align-items:baseline;justify-content:space-between;gap:0 6px;flex-wrap:wrap;line-height:1.8}
+ .threadReview .threadFields{display:block}
+ .threadReview .threadFields>span{display:flex;align-items:baseline;justify-content:space-between;gap:0 6px;flex-wrap:wrap;line-height:1.8}
 }
 .captureResult .elfSignal{background:white;margin:12px 0}
 .captureResult .elfSignal h4 code{padding-bottom:0}

@@ -152,6 +152,8 @@ def main():
                         help="Review a Linux CORE/NT_SIGINFO note after capture and map verification")
     verify.add_argument("--elf-threads", action="store_true",
                         help="Review Linux CORE/NT_PRSTATUS IDs and signals on a verified process core")
+    verify.add_argument("--minidump-threads", action="store_true",
+                        help="Compare Windows minidump thread IDs and stack descriptors with the verified map")
     verify.add_argument("--whole-range", action="store_true",
                         help="Also hash all selected bytes in increasing address or file offset order. "
                              "Requires a range with complete file backing.")
@@ -190,7 +192,7 @@ def main():
         if selection:
             capture_check.validate_selection(selection)
         result = capture_check.verify(args.case, args.capture, selection or None, review_signal=args.elf_signal,
-                                      review_threads=args.elf_threads)
+                                      review_threads=args.elf_threads, review_minidump_threads=args.minidump_threads)
         sys.stdout.buffer.write(capture_check.export(result, args.format))
         if result["result"] != "Matched":
             raise SystemExit(1)
