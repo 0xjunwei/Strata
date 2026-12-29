@@ -130,6 +130,10 @@ def main():
     demo = commands.add_parser("demo", help="Parse synthetic raw artifacts and view the result")
     for cmd in (demo, view):
         cmd.add_argument("--port", type=int, default=0, help="Loopback port (default automatic)")
+    verify = commands.add_parser("verify-memory", help="Compare a local capture with its indexed segment map")
+    verify.add_argument("case", type=Path)
+    verify.add_argument("capture", help="Explicit path to the local capture to read and hash")
+    verify.add_argument("--format", choices=("csv", "json"), default="json")
     ranges = commands.add_parser("memory-map", help="List declared capture ranges and file coverage")
     ranges.add_argument("case", type=Path)
     ranges.add_argument("--format", choices=("csv", "json"), default="json",
@@ -147,6 +151,13 @@ def main():
         with closing(readonly(args.case)) as db:
             for chunk in review_clock.export(db, filters, args.format):
                 sys.stdout.buffer.write(chunk)
+        return
+    if args.command == "verify-memory":
+        from . import capture_check
+        result = capture_check.verify(args.case, args.capture)
+        sys.stdout.buffer.write(capture_check.export(result, args.format))
+        if result["result"] != "Matched":
+            raise SystemExit(1)
         return
     if args.command == "memory-map":
         from .manager import readonly

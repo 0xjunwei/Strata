@@ -725,6 +725,90 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(mapped["system_info_json"], outside["system_info_json"])
                 self.assertEqual(json.loads(mapped["system_info_json"])["architecture"], arch)
 
+    def test_verify_memory_capture(self):
+        from threading import Event
+        from strata import jobs, sample_tasks
+
+        def slow_check(*args, progress, stopped):
+            progress(1, "Hashing capture", 25)
+            timer = Event()
+            for _ in range(200):
+                if stopped():
+                    raise jobs.Cancelled
+                timer.wait(0.05)
+            raise ValueError("Expected a cancellation.")
+
+        root = self.case_file.parent
+        source = root / "selected.OMIT_PATH"
+        raw = sample_tasks.minidump()
+        source.write_bytes(raw)
+        dest = root / "capture.sqlite"
+        case.build(source, dest, fmt="memory", memory_os="windows")
+        original = dest.read_bytes()
+        copy = source.rename(root / "relocated.OMIT_PATH")
+        different = root / "different.OMIT_PATH"
+        different.write_bytes(raw[:-1]+b"!")
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                errors, requests = [], []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("request", lambda request: requests.append(request.url))
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                toggle = page.get_by_role("button", name="Verify capture…")
+                toggle.press("Enter")
+                form = page.locator("#captureForm")
+                field = form.get_by_label("Local capture path")
+                status = form.get_by_role("status")
+                self.assertTrue(field.evaluate("e=>e===document.activeElement"))
+                self.assertEqual(field.input_value(), "")
+                self.assertFalse(any("capture-check?" in req or req.endswith("/capture-check") for req in requests))
+                with patch("strata.manager.picker", return_value=str(copy)) as pick:
+                    form.get_by_role("button", name="Browse…").press("Enter")
+                    form.locator("input:enabled:not(:placeholder-shown)").wait_for()
+                    pick.assert_called_once_with("memory")
+                self.assertEqual(field.input_value(), str(copy))
+                field.press("Enter")
+                status.filter(has_text="Capture and map matched").wait_for()
+                result = form.locator(".captureResult")
+                self.assertIn("Segment headers · Matched", result.inner_text())
+                self.assertNotIn("OMIT_", result.inner_text())
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("csv", "json"):
+                    link = form.get_by_role("link", name="Export capture check as "+fmt.upper())
+                    with page.expect_download() as download:
+                        link.press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertNotIn(b"OMIT_", data)
+                    self.assertIn(b"Matched", data)
+                    self.assertIn(b"map_sha256", data)
+                    self.assertEqual(download.value.suggested_filename, "STRATA-capture-check."+fmt)
+                field.fill(str(different))
+                self.assertTrue(result.is_hidden())
+                form.get_by_role("button", name="Start verification").press("Enter")
+                status.filter(has_text="SHA-256 differs").wait_for()
+                self.assertIn("Segment headers · Not checked", result.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with patch("strata.capture_check.verify", slow_check):
+                    field.fill(str(copy))
+                    field.press("Enter")
+                    status.filter(has_text="Hashing capture · 25%").wait_for()
+                    form.get_by_role("button", name="Cancel").press("Enter")
+                    status.filter(has_text="Verification cancelled").wait_for()
+                    self.assertTrue(result.is_hidden())
+                    self.assertEqual(form.get_by_role("link").count(), 0)
+                self.assertFalse(any("OMIT_" in req for req in requests))
+                form.get_by_role("button", name="Clear").press("Enter")
+                self.assertEqual(field.input_value(), "")
+                self.assertTrue(result.is_hidden())
+                toggle.press("Enter")
+                self.assertTrue(form.is_hidden())
+                self.assertFalse(errors)
+        self.assertEqual(dest.read_bytes(), original)
+        self.assertEqual(copy.read_bytes(), raw)
+
     def test_map_check_and_failure(self):
         import sqlite3
         from strata import sample_tasks

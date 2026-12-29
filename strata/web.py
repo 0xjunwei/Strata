@@ -20,6 +20,7 @@ STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json",
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
         "memory-map.js": ("memory-map.js", "text/javascript"),
+        "capture-check.js": ("capture-check.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
         "bench.css": ("bench.css", "text/css"),
         "choices.js": ("choices.js", "text/javascript"),
@@ -147,7 +148,7 @@ def server(path=None, port=0, *, manager=None):
     if manager:
         assistant = Assistant()
         explorer = relationships.Explorer()
-        reviews = {name: jobs.Searches() for name in ("indicators", "leads", "investigation")}
+        reviews = {name: jobs.Searches() for name in ("indicators", "leads", "investigation", "capture-check")}
         library = notebook.Notebook(manager.library)
         demo = notebook.Notebook(Path(manager.temp.name))
 
@@ -289,13 +290,17 @@ def server(path=None, port=0, *, manager=None):
                         body = json.dumps(data, indent=2).encode("utf-8")
                     return self.download((body,), route)
                 if manager and source and route in ("indicators.json", "indicators.html", "leads.json", "leads.html",
-                                                       "investigation.json", "investigation.csv"):
+                                                       "investigation.json", "investigation.csv",
+                                                       "capture-check.json", "capture-check.csv"):
                     kind = route.split(".")[0]
                     params = parse_qs(urlsplit(self.path).query, max_num_fields=1)
                     try:
                         data = reviews[kind].report(match[1], params["job"][0])
                     except ValueError as error:
                         return self.respond({"error": str(error)}, status=409)
+                    if kind == "capture-check":
+                        from . import capture_check
+                        return self.download((capture_check.export(data, route.split(".")[1]),), route)
                     if route == "investigation.csv":
                         from .investigation import export_csv
                         return self.download((export_csv(data),), route)
@@ -419,7 +424,7 @@ def server(path=None, port=0, *, manager=None):
                 return self.mcp()
             try:
                 route = self.route()
-                match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(findings|indicators|leads|investigation|relationships|assistant/[a-z]+)", route)
+                match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(findings|indicators|leads|investigation|capture-check|relationships|assistant/[a-z]+)", route)
                 if not manager or not (match or route.startswith("api/")):
                     raise PermissionError
                 # JSON + a custom header disallow cross-site form submissions.
@@ -448,6 +453,12 @@ def server(path=None, port=0, *, manager=None):
                         searches = reviews[operation]
                         if args["action"] != "start":
                             return self.respond(searches.action(view, args["job"], args["action"]))
+                        if operation == "capture-check":
+                            from . import capture_check
+                            if (set(args) != {"action", "capture"} or not isinstance(args["capture"], str)
+                                    or not Path(args["capture"]).is_absolute()):
+                                raise ValueError("Choose a local capture with a full path.")
+                            return self.respond(searches.start(view, capture_check.verify, source, args["capture"]))
                         if operation == "investigation":
                             from . import investigation
                             peers = args.get("peers", [])

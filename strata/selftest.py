@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, investigation, lead_report, leads, log_coverage,
+from . import (__version__, boots, capture_check, case, clock, hosts, indicator_report, indicators, investigation, lead_report, leads, log_coverage,
                navigation, observables, origins, pids, programs, relationship_report, relationships, sample, sessions,
                task_process, tasks, timeline, zone_groups)
 from .manager import readonly
@@ -243,6 +243,9 @@ def _task_exports(root):
         source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True))
         dest = root / ("wide.sqlite" if wide else "list.sqlite")
         summary = case.build(source, dest, fmt="memory", memory_os="windows")
+        verified = capture_check.verify(dest, source)
+        check(verified["result"] == "Matched" and verified["segment_check"] == "Matched"
+              and "synthetic.dmp" not in str(verified), "Explicit capture comparison")
         with closing(readonly(dest)) as db:
             byte = case.memory_layout.lookup(db, address="0x4001")["lookup"]
             span = case.memory_layout.lookup(db, address="0x3fff", length="8")

@@ -45,6 +45,7 @@ test("ext4 clocks show whole seconds and unresolved status without interpreting 
                "All-zero creation field");
   assert.equal(page.ext4ClockContext({"Time status":"<synthetic>"}).join(""),"&lt;synthetic&gt;");
 });
+runInNewContext(readFileSync(join(__dirname, "../strata/static/capture-check.js"), "utf8"), page);
 
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
@@ -568,4 +569,18 @@ test("Map checks distinguish older cases and never render untrusted status text"
   assert.match(html,/Memory map unavailable/);
   assert.match(html,/&lt;synthetic&gt;/);
   assert.doesNotMatch(html,/Review segments|Map only|Checksum matched/);
+});
+
+test("Capture checks need a managed view and keep verdicts, hashes and downloads scoped", () => {
+  assert.equal(page.captureCheckControls(),"");
+  page.location.pathname="/token/view/case-id/";
+  assert.match(page.captureCheckControls(),/Start verification/);
+  page.location.pathname="/";
+  const html=page.captureCheckResult({result:"Map differs",case_sha256:"<bad>",segments:2,
+    layout:"<script>",checked_utc:"<date>",case_bytes:"275",capture_sha256_check:"Matched",
+    segment_check:"Different"},"job&unsafe");
+  assert.match(html,/saved map disagrees/);
+  assert.match(html,/job=job%26unsafe/);
+  assert.match(html,/Segment headers · Different/);
+  assert.doesNotMatch(html,/<bad>|<date>|<script>/);
 });

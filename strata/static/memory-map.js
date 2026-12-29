@@ -100,7 +100,7 @@ function memoryMapControls(role){
     '<label>Byte count<input name="count" maxlength="20" spellcheck="false" placeholder="1"></label>'+
     '<button type="submit">Locate</button></div><p>Leave the count blank for a single byte. Ends are inclusive.</p>'+
     '<output role="status"></output><section class="mapSelection" hidden aria-label="Range coverage"></section>'+
-    '</form><div hidden></div></section>';
+    '</form><div hidden></div></section>'+captureCheckControls();
 }
 
 function memoryNumber(raw){

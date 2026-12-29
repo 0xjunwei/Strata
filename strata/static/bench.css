@@ -482,3 +482,22 @@
 .reviewSource dt{color:#485e73;font-size:12px;font-weight:550}
 .reviewSource dd{margin:1px 0 0;color:#243e57;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .reviewSource dd+dt{margin-top:9px}
+
+.clockSource .captureCheck{min-width:0;margin:0 0 8px;overflow-wrap:anywhere}
+.captureCheck button{min-height:38px;padding:8px 12px;margin:0 8px 6px 0;border-radius:5px;background:#e7eff8;color:#153d65;font-weight:600}
+.captureCheck form{padding:14px;background:#f0f5fa;border-radius:6px;color:#304a63}
+.captureCheck :focus-visible{outline:2px solid #2866a6;outline-offset:2px;scroll-margin:80px}
+.captureCheck p{margin:0 0 10px}
+.captureCheck [role=status]:empty{display:none}
+.captureCheck [role=status]:not(:empty){margin:10px 0 4px;font-size:14px;font-weight:650}
+.capturePick{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:14px 0}
+.capturePick label{display:grid;gap:5px;flex:1 1 270px;min-width:0;font-weight:600}
+.capturePick input{height:38px;width:100%;min-width:0;padding:0 9px;background:white;border:1px solid #829bb5;color:#163c5e;border-radius:5px;font:13px var(--mono)}
+.captureCheck form button{background:white;border:1px solid #bdccdb;margin-bottom:0}
+.captureCheck form button[type=submit]{background:#194973;border-color:#194973;color:white}
+.captureCheck button:disabled{opacity:.55}
+.captureCheck form>div:not(.captureResult){display:flex;flex-wrap:wrap;gap:8px}
+.captureCheck form button{margin:0}
+.captureResult{margin-top:8px;padding-top:12px;border-top:1px solid #d1deea}
+.captureResult code{padding-bottom:10px}
+.captureResult p:last-child{margin-bottom:0}

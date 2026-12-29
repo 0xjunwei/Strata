@@ -1385,6 +1385,7 @@ function coverage(){
       (sources.length?(k==="Zone.Identifier"?zoneInventory(sources,n):sources.map(coverageSource).join("")):
         '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
   }).join("");
+  setupCaptureCheck();
   assess();
 }
 function assess(){

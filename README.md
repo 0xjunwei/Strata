@@ -420,7 +420,24 @@ Open **Evidence coverage → Memory observations → Review segments**. STRATA c
 - **Structure only** means the case predates map checksums. STRATA checks the available fields without adding any to the saved case. Older maps can lack coordinates for skipped headers and auxiliary streams.
 - **Check map** means the index or its report failed validation. Lookup and map exports are unavailable. Verify the original capture and the case, then reimport separately if necessary. Other observations remain available. Independently check any saved addresses in them.
 
-These checks detect internal inconsistencies. The checksum is stored in the same case and cannot authenticate it or detect coordinated changes to both the data and checksum. The review never reopens the capture. Verify the capture SHA-256 independently.
+These checks detect internal inconsistencies. The checksum is stored in the same case and cannot authenticate it or detect coordinated changes to both the data and checksum. Reviewing the saved map never reopens the capture.
+
+### Compare a memory capture with the saved map
+
+In the desktop workbench, open **Evidence coverage → Memory observations → Verify capture…**. Use **Browse…** or enter the full path to a local file, then choose **Start verification**. Select the original or a relocated copy on trusted local storage without symbolic links. STRATA never selects a path from case metadata. The standalone viewer and AI tools cannot start this check.
+
+STRATA checks the size first. If it matches, STRATA reads the entire file in chunks to compare SHA-256. This can take time on large captures. After a hash match, it decodes the headers again and compares the saved segment fields, including offsets. A hash match with **Map differs** warrants independent review of the saved coordinates and decoder version. A match cannot establish acquisition completeness or case authenticity.
+
+**Cancel** discards an unfinished check. Export a completed check as CSV or JSON before clearing it, choosing another file or leaving the page. The report includes the check time in UTC, STRATA version, case-recorded hashes, size and comparison results. It omits paths, payload bytes and the hash of any mismatched file. Keep the report private.
+
+The CLI prints JSON by default and exits successfully only for a match.
+
+```sh
+python -m strata verify-memory ./dump.sqlite ./dump.dmp
+python -m strata verify-memory ./dump.sqlite ./dump.dmp --format csv
+```
+
+Use a closed case with a valid indexed segment map. Flat captures without a map cannot be checked this way. Older maps are compared using the fields they recorded. The case and capture are read only.
 
 ### Check a memory range
 
