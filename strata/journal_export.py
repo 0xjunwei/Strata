@@ -1,0 +1,139 @@
+"""Selected metadata from systemd Journal Export Format. Never parse message bodies."""
+from datetime import datetime, timedelta
+import re
+
+KIND = "Linux journal export"
+ACTION = "Journal entry recorded"
+BASIS = "__REALTIME_TIMESTAMP · journal reception · Unix microseconds UTC"
+CONTEXT = "Verify the source and boot independently. A journal entry alone cannot establish execution."
+FIELDS = ("System unit", "Boot ID", "Transport", "Monotonic microseconds", "Source Unix microseconds",
+          "Entry bytes", "Reception fields", "Reception samples")
+MAX_ENTRIES = 250_000
+MAX_FIELDS = 1024
+MAX_LINE = 64 * 1024
+MAX_ENTRY = 8 * 1024 * 1024
+MAX_BYTES = 256 * 1024 * 1024
+_REALTIME = b"__REALTIME_TIMESTAMP"
+_CLOCKS = {_REALTIME, b"__MONOTONIC_TIMESTAMP", b"_SOURCE_REALTIME_TIMESTAMP"}
+_SELECTED = _CLOCKS | {b"_SYSTEMD_UNIT", b"_BOOT_ID", b"_TRANSPORT"}
+_UNIT = re.compile(rb"[A-Za-z0-9_@.:-]{1,247}\.(?:service|scope|slice|socket|timer|mount|automount|path|target|device|swap)")
+_TRANSPORTS = {b"audit", b"driver", b"syslog", b"journal", b"stdout", b"kernel"}
+
+
+class _FramingError(ValueError):
+    """Only constant, non-evidence messages may be displayed."""
+
+
+def _entry(stream, start, check):
+    # Bound memory even for repeated fields. Retain only the first two reception samples.
+    values, counts = {}, {}
+    for index in range(MAX_FIELDS + 1):
+        check()
+        remaining = min(start + MAX_ENTRY, MAX_BYTES) - stream.tell()
+        if remaining <= 0:
+            if not index and not stream.read(1):
+                return None
+            raise _FramingError("Entry or input byte limit reached")
+        line = stream.readline(min(MAX_LINE + 1, remaining))
+        if not line and not index:
+            return None
+        if not line.endswith(b"\n") or len(line) > MAX_LINE:
+            raise _FramingError("Incomplete or oversized field")
+        end = stream.tell()
+        if line == b"\n":
+            return values, counts, end - start
+        if index == MAX_FIELDS:
+            raise _FramingError("Field count limit reached")
+        name, delimiter, value = line[:-1].partition(b"=")
+        if not re.fullmatch(rb"[A-Z_][A-Z0-9_]{0,63}", name):
+            raise _FramingError("Invalid field name")
+        if not delimiter:
+            # A binary payload may itself contain complete, plausible journal entries.
+            # Never search its contents for delimiters or attempt to resynchronize.
+            if remaining - len(line) < 8:
+                raise _FramingError("Binary length exceeds the byte limit")
+            size = stream.read(8)
+            if len(size) != 8:
+                raise _FramingError("Truncated binary length")
+            length = int.from_bytes(size, "little")
+            stop = stream.tell() + length + 1
+            if stop - start > MAX_ENTRY or stop > MAX_BYTES:
+                raise _FramingError("Binary field exceeds the byte limit")
+            while length:
+                check()
+                chunk = stream.read(min(length, MAX_LINE))
+                if not chunk:
+                    raise _FramingError("Truncated binary field")
+                length -= len(chunk)
+            if stream.read(1) != b"\n":
+                raise _FramingError("Missing binary terminator")
+        if name in _SELECTED:
+            counts[name] = counts.get(name, 0) + 1
+            if counts[name] <= (2 if name == _REALTIME else 1):
+                values.setdefault(name, []).append(value if delimiter and len(value) <= 255 else None)
+
+
+def _number(raw):
+    if raw and re.fullmatch(rb"[0-9]{1,20}", raw) and int(raw) < 1 << 64:
+        return raw.decode("ascii")
+
+
+def _reception(meta, samples, count):
+    meta["Reception fields"] = count
+    if count == 0:
+        return None, "Missing"
+    if count > 1:
+        recorded = [n for raw in samples if (n := _number(raw)) is not None]
+        if recorded:
+            meta["Reception samples"] = ", ".join(recorded)
+        return None, "Repeated"
+    raw = _number(samples[0])
+    if raw is None:
+        return None, "Invalid"
+    meta["Recorded timestamp"] = raw
+    seconds, micros = divmod(int(raw), 1_000_000)
+    try:
+        moment = datetime(1970, 1, 1) + timedelta(seconds=seconds)
+    except OverflowError:
+        return None, "Outside UTC range"
+    return moment.isoformat(timespec="seconds") + f".{micros:06d}0Z", "Recorded UTC"
+
+
+def read(stream, emit, warn, *, check):
+    for index in range(1, MAX_ENTRIES + 1):
+        start = stream.tell()
+        loc = f"Entry {index} · byte offset {start}"
+        try:
+            entry = _entry(stream, start, check)
+        except _FramingError as error:
+            warn(f"{loc} · {error}. Stopped before this entry.")
+            return
+        if entry is None:
+            return
+        values, counts, size = entry
+        if not counts:
+            warn(loc + " · no supported journal metadata. Entry skipped.")
+            continue
+        meta = {"Time basis": BASIS, "Precision": "Microseconds", "Record number": index,
+                "Byte offset": start, "Entry bytes": size, "Context": CONTEXT}
+        when, status = _reception(meta, values.get(_REALTIME, ()), counts.get(_REALTIME, 0))
+        meta["Time status"] = status
+        if when is None:
+            warn(loc + " · " + status + " reception timestamp. Entry undated.")
+        for key, label in ((b"_SYSTEMD_UNIT", "System unit"), (b"_TRANSPORT", "Transport"),
+                           (b"_BOOT_ID", "Boot ID"), (b"__MONOTONIC_TIMESTAMP", "Monotonic microseconds"),
+                           (b"_SOURCE_REALTIME_TIMESTAMP", "Source Unix microseconds")):
+            if key not in values:
+                continue
+            raw = values[key][0] or b""
+            if counts[key] == 1 and (
+                    key in _CLOCKS and _number(raw) is not None
+                    or key == b"_SYSTEMD_UNIT" and _UNIT.fullmatch(raw)
+                    or key == b"_TRANSPORT" and raw in _TRANSPORTS
+                    or key == b"_BOOT_ID" and re.fullmatch(rb"[0-9a-fA-F]{32}", raw) and int(raw, 16)):
+                meta[label] = raw.decode("ascii")
+            else:
+                warn(loc + " · repeated or unsupported " + label + " omitted")
+        emit(meta.get("System unit", f"Journal entry {index}"), ACTION, loc, meta, time=when)
+    if stream.read(1):
+        warn("Journal entry limit reached. Remaining entries omitted.")

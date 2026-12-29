@@ -80,6 +80,11 @@ def _unix_folders(root):
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    journal = investigation.scan(paths, "linux", "00112233445566778899aabbccddeeff")["records"]
+    check(len(journal) == 1 and journal[0]["time"] == "2025-01-01T00:00:00.1234560Z"
+          and journal[0]["details"]["Monotonic microseconds"] == "123456"
+          and journal[0]["locator"] == "Entry 1 · byte offset 0" and "OMIT_TOKEN" not in str(journal),
+          "Linux journal reception time, boot scope and exclusions")
     releases = investigation.scan(paths, "releases")["records"]
     settings = investigation.scan(paths, "hostnames", "lab-node.example")["records"]
     check({r["kind"] for r in settings} == set(unix_artifacts.HOSTNAMES)

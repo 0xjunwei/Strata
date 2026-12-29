@@ -373,6 +373,9 @@
 .clockSource.memorySource code{overflow-wrap:anywhere;line-height:1.55;margin:0}
 .clockSource ul.warning{padding-inline-start:20px;line-height:1.55}
 .clockSource .warning li+li{margin-top:6px}
+.clockSource.journalSource{line-height:1.55;gap:4px;overflow-wrap:anywhere}
+.journalSource>code bdi{display:inline-block;vertical-align:top;max-width:100%}
+@media(max-width:540px){.journalSource>code bdi{max-width:min(100%,32ch)}}
 .clockSource .clockBasis{margin:12px 0 4px;color:#304a63;line-height:1.55}
 .clockSource .clockCounts{display:flex;flex-wrap:wrap;gap:4px 18px;padding:0;margin:0;list-style:none;color:#203c58;line-height:1.6}
 .clockSource .clockCounts strong{font-variant-numeric:tabular-nums}

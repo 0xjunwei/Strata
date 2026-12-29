@@ -35,7 +35,8 @@ USERASSIST = "UserAssist"
 BAM = "BAM/DAM"
 AMCACHE = "Amcache"
 TRANSCRIPTS = transcripts.KIND
-CLOCK_FIELDS = {TRANSCRIPTS: "transcript_clock", transfers.KIND: "transfer_clock", firewall.KIND: "firewall_clock"}
+CLOCK_FIELDS = {unix_artifacts.JOURNAL: "journal_clock",
+                TRANSCRIPTS: "transcript_clock", transfers.KIND: "transfer_clock", firewall.KIND: "firewall_clock"}
 TASK_XML = "Task definitions"
 TASK_CACHE = "Registry TaskCache"
 SERVICES = "Registry services"
@@ -732,10 +733,10 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 else:
                     clock_basis.update({key: meta[key] for key in
                                         ("Time basis", "IANA zone", "Timezone database") if key in meta})
-                    fixed = firewall_offset if kind == firewall.KIND else transcript_offset
+                    fixed = {firewall.KIND: firewall_offset, TRANSCRIPTS: transcript_offset}.get(kind)
                     if fixed is not None:
                         clock_basis["UTC offset"] = fixed
-            status = meta["Time status" if kind == transfers.KIND else "Local time status"]
+            status = meta["Time status" if kind in (transfers.KIND, unix_artifacts.JOURNAL) else "Local time status"]
             clock_counts[status] = clock_counts.get(status, 0) + 1
         if comparison:
             comparison.observe(row_id, path, action, locator, meta, time)

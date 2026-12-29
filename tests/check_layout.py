@@ -1224,11 +1224,77 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_journal_clocks_and_unit_trace(self):
+        from strata import sample_unix
+
+        src = self.case_file.parent / "logs"
+        sample_unix.put(src, "journal.export", sample_unix.JOURNAL)
+        dest = src.with_suffix(".sqlite")
+        source, = case.build(src, dest)["sources"]
+        other = self.case_file.parent / "earlier"
+        sample_unix.put(other, "node.journal-export",
+                        sample_unix.JOURNAL.replace(b"1735689600123456", b"1735689600123455"))
+        second = other.with_suffix(".sqlite")
+        case.build(other, second)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Linux journal export").press("Enter")
+                card = page.locator(".clockSource").filter(has_text=source["sha256"])
+                card.wait_for()
+                for label in ("1 dated · 1 undated", "Recorded UTC 1", "Missing 1", "Entry 2", "reception"):
+                    self.assertIn(label, card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "timeline")
+                row = page.locator("#results button.event").filter(has_text="example.service").first
+                row.wait_for()
+                self.assertIn("Reception UTC", row.inner_text())
+                self.assertIn("Missing reception time", page.inner_text("#results"))
+                self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                row.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for label in ("1735689600123456", "Source Unix microseconds", "Boot ID", "Entry 1"):
+                    self.assertIn(label, record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("l")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "linux")
+                page.fill("#traceValue", "example.service")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows")
+                rows.locator("article").nth(1).wait_for()
+                rows.locator("summary").first.press("Enter")
+                for label in ("Monotonic 123456 µs", "Missing", source["sha256"], "Entry 1"):
+                    self.assertIn(label, rows.inner_text())
+                self.assertNotIn("OMIT_TOKEN", page.inner_text("body"))
+                self.assertTrue(rows.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.locator("#investigation summary").first.press("Enter")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                page.press("#combinedRun:enabled", "Enter")
+                merged = page.locator("#combinedRows")
+                merged.locator("details").nth(3).wait_for()
+                self.assertEqual(merged.inner_text().count("Reception UTC"), 2)
+                self.assertEqual(merged.inner_text().count("Missing reception time"), 2)
+                self.assertTrue(merged.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_linux_and_mac_trace(self):
         from strata.sample_unix import fixtures
 
         for folder, option, target, expected in zip(fixtures(self.case_file.parent),
-                ("Linux · logins, services and cron", "macOS · Safari, launchd and system records"), ("River", "org.example.demo"),
+                ("Linux · journal, logins, services and cron", "macOS · Safari, launchd and system records"), ("River", "org.example.demo"),
                 ("SSH authentication accepted", "launchd job configured")):
             path = folder.with_suffix(".sqlite")
             case.build(folder, path)

@@ -28,6 +28,16 @@ test("Minidump coverage distinguishes absent, conflicting and unindexed systems"
   assert.doesNotMatch(html,/<unsafe>/);
 });
 
+test("Journal labels keep reception distinct from transport and boot-relative time", () => {
+  const render=status=>page.journalContext({"Time status":status,"Monotonic microseconds":"9911",
+    Transport:"<test>"}).join(" ");
+  assert.match(render("Recorded UTC"),/Reception UTC Transport &lt;test&gt;/);
+  assert.match(render("Repeated"),/Repeated reception time/);
+  assert.match(render("Missing"),/Missing reception time/);
+  assert.match(render("Outside UTC range"),/Reception outside UTC range/);
+  assert.doesNotMatch(render("<invalid>"),/9911|<test>|<invalid>/);
+});
+
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
   const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");

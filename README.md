@@ -30,6 +30,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
 | Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
+| Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
 | Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
@@ -105,6 +106,26 @@ python -m strata trace ./linux.sqlite ./mac.sqlite --mode packages
 python -m strata trace ./linux.sqlite --mode packages --value example-tool --format csv
 python -m strata trace ./mac.sqlite --mode packages --value org.example.helper
 python -m unittest tests.test_package_history
+```
+
+### Review Linux journal exports
+
+Use **New case → Artifact folder** with an existing binary-safe [Journal Export Format](https://systemd.io/JOURNAL_EXPORT_FORMATS/) file named `journal.export` or ending in `.journal-export`. Preserve its original bytes, including LF separators and binary lengths. Supported ext4 images can contain these exports too. Native `.journal` files, JSON output and console text require a separate export. STRATA never invokes journalctl or consults the running system.
+
+Open **Evidence coverage → Linux journal export** to compare dated and undated counts and inspect warnings. Cite the export SHA-256, entry number, zero-based byte offset and entry length. These identify a location in the export. Keep the original journal and export procedure separately. In the combined timeline, use the Linux investigation search for an exact system unit or 32-digit hexadecimal boot ID. Verify the source and boot independently before comparing entries.
+
+| [Journal field](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) | Interpretation |
+| --- | --- |
+| `__REALTIME_TIMESTAMP` | Journal reception in Unix microseconds. Only a single valid text value enters UTC order. Missing, repeated, invalid and out-of-range values stay undated. For duplicates, the record gives the count and valid decimal samples from the first two fields. |
+| `_SOURCE_REALTIME_TIMESTAMP` | Source Unix microseconds, retained separately even when reception time is missing. |
+| `__MONOTONIC_TIMESTAMP` and `_BOOT_ID` | Boot-relative microseconds and a boot identifier. Compare monotonic readings only within an independently verified boot. |
+| `_SYSTEMD_UNIT` and `_TRANSPORT` | Selected plain unit names and transport labels. A unit label alone cannot prove execution, process identity or host identity. |
+
+The reader skips binary values by declared length. It excludes messages, command lines, cursor strings, host names, machine IDs and PIDs. Explicit AI detail sharing can expose boot IDs and unit names. Unsupported or repeated optional metadata is omitted with a warning. An entry needs at least one selected field and a terminating blank line. Broken framing stops parsing before the damaged entry. Earlier complete entries remain available. Limits per export are 250,000 entries and 256 MiB of parsing, with 1,024 fields, 8 MiB per entry and 64 KiB per text line. The full export is hashed. The ext4 reader additionally limits individual files to 64 MiB.
+
+```sh
+python -m strata trace ./linux.sqlite --mode linux --value example.service
+python -m unittest tests.test_journal_export
 ```
 
 ### Inspect an ext4 volume

@@ -10,7 +10,7 @@ function investigationPanel(cases){
     ["tcp","TCP endpoint","Address and port"],["task","Scheduled task","Full task name"],
     ["service","Service","Service name"],["registry","Registry","Registry key"],
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
-    ["linux","Linux · logins, services and cron","Exact user, UID 42, host, IP or name (optional)"],
+    ["linux","Linux · journal, logins, services and cron","Exact unit, boot ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
     ["macos","macOS · Safari, launchd and system records","Exact web host, label, agent or name (optional)"],
@@ -119,6 +119,8 @@ function investigationPanel(cases){
       d["Name role"]?[d["Name role"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
       release?versionLabels(r.kind,d):
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
+      r.kind==="Linux journal export"?
+      [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
       r.kind==="macOS Safari history"?
       ["Visit "+d["Visit ID"],d.Scheme,d["Host status"],
        d["Load successful flag"]==="0" && "Load flagged unsuccessful",

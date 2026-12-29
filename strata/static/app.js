@@ -102,6 +102,7 @@ const hints = {
   "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
   "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
+  "Linux journal export":"Journal reception times only. Verify boot IDs and system clocks independently. Messages and arguments are omitted. A unit label does not prove execution.",
   "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
   "Linux login accounting":"Selected Linux 384-byte little-endian wtmp and btmp records. Verify the layout. Compare adjacent wtmp clock markers in Clock changes.",
   "Linux lastlog":"Latest recorded slot per numeric UID, using the 292-byte little-endian layout. Verify the account and session independently.",
@@ -377,6 +378,13 @@ function serviceLabels(data){
   if(data.SubjectUserName) labels.push("Installing subject · "+data.SubjectUserName);
   return labels;
 }
+function journalContext(data){
+  const status=data["Time status"];
+  const clock=status==="Recorded UTC"?"Reception UTC":
+    status==="Outside UTC range"?"Reception outside UTC range":
+    ["Missing","Invalid","Repeated"].includes(status)?status+" reception time":"Unresolved reception time";
+  return [clock,data.Transport && "Transport "+esc(data.Transport)].filter(Boolean);
+}
 function firewallContext(data){
   const items=[];
   if(data.Direction) items.push(esc(data.Direction));
@@ -473,6 +481,7 @@ function eventLabel(e, related) {
   const context = [];
   let logon = "", isLogon = false;
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
+  if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
   if(e.kind==="PowerShell transcripts") context.push(...transcriptContext(JSON.parse(e.details)));
   if(shortcutKind(e.kind)){
@@ -550,7 +559,7 @@ function eventLabel(e, related) {
     const parent = JSON.parse(e.details)["Parent reference"];
     if (parent) context.push("Parent "+esc(parent));
   }
-  if (related && !isLogon && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && !shortcutKind(e.kind))
+  if (related && !isLogon && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -1045,7 +1054,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=nonFile || e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
+  $("pivot").hidden=nonFile || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";
@@ -1148,12 +1157,13 @@ function browserInventory(s,issues){
     (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
 }
 function sourceClockCoverage(s){
-  const clock=s.transcript_clock || s.transfer_clock || s.firewall_clock;
+  const clock=s.transcript_clock || s.transfer_clock || s.firewall_clock || s.journal_clock;
   if(!clock?.basis || !clock.counts) return "";
   const {basis,counts}=clock;
   const policy=[basis["Time basis"],basis["IANA zone"],basis["Timezone database"],basis["UTC offset"]]
     .filter(Boolean).map(esc).join(" · ");
   const statuses=["Unique","Fixed offset","Undated","Ambiguous","Skipped","Outside UTC range",
+    "Recorded UTC","Missing","Repeated","Invalid",
     "Inferred UTC","No same-day reference","Insufficient independent references","Conflicting years"]
     .filter(key=>Number.isSafeInteger(counts[key]) && counts[key]>0);
   if(statuses.reduce((n,key)=>n+counts[key],0)!==s.n)
@@ -1181,11 +1191,12 @@ function minidumpSystem(report){
       "Product type "+field(info.product_type),"Platform ID "+field(info.platform_id))+locator);
 }
 function coverageSource(s){
-  if(s.memory_run || ["PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  if(s.memory_run || ["Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
     const sourceClass=s.memory_run?"clockSource memorySource":
+      s.kind==="Linux journal export"?"clockSource journalSource":
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
     const report=s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream").map(([label,value])=>

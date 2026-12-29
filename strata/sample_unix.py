@@ -28,6 +28,12 @@ INSTALL = {"displayName": "Example Tools", "displayVersion": "2.1", "processName
 HISTORY = plistlib.dumps([INSTALL], fmt=plistlib.FMT_BINARY)
 
 
+JOURNAL = (b"__REALTIME_TIMESTAMP=1735689600123456\n__MONOTONIC_TIMESTAMP=123456\n"
+           b"_SOURCE_REALTIME_TIMESTAMP=1735689600123450\n_BOOT_ID=00112233445566778899aabbccddeeff\n"
+           b"_TRANSPORT=journal\n_SYSTEMD_UNIT=example.service\nMESSAGE=OMIT_TOKEN\n\n"
+           b"_SYSTEMD_UNIT=example.service\n__MONOTONIC_TIMESTAMP=987654\n_CMDLINE=OMIT_TOKEN\n\n")
+
+
 def put(root, name, data):
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,6 +73,7 @@ def safari(path):
 
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
+    put(linux, "journal.export", JOURNAL)
     put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")
     put(mac, "Library/Preferences/SystemConfiguration/preferences.plist", plistlib.dumps({
         "System": {"System": {"ComputerName": "Lab Desk", "HostName": "lab-node.example"},

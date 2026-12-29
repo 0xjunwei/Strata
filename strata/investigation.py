@@ -137,6 +137,8 @@ def _match(mode, key, row, data):
         if kind == case.unix_artifacts.LASTLOG2:
             values = {"User": data.get("User"), "Remote host": data.get("Remote host"), "Source": row[10]}
             return {role: value for role, value in values.items() if value == key}
+        if kind == case.unix_artifacts.JOURNAL:
+            return {label: key for label in ("System unit", "Boot ID") if data.get(label) == key}
         if kind in case.unix_artifacts.RELEASES:
             return {label: value for label, value in data.items()
                     if label in case.unix_artifacts.os_release.FIELDS and value == key}
@@ -466,7 +468,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    "Numeric IDs alone cannot establish a user, a process lifetime or a cross-host link.")
     if mode in case.unix_artifacts.PLATFORMS:
         limits = ("Compare each source and host. UTC bounds exclude undated observations. " +
-                  ("Authentication alone does not prove a session. Cron and service settings do not prove execution."
+                  ("Verify journal reception times and boot IDs separately. Authentication alone does not prove a session. "
+                   "Journal entries, cron and service settings do not prove execution."
                    if mode == "linux" else
                    "Quarantine records and launchd settings do not prove execution. Check the original database for WAL changes."))
     if mode in ("ext4", "apfs"):
