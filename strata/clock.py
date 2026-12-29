@@ -139,12 +139,12 @@ def _coverage(db, notices):
 
 def _selection(db, args):
     scope = args.get("scope", "windows")
-    journal = scope == "journal"
-    linux = scope in ("wtmp", "journal")
+    journal = scope in ("journal", "journal-source")
+    linux = scope == "wtmp" or journal
     allowed = {"scope", "direction", "source" if linux else "host", "order", "offset", "minimum"}
     if journal:
         allowed.add("boot")
-    if scope not in ("windows", "wtmp", "journal") or set(args) - allowed:
+    if (not linux and scope != "windows") or set(args) - allowed:
         raise ValueError("Unknown clock filter.")
     direction, host = args.get("direction", ""), args.get("host", "")
     order, offset = args.get("order", ""), args.get("offset", 0)
@@ -168,8 +168,9 @@ def _selection(db, args):
         boot = args.get("boot", "")
         if boot != "" and not journal_clock.valid_boot(boot):
             raise ValueError("Enter a nonzero 32-digit hexadecimal boot ID.")
-        reader, columns = (journal_clock, _SELECT) if journal else (wtmp_clock, _COLUMNS)
-        for row, micros in reader.comparisons(db, columns, notices, MAX_ROWS, MAX_BYTES):
+        reader = {"journal-source": journal_clock.source_comparisons, "journal": journal_clock.comparisons,
+                  "wtmp": wtmp_clock.comparisons}[scope]
+        for row, micros in reader(db, _SELECT if journal else _COLUMNS, notices, MAX_ROWS, MAX_BYTES):
             if source not in row["source"].casefold() or boot and boot != row["boot_id"]:
                 continue
             delta = micros * 10 if micros is not None else None
@@ -221,24 +222,33 @@ def _selection(db, args):
 
 
 def _results(args, rows, notices, offset, order, *, linux=False):
+    origin = args.get("scope") == "journal-source"
+
     def sort_key(pair):
         r, change = pair
-        stamp = (r["previous"] or r["current"]) if linux else r["time"]
-        key = (r["previous_id"] or r["current_id"]) if linux else r["id"]
+        if origin:
+            stamp, key = r["reception_utc"], r["id"]
+        elif linux:
+            stamp, key = r["previous"] or r["current"], r["previous_id"] or r["current_id"]
+        else:
+            stamp, key = r["time"], r["id"]
         logged = (stamp is None, stamp, key)
         return logged if order == "time" else (change is None, -abs(change or 0), *logged)
 
     matches = [row for row, _ in sorted(rows, key=sort_key)]
     totals = Counter(r["direction"] for r in matches)
-    journal = args.get("scope") == "journal"
+    journal = origin or args.get("scope") == "journal"
     counts = {k: totals[k] for k in (journal_clock.DIRECTIONS if journal else DIRECTIONS)}
-    if linux:
+    if origin:
+        counts["comparable"] = len(matches) - counts["unknown"]
+    elif linux:
         counts["paired"] = sum(bool(r["previous_id"] and r["current_id"]) for r in matches)
     else:
         counts["paired"] = sum(bool(r["peer_count"]) for r in matches)
     if matches and not all(r["sha256"] for r in matches):
         notices.append("Some source hashes are missing or invalid. Verify the evidence separately.")
-    limitation = journal_clock.LIMITATION if journal else wtmp_clock.LIMITATION if linux else LIMITATION
+    limitation = {"journal-source": journal_clock.SOURCE_LIMITATION, "journal": journal_clock.LIMITATION,
+                  "wtmp": wtmp_clock.LIMITATION}.get(args.get("scope"), LIMITATION)
     data = dict(total=len(matches), counts=counts, notices=notices, limitation=limitation,
                 filters={k: v for k, v in args.items() if k != "offset"})
     return data, matches, offset
@@ -264,7 +274,8 @@ def _csv(data, rows):
     buf = io.StringIO(newline="")
     writer = csv.writer(buf)
     scope = data["filters"].get("scope", "windows")
-    fields = {"journal": journal_clock.FIELDS, "wtmp": wtmp_clock.FIELDS}.get(scope, (*_FIELDS, "peer_ids"))
+    fields = {"journal-source": journal_clock.SOURCE_FIELDS, "journal": journal_clock.FIELDS,
+              "wtmp": wtmp_clock.FIELDS}.get(scope, (*_FIELDS, "peer_ids"))
     writer.writerow((*fields, "limitation", "notices"))
     yield buf.getvalue().encode("utf-8-sig")
     for row in rows:

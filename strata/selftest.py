@@ -79,6 +79,9 @@ def _unix_folders(root):
         check(scan["tracev3"] == 1 and scan["unrecognized"] >= 1, "Folder scan exclusions")
         paths.append(output)
     with closing(readonly(paths[0])) as db:
+        source = clock.page(db, {"scope": "journal-source", "boot": "00112233445566778899aabbccddeeff"})
+        check(source["counts"]["comparable"] == 1 and source["records"][0]["delta_seconds"] == "+0.000006",
+              "Journal reception minus source time")
         pairs = clock.page(db, {"scope": "journal", "boot": sample_unix.JOURNAL_BOOT})
         check([r["delta_seconds"] for r in pairs["records"]] == ["+3.000001", "-2.000002", None]
               and pairs["counts"]["paired"] == 3, "Adjacent journal clock differences")

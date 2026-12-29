@@ -91,7 +91,7 @@ def main():
                         help="Include only this CSV basename from --memory-dir (repeat for multiple exports)")
     clocks = commands.add_parser("clocks", help="Review recorded clock evidence without changing case times")
     clocks.add_argument("case", type=Path)
-    clocks.add_argument("--scope", choices=("windows", "wtmp", "journal"), required=True)
+    clocks.add_argument("--scope", choices=("windows", "wtmp", "journal", "journal-source"), required=True)
     clocks.add_argument("--source", help="Linux source path contains")
     clocks.add_argument("--host", help="Windows computer name contains")
     clocks.add_argument("--boot", help="Exact journal boot ID")

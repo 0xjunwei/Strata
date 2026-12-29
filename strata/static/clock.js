@@ -9,11 +9,13 @@
     '<div class="clockScopes" role="group" aria-label="Clock record type">'+
       '<button type="button" id="clockWindows" aria-pressed="true">Windows events</button>'+
       '<button type="button" id="clockLinux" aria-pressed="false">Linux wtmp</button>'+
-      '<button type="button" id="clockJournal" aria-pressed="false">Linux journal</button></div>'+
+      '<button type="button" id="clockJournal" aria-pressed="false">Linux journal</button>'+
+    '<button type="button" id="clockOrigin" aria-pressed="false">Journal source time</button></div>'+
     '<p id="clockWindowsIntro" class="clockIntro">Each row shows one Windows event. Change is the new time minus the previous time. STRATA leaves all timestamps as recorded. '+
       '<button type="button" id="fromClock">Check computer names ›</button></p>'+
     '<p id="clockLinuxIntro" class="clockIntro" hidden>Change is NEW_TIME minus the immediately preceding OLD_TIME in one file. Both records keep their original timestamps. Check unpaired markers separately.</p>'+
     '<p id="clockJournalIntro" class="clockIntro" hidden>Compare adjacent entries within one export and boot. Difference is elapsed reception time minus elapsed monotonic time. Suspend can also cause a difference. Verify the original clocks before drawing conclusions.</p>'+
+    '<p id="clockOriginIntro" class="clockIntro" hidden>Compare reception with the source time in each Linux journal entry. Only reception time places an entry on the timeline. Unresolved readings stay visible here.</p>'+
     '<form id="clockFilters" autocomplete="off">'+
       '<label><span id="clockSearchLabel">Computer</span><input type="search" id="clockHost" maxlength="255" placeholder="Name contains…" spellcheck="false"></label>'+
       '<label><span id="clockDirectionLabel">Direction</span><select id="clockDirection"></select></label>'+
@@ -36,7 +38,7 @@
   const differences={negative:"Negative",positive:"Positive",equal:"Equal",unknown:"Unresolved"};
   const quantity=(n,label)=>num(n)+" "+label+(n===1?"":"s");
   let response=null, version=0, lookup=0, timer;
-  let linux=false, journal=false, started=false, directions=changes;
+  let linux=false, journal=false, origin=false, started=false, directions=changes;
 
   function timestamp(value){
     // Keep every recorded fractional digit, including ticks below millisecond precision.
@@ -47,8 +49,11 @@
   function eventName(code){
     return code===4616?"Security 4616":"Kernel-General 1";
   }
+  function bounds(row){
+    return origin?[row.source_utc,row.reception_utc]:[row.previous,row.current];
+  }
   function interval(row,index){
-    return row.previous && row.current?
+    return bounds(row).every(Boolean)?
       '<button class="clockPivot" data-clock-interval="'+index+'" type="button" title="Open all case activity between these clock readings, including both whole UTC seconds">View interval in timeline ›</button>':"";
   }
   function matches(row,index){
@@ -66,6 +71,27 @@
     // Format the original signed microsecond string without rounding large counters.
     const digits=raw.replace(/^-/,"").padStart(7,"0");
     return (raw.startsWith("-")?"-":"")+digits.slice(0,-6)+"."+digits.slice(-6)+" s";
+  }
+  function sourceObservation(row,index,amount,label){
+    const fields=[["Source",row.source],["SHA-256",row.sha256],["Boot ID",row.boot_id||"Unavailable"],
+      ["Entry · R"+row.id,row.locator+" · "+row.entry_bytes+" bytes"],
+      ["Source field","_SOURCE_REALTIME_TIMESTAMP"],["Source fields",row.source_fields??"Not indexed"],
+      ["Source Unix µs",row.source_us??row.source_status],["Source UTC",row.source_utc||row.source_status],
+      ["Reception field","__REALTIME_TIMESTAMP"],["Reception fields",row.reception_fields],
+      ["Reception Unix µs",row.reception_us??row.reception_status],["Reception UTC",row.reception_utc||row.reception_status]];
+    const reading=(stamp,status)=>stamp?timestamp(stamp.slice(0,26)+"Z"):
+      '<span class="clockMissing">'+esc(status)+'</span>';
+    return '<div class="clockEntry"><div class="clockGrid wtmpGrid">'+
+      '<span class="clockAmount" data-direction="'+esc(row.direction)+'"><strong>'+amount+'</strong><span>'+esc(label)+'</span></span>'+
+      '<span class="clockTimes sourceTimes"><span><small>Source</small>'+reading(row.source_utc,row.source_status)+'</span>'+
+      '<span><small>Reception</small>'+reading(row.reception_utc,row.reception_status)+'</span></span>'+
+      '<span class="clockSource"><strong>'+esc(row.locator)+'</strong><bdi>'+esc(row.source)+'</bdi></span></div>'+
+      '<div class="clockMatches"><button type="button" data-clock-record="'+index+'">Open entry · R'+esc(row.id)+' ›</button>'+
+      interval(row,index)+'</div>'+citation(row,fields)+'</div>';
+  }
+  function citation(row,fields){
+    return '<details class="eventCitation"><summary>Source '+esc(row.source_id)+' · Raw clocks and locations</summary><div>'+
+      fields.map(([k,v])=>'<b>'+esc(k)+'</b><code><bdi>'+esc(v)+'</bdi></code>').join("")+'</div></details>';
   }
   function linuxObservation(row,index,amount,label){
     const buttons=[], fields=[["Source",row.source],["SHA-256",row.sha256||"Unavailable"]];
@@ -100,8 +126,7 @@
       '<span class="clockTimes">'+times.map(([side,name])=>'<span><small>'+name+'</small>'+reading(side)+'</span>').join("")+'</span>'+
       '<span class="clockSource">'+description+'<bdi>'+esc(row.source)+'</bdi></span></div>'+
       '<div class="clockMatches">'+buttons.join("")+interval(row,index)+'</div>'+
-      '<details class="eventCitation"><summary>Source '+esc(row.source_id)+' · Raw clocks and locations</summary><div>'+
-      fields.map(([k,v])=>'<b>'+esc(k)+'</b><code><bdi>'+esc(v)+'</bdi></code>').join("")+'</div></details></div>';
+      citation(row,fields)+'</div>';
   }
   function observation(row,index){
     const delta=row.delta_seconds==null?"—":esc(row.delta_seconds);
@@ -109,6 +134,7 @@
     const amount=row.delta_seconds==null?"—":whole+(fraction?"<wbr>":"")+
       '<span class="clockFraction">'+(fraction?"."+fraction:"")+'<small> s</small></span>';
     const label=directions[row.direction]||"Unknown";
+    if(origin) return sourceObservation(row,index,amount,label);
     if(linux) return linuxObservation(row,index,amount,label);
     return '<div class="clockEntry"><button type="button" class="clockGrid" data-clock-record="'+index+'">'+
       '<span class="clockAmount" data-direction="'+esc(row.direction)+'"><strong class="'+(delta.length>14?"longDelta":"")+'">'+amount+'</strong>'+
@@ -130,13 +156,15 @@
     const {total,offset,limit,counts}=data;
     status.textContent=linux?quantity(total,"row"):num(total)+(total===1?" event":" events");
     const labels=Object.keys(directions).filter(key=>counts[key]).map(key=>directions[key]+" "+num(counts[key]));
+    if(origin) labels.push(num(counts.comparable)+" comparable");
     if(counts.paired) labels.push(linux?quantity(counts.paired,"adjacent pair"):num(counts.paired)+" with a matching event");
     $("clockCounts").textContent=labels.join("  ·  ");
     notices.innerHTML=data.notices.map(message=>'<p>'+esc(message)+'</p>').join("");
     notices.hidden=!data.notices.length;
     rows.innerHTML=total?
       '<div class="clockGrid clockHead'+(linux?" wtmpGrid":"")+'" aria-hidden="true">'+
-        (journal?'<span>Difference (s)</span><span>Reception · UTC</span><span>Elapsed times and source</span>':
+        (origin?'<span>Difference (s)</span><span>Clock readings · UTC</span><span>Entry and source</span>':
+        journal?'<span>Difference (s)</span><span>Reception · UTC</span><span>Elapsed times and source</span>':
         '<span>Change (seconds)</span><span>Clock reading · UTC</span>'+(linux?'<span>Markers and source</span>':
           '<span>Logged · UTC</span><span>Computer and event</span>'))+'</div>'+
       data.records.map(observation).join(""):
@@ -172,7 +200,7 @@
     invalidate();
     const request=version, size=minimum.value.trim().replace(/^\./,"0.");
     const args={direction:direction.value,minimum:size,order:order.value,
-      ...(linux?{scope:journal?"journal":"wtmp",source:host.value.trim()}:{host:host.value.trim()}),
+      ...(linux?{scope:origin?"journal-source":journal?"journal":"wtmp",source:host.value.trim()}:{host:host.value.trim()}),
       ...(journal && boot.value.trim()?{boot:boot.value.trim()}:{})};
     try{
       if(size && (!/^[0-9]{1,14}(?:\.[0-9]{1,7})?$/.test(size) || (!journal && size.split(".")[0].length>12))){
@@ -204,7 +232,7 @@
     if(!button || !response) return;
     const {clockRecord,clockPeer,clockInterval,clockMarker,row}=button.dataset;
     if(clockInterval!=null){
-      const {previous,current}=response.records[clockInterval];
+      const [previous,current]=bounds(response.records[clockInterval]);
       if(previous && current){
         ++lookup;
         const [start,end]=[previous,current].sort();
@@ -241,28 +269,33 @@
   function choose(scope){
     started=true;
     linux=scope!=="windows";
-    journal=scope==="journal";
+    origin=scope==="journal-source";
+    journal=origin || scope==="journal";
     directions=journal?differences:changes;
-    $("clockJournal").setAttribute("aria-pressed",String(journal));
+    $("clockOrigin").setAttribute("aria-pressed",String(origin));
+    $("clockJournal").setAttribute("aria-pressed",String(journal && !origin));
     $("clockLinux").setAttribute("aria-pressed",String(linux && !journal));
     $("clockWindows").setAttribute("aria-pressed",String(!linux));
     $("clockLinuxIntro").hidden=!linux || journal;
-    $("clockJournalIntro").hidden=!journal;
+    $("clockJournalIntro").hidden=!journal || origin;
+    $("clockOriginIntro").hidden=!origin;
     $("clockBootField").hidden=!journal;
     boot.disabled=!journal;
     $("clockDirectionLabel").textContent=journal?"Difference":"Direction";
     direction.replaceChildren(new Option(journal?"All differences":"All directions",""),
       ...Object.entries(directions).map(([key,text])=>new Option(text,key)));
     order.options[0].textContent=journal?"Largest difference":"Largest change";
-    $("clockMinHint").textContent=journal?
+    $("clockMinHint").textContent=origin?
+      "Difference is reception minus source time. Negative means reception is earlier. The minimum applies to both signs.":journal?
       "Positive means more time elapsed on the reception clock. The minimum applies to both signs. Clear it to include unresolved readings.":
       "Minimum size applies in both directions. Leave it blank to include events with unknown times.";
     $("clockWindowsIntro").hidden=linux;
     $("clockSearchLabel").textContent=linux?"Source path":"Computer";
     host.placeholder=linux?"Path contains…":"Name contains…";
-    order.options[1].textContent=linux?"First reading UTC":"Earliest logged";
+    order.options[1].textContent=origin?"Reception UTC":linux?"First reading UTC":"Earliest logged";
     reset();
   }
+  $("clockOrigin").onclick=()=>choose("journal-source");
   $("clockJournal").onclick=()=>choose("journal");
   $("clockLinux").onclick=()=>choose("wtmp");
   $("clockWindows").onclick=()=>choose("windows");

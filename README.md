@@ -142,11 +142,11 @@ Open **Evidence coverage → Linux journal export** to compare dated and undated
 | [Journal field](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) | Interpretation |
 | --- | --- |
 | `__REALTIME_TIMESTAMP` | Journal reception in Unix microseconds. Only a single valid text value enters UTC order. Missing, repeated, invalid and out-of-range values stay undated. For duplicates, the record gives the count and valid decimal samples from the first two fields. |
-| `_SOURCE_REALTIME_TIMESTAMP` | Source Unix microseconds, retained separately even when reception time is missing. |
+| `_SOURCE_REALTIME_TIMESTAMP` | Source Unix microseconds, retained separately even when reception time is missing. New imports record the field count and status. For repeated fields, the record keeps valid decimal samples from the first two fields without choosing a time. |
 | `__MONOTONIC_TIMESTAMP` and `_BOOT_ID` | Boot-relative microseconds and a boot identifier. Compare monotonic readings only within an independently verified boot. |
 | `_SYSTEMD_UNIT` and `_TRANSPORT` | Selected plain unit names and transport labels. A unit label alone cannot prove execution, process identity or host identity. |
 
-The reader skips binary values by declared length. It excludes messages, command lines, cursor strings, host names, machine IDs and PIDs. Explicit AI detail sharing can expose boot IDs and unit names. Unsupported or repeated optional metadata is omitted with a warning. An entry needs at least one selected field and a terminating blank line. Broken framing stops parsing before the damaged entry. Earlier complete entries remain available. Limits per export are 250,000 entries and 256 MiB of parsing, with 1,024 fields, 8 MiB per entry and 64 KiB per text line. The full export is hashed. The ext4 reader additionally limits individual files to 64 MiB.
+The reader skips binary values by declared length. It excludes messages, command lines, cursor strings, host names, machine IDs and PIDs. Explicit AI detail sharing can expose boot IDs and unit names. Unsupported or repeated unit, transport, boot and monotonic fields are omitted with a warning. An entry needs at least one selected field and a terminating blank line. Broken framing stops parsing before the damaged entry. Earlier complete entries remain available. Limits per export are 250,000 entries and 256 MiB of parsing, with 1,024 fields, 8 MiB per entry and 64 KiB per text line. The full export is hashed. The ext4 reader additionally limits individual files to 64 MiB.
 
 ```sh
 python -m strata trace ./linux.sqlite --mode linux --value example.service
@@ -983,6 +983,19 @@ python -m strata clocks ./linux.sqlite --scope journal --minimum 1 --format csv
 python -m strata clocks ./linux.sqlite --scope journal --direction negative --order time
 python -m strata clocks ./linux.sqlite --scope wtmp --source wtmp.1
 python -m strata clocks ./windows.sqlite --scope windows --direction backward
+```
+
+### Compare journal source and reception times
+
+Open **Clock changes → Journal source time**. Each row compares two [systemd journal fields](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) in the same exported entry. STRATA subtracts `_SOURCE_REALTIME_TIMESTAMP` from `__REALTIME_TIMESTAMP` using integer microseconds. A negative value means the recorded reception precedes the source reading. Buffering, forwarding and clock differences can affect these readings. A difference alone cannot establish a network delay, clock change or process execution.
+
+Choose **Unresolved** to check missing, invalid, repeated and out-of-range values. Older indexes may have no source field count. **Not indexed** means that the older record has no usable source reading and its omission reason is unknown. A usable source time never replaces a missing reception time in a timeline or finding. Comparisons work without a boot ID or monotonic reading.
+
+Filter by path, exact boot ID, sign or absolute difference. **Reception UTC** sorts undated entries last. Expand **Raw clocks and locations** for both counters, field counts, entry locator, length and source SHA-256. **View interval in timeline** includes both whole seconds when both clocks resolve. The same pre-filter scan bounds and export rules apply as for adjacent journal entries.
+
+```sh
+python -m strata clocks ./linux.sqlite --scope journal-source --direction negative --minimum 0.000001
+python -m strata clocks ./linux.sqlite --scope journal-source --direction unknown --format csv
 ```
 
 ### Linux wtmp clock readings

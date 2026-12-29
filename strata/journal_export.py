@@ -14,7 +14,8 @@ MAX_LINE = 64 * 1024
 MAX_ENTRY = 8 * 1024 * 1024
 MAX_BYTES = 256 * 1024 * 1024
 _REALTIME = b"__REALTIME_TIMESTAMP"
-_CLOCKS = {_REALTIME, b"__MONOTONIC_TIMESTAMP", b"_SOURCE_REALTIME_TIMESTAMP"}
+_SOURCE = b"_SOURCE_REALTIME_TIMESTAMP"
+_CLOCKS = {_REALTIME, b"__MONOTONIC_TIMESTAMP", _SOURCE}
 _SELECTED = _CLOCKS | {b"_SYSTEMD_UNIT", b"_BOOT_ID", b"_TRANSPORT"}
 _UNIT = re.compile(rb"[A-Za-z0-9_@.:-]{1,247}\.(?:service|scope|slice|socket|timer|mount|automount|path|target|device|swap)")
 _TRANSPORTS = {b"audit", b"driver", b"syslog", b"journal", b"stdout", b"kernel"}
@@ -25,7 +26,7 @@ class _FramingError(ValueError):
 
 
 def _entry(stream, start, check):
-    # Bound memory even for repeated fields. Retain only the first two reception samples.
+    # Bound memory even for repeated fields. Retain at most two samples for each realtime field.
     values, counts = {}, {}
     for index in range(MAX_FIELDS + 1):
         check()
@@ -69,7 +70,7 @@ def _entry(stream, start, check):
                 raise _FramingError("Missing binary terminator")
         if name in _SELECTED:
             counts[name] = counts.get(name, 0) + 1
-            if counts[name] <= (2 if name == _REALTIME else 1):
+            if counts[name] <= (2 if name in (_REALTIME, _SOURCE) else 1):
                 values.setdefault(name, []).append(value if delimiter and len(value) <= 255 else None)
 
 
@@ -78,23 +79,24 @@ def _number(raw):
         return raw.decode("ascii")
 
 
-def _reception(meta, samples, count):
-    meta["Reception fields"] = count
+def _timestamp(meta, samples, count, *, source=False):
+    prefix = "Source timestamp" if source else "Reception"
+    meta[prefix + " fields"] = count
     if count == 0:
         return None, "Missing"
     if count > 1:
         recorded = [n for raw in samples if (n := _number(raw)) is not None]
         if recorded:
-            meta["Reception samples"] = ", ".join(recorded)
+            meta[prefix + " samples"] = ", ".join(recorded)
         return None, "Repeated"
     raw = _number(samples[0])
     if raw is None:
         return None, "Invalid"
-    meta["Recorded timestamp"] = raw
-    return reception_utc(raw)
+    meta["Source Unix microseconds" if source else "Recorded timestamp"] = raw
+    return unix_utc(raw)
 
 
-def reception_utc(raw):
+def unix_utc(raw):
     """Convert a validated decimal count without using the examiner clock."""
     seconds, micros = divmod(int(raw), 1_000_000)
     try:
@@ -121,13 +123,16 @@ def read(stream, emit, warn, *, check):
             continue
         meta = {"Time basis": BASIS, "Precision": "Microseconds", "Record number": index,
                 "Byte offset": start, "Entry bytes": size, "Context": CONTEXT}
-        when, status = _reception(meta, values.get(_REALTIME, ()), counts.get(_REALTIME, 0))
+        when, status = _timestamp(meta, values.get(_REALTIME, ()), counts.get(_REALTIME, 0))
         meta["Time status"] = status
         if when is None:
             warn(loc + " · " + status + " reception timestamp. Entry undated.")
+        _, origin = _timestamp(meta, values.get(_SOURCE, ()), counts.get(_SOURCE, 0), source=True)
+        meta["Source timestamp status"] = origin
+        if origin not in ("Recorded UTC", "Missing"):
+            warn(loc + " · " + origin + " source timestamp. Source comparison unresolved.")
         for key, label in ((b"_SYSTEMD_UNIT", "System unit"), (b"_TRANSPORT", "Transport"),
-                           (b"_BOOT_ID", "Boot ID"), (b"__MONOTONIC_TIMESTAMP", "Monotonic microseconds"),
-                           (b"_SOURCE_REALTIME_TIMESTAMP", "Source Unix microseconds")):
+                           (b"_BOOT_ID", "Boot ID"), (b"__MONOTONIC_TIMESTAMP", "Monotonic microseconds")):
             if key not in values:
                 continue
             raw = values[key][0] or b""

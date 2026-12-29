@@ -1,4 +1,4 @@
-"""Compare adjacent reception and monotonic readings in one journal export."""
+"""Compare reception with source or monotonic readings in one journal export."""
 import re
 
 from . import journal_export as journal
@@ -27,7 +27,41 @@ def _unsigned(value):
     return isinstance(value, str) and bool(re.fullmatch("[0-9]{1,20}", value)) and int(value) < 1 << 64
 
 
-def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches):
+SOURCE_LIMITATION = ("Difference = journal reception minus source timestamp within one entry, in seconds. "
+                     "Clock differences, buffering and forwarding can affect the result. It cannot establish "
+                     "transit time, a clock change or execution. Only reception time orders the timeline.")
+SOURCE_FIELDS = ("id", "source_id", "source", "sha256", "locator", "entry_bytes", "boot_id",
+                 "source_us", "source_utc", "source_status", "source_fields",
+                 "reception_us", "reception_utc", "reception_status", "reception_fields",
+                 "direction", "delta_seconds")
+
+
+def _origin(fields):
+    raw = fields.get("Source Unix microseconds")
+    if "Source Unix microseconds" in fields and not _unsigned(raw):
+        return None
+    # Older imports retained a valid single counter but omitted the field count and
+    # status. An absent counter there cannot distinguish a missing field from a bad one.
+    count = fields.get("Source timestamp fields")
+    legacy = "Source timestamp fields" not in fields and "Source timestamp status" not in fields
+    if "Source timestamp samples" in fields and (type(count) is not int or count < 2):
+        return None
+    if not legacy and (type(count) is not int or not 0 <= count <= journal.MAX_FIELDS):
+        return None
+    if raw is not None:
+        if not legacy and count != 1:
+            return None
+        stamp, status = journal.unix_utc(raw)
+    else:
+        stamp = None
+        status = ("Not indexed" if legacy else "Missing" if count == 0 else
+                  "Repeated" if count > 1 else "Invalid")
+    if not legacy and status != fields.get("Source timestamp status"):
+        return None
+    return dict(source_us=raw, source_utc=stamp, source_status=status, source_fields=count)
+
+
+def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches, *, source_clock=False):
     fields = unique_metadata(raw)
     if (not fields or fields.get("Time basis") != journal.BASIS or fields.get("Precision") != "Microseconds"
             or not action_matches or not isinstance(source, str) or not source
@@ -49,14 +83,18 @@ def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches):
     if wall is not None:
         if count != 1 or not _unsigned(wall):
             return None
-        expected, status = journal.reception_utc(wall)
+        expected, status = journal.unix_utc(wall)
     else:
         expected = None
         status = "Missing" if count == 0 else "Repeated" if count > 1 else "Invalid"
     if stamp != expected or fields.get("Time status") != status:
         return None
+    origin = _origin(fields) if source_clock else {}
+    if origin is None:
+        return None
     return dict(id=key, source_id=sid, source=source, sha256=sha, boot_id=boot, locator=locator, number=number,
-                offset=offset, entry_bytes=length, status=status, time=stamp, realtime_us=wall, monotonic_us=mono)
+                offset=offset, entry_bytes=length, status=status, time=stamp, realtime_us=wall, monotonic_us=mono,
+                reception_fields=count, **origin)
 
 
 def _comparison(first, second=None):
@@ -85,7 +123,7 @@ def _comparison(first, second=None):
     return row, difference
 
 
-def comparisons(db, columns, notices, max_rows, max_bytes):
+def _entries(db, columns, notices, max_rows, max_bytes, *, source_clock=False):
     # Use the existing source index. No migration or full timeline sort is required.
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='by_source'").fetchone():
         notices.append("Journal review requires the source index. Verify the case.")
@@ -96,17 +134,38 @@ def comparisons(db, columns, notices, max_rows, max_bytes):
                          FROM events e INDEXED BY by_source
                          JOIN sources s ON s.id=e.source_id WHERE e.source_id IN (SELECT id FROM sources WHERE kind=?)
                          ORDER BY e.source_id,e.id LIMIT ?"""
-    previous = None
-    paired = False
     size = skipped = 0
     for index, values in enumerate(db.execute(query, (journal.ACTION, journal.KIND, max_rows+1))):
         size += sum(len(v.encode()) for v in values if isinstance(v, str))
         if index >= max_rows or size > max_bytes:
-            notices.append("Partial journal review and exports. The scan limit precedes filters and may split a pair.")
+            notices.append("Partial journal review and exports. The scan limit precedes filters" +
+                           ("." if source_clock else " and may split a pair."))
             break
-        item = _entry(*values)
+        item = _entry(*values, source_clock=source_clock)
         if not item:
             skipped += 1
+        yield item
+    if skipped:
+        notices.append(f"Skipped {skipped:,} inconsistent or oversized journal entries. Verify the original export.")
+
+
+def source_comparisons(db, columns, notices, max_rows, max_bytes):
+    for item in _entries(db, columns, notices, max_rows, max_bytes, source_clock=True):
+        if item is None:
+            continue
+        row = {k: item[k] for k in ("id", "source_id", "source", "sha256", "locator", "entry_bytes", "boot_id",
+                                   "source_us", "source_utc", "source_status", "source_fields", "reception_fields")}
+        row.update(reception_us=item["realtime_us"], reception_utc=item["time"], reception_status=item["status"])
+        difference = None
+        if row["source_utc"] and row["reception_utc"]:
+            difference = int(row["reception_us"]) - int(row["source_us"])
+        yield row, difference
+
+
+def comparisons(db, columns, notices, max_rows, max_bytes):
+    previous = None
+    paired = False
+    for item in _entries(db, columns, notices, max_rows, max_bytes):
         adjacent = bool(previous and item and previous["source_id"] == item["source_id"]
                         and previous["boot_id"] and previous["boot_id"] == item["boot_id"]
                         and previous["number"] + 1 == item["number"]
@@ -118,5 +177,3 @@ def comparisons(db, columns, notices, max_rows, max_bytes):
         paired, previous = adjacent, item
     if previous and not paired:
         yield _comparison(previous)
-    if skipped:
-        notices.append(f"Skipped {skipped:,} inconsistent or oversized journal entries. Verify the original export.")

@@ -17,6 +17,12 @@ from strata.manager import readonly
 from strata.sample_unix import JOURNAL_BOOT as BOOT, JOURNAL_CLOCKS as RAW, journal_reading as entry, put
 
 ARGS = {"scope": "journal"}
+SOURCE = {"scope": "journal-source"}
+
+
+def source_entry(reception, source, boot=BOOT):
+    prefix = b"" if source is None else f"_SOURCE_REALTIME_TIMESTAMP={source}\n".encode("ascii")
+    return prefix + entry(reception, None, boot)
 
 
 def review(db, **args):
@@ -159,9 +165,118 @@ class JournalClock(unittest.TestCase):
             db.execute("DROP INDEX by_source")
             self.assertIn("source index", str(review(db)["notices"]))
 
+    def test_source_and_reception_do_not_change_time_order_or_findings(self):
+        big = 2**53 + 1
+        raw = (source_entry(big+1, big) + source_entry(1, 2000002) + source_entry(0, "000000")
+               + source_entry(None, 5) + source_entry(2, None) + source_entry(9, 8, None))
+        db = self.build(raw)
+        before = self.path.read_bytes()
+        data = clock.page(db, SOURCE)
+        self.assertEqual(data["counts"], dict(positive=2, negative=1, equal=1, unknown=2, comparable=4))
+        negative, no_boot, precise, equal, missing, undated = data["records"]
+        self.assertEqual(negative["delta_seconds"], "-2.000001")
+        self.assertEqual(precise["delta_seconds"], "+0.000001")
+        self.assertEqual(precise["reception_us"], str(big+1))
+        self.assertEqual(precise["source_us"], str(big))
+        self.assertEqual(precise["locator"], "Entry 1 · byte offset 0")
+        self.assertEqual(precise["entry_bytes"], len(source_entry(big+1, big)))
+        self.assertEqual(precise["sha256"], sha256(raw).hexdigest())
+        self.assertEqual(no_boot["delta_seconds"], "+0.000001")
+        self.assertIsNone(no_boot["boot_id"])
+        self.assertEqual((equal["source_us"], equal["delta_seconds"]), ("000000", "0.000000"))
+        self.assertEqual(missing["source_status"], "Missing")
+        self.assertEqual(undated["source_utc"], "1970-01-01T00:00:00.0000050Z")
+        self.assertIsNone(undated["reception_utc"])
+        self.assertIsNone(undated["delta_seconds"])
+        rows = clock.page(db, dict(SOURCE, order="time"))["records"]
+        events = timeline.page(db, {"kind": journal_export.KIND})["records"]
+        self.assertEqual([(r["id"], r["reception_utc"]) for r in rows], [(e["id"], e["time"]) for e in events])
+        self.assertEqual(rows[-1]["id"], undated["id"])
+        notes = notebook.Notebook(self.root / "notes")
+        notes.save(self.path, undated["id"], "OMIT_NOTE")
+        put(self.folder, "second.journal-export", source_entry(6, 1))
+        other = self.root / "second.sqlite"
+        case.build(self.folder, other)
+        finding, = combined.page([other, self.path], {"scope": "findings"}, lambda _: notes)["records"]
+        self.assertEqual((finding["locator"], finding["sha256"]), (undated["locator"], undated["sha256"]))
+        self.assertIsNone(finding["time"])
+        self.assertNotIn("OMIT", json.dumps(clock.page(db, SOURCE)))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_source_repeats_binary_payload_and_unsupported_clocks(self):
+        key = b"_SOURCE_REALTIME_TIMESTAMP"
+        blob = b"OMIT_TOKEN\n\n__REALTIME_TIMESTAMP=858\n\n"
+        binary = key + b"\n" + len(blob).to_bytes(8, "little") + blob + b"\n"
+        raw = (key+b"=1\n"+key+b"=2\n"+source_entry(5, 3) + binary+entry(6, 1)
+               + source_entry(7, "OMIT_TOKEN") + source_entry(8, 2**64) + source_entry(9, 2**64-1)
+               + b"__REALTIME_TIMESTAMP=13\n"+source_entry(10, 8))
+        db = self.build(raw)
+        rows = clock.page(db, dict(SOURCE, order="time"))["records"]
+        self.assertEqual([r["source_status"] for r in rows],
+                         ["Repeated", "Invalid", "Invalid", "Invalid", "Outside UTC range", "Recorded UTC"])
+        self.assertEqual(rows[0]["source_fields"], 3)
+        self.assertEqual(rows[-1]["reception_status"], "Repeated")
+        self.assertEqual(rows[-1]["reception_fields"], 2)
+        self.assertEqual(rows[-2]["source_us"], str(2**64-1))
+        self.assertTrue(all(r["direction"] == "unknown" and r["delta_seconds"] is None for r in rows))
+        fields = json.loads(db.execute("SELECT details FROM events WHERE id=1").fetchone()[0])
+        self.assertEqual(fields["Source timestamp samples"], "1, 2")
+        self.assertNotIn("Source Unix microseconds", fields)
+        for fmt in ("csv", "json"):
+            exported = b"".join(clock.export(db, SOURCE, fmt))
+            self.assertNotIn(b"OMIT_TOKEN", exported)
+            self.assertNotIn(b"Source timestamp samples", exported)
+
+    def test_source_filters_limits_and_legacy_rows(self):
+        db = self.build(source_entry(5, 4)+source_entry(4, 6)+source_entry(3, None))
+        one = dict(SOURCE, source="JOURNAL", boot=BOOT, minimum="0.0000011")
+        self.assertEqual(clock.page(db, one)["total"], 1)
+        self.assertEqual(clock.page(db, dict(one, direction="positive"))["total"], 0)
+        self.assertEqual(clock.page(db, dict(SOURCE, direction="unknown"))["total"], 1)
+        with patch.object(clock, "MAX_ROWS", 1):
+            result = clock.page(db, one)
+            self.assertEqual(result["total"], 0)
+            self.assertIn("Partial", str(result["notices"]))
+        with patch.object(clock, "PAGE_SIZE", 1):
+            page = clock.page(db, dict(SOURCE, offset=1))
+            self.assertEqual(page["records"][0]["delta_seconds"], "+0.000001")
+            self.assertEqual(len(json.loads(b"".join(clock.export(db, SOURCE, "json")))["records"]), 3)
+        db.close()
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            for key, raw in conn.execute("SELECT id,details FROM events").fetchall():
+                meta = {k: v for k, v in json.loads(raw).items() if not k.startswith("Source timestamp")}
+                conn.execute("UPDATE events SET details=? WHERE id=?", (json.dumps(meta), key))
+        before = self.path.read_bytes()
+        with closing(readonly(self.path)) as old:
+            result = clock.page(old, SOURCE)
+            self.assertEqual(result["counts"]["comparable"], 2)
+            self.assertEqual(result["records"][-1]["source_status"], "Not indexed")
+            self.assertTrue(all(row["source_fields"] is None for row in result["records"]))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_inconsistent_source_fields_are_skipped(self):
+        self.build(source_entry(1, 2)).close()
+        with closing(sqlite3.connect(self.path)) as db:
+            original = json.loads(db.execute("SELECT details FROM events").fetchone()[0])
+            for key, value in (("Source timestamp fields", True), ("Source timestamp status", "Repeated"),
+                               ("Source Unix microseconds", str(2**64)), ("Source Unix microseconds", None),
+                               ("Source timestamp samples", "2, 3"), ("Source timestamp fields", 2)):
+                with self.subTest(key=key, value=value):
+                    db.execute("UPDATE events SET details=?", (json.dumps({**original, key: value}),))
+                    result = clock.page(db, SOURCE)
+                    self.assertEqual(result["total"], 0)
+                    self.assertIn("Skipped 1", str(result["notices"]))
+
+    def test_source_cli_matches_filtered_csv_and_json(self):
+        raw = source_entry(1000000, 3000002) + source_entry(8, 1)
+        self.check_cli(raw, SOURCE)
+
     def test_readonly_cli_matches_filtered_csv_and_json(self):
-        db = self.build()
-        args = dict(ARGS, source="journal", boot=BOOT, minimum="2.000002", direction="negative")
+        self.check_cli(RAW, ARGS)
+
+    def check_cli(self, raw, scope):
+        db = self.build(raw)
+        args = dict(scope, source="journal", boot=BOOT, minimum="2.000002", direction="negative")
         run = [sys.executable, "-m", "strata", "clocks", str(self.path)]
         for option, value in args.items():
             run.extend(("--"+option, value))
@@ -181,4 +296,4 @@ class JournalClock(unittest.TestCase):
                 row, = json.loads(data)["records"]
             self.assertEqual(row["delta_seconds"], "-2.000002")
             self.assertEqual(row["boot_id"], BOOT)
-            self.assertEqual(row["sha256"], sha256(RAW).hexdigest())
+            self.assertEqual(row["sha256"], sha256(raw).hexdigest())

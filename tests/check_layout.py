@@ -2718,6 +2718,72 @@ class WorkbenchLayout(unittest.TestCase):
             page.press("#taskBack", "Enter")
             page.wait_for_selector("#taskRows [data-group]:focus")
 
+    def test_journal_source_clocks(self):
+        from strata.sample_unix import JOURNAL_BOOT, journal_reading, put
+
+        folder = self.case_file.parent / "source-clocks"
+        raw = (b"_SOURCE_REALTIME_TIMESTAMP=1735689602000001\n" + journal_reading(1735689600000000, 5)
+               + b"_SOURCE_REALTIME_TIMESTAMP=1735689601000000\n" + journal_reading(1735689601000001, None)
+               + b"_SOURCE_REALTIME_TIMESTAMP=1735689600123456\n" + journal_reading(None, 7)
+               + b"_SOURCE_REALTIME_TIMESTAMP=1\n_SOURCE_REALTIME_TIMESTAMP=2\n" + journal_reading(5, 8))
+        put(folder, "journal.export", raw)
+        path = folder.with_suffix(".sqlite")
+        source, = case.build(folder, path)["sources"]
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(url)
+                self.navigate(page, "clock")
+                page.wait_for_selector('#clockJournal[aria-pressed="true"]')
+                page.press("#clockOrigin", "Enter")
+                page.wait_for_selector('#clockJSON[href*="scope=journal-source"]')
+                self.assertEqual(page.get_attribute("#clockOrigin", "aria-pressed"), "true")
+                rows = page.locator("#clockRows")
+                self.assertIn("2 comparable", page.inner_text("#clockCounts"))
+                self.assertEqual(rows.locator("[data-clock-interval]").count(), 2)
+                self.assertEqual(rows.locator("[data-clock-record]").count(), 4)
+                for text in ("-2.000001", "+0.000001", "Missing", "Repeated"):
+                    self.assertIn(text, rows.inner_text())
+                page.fill("#clockHost", "JOURNAL")
+                page.fill("#clockBoot", JOURNAL_BOOT)
+                page.fill("#clockMinimum", "2.000001")
+                page.press("#clockDirection+.ftChoice", "Enter")
+                page.keyboard.press("n")
+                page.keyboard.press("Enter")
+                page.wait_for_selector('#clockCSV[href*="direction=negative"][href*="scope=journal-source"]')
+                self.assertEqual(rows.locator(".clockEntry").count(), 1)
+                rows.locator("summary").press("Enter")
+                for text in (source["sha256"], JOURNAL_BOOT, "Entry 1", "1735689602000001",
+                             "_SOURCE_REALTIME_TIMESTAMP", "__REALTIME_TIMESTAMP"):
+                    self.assertIn(text, rows.inner_text())
+                self.assertNotIn("OMIT_TOKEN", page.inner_text("body"))
+                self.assertTrue(page.locator("#clockView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        page.press("#clock"+fmt, "Enter")
+                    payload = event.value.path().read_bytes()
+                    self.assertIn(b"-2.000001", payload)
+                    self.assertIn(source["sha256"].encode(), payload)
+                    self.assertNotIn(b"OMIT_TOKEN", payload)
+                    self.assertNotIn(b"+0.000001", payload)
+                rows.locator("[data-clock-record]").press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("Entry 1", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                rows.locator("[data-clock-interval]").press("Enter")
+                page.wait_for_selector("#chronology")
+                start, end = [page.input_value("#filters [name="+key+"]") for key in ("start", "end")]
+                self.assertEqual(start[:16], "2025-01-01T00:00")
+                self.assertEqual(end, "2025-01-01T00:00:02")
+                self.navigate(page, "clock")
+                page.press("#clockJournal", "Enter")
+                page.wait_for_selector('#clockJournal[aria-pressed="true"]')
+                self.assertTrue(page.is_hidden("#clockOriginIntro"))
+                self.assertEqual(page.input_value("#clockBoot"), "")
+
     def test_journal_elapsed_clocks(self):
         from strata.sample_unix import JOURNAL_BOOT, JOURNAL_CLOCKS, put
 
