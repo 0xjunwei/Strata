@@ -379,7 +379,7 @@ def server(path=None, port=0, *, manager=None):
                     raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items()
                         if v[0] or k in ("log_source", "history_source", "history_change", "zone_id",
-                                        "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer")}
+                                        "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer", "host_label")}
                 with closing(readonly(source)) as db:
                     if route in ("memory-gaps.csv", "memory-gaps.json"):
                         payload = case.memory_layout.export_gaps(db, args, route.split(".")[1])

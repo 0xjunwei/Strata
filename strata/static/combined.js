@@ -39,6 +39,7 @@
             <label>Event IDs<input name="event_id" placeholder="4624, 4648, 1149" maxlength="110"></label>
             <label>EVTX record ID<input name="record_id" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
             <label>Computer<input name="computer" spellcheck="false" placeholder="Exact recorded name"></label>
+            <label>Host label<input name="host_label" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="Full name across sources" aria-describedby="combinedHostHint"></label>
             <label>Provider<input name="provider" spellcheck="false" placeholder="Exact provider"></label>
             <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
             <label>Account or SID<input name="principal" spellcheck="false" placeholder="Exact name or SID"></label>
@@ -52,6 +53,7 @@
             <label>Details contain<input name="detail" spellcheck="false" placeholder="Hash, URL or logon ID"></label>
           </div>
           <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept. For clock differences, compare up to 25,000 PowerShell transcript rows.</p>
+          <p id="combinedHostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
           <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. Search details to compare a value across sources.</p>
         </details>
         <div class="mergeRun">
@@ -336,6 +338,7 @@
       html+='<details data-result="'+i+'"><summary>'+eventTime(r.time)+
         '<span class="mergeCase">'+key(r.case_index)+'<bdi>'+brief(r.case_title)+'</bdi></span>'+
         '<span class="mergeAction"><strong>'+esc(r.action)+'</strong><bdi>'+brief(r.historical_path || r.path)+'</bdi>'+
+        (data.filters.host_label?'<span class="mergeContext">'+hostLabelCaption(r)+'</span>':"")+
         eventLabel(r)+sourceLabel(r)+(r.note?'<span class="mergeComment">Note · '+brief(r.note)+'</span>':'')+'</span>'+
         '<span class="mergeCitation">'+esc(r.kind)+'<small>R'+esc(r.id)+'</small></span></summary></details>';
     });
@@ -400,6 +403,13 @@
   }
   async function build(offset=0){
     if(cases.length<2 || picking) return;
+    if(form.elements.host_label.value && !validHostLabel(form.elements.host_label.value)){
+      clear("Enter a complete ASCII host name with a letter. Omit placeholders, IP addresses and spaces.");
+      controls.open=true;
+      $("combinedMore").open=true;
+      form.elements.host_label.focus();
+      return;
+    }
     if(form.elements.time_scope.value==="undated" && (form.elements.start.value || form.elements.end.value)){
       clear("Clear both UTC bounds to review undated records.");
       controls.open=true;
@@ -465,7 +475,8 @@
       // Keep a filter visible if the reviewer moved there during the request.
       if(!controls.contains(document.activeElement)) controls.open=false;
       status.textContent="Records "+num(offset+1)+"–"+num(offset+count)+" · "+cases.length+" cases";
-      $("combinedNotice").textContent=(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"Expand two records to compare times. Check converted clocks and time bases. Ties follow case order. "+
+      $("combinedNotice").textContent=(data.filters.host_label?"Names can be reused. Confirm host identity separately. ":"")+
+        (data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"Expand two records to compare times. Check converted clocks and time bases. Ties follow case order. "+
         "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.")+
         browserExportWarning(data.filters);
       $("combinedNotice").hidden=false;

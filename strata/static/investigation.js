@@ -16,6 +16,7 @@ function investigationPanel(cases){
     ["macos","macOS · Safari, privacy and system records","Exact bundle ID, service, decision, web host or label (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
+    ["host-label","Recorded host label · logs and settings","Full host name, including any suffix"],
     ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["network-profiles","Windows · network profiles","Exact profile name or GUID (optional)"],

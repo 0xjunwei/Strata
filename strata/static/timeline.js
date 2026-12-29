@@ -83,6 +83,12 @@ async function timelinePage(offset=0){
     warnTimeline("Enter a positive process ID such as 3280 or 0xcd0.");
     return;
   }
+  if(filters.host_label && !validHostLabel(filters.host_label)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline("Enter a complete ASCII host name with a letter. Omit placeholders, IP addresses and spaces.");
+    return;
+  }
   if(filters.computer && !validComputer(filters.computer)){
     filterChanged();
     $("eventFilters").open=true;
@@ -132,7 +138,7 @@ async function timelinePage(offset=0){
     $("matches").textContent=num(total)+" matching record"+(total===1?"":"s")+
       (total>size?" · Showing "+range:"")+
       (filters.time_scope==="undated"?" · Undated only":filters.time_scope==="dated"?" · Dated only":"");
-    $("results").innerHTML=records.length?eventHTML(records,true):
+    $("results").innerHTML=records.length?eventHTML(records,true,!!filters.host_label):
       '<p class="empty">No matching records. Try a different window or remove a filter.</p>';
     $("pager").hidden=total<=size;
     $("pageCount").textContent=range+" of "+num(total);
@@ -143,6 +149,7 @@ async function timelinePage(offset=0){
       (total?"Exports include all matches across pages.":"")+
       (total && !$("zoneFilter").hidden?" Exports may include sensitive URLs.":"")+
       (total && !$("linkHint").hidden?" Link details may include private paths and arguments.":"")+
+      (filters.host_label?" Confirm host identity separately.":"")+
       (total?browserExportWarning(filters):"");
     const params=new URLSearchParams(filters);
     for(const fmt of ["csv","json"]) $(fmt).href="timeline."+fmt+"?"+params;

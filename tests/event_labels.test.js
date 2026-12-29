@@ -693,3 +693,16 @@ test("Memory gaps preserve large counts, original offsets and escaped citations"
   assert.doesNotMatch(html,/<address>|<bad>|Next gaps|Previous gaps/);
   assert.match(page.memoryGapHTML({...data,total:0,intervals:[]}),/No matching intervals/);
 });
+
+test("Host labels preserve role, suffix, spelling and escaped source text", () => {
+  for(const value of ["DEMO.invalid.", "Lab_Node", "desk-21", "a".repeat(63)])
+    assert.equal(page.validHostLabel(value),true);
+  for(const bad of ["", ".","desk..", "x.y..", "Name ", "ø", "10.0.0.1", "localhost.", "none", "unknown.example",
+                    "127", "a".repeat(64),"-a", "a-", "<desk>", "a?.example"])
+    assert.equal(page.validHostLabel(bad),false);
+  const label=(kind,data)=>page.hostLabelCaption({kind,details:JSON.stringify(data)});
+  assert.equal(label("Windows events",{Computer:"Desk.Example",ClientName:"peer"}),"Event computer · Desk.Example");
+  assert.equal(label("PowerShell transcripts",{Machine:"DESK"}),"Transcript machine · DESK");
+  assert.equal(label("Linux authentication",{Computer:"<host>"}),"Authentication log · &lt;host&gt;");
+  assert.equal(label("Linux hostname",{"Name role":"Static host name"}),"Configuration · Static host name");
+});

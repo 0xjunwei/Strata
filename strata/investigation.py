@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import instants, quarantine
+from . import host_labels, instants, quarantine
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -114,6 +114,8 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == "host-label":
+        return host_labels.match(kind, action, row[5], row[6], path, data, key)
     if mode == "network-profiles" or kind == case.network_profiles.KIND:
         if mode == "network-profiles" and kind == case.EVENTS:
             return case.network_profiles.event_match(action, row[6], path, data, key)
@@ -372,7 +374,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise ValueError("Select one to eight distinct cases.")
     if not isinstance(value, str) or len(value) > 4096:
         raise ValueError("Invalid investigation value.")
-    if mode in ("network", "transfers"):
+    if mode == "host-label":
+        key = host_labels.key(value)
+    elif mode in ("network", "transfers"):
         key = None
         if value:
             try:
@@ -441,7 +445,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         when = row[5]
                         if not when or (first and when < first) or (last and when > last):
                             continue
-                    data = review.unique_metadata(row[7])
+                    data = host_labels.metadata(row[7]) if mode == "host-label" else review.unique_metadata(row[7])
                     if data is None:
                         stats["ambiguous"] += 1
                         continue
@@ -471,9 +475,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["hosts"][record["host"]] += 1
 
             try:
-                for _, sql, params in indicators._queries(db, {(mode, key)}):
-                    consume(db.execute(sql, params))
-                consume(_related(db, refs), True)
+                if mode == "host-label":
+                    consume(host_labels.rows(db))
+                else:
+                    for _, sql, params in indicators._queries(db, {(mode, key)}):
+                        consume(db.execute(sql, params))
+                    consume(_related(db, refs), True)
             except sqlite3.OperationalError:
                 if stopped():
                     raise jobs.Cancelled from None
@@ -519,6 +526,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         limits = ("Clear UTC bounds to see undated version declarations. Compare each file separately. "
                   "Windows labels can be stale. Check build values independently. Key timestamps cannot date installation. "
                   "Verify the booted system and host independently. Containers and alternate volumes may differ.")
+    if mode == "host-label":
+        limits = host_labels.LIMITS
     if mode == "hostnames":
         limits = ("Clear UTC bounds to include undated settings. Compare each name and role separately. "
                   "Display names, local host names and templates may differ from the active host name. "

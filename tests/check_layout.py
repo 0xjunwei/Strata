@@ -1723,6 +1723,73 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(all(r["time"] is None and r["kind"] == "Windows network profiles"
                                     for r in report["records"]))
 
+    def test_host_label_review(self):
+        from tests.test_host_labels import fixtures
+
+        data = fixtures()
+        paths = []
+        for name in ("linux", "macos"):
+            folder = self.case_file.parent / name
+            for label, raw in data[name].items():
+                source = folder / label
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(raw)
+            path = folder.with_suffix(".sqlite")
+            case.build(folder, path, title=name.title()+" labels")
+            paths.append(path)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#eventFilters summary", "Enter")
+                field = page.locator("#filters [name=host_label]")
+                field.fill("localhost")
+                field.press("Enter")
+                page.locator("#filterWarning").filter(has_text="ASCII host").wait_for()
+                self.assertTrue(page.is_hidden("#exports"))
+                field.fill("DEMO.invalid.")
+                field.press("Enter")
+                page.wait_for_selector('#json[href*="host_label=DEMO.invalid."]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 3)
+                self.assertIn("Authentication log · Demo.Invalid", rows.first.inner_text())
+                self.assertTrue(page.locator("#filters").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                config = rows.filter(has_text="Configuration · Static host name")
+                config.press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("Source SHA-256", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(paths[1]))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.type("rec")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "host-label")
+                page.fill("#traceValue", "demo.invalid")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.nth(3).wait_for()
+                self.assertEqual(hits.count(), 4)
+                self.assertIn("reused", page.inner_text("#traceLimits"))
+                self.assertTrue(page.locator("#traceRows").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.locator("#investigation summary").first.press("Enter")
+                page.press("#combinedMore > summary", "Enter")
+                page.fill("#combinedForm [name=host_label]", "demo.invalid")
+                page.press("#combinedRun", "Enter")
+                entries = page.locator("#combinedRows details")
+                entries.nth(3).wait_for()
+                self.assertEqual(entries.count(), 4)
+                self.assertIn("Configuration · Host name", page.inner_text("#combinedRows"))
+                self.assertTrue(page.locator("#combinedRows").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_windows_version_review(self):
         for width in (320, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:

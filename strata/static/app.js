@@ -765,7 +765,20 @@ function eventTime(value){
   return '<time datetime="'+esc(value)+'" title="'+esc(value)+'" aria-label="'+esc(value)+'">'+
     esc(clock.slice(0,8))+(clock.length>8?'<small>'+esc(clock.slice(8))+'</small>':"")+'</time>';
 }
-function eventHTML(records,related){
+function validHostLabel(text){
+  if(typeof text!=="string" || !/^[A-Za-z0-9._-]{1,254}$/.test(text) || !/[A-Za-z]/.test(text)) return false;
+  const name=text.replace(/\.$/,""), parts=name.split(".");
+  return name.length<=253 && !["unknown","localhost","localhost6","ip6-localhost","none","null","unspecified"].includes(parts[0].toLowerCase()) &&
+    parts.every(part=>/^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?$/.test(part));
+}
+function hostLabelCaption(row){
+  const data=JSON.parse(row.details);
+  if(row.kind==="Windows events") return "Event computer · "+esc(data.Computer);
+  if(row.kind==="PowerShell transcripts") return "Transcript machine · "+esc(data.Machine);
+  if(row.kind==="Linux authentication") return "Authentication log · "+esc(data.Computer);
+  return "Configuration · "+esc(data["Name role"]);
+}
+function eventHTML(records,related,hostLabel=false){
   let html="";
   let previous="";
   for (const [i,e] of records.entries()) {
@@ -779,6 +792,7 @@ function eventHTML(records,related){
       e.action.includes("Rename")?"blue":!e.time?"grey":"";
     html+='<button class="event '+tone+'" data-record="'+i+'">'+eventTime(e.time)+
       '<span class="track"></span><span class="action">'+eventLabel(e,related)+
+      (hostLabel?'<small>'+hostLabelCaption(e)+'</small>':"")+
       '</span><span class="tag">'+esc(e.kind)+
       '</span><span class="arrow">›</span></button>';
   }

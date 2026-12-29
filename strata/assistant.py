@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import closing
 
-from . import bridge, case, combined, notebook, providers, report, review, timeline
+from . import bridge, case, combined, host_labels, notebook, providers, report, review, timeline
 from .manager import readonly
 
 TTL = 900
@@ -15,7 +15,7 @@ PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
                "event_id", "record_id", "family", "pid", "ip", "principal", "detail", "zone_id"}
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
-PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer",
+PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer", "host_label",
                                 "zone_key", "zone_anchor", "link_key", "link_anchor", "time_scope"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
@@ -261,8 +261,7 @@ def _host(row):
              case.unix_artifacts.AUTH: "Computer"}.get(row["kind"])
     if field:
         value = (review.unique_metadata(row["details"]) or {}).get(field)
-        if (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,254}", value)
-                and value.casefold() not in {"unknown", "localhost", "none", "null"}):
+        if host_labels.label_key(value):
             return value
 
 

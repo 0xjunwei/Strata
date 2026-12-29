@@ -11,7 +11,7 @@ from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+SOURCE_FILTERS = EVENT_FILTERS | {"host_label", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
                                  "link_anchor", "link_key"}
 
 PAGE_SIZE = 75
@@ -233,6 +233,16 @@ def _filter(db, args, *, times_only=False):
     if activity_source:
         clauses.append("s.kind=?")
         params.append(activity_source)
+    if "host_label" in args:
+        from . import host_labels
+        needle = host_labels.key(args["host_label"])
+        db.create_function("matches_host_label", 7, host_labels.matches, deterministic=True)
+        clauses.append("s.kind IN (" + ",".join("?" for _ in host_labels.KINDS) + ")")
+        params.extend(host_labels.KINDS)
+        clauses.append("matches_host_label(s.kind,e.action,e.time,e.locator,e.path,"
+                       + host_labels.METADATA_SQL + ",?)")
+        params.extend((host_labels.MAX_METADATA, needle))
+        conditions["host_label"] = args["host_label"]
     if "pid" in args:
         from . import timeline_pid
         pid = timeline_pid.number(args["pid"])

@@ -368,6 +368,10 @@ def run():
             check(shutdown["time"] == "2026-03-12T11:30:02.2345678Z"
                   and json.loads(shutdown["details"])["Key last write (UTC)"] == "2026-03-12T11:30:03.0000000Z",
                   "SYSTEM ShutdownTime and key last write")
+            settings = timeline.page(db, {"host_label": "demo."})["records"]
+            markers = timeline.page(db, {"host_label": "DEMO.invalid", "activity": "transcript"})["total"]
+            check(len(settings) == 1 and settings[0]["kind"] == case.configured_names.WINDOWS and markers == 3,
+                  "Host label keeps short names and fully qualified names separate")
         check(name["system_hive"]["Registry view"] == "Replayed" and name["name"] == "DEMO"
               and name["system_hive"]["Control set"] == "ControlSet001", "Selected SYSTEM computer name")
         required = set(case.READERS) - {case.SRUM, case.firewall.KIND, *case.EXTRA}

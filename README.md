@@ -935,6 +935,22 @@ Verify a proposed identity link with acquisition records and independent host ar
 
 Import the original sources into a new case for these views. Each Windows log retains up to 1,024 distinct computer names, with missing and excess names counted separately from the displayed rows. Each view scans up to 50,000 rows or 32 MiB before filtering. Check any warnings before interpreting empty or partial results.
 
+### Compare one recorded host label across sources
+
+In **Case timeline**, expand the filters for host labels and enter `demo.invalid` in **Host label**. In **Combined timeline**, open **Cases and filters → More filters** to apply the same selection to records or findings. Leave the UTC bounds clear to include undated observations. The **Computer** filter still applies only to Windows event logs.
+
+For a list of matching field roles and source citations, choose **Combined timeline → Investigation → Recorded host label**. The equivalent offline command accepts one to eight cases. Add `--format csv` for CSV instead of JSON.
+
+```sh
+python -m strata trace ./windows.sqlite ./linux.sqlite ./mac.sqlite --mode host-label --value demo.invalid
+```
+
+The comparison uses Windows event `Computer`, PowerShell transcript header `Machine`, supported Linux authentication log host fields and verified name settings from Windows SYSTEM, Linux hostname and macOS HostName or LocalHostName. It skips display names, templates, remote clients, web domains, duplicate metadata keys and records with more than 256 KiB of metadata. It reads existing cases without changing them. Only fields retained during import are available.
+
+Use a complete ASCII name containing a letter. The comparison ignores case and one final DNS dot, preserves the recorded spelling and performs no lookups. `DEMO` and `demo.invalid` remain separate. Addresses and placeholders such as `localhost` are excluded. Masked MCP host groups still require identical spelling in eligible log fields from different cases.
+
+Names can be reused, relayed or spoofed. Check the source hash, locator, clock and independent host evidence before connecting records. A configured name can differ from the running system.
+
 ### Compare configured names
 
 1. Open a fresh demo or import a folder or a supported NTFS, ext4 or APFS volume. Select **Computer names → Configured names**. Search for part of a name, expand **Source** to verify the file and SHA-256, then open **Case record** to inspect the setting or add a note. CSV and JSON include every matching row across pages.
