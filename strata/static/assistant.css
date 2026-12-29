@@ -53,6 +53,20 @@ nav button{white-space:nowrap}
 #aiRaw summary::before{content:"▸ ";font-size:13px}
 #aiRaw[open] summary::before{content:"▾ "}
 #aiRaw summary::after{display:none}
+#aiNearby{border-top:1px solid var(--line);margin-top:12px;overflow-wrap:anywhere}
+#aiNearby summary{cursor:pointer;font-size:13px;font-weight:600;color:#184f7c;padding:12px 0}
+#aiNearby p{color:#435f78}
+#aiNearForm{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:12px 0}
+#aiNearForm label{flex:1 1 135px;min-width:0;margin:0}
+#aiNearForm label:first-child{flex:3 1 225px}
+#aiNearRows button{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;width:100%;text-align:left;
+  margin:8px 0;color:#153e61;overflow-wrap:anywhere}
+#aiNearRows strong{flex:1 1 180px}
+#aiNearRows code,#aiNearRows span{font:12px/1.5 var(--mono)}
+#aiNearRows span{flex-basis:100%;color:#455f77}
+#aiNearStatus:not(:empty){padding:9px 11px;background:#edf4fa;border-radius:5px}
+#aiNearPager{display:flex;gap:10px;margin:8px 0}
+#aiNearby :focus-visible{outline:2px solid #2463a0;outline-offset:-2px}
 #aiJSON,#aiURL,#aiCommand{font:12px/1.55 var(--mono);background:#f3f6f9;border-radius:7px}
 #aiJSON{white-space:pre-wrap;word-break:break-word;max-height:300px;overflow:auto;padding:12px;margin:12px 0 0;unicode-bidi:plaintext}
 #aiURL,#aiCommand{margin-bottom:8px}

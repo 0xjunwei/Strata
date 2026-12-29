@@ -21,6 +21,8 @@ def check(ok, message):
 
 
 def _transcript_zone(root):
+    from . import bridge
+
     # Exercise the actual installed resources, including the frozen Mac engine.
     check("America/New_York" in case.transcripts.zone_names(), "offline transcript timezone list")
     source = root / "clock"
@@ -43,6 +45,11 @@ def _transcript_zone(root):
               and markers["20251102013000"]["time"] is None
               and len(json.loads(markers["20251102013000"]["details"])["UTC candidates"]) == 2,
               "offline transcript timezone rules")
+        # The masked preview has no need for source fields or access to a model.
+        preview = {"records": [{k: row[k] for k in ("id", "kind", "time")} for row in records]}
+        nearby = bridge.preview_nearby(preview, 0, 60, 0)
+        check(nearby["unresolved"] == 2 and nearby["total"] == 0 and nearby["included"] == 4,
+              "preview keeps ambiguous and skipped clocks out of proximity results")
 
 
 def _unix_folders(root):

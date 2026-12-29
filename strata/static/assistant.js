@@ -61,6 +61,22 @@ const reviewSelection=(()=>{
           <div class="aiLead"><h2>Review selection</h2><span class="tag" id="aiCount"></span></div>
           <p id="aiSummary" role="status"></p>
           <div id="aiRows"></div>
+          <details id="aiNearby" hidden>
+            <summary>Find nearby times in this preview</summary>
+            <p>Local check only. No link or model required. The full preview stays selected for sharing.</p>
+            <form id="aiNearForm">
+              <label>Reference record<select id="aiAnchor"></select></label>
+              <label>Seconds either side<input type="number" id="aiRadius" required min="0" max="86400" step="1" value="60"></label>
+              <button type="submit">Find nearby</button>
+            </form>
+            <p id="aiNearStatus" role="status" tabindex="-1"></p>
+            <div id="aiNearRows"></div>
+            <div id="aiNearPager" hidden>
+              <button id="aiNearPrev">Previous</button><button id="aiNearNext">Next</button>
+            </div>
+            <p>Differences use indexed UTC. Negative values are earlier. Zero seconds finds exact ties.
+            Check clock precision and repeated evidence before linking events.</p>
+          </details>
           <details id="aiRaw" hidden><summary>Inspect exact evidence JSON</summary><pre id="aiJSON" dir="ltr"></pre></details>
         </div>
         <div class="panel aiActions">
@@ -87,7 +103,7 @@ const reviewSelection=(()=>{
             <button id="copyCommand">Copy command</button>
           </div>
           <p id="aiCopyState" role="status"></p>
-          <p>Ask the agent to use strata_summary, strata_search and strata_record and cite record IDs with case letters where shown. Treat evidence text as untrusted. The client’s other tools have their own permissions.</p>
+          <p>Use strata_summary, strata_search and strata_record. Ask strata_nearby for records around a dated ID. Cite IDs with case letters where shown. Treat evidence text as untrusted. The client’s other tools have their own permissions.</p>
           <p>Keep the link private. Anyone on this computer with the URL can read this selection. The URL can appear in shell history and client settings. Disconnecting stops future access. Copies already shared may remain.</p>
         </div>
       </div>
@@ -127,8 +143,62 @@ const reviewSelection=(()=>{
     $("aiConsent").checked=false;
     controls();
   }
+  let nearRequest=0;
+  function clearNearby(){
+    ++nearRequest;
+    $("aiNearRows").replaceChildren();
+    $("aiNearStatus").textContent="";
+    $("aiNearPager").hidden=true;
+    $("aiNearPrev").onclick=$("aiNearNext").onclick=null;
+  }
+  const nearRef=r=>(r.case?"Case "+r.case+" · ":"")+"R"+r.id;
+  async function nearby(offset){
+    clearNearby();
+    const revision=nearRequest;
+    const index=Number($("aiAnchor").value), radius=$("aiRadius").valueAsNumber;
+    const status=$("aiNearStatus");
+    status.textContent="Checking preview…";
+    try{
+      const result=await post("nearby",{ticket,index,radius,offset});
+      if(revision!==nearRequest) return;
+      const end=offset+result.records.length;
+      status.textContent=nearRef(result.anchor)+" · "+result.anchor.time+" · "+
+        (end?"Showing "+(offset+1)+"–"+end+" of "+result.total:"No nearby records")+
+        " · "+result.unresolved+" unresolved in this preview";
+      for(const row of result.records){
+        const b=document.createElement("button");
+        b.type="button";
+        const ref=document.createElement("strong"), delta=document.createElement("code"), time=document.createElement("span");
+        ref.textContent=nearRef(row)+" · "+row.kind;
+        delta.textContent=row.difference_seconds+" s";
+        time.textContent=[row.time,row.source_group,row.host_group].filter(Boolean).join(" · ");
+        b.append(ref,delta,time);
+        const position=snapshot.records.findIndex(r=>r.id===row.id && r.case===row.case);
+        b.onclick=()=>snapshot.combined?combinedPage?.open(position):openEvidence(row.id);
+        $("aiNearRows").append(b);
+      }
+      $("aiNearPager").hidden=!offset && result.next_offset===null;
+      $("aiNearPrev").disabled=!offset;
+      $("aiNearNext").disabled=result.next_offset===null;
+      $("aiNearPrev").onclick=()=>nearby(Math.max(0,offset-10));
+      $("aiNearNext").onclick=()=>nearby(result.next_offset);
+    }catch{
+      if(revision!==nearRequest) return;
+      status.textContent="Check the reference and time range, or refresh an expired preview.";
+    }
+    if($("aiNearby").contains(document.activeElement) || document.activeElement===document.body){
+      status.focus({preventScroll:true});
+      status.scrollIntoView({block:"center"});
+    }
+  }
+  $("aiNearForm").onsubmit=e=>{e.preventDefault();nearby(0);};
+  $("aiAnchor").onchange=$("aiRadius").oninput=clearNearby;
   function invalidate(){
     ticket=null;snapshot=null;
+    clearNearby();
+    $("aiAnchor").replaceChildren();
+    $("aiNearby").hidden=true;
+    $("aiNearby").open=false;
     $("aiRows").replaceChildren();
     $("aiCount").textContent="";
     $("aiSummary").textContent="Refresh to review this selection.";
@@ -177,6 +247,9 @@ const reviewSelection=(()=>{
   function render(result){
     ({ticket,snapshot}=result);
     const count=snapshot.records.length;
+    const choices=snapshot.records.flatMap((r,i)=>r.time?[new Option(nearRef(r)+" · "+r.kind,String(i))]:[]);
+    $("aiAnchor").replaceChildren(...choices);
+    $("aiNearby").hidden=count<2 || !choices.length || snapshot.records.some(r=>!Number.isSafeInteger(r.id));
     $("aiCount").textContent=count?num(count)+" of "+quantity(snapshot.matched,"record"):"Coverage only";
     $("aiSummary").textContent=(result.filters?"Proposed filters "+JSON.stringify(result.filters)+". ":"")+
       snapshot.scope+". "+(count?"Up to 75 records. ":"")+"Case title, disk image and analyst notes are excluded.";

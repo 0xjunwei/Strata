@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import closing
 
-from . import case, combined, notebook, providers, report, review, timeline
+from . import bridge, case, combined, notebook, providers, report, review, timeline
 from .manager import readonly
 
 TTL = 900
@@ -16,7 +16,7 @@ PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
 PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer",
-                                "zone_key", "zone_anchor", "link_key", "link_anchor"}
+                                "zone_key", "zone_anchor", "link_key", "link_anchor", "time_scope"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.
@@ -341,6 +341,16 @@ class Assistant:
                         **({"combined": True} if "combined" in link["snapshot"] else {}),
                         "seconds": max(0, int(link["deadline"] - time.monotonic())),
                         "calls": link["calls"], "records": len(link["snapshot"]["records"])}
+        if action == "nearby":
+            # Local inspection only. No client, provider, link creation or lifetime extension.
+            if set(args) != {"ticket", "index", "radius", "offset"} or not isinstance(args["ticket"], str):
+                raise ValueError("Check the nearby preview controls.")
+            with self.lock:
+                self._expire()
+                item = self.selections.get(args["ticket"])
+                if not item or item[1] != view:
+                    raise ValueError("Evidence preview expired. Review the selection again.")
+                return bridge.preview_nearby(item[2], args["index"], args["radius"], args["offset"])
         if args.get("acknowledged") is not True:
             raise ValueError("Review the data retention warning and confirm permission to share.")
         config = args.get("config")

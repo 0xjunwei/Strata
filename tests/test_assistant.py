@@ -178,6 +178,19 @@ class AssistantTests(unittest.TestCase):
                 self.act("plan", config=self.config, question=self.question, acknowledged=True)
         self.assertEqual(set(self.ai.selections), before)
 
+    def test_time_scope_stays_with_the_reviewed_page(self):
+        for scope in ("dated", "undated"):
+            filters = {"time_scope": scope}
+            with closing(readonly(self.path)) as db:
+                original = timeline.page(db, filters)
+            snap = self.act("preview", scope="timeline", filters=filters)["snapshot"]
+            self.assertEqual(snap["matched"], original["total"])
+            self.assertEqual([r["id"] for r in snap["records"]], [r["id"] for r in original["records"]])
+            self.assertTrue(all(bool(r["time"]) == (scope == "dated") for r in snap["records"]))
+            self.complete.return_value = json.dumps(filters)
+            with self.assertRaisesRegex(ValueError, "valid filter"):
+                self.act("plan", config=self.config, question=self.question, acknowledged=True)
+
     def test_invalid_preview_filters_never_expand_scope(self):
         for filters in (None, [], {"source": "/tmp"}, {"q": {}}, {"q": ["Travel"]}, {"q": ""},
                         {"q": "x" * 513}, {"activity": "all"}, {"kind": ["USN Journal"]},
@@ -187,7 +200,8 @@ class AssistantTests(unittest.TestCase):
                         {"log_source": None}, {"log_source": 2**63}, {"log_source": "1 OR 1"},
                         {"provider": None}, {"provider": ""}, {"provider": ["example"]},
                         {"provider": "a\nb"}, {"provider": "x" * 257},
-                        {"offset": 1.5}, {"offset": "-1"}):
+                        {"offset": 1.5}, {"offset": "-1"}, {"time_scope": "unknown"},
+                        {"time_scope": "undated", "start": "2026-01-01T00:00"}):
             with self.subTest(filters=filters), self.assertRaises(ValueError):
                 # Even a request for coverage must not turn bad filters into a valid ticket.
                 self.act("preview", scope="timeline", filters=filters, coverage=True)
@@ -310,6 +324,39 @@ class AssistantTests(unittest.TestCase):
                 response = conn.getresponse()
                 self.assertEqual(response.status, expected)
                 return json.loads(response.read())
+
+        selection = post(view + "preview", {"scope": "timeline", "filters": {"time_scope": "dated"}})
+        local = dict(ticket=selection["ticket"], index=0, radius=86400, offset=0)
+        post(another + "nearby", local, 400)
+        post(view + "nearby", local, 403, Origin="https://example.invalid")
+        post(view + "nearby", local, 403, **{"X-STRATA": ""})
+        expected = post(view + "nearby", local)
+        self.assertGreater(expected["total"], 0)
+        self.assertFalse(post(view + "status", {})["active"])
+        approved = post(view + "attach", dict(ticket=selection["ticket"], client="mcp", acknowledged=True))
+
+        def nearby(status, **headers):
+            args = {"id": expected["anchor"]["id"], "radius_seconds": local["radius"]}
+            payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "strata_nearby", "arguments": args}}
+            with closing(HTTPConnection("127.0.0.1", http.server_port, timeout=5)) as conn:
+                conn.request("POST", urlsplit(approved["url"]).path, json.dumps(payload),
+                             {"Content-Type": "application/json", **headers})
+                response = conn.getresponse()
+                self.assertEqual(response.status, status)
+                return json.loads(response.read())
+
+        nearby(403, Origin="https://example.invalid")
+        with patch.object(assistant, "readonly", side_effect=AssertionError("Reopened case")):
+            result = nearby(200)["result"]
+        self.assertFalse(result["isError"])
+        self.assertEqual(json.loads(result["content"][0]["text"]), expected)
+        self.assertEqual(post(view + "status", {})["calls"], 1)
+        post("api/assistant-disconnect", {})
+        nearby(404)
+        post(view + "nearby", local, 400)
+        self.complete.assert_not_called()
+        self.models.assert_not_called()
 
         choice = post(view + "preview", {"scope": "record", "id": self.download["id"]})
         request = {"config": self.config, "question": self.question, "ticket": choice["ticket"]}

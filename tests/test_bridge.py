@@ -48,6 +48,55 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(content["type"], "text")
         return json.loads(content["text"])
 
+    def test_nearby_signed_nanoseconds_ties_and_projection(self):
+        center, later, undated = self.snapshot["records"]
+        center["time"] = "1970-01-01T00:00:00.0000000Z"
+        later.update(time="1970-01-01T00:00:00.000000001Z", locator="OMIT", sha256="a"*64)
+        self.snapshot["records"].extend([
+            dict(center, id=8, time="1969-12-31T23:59:59.999999999Z"),
+            dict(center, id=9, time="1970-01-01T00:00:00.000000000Z"),
+            dict(center, id=10, time="1969-12-31T23:59:59.0000000Z"),
+            dict(center, id=11, time="1970-01-01T00:00:01.0000000Z"),
+            dict(center, id=12, time="1970-01-01T00:00:01.000000001Z"),
+            dict(center, id=13, time="OMIT"),
+        ])
+        before = deepcopy(self.snapshot)
+        result = self.call("strata_nearby", id=5, radius_seconds=1)
+        self.assertEqual((result["included"], result["unresolved"], result["total"]), (9, 2, 5))
+        self.assertEqual(set(result["anchor"]), {"id", "time", "kind"})
+        self.assertEqual([(r["id"], r["difference_seconds"]) for r in result["records"]], [
+            (9, "0.000000000"), (6, "+0.000000001"), (8, "-0.000000001"),
+            (10, "-1.000000000"), (11, "+1.000000000")])
+        for row in result["records"]:
+            self.assertEqual(set(row), {"id", "time", "kind", "difference_seconds"})
+        self.assertNotIn("OMIT", json.dumps(result))
+        self.assertEqual(self.call("strata_nearby", id=5, radius_seconds=0)["total"], 1)
+        self.assertEqual(self.snapshot, before)
+
+    def test_nearby_paging_validation_and_discovery(self):
+        self.snapshot["records"] = [dict(self.snapshot["records"][0], id=i+1) for i in range(75)]
+        args = dict(id=24, radius_seconds=86400)
+        page, ids = self.call("strata_nearby", **args), []
+        while True:
+            self.assertLessEqual(len(page["records"]), 10)
+            ids.extend(r["id"] for r in page["records"])
+            if page["next_offset"] is None:
+                break
+            page = self.call("strata_nearby", offset=page["next_offset"], **args)
+        self.assertEqual(ids, [i for i in range(1, 76) if i != 24])
+        for change in ({"case": "A"}, {"id": 0}, {"id": 76}, {"id": True}, {"radius_seconds": 86401},
+                       {"radius_seconds": -1}, {"radius_seconds": False}, {"radius_seconds": 0.1},
+                       {"limit": 11}, {"offset": -1}, {"citations": True}, {"details": True}):
+            self.call("strata_nearby", failed=True, **{**args, **change})
+        self.call("strata_nearby", failed=True, id=1)
+        payload, headers = modern("tools/call", name="strata_nearby", arguments=args)
+        status, body = bridge.dispatch(payload, self.snapshot, headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["result"]["resultType"], "complete")
+        self.assertFalse(body["result"]["isError"])
+        self.snapshot["records"] = []
+        self.call("strata_nearby", failed=True, **args)
+
     def test_handshake_versions_notifications_and_ping(self):
         for version in ("2025-11-25", "2025-06-18", "2099-01-01"):
             payload = request("initialize", protocolVersion=version, capabilities={},
@@ -67,7 +116,7 @@ class TestBridge(unittest.TestCase):
         before = deepcopy(self.snapshot)
         _, body = bridge.dispatch(request("tools/list"), self.snapshot)
         tools = body["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["strata_summary", "strata_search", "strata_record"])
+        self.assertEqual([t["name"] for t in tools], ["strata_summary", "strata_search", "strata_record", "strata_nearby"])
         for tool in tools:
             self.assertTrue(tool["annotations"]["readOnlyHint"])
             self.assertFalse(tool["inputSchema"]["additionalProperties"])

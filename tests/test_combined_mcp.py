@@ -87,6 +87,38 @@ class CombinedMCP(unittest.TestCase):
                        dict(inode="1"), dict(source_sha256=digest)):
             self.assertEqual(self.call(token, **hidden)["total"], 0)
 
+    def test_nearby_local_and_shared_views_keep_approval_boundaries(self):
+        snap = self.preview(self.review())
+        ticket = self.app.remember("local", snap)["ticket"]
+        query = dict(ticket=ticket, index=1, radius=0, offset=0)
+        for change in ({"ticket": []}, {"index": True}, {"index": -1}, {"index": 4}, {"index": 2},
+                       {"view": "other"}, {"radius": 86401}, {"client": "mcp"}, {"config": {}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.action("nearby", **{**query, **change})
+        with patch.object(assistant, "readonly", side_effect=AssertionError("Reopened case")), \
+                patch.object(assistant.providers, "complete", side_effect=AssertionError("Contacted provider")):
+            local = self.action("nearby", **query)
+        self.assertEqual(self.action("status"), {"active": False})
+        self.assertEqual(local["anchor"], snap["records"][1])
+        self.assertEqual(local["unresolved"], 2)
+        self.assertEqual(local["records"], [dict(snap["records"][0], difference_seconds="0.000000000")])
+        with self.assertRaises(ValueError):
+            self.action("attach", client="mcp", ticket=ticket)
+        token = self.action("attach", client="mcp", ticket=ticket, acknowledged=True)["token"]
+        self.assertEqual(self.call(token, "strata_nearby", case="B", id=1, radius_seconds=0), local)
+        for args in ({"id": 1}, {"id": 1, "case": "C"}, {"id": 2, "case": "A"}):
+            self.call(token, "strata_nearby", error=True, radius_seconds=0, **args)
+        self.action("disconnect")
+        with self.assertRaises(ValueError):
+            self.action("nearby", **query)
+        with self.assertRaises(PermissionError):
+            self.app.access(token)
+        with patch.object(assistant.time, "monotonic", return_value=0):
+            query["ticket"] = self.app.remember("local", snap)["ticket"]
+        with patch.object(assistant.time, "monotonic", return_value=assistant.TTL):
+            with self.assertRaises(ValueError):
+                self.action("nearby", **query)
+
     def test_only_reviewed_findings_and_frozen_access(self):
         self.notes.save(self.paths[1], 1, "OMIT_NOTE")
         reviewed = self.review(scope="findings", time_scope="dated")

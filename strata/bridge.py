@@ -27,6 +27,9 @@ _INSTRUCTIONS = (
 _FIELDS = ("id", "time", "kind", "action", "path", "entity", "path_status", "case", "source_group", "host_group")
 _CASE = {"type": "string", "maxLength": 1, "enum": list("ABCDEFGH"),
          "description": "Case letter on a masked combined page. IDs are local to each case."}
+_ID = {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}
+_PAGE = {"offset": {"type": "integer", "minimum": 0, "maximum": 75, "default": 0},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 10}}
 
 
 def _tool(description, properties, required=()):
@@ -67,12 +70,20 @@ _TOOLS = {
                       "description": "Inclusive UTC YYYY-MM-DDTHH:MM:SSZ, up to 9 fractional digits."},
             "end": {"type": "string", "maxLength": 30,
                     "description": "Inclusive UTC as for start. Whole seconds include the full second."},
-            "offset": {"type": "integer", "minimum": 0, "maximum": 75, "default": 0},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 10},
+            **_PAGE,
         }),
     "strata_record": _tool(
         "Get one approved observation by ID. On combined pages also supply its case letter.",
-        {"id": {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}, "case": _CASE}, ("id",)),
+        {"id": _ID, "case": _CASE}, ("id",)),
+    "strata_nearby": _tool(
+        "Find dated observations around an approved record in this preview only. "
+        "Supply case and id on combined pages. Sorted by absolute UTC difference, then preview order. "
+        "Follow next_offset until null. Proximity alone cannot establish a link.", {
+            "id": _ID, "case": _CASE,
+            "radius_seconds": {"type": "integer", "minimum": 0, "maximum": 86400,
+                               "description": "Inclusive whole seconds on either side. Zero finds exact ties."},
+            **_PAGE,
+        }, ("id", "radius_seconds")),
 }
 
 
@@ -172,6 +183,64 @@ def _search(records, args):
             "records": [{k: row[k] for k in keys if k in row} for row in matches[offset:stop]]}
 
 
+def _reading(stamp):
+    if not isinstance(stamp, str):
+        return None
+    try:
+        utc = _utc(stamp)
+    except _InputError:
+        return None
+    span = datetime.fromisoformat(utc[:19]) - datetime(1970, 1, 1)
+    return (span.days * 86400 + span.seconds) * 10**9 + int(utc[20:])
+
+
+def _nearby(records, anchor, args):
+    """Only use indexed readings in the frozen projection. Never open a case."""
+    center = _reading(anchor["time"])
+    if center is None:
+        raise _InputError("Choose a record with a resolved UTC time in this preview.")
+    fields = ("case", "id", "kind", "time", "source_group", "host_group")
+
+    def citation(row):
+        return {k: row[k] for k in fields if k in row}
+
+    radius = args["radius_seconds"]
+    matches = []
+    unresolved = 0
+    for row in records:
+        if row is anchor:
+            continue
+        reading = _reading(row["time"])
+        if reading is None:
+            unresolved += 1
+            continue
+        delta = reading - center
+        if abs(delta) <= radius * 10**9:
+            whole, fraction = divmod(abs(delta), 10**9)
+            sign = "-" if delta < 0 else "+" if delta > 0 else ""
+            matches.append((abs(delta), dict(citation(row), difference_seconds=f"{sign}{whole}.{fraction:09d}")))
+    matches.sort(key=lambda pair: pair[0])
+    offset = args.get("offset", 0)
+    stop = offset + args.get("limit", 10)
+    return {"anchor": citation(anchor), "radius_seconds": radius, "included": len(records),
+            "unresolved": unresolved, "total": len(matches), "offset": offset,
+            "next_offset": stop if stop < len(matches) else None,
+            "records": [item for _, item in matches[offset:stop]],
+            "limits": "This preview only. Difference is record UTC minus anchor UTC. "
+                      "Check clock precision, changes and repeated evidence. Ties cannot establish order. "
+                      "Proximity cannot establish elapsed time, identity or causation."}
+
+
+def preview_nearby(snapshot, index, radius, offset):
+    """Local preview controls address the row by position, without sending evidence values."""
+    records = snapshot["records"]
+    if type(index) is not int or not 0 <= index < len(records):
+        raise _InputError("Select a record in the current preview.")
+    row = records[index]
+    args = {k: row[k] for k in ("case", "id") if k in row}
+    return _call("strata_nearby", dict(args, radius_seconds=radius, offset=offset), snapshot)
+
+
 def _call(name, args, snapshot):
     records = snapshot["records"]
     _validate(_TOOLS[name]["inputSchema"], args)
@@ -183,10 +252,12 @@ def _call(name, args, snapshot):
         return _search(records, args)
     if "combined" in snapshot and "case" not in args:
         raise _InputError("Include both the case letter and record ID for this page.")
-    for row in records:
-        if row["id"] == args["id"] and row.get("case") == args.get("case"):
-            return row
-    raise _InputError("No such observation in this preview.")
+    matches = [row for row in records if row["id"] == args["id"] and row.get("case") == args.get("case")]
+    if len(matches) != 1:
+        raise _InputError("No unique observation with that ID in this preview.")
+    if name == "strata_nearby":
+        return _nearby(records, matches[0], args)
+    return matches[0]
 
 
 def _error(request_id, code, message, status=200, **data):

@@ -1034,6 +1034,14 @@ The local `strata_search` tool can combine these optional arguments with existin
 | `inode` | Match a decimal inode string in approved filesystem details. Verify generation, volume and hard links. |
 | `memory_pid` | Match the primary numeric PID in approved memory details. Corroborate each lifetime independently. |
 
+### Find nearby times within a preview
+
+Open **Case timeline → Review with AI** or **Combined timeline → Preview masked page for MCP**. Expand **Find nearby times in this preview**. Choose a dated reference record and 0 to 86,400 whole seconds on either side, then choose **Find nearby**. Zero finds other records at the same indexed instant. Select a result to verify its source. This local check works without an AI link or provider. It leaves the full preview selected for sharing. Narrow the original timeline first if you want to share fewer records.
+
+The local MCP tool `strata_nearby` performs the same check on the frozen selection. For example, use `{"id":12,"radius_seconds":60}`. On a combined page use both identifiers, such as `{"case":"B","id":12,"radius_seconds":60}`. Read up to ten matches per call and use `next_offset` as the next `offset` until it is null. The tool omits paths, actions, notes, hashes, locators and parser details even if you approved additional fields.
+
+The signed difference is the record’s indexed UTC time minus the reference time. Both endpoints are included. Results exclude the reference and sort by absolute difference, with ties in preview order. Nine decimal places preserve the indexed digits. Source precision can be coarser. Unresolved records are counted separately. Check clock changes and overlapping evidence. Timing alone cannot establish identity, elapsed time or causation. Records outside this preview are never searched.
+
 ### Compare one masked combined timeline page
 
 In **Combined timeline**, select two to eight cases and filter events or saved findings. Review the results and choose **Preview masked page for MCP**. Select a preview row to verify its source, locator and clock in the combined timeline. Inspect the exact JSON and check retention before creating a link. This scope supports local MCP clients only. A client can still send data to a provider or keep a copy.
