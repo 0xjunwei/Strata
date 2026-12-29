@@ -116,8 +116,10 @@ class JournalCases(unittest.TestCase):
 
     def test_coverage_filtering_and_exclusions(self):
         with closing(Manager(self.root / "library", recent_limit=0)) as manager:
-            self.assertEqual(manager.inspect(str(self.folder), "folder")["count"], 1)
-        source, = self.summary["sources"]
+            self.assertEqual(manager.inspect(str(self.folder), "folder")["count"], 2)
+        native, = (s for s in self.summary["sources"] if s["kind"] == unix_artifacts.NATIVE_JOURNAL)
+        self.assertEqual((native["n"], native["issues"]), (0, 1))  # Export text under a binary filename.
+        source, = (s for s in self.summary["sources"] if s["kind"] == journal.KIND)
         self.assertEqual(source["kind"], journal.KIND)
         self.assertEqual(source["sha256"], hashlib.sha256(sample_unix.JOURNAL).hexdigest())
         self.assertEqual(source["journal_clock"]["counts"], {"Recorded UTC": 1, "Missing": 1})
@@ -156,7 +158,7 @@ class JournalCases(unittest.TestCase):
         case.build(disk, other)
         paths = [self.path, other]
         before = [p.read_bytes() for p in paths]
-        self.assertIsNone(unix_artifacts.identify(("system.journal",)))
+        self.assertEqual(unix_artifacts.identify(("system.journal",)), unix_artifacts.NATIVE_JOURNAL)
         report = investigation.scan(paths, "linux", BOOT)
         self.assertEqual(len(report["records"]), 2)
         indexed = next(r for r in report["records"] if r["case_index"] == 1)

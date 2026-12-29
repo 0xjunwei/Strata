@@ -36,6 +36,9 @@ test("Journal labels keep reception distinct from transport and boot-relative ti
   assert.match(render("Missing"),/Missing reception time/);
   assert.match(render("Outside UTC range"),/Reception outside UTC range/);
   assert.doesNotMatch(render("<invalid>"),/9911|<test>|<invalid>/);
+  const native=page.journalContext({"Sequence number":"18446744073709551615","Compressed fields":2});
+  assert.match(native.join(" "),/Sequence 18446744073709551615 Entry clocks only/);
+  assert.doesNotMatch(page.journalContext({"Sequence number":"<img>"}).join(" "),/<img>/);
 });
 
 test("ext4 clocks show whole seconds and unresolved status without interpreting case markup", () => {

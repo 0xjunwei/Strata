@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
-from . import fsevents, journal_export
+from . import fsevents, journal_export, native_journal
 from . import tcc
 from . import quarantine as quarantine_events
 from . import linux_audit
@@ -16,6 +16,7 @@ from . import safari_downloads
 from . import artifact_databases, clock_settings, configured_names, downloads, install_history, instants, os_release, registry_version
 
 JOURNAL = journal_export.KIND
+NATIVE_JOURNAL = native_journal.KIND
 AUTH = "Linux authentication"
 AUDIT = linux_audit.KIND
 SESSIONS = "Linux login accounting"
@@ -40,7 +41,7 @@ SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, AUDIT, JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
+LINUX = (AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
 MACOS = (LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
@@ -77,6 +78,8 @@ def identify(parts):
     name = parts[-1]
     if len(parts) >= 2 and parts[-2] == ".fseventsd" and re.fullmatch(r"[0-9a-fA-F]{16}", name):
         return FSEVENTS
+    if name.endswith((".journal", ".journal~")):
+        return NATIVE_JOURNAL
     if name == "journal.export" or name.endswith(".journal-export"):
         return JOURNAL
     if tuple(parts[-2:]) == ("etc", "timezone"):
@@ -629,5 +632,5 @@ READERS = {AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: las
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
-           PRIVACY: tcc.read, FSEVENTS: fsevents.read,
+           PRIVACY: tcc.read, FSEVENTS: fsevents.read, NATIVE_JOURNAL: native_journal.read,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

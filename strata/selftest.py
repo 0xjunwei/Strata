@@ -110,6 +110,10 @@ def _unix_folders(root):
         source = clock.page(db, {"scope": "journal-source", "boot": "00112233445566778899aabbccddeeff"})
         check(source["counts"]["comparable"] == 1 and source["records"][0]["delta_seconds"] == "+0.000006",
               "Journal reception minus source time")
+        from . import sample_journal
+        native, = clock.page(db, {"scope": "journal", "boot": sample_journal.BOOT})["records"]
+        check(native["delta_seconds"] == "-3.000001" and "index slot" in native["current_locator"],
+              "Native journal entry order and monotonic clock")
         pairs = clock.page(db, {"scope": "journal", "boot": sample_unix.JOURNAL_BOOT})
         check([r["delta_seconds"] for r in pairs["records"]] == ["+3.000001", "-2.000002", None]
               and pairs["counts"]["paired"] == 3, "Adjacent journal clock differences")

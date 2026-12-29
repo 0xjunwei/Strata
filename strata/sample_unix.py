@@ -118,6 +118,8 @@ SAFARI_DOWNLOADS = plistlib.dumps({"DownloadHistory": [
 
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
+    from . import sample_journal
+    put(linux, "var/log/journal/system.journal", sample_journal.build(compact=True)[0])
     put(linux, "journal.export", JOURNAL)
     put(linux, "etc/timezone", b"Asia/Kathmandu\n")
     put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")

@@ -2851,6 +2851,55 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_native_journal_index_and_clocks(self):
+        from strata import sample_unix, sample_journal
+        folder = self.case_file.parent / "native"
+        raw, offsets, _, arrays = sample_journal.build(compact=True, chained=True)
+        sample_unix.put(folder, "system.journal", raw)
+        path = folder.with_suffix(".sqlite")
+        source, = case.build(folder, path, title="Synthetic native journal")["sources"]
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 884})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Linux native journal").press("Enter")
+                card = page.locator(".journalSource").filter(has_text=source["sha256"])
+                card.wait_for()
+                self.assertIn("Recorded UTC 2", card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                card.locator(".sourceReview").press("Enter")
+                rows = page.locator("#results button.event")
+                rows.nth(1).wait_for()
+                self.assertIn("Sequence 2", rows.first.inner_text())
+                self.assertIn("Reception UTC", rows.first.inner_text())
+                self.assertTrue(rows.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.nth(1).press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for label in ("Entry clocks", "Journal index", "Compact", "Entry 1",
+                              "index slot " + str(arrays[0]+24), "byte offset " + str(offsets[0]),
+                              "Unit data offset", sample_journal.BOOT, "1735689600123456"):
+                    self.assertIn(label, record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "clock")
+                clocks = page.locator("#clockRows")
+                clocks.locator(".clockEntry summary").press("Enter")
+                self.assertEqual(page.get_attribute("#clockJournal", "aria-pressed"), "true")
+                for label in ("-3.000001", source["sha256"], sample_journal.BOOT, "index slot", "Monotonic 2.000000 s"):
+                    self.assertIn(label, clocks.inner_text())
+                self.assertTrue(clocks.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#clockOrigin", "Enter")
+                page.wait_for_selector('#clockJSON[href*="scope=journal-source"]')
+                self.assertIn("+0.000006", clocks.inner_text())
+                self.assertNotIn("OMIT_TOKEN", page.inner_text("body"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_journal_clocks_and_unit_trace(self):
         from strata import sample_unix
 

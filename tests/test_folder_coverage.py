@@ -20,7 +20,7 @@ def mixed(root):
     put(root, "var/log/wtmp", CLOCK_PAIR)
     put(root, "etc/cron.d/watch", b"@reboot River OMIT_COMMAND\n")
     # Names test discovery only. The stubs are not valid native records.
-    for path in ("var/log/journal/OMIT_NAME.journal", ".fseventsd/fseventsd-uuid",
+    for path in ("var/log/journal/OMIT_NAME.JOURNAL", ".fseventsd/fseventsd-uuid",
                  "private/var/db/diagnostics/Persist/0000000000000001.tracev3"):
         put(root, path, b"OMIT_CONTENT\x00\xff")
 
@@ -67,7 +67,7 @@ class FolderCoverage(unittest.TestCase):
         self.assertIn("Follow up", html)
         self.assertNotIn("OMIT_", html)
         self.assertNotIn(b"OMIT_", self.dest.read_bytes())
-        self.assertEqual((self.folder / "var/log/journal/OMIT_NAME.journal").read_bytes(), b"OMIT_CONTENT\x00\xff")
+        self.assertEqual((self.folder / "var/log/journal/OMIT_NAME.JOURNAL").read_bytes(), b"OMIT_CONTENT\x00\xff")
 
     def test_companions_pruned_and_unpaired(self):
         for path in ("History", "History-wal", "History-journal", "SYSTEM", "system.LOG1",

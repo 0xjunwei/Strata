@@ -14,6 +14,8 @@ _LIMITS = {
                               "The clock cannot establish a clean shutdown or identify the next boot.",
     "macOS quarantine": "Launch Services main database only. Verify file receipt, network activity and execution "
                         "independently. Origin and data hosts can differ.",
+    "Linux native journal": "Entry realtime is the reception clock. Verify the boot and clock independently. "
+                            "Compressed fields are omitted and journal seals are not checked.",
     "Linux Audit authentication": "A reported authentication or login result cannot establish a completed session. "
                                   "Verify the node, clock and account against independent sources.",
     "macOS FSEvents": "Coalesced changes are possible. The recorded flags cannot establish a precise time, "
