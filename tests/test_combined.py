@@ -140,6 +140,75 @@ class CombinedTests(unittest.TestCase):
         self.assertTrue(all(r["case_title"] == "Shared title" for r in observed))
         self.assertTrue(all(r["historical_path"] is None for r in observed))
 
+    def test_compare_exact_clocks_after_filtering_and_merging(self):
+        before = "1969-12-31T23:59:59.999999999Z"
+        epoch = "1970-01-01T00:00:00.0000000Z"
+        after = "1970-01-01T00:00:00.000000001Z"
+        self.add(0, [before, after, None], details={"Time basis": "Unix UTC", "Path": "OMIT"})
+        self.add(1, [epoch], details={"Provider": "Microsoft-Windows-Sysmon", "Computer": "TEST",
+                                      "Event creation FILETIME": "116444736000000000",
+                                      "Event creation SystemTime": epoch, "UtcTime": "1969-12-31 23:59:54",
+                                      "CommandLine": "OMIT"})
+        with closing(sqlite3.connect(self.paths[1])) as db:
+            db.execute("UPDATE sources SET kind=?", (case.EVENTS,))
+            db.commit()
+        result = self.review()
+        self.assertEqual([r["time"] for r in result["records"]], [before, epoch, after, None])
+        self.assertEqual([c["unix_ns"] for c in result["clocks"]], ["-1", "0", "1", None])
+        self.assertNotIn("OMIT", json.dumps(result["clocks"]))
+        fields = result["clocks"][1]["fields"]
+        self.assertEqual(fields["Event creation FILETIME"], "116444736000000000")
+        self.assertEqual(fields["Event creation SystemTime"], epoch)
+        self.assertEqual(fields["Sysmon UtcTime (separate)"], "1969-12-31 23:59:54")
+        self.assertEqual(self.review(kind=case.EVENTS)["clocks"], [result["clocks"][1]])
+        self.assertNotIn("clocks", json.loads(self.export("json", result)))
+
+    def test_comparison_keeps_both_fold_candidates_and_no_private_fields(self):
+        from strata import assistant
+        from tests.test_transcript_zones import CANDIDATES, FILENAME, ZONE, transitions
+
+        folder = self.root / "transcripts"
+        folder.mkdir()
+        (folder / FILENAME).write_bytes(transitions())
+        self.paths = [self.root / "zone.sqlite", self.root / "fixed.sqlite"]
+        case.build(folder, self.paths[0], transcript_zone=ZONE)
+        case.build(folder, self.paths[1], transcript_offset="+05:45")
+        original = [p.read_bytes() for p in self.paths]
+        for path in self.paths:
+            self.notes.save(path, 5, "OMIT analyst note")
+        result = self.review(scope="findings")
+        self.assertEqual([(r["case_index"], r["id"]) for r in result["records"]], [(1, 5), (0, 5)])
+        fixed, fold = result["clocks"]
+        self.assertEqual(fixed["fields"]["UTC offset"], "+05:45")
+        self.assertIsNotNone(fixed["unix_ns"])
+        self.assertIsNone(fold["unix_ns"])
+        self.assertEqual(fold["fields"]["IANA zone"], ZONE)
+        for i, candidate in enumerate(CANDIDATES, 1):
+            self.assertEqual(fold["fields"][f"UTC candidate {i}"],
+                             "{UTC} (offset {UTC offset})".format(**candidate))
+        self.assertEqual(self.review(scope="findings", time_scope="undated")["clocks"], [fold])
+        for marker in ("PID", "Username", "DO-NOT-RETAIN", "OMIT"):
+            self.assertNotIn(marker, json.dumps(result["clocks"]))
+        args = {"filters": {"scope": "findings", "reviewed": result["fingerprint"], "offset": 0},
+                "peers": ["other"], "rows": [[1, 5], [0, 5]]}
+        preview = json.dumps(assistant.combined_preview(self.paths, self.book, args))
+        for marker in ("unix_ns", "UTC candidate", "TEST-WS", ZONE, "OMIT"):
+            self.assertNotIn(marker, preview)
+        self.assertEqual([p.read_bytes() for p in self.paths], original)
+
+    def test_comparison_hash_scope_and_untrusted_clock_metadata(self):
+        def project(kind, raw):
+            return combined._clock({"kind": kind, "details": raw, "time": None})
+
+        for raw in ('{"Time basis":"first","Time basis":"second"}', "[]", " " * 65537 + "{}"):
+            self.assertEqual(list(project(case.MEMORY, raw)["fields"]), ["Clock metadata"])
+        view = project(case.VISITS, json.dumps({"History view SHA-256": "a" * 64, "History sidecar SHA-256": "x",
+                                               "Visit time (raw)": 2**63+1, "URL": "OMIT"}))
+        self.assertEqual(view["hash_scope"], "Main database SHA-256")
+        self.assertEqual(view["fields"], {"History view SHA-256": "a" * 64, "Visit time (raw)": str(2**63+1)})
+        self.assertEqual(project(case.SERVICES, "{}")["hash_scope"], "Main hive SHA-256")
+        self.assertEqual(project(case.ZONE, "{}")["hash_scope"], "Zone.Identifier stream SHA-256")
+
     def test_paging_after_merge_exports_all_rows(self):
         n = timeline.PAGE_SIZE
         self.add(0, ["2031-01-05T00:00:00.0000000Z"] * (n+1), details={"x": "Z" * 1024})

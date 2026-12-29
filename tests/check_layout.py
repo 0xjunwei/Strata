@@ -1,5 +1,7 @@
 """Optional browser checks. Run python -m tests.check_layout with Playwright and Chromium."""
 from contextlib import closing
+import csv
+import io
 import json
 from pathlib import Path
 from shutil import which
@@ -140,6 +142,121 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("14 records", page.locator("#jobMessage").inner_text())
                 if width == 320:
                     page.click("#reset")
+
+    def test_combined_time_comparison(self):
+        from tests.test_transcript_zones import FILENAME, ZONE, transitions
+
+        root = self.case_file.parent
+        folder = root / "transcripts"
+        folder.mkdir()
+        (folder / FILENAME).write_bytes(transitions())
+        source = root / "zone.sqlite"
+        case.build(folder, source, transcript_zone=ZONE, title="Synthetic <clock>")
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 890})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(6500)
+                page.goto(self.base + self.app.register(source))
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.press("#combinedRun:enabled", "Enter")
+                page.wait_for_selector("#combinedReview")
+                panel = page.locator("#combinedTimes")
+                rows = page.locator("#combinedRows details[data-result]")
+
+                def select(row):
+                    row.locator("summary").first.press("Enter")
+                    row.locator("[data-compare-time]").press("Enter")
+
+                select(rows.first)
+                self.assertIn("Select another record", panel.inner_text())
+                page.press("#combinedNext", "Enter")
+                page.wait_for_selector("#combinedReview")
+                self.assertTrue(panel.is_visible())
+                select(rows.first)
+                self.assertIn("Difference unavailable", panel.inner_text())
+                self.assertTrue(panel.locator("h2").evaluate("e=>e===document.activeElement"))
+                panel.locator("[data-remove-time]").last.press("Enter")
+                page.press("#combinedPrev", "Enter")
+                page.wait_for_selector("#combinedReview")
+                select(rows.filter(has_text="Ambiguous").first)
+                panel.locator("summary").last.press("Enter")
+                for value in ("UTC candidate 1", "UTC candidate 2", ZONE, "20251102013000", "Source SHA-256"):
+                    self.assertIn(value, panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                panel.locator("[data-remove-time]").last.press("Enter")
+                self.assertEqual(rows.first.locator("summary").count(), 1)
+                select(rows.nth(1))
+                self.assertIn("+1.000000000 s", panel.inner_text())
+                panel.locator("[data-swap]").press("Enter")
+                self.assertIn("-1.000000000 s", panel.inner_text())
+                panel.locator("summary").first.press("Enter")
+                self.assertIn("Synthetic <clock>", panel.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("json", "csv"):
+                    with page.expect_download() as event:
+                        panel.get_by_role("button", name="Export time comparison as "+fmt.upper()).press("Enter")
+                    self.assertEqual(event.value.suggested_filename, "STRATA-time-comparison."+fmt)
+                    payload = event.value.path().read_bytes()
+                    for marker in (b"20250309015959", b"20250309030000", b"-1.000000000", ZONE.encode()):
+                        self.assertIn(marker, payload)
+                    self.assertNotIn(b"DO-NOT-RETAIN", payload)
+                    if fmt == "json":
+                        output = json.loads(payload)
+                        self.assertEqual([r["id"] for r in output["records"]], [3, 1])
+                        self.assertTrue(all("note" not in row and "path" not in row for row in output["records"]))
+                    else:
+                        records = list(csv.DictReader(io.StringIO(payload.decode("utf-8-sig"))))
+                        self.assertEqual([r["difference_seconds"] for r in records], ["-1.000000000"] * 2)
+                        self.assertEqual([json.loads(r["clock"])["UTC offset"] for r in records], ["-04:00", "-05:00"])
+                page.locator("#combinedControls > summary").press("Enter")
+                page.fill("#combinedForm input[name=q]", "precision.txt")
+                self.assertTrue(panel.is_hidden())
+                page.press("#combinedRun", "Enter")
+                page.wait_for_selector("#combinedReview")
+                self.assertEqual(rows.count(), 1)
+                self.assertTrue(panel.is_hidden())
+
+    def test_combined_compare_findings_with_same_local_id(self):
+        notebook.Notebook(self.case_file.parent).save(self.other, self.record, "OMIT second note")
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 890})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(6500)
+                page.goto(self.url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.fill("#combinedForm input[name=q]", "precision.txt")
+                page.press("#combinedForm [name=scope]+.ftChoice", "Enter")
+                page.keyboard.press("s")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#combinedForm [name=scope]"), "findings")
+                page.press("#combinedRun:enabled", "Enter")
+                page.wait_for_selector("#combinedReview")
+                panel = page.locator("#combinedTimes")
+                rows = page.locator("#combinedRows details[data-result]")
+                self.assertEqual(rows.count(), 2)
+                for row in rows.all():
+                    row.locator("summary").first.press("Enter")
+                    row.locator("[data-compare-time]").press("Enter")
+                self.assertEqual(rows.locator('[data-compare-time][aria-pressed="true"]').count(), 2)
+                for marker in ("0.000000000 s", "cannot establish event order", "Matching source hashes"):
+                    self.assertIn(marker, panel.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with page.expect_download() as event:
+                    panel.locator('[data-format="json"]').press("Enter")
+                payload = event.value.path().read_bytes()
+                for marker in (b"precision.txt", b"Check the locator", b"OMIT second note"):
+                    self.assertNotIn(marker, payload)
+                output = json.loads(payload)
+                self.assertEqual([(r["case"], r["id"]) for r in output["records"]],
+                                 [("A", self.record), ("B", self.record)])
+                panel.locator("[data-clear]").press("Enter")
+                self.assertTrue(panel.is_hidden())
+                self.assertEqual(page.evaluate("document.activeElement.id"), "combinedStatus")
+                self.assertEqual(rows.locator('[data-compare-time][aria-pressed="false"]').count(), 2)
 
     def test_combined_mcp_page(self):
         for width in (340, 1366):

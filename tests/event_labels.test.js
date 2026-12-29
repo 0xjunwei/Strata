@@ -14,6 +14,7 @@ const page = {
 };
 runInNewContext(readFileSync(join(__dirname, "../strata/static/app.js"), "utf8"), page);
 runInNewContext(readFileSync(join(__dirname, "../strata/static/memory-map.js"), "utf8"), page);
+runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.js"), "utf8"), page);
 
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
@@ -336,4 +337,42 @@ test("Memory ranges keep unmapped bytes separate and exact above 2^53", () => {
   assert.throws(()=>page.memoryRange(map,"address",result.selection.end,"2"),/64 bits/);
   for(const n of ["0","0x0","", "1.5"," 9","123\n","0x10000000000000000"])
     assert.throws(()=>page.memoryRange(map,"address","0",n));
+});
+
+test("UTC comparison keeps the signed nanosecond at second and epoch boundaries", () => {
+  const a={time:"2024-12-31T23:59:59.999999999Z",unix_ns:"1735689599999999999",sha256:"a".repeat(64),locator:"1"};
+  const b={time:"2025-01-01T00:00:00.0000000Z",unix_ns:"1735689600000000000",sha256:"b".repeat(64),locator:"2"};
+  const compare=page.compareReadings;
+  assert.equal(compare(a,b).difference_seconds,"+0.000000001");
+  assert.equal(compare(b,a).difference_seconds,"-0.000000001");
+  const tie=compare(a,{...a,sha256:a.sha256.toUpperCase()});
+  assert.equal(tie.difference_seconds,"0.000000000");
+  assert.match(tie.warnings.join(" "),/cannot establish event order.*Matching source hashes/);
+  assert.equal(compare({...a,unix_ns:"-1"},{...b,unix_ns:"0"}).difference_seconds,"+0.000000001");
+  for(const invalid of [{time:null},{unix_ns:null},{unix_ns:0},{unix_ns:"1.5"},{unix_ns:"1".repeat(22)}]){
+    const unresolved=compare(a,{...b,...invalid});
+    assert.equal(unresolved.difference_seconds,null);
+    assert.match(unresolved.warnings.join(" "),/Unresolved/);
+  }
+});
+
+test("UTC pair downloads keep citations, omit targets and notes, and guard spreadsheet cells", () => {
+  const row={case_index:0,case_title:" @title",id:1,time:"1969-12-31T23:59:59.999999999Z",
+    kind:"test",action:"-formula",source:'=src,"test"',locator:"offset 2",sha256:"invalid",
+    path:"PRIVATE",note:"PRIVATE",details:"PRIVATE",historical_path:"PRIVATE"};
+  const clock={unix_ns:"-1",hash_scope:"Source SHA-256",fields:{"Time basis":"Unix UTC"}};
+  const a=page.readingForComparison(row,clock);
+  const b=page.readingForComparison({...row,case_index:1,time:"1970-01-01T00:00:00.0000000Z",locator:null},
+    {...clock,unix_ns:"0"});
+  const result=page.compareReadings(a,b);
+  assert.equal(a.case,"A");
+  assert.equal(b.case,"B");
+  assert.equal(a.sha256,null);
+  assert.match(result.warnings.join(" "),/hash is missing.*locator is missing/);
+  const csv=page.timeComparisonCSV(result);
+  assert.doesNotMatch(csv+JSON.stringify(result),/PRIVATE/);
+  for(const literal of ["' @title","'-formula",'"\'=src,""test"""',",-1,",",+0.000000001,","Source SHA-256","Unix UTC"]){
+    assert.ok(csv.includes(literal),literal);
+  }
+  assert.ok(page.timeComparisonCSV(page.compareReadings(b,a)).includes(",-0.000000001,"));
 });

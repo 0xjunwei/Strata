@@ -14,7 +14,7 @@ from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, instants, notebook, review, timeline
+from . import __version__, case, instants, notebook, report, review, timeline
 from .manager import readonly
 
 
@@ -141,11 +141,70 @@ def _rows(context, paths, stamps, notes, filters, *, limit=None, offset=0):
             raise ValueError(_CHANGED)
 
 
+def _clock(row):
+    """Project the indexed UTC instant and bounded supporting readings, never a corrected timestamp."""
+    stamp = row["time"]  # Already verified as canonical by _stream.
+    ns = None
+    if stamp:
+        span = datetime.fromisoformat(stamp[:19]) - datetime(1970, 1, 1)
+        ns = str((span.days * 86400 + span.seconds) * 10**9 + int(stamp[20:-1].ljust(9, "0")))
+    kind = row["kind"]
+    browser = kind in (case.VISITS, case.BROWSER)
+    scope = "Main database SHA-256" if browser else report.source_hash_label(kind)
+    fields = {}
+    raw = row["details"]
+    data = review.unique_metadata(raw) if isinstance(raw, str) and len(raw) <= 65536 else None
+    if data is None:
+        fields["Clock metadata"] = "Unavailable, oversized or ambiguous. Check the case record."
+    else:
+        if kind == case.TRANSCRIPTS:
+            values = dict(report.transcript_fields({"kind": kind, "clock": data}))
+            keys = ("Machine", "Recorded time", "Recorded precision", "Local time status", "Time basis",
+                    "IANA zone", "Timezone database", "UTC offset", "UTC candidate 1", "UTC candidate 2",
+                    "Session offset", "Byte offset", "Line")
+        elif kind == case.EVENTS:
+            clocks = case.evtx.clock_citation(data)
+            values = {"Computer": data.get("Computer"), "Event creation SystemTime": clocks["system_time_raw"],
+                      "Event creation FILETIME": clocks["creation_filetime"], "Creation status": clocks["creation_status"],
+                      "Sysmon UtcTime (separate)": clocks["event_time_raw"], "Sysmon status": clocks["event_time_status"]}
+            keys = values
+        elif kind == case.MEMORY:
+            values = case.memory.clock_citation(data)
+            keys = ("Time basis", "Recorded creation", "Creation time status", "Recorded exit",
+                    "Exit time status", "Recorded load", "Load time status")
+        else:
+            values = data
+            keys = ("Time basis", "Recorded timestamp", "Recorded time", "Recorded precision", "Time precision",
+                    "Precision", "Time units", "Time status", "Local time status", "UTC offset", "Inferred year",
+                    "Unix seconds", "Microseconds", "Nanoseconds", "Date bits", "Recorded ticks", "Ticks per second",
+                    "Interface offset (s)", "Start time (raw)", "End time (raw)", "Visit time (raw)", "FILETIME",
+                    "Clock marker")
+        for k in keys:
+            v = values.get(k)
+            if type(v) is int and -(1 << 63) <= v < 1 << 64:
+                fields[k] = str(v)
+            elif isinstance(v, str) and 0 < len(v) <= 256 and v.isprintable():
+                fields[k] = v
+        if browser:
+            view = data.get("History view")
+            if isinstance(view, str) and len(view) <= 80 and view.isprintable():
+                fields["History view"] = view
+        # The source digest alone may not identify a reconstructed view.
+        hashes = ("History sidecar SHA-256", "History view SHA-256") if browser else ("Recovered hive SHA-256",)
+        if browser or scope == "Main hive SHA-256":
+            for k in hashes:
+                digest = data.get(k)
+                if isinstance(digest, str) and re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                    fields[k] = digest
+    return dict(unix_ns=ns, fields=fields, hash_scope=scope)
+
+
 def page(paths, args, book):
     context, offset, *selection = _selection(paths, args, book)
     size = timeline.PAGE_SIZE
     rows = list(_rows(context, *selection, limit=size+1, offset=offset))
-    return dict(context, offset=offset, page_size=size, more=len(rows) > size, records=rows[:size])
+    return dict(context, offset=offset, page_size=size, more=len(rows) > size, records=rows[:size],
+                clocks=[_clock(row) for row in rows[:size]])
 
 
 def _csv(context, rows):

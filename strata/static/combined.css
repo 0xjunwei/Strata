@@ -143,3 +143,41 @@
   #traceRows .reviewSource dl {display:block}
   #traceRows .reviewSource dd {margin:3px 0 10px}
 }
+
+/* Selected clock readings belong only to the reviewed combined timeline. */
+.mergeActions,#combinedTimes :is(.compareHeading,.compareExports,article>div) {
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px
+}
+#combinedView .mergeActions button {margin:0}
+#combinedView .mergeActions button:first-child {padding-left:0}
+#combinedView button[data-compare-time],#combinedTimes button {background:white;border:1px solid #b4c7da;border-radius:5px}
+#combinedView button[data-compare-time][aria-pressed=true] {background:#1b476e;color:#fff}
+#combinedTimes {margin:16px 0 22px;padding:16px;background:#edf3f9;border:1px solid #c3d3e2;border-radius:7px;
+  scroll-margin-top:calc(var(--bar) + 12px);overflow-wrap:anywhere;color:var(--ink)}
+#combinedTimes h2 {font-size:16px;font-weight:620;margin:0 auto 0 0;letter-spacing:normal}
+#combinedTimes .compareResult {margin:12px 0 6px;font-size:14px}
+#combinedTimes .compareResult strong {font:600 14px/1.55 var(--mono);color:#193d62}
+#combinedTimes p {margin:6px 0;color:#425c77}
+#combinedTimes .compareWarning {padding:7px 10px;border-left:3px solid #c98831;background:#fff7e9;color:#644017}
+.compareCards {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.compareCards article {min-width:0;background:white;border:1px solid #d4e0ec;border-radius:6px;padding:10px 14px}
+.compareCards article>div {justify-content:space-between;margin-bottom:6px}
+.compareCards code,.compareCards dd {font:12.5px/1.55 var(--mono);white-space:pre-wrap;color:#193d62}
+.compareCards code {display:block}
+.compareCards details {margin-top:8px;border-top:1px solid #dee7f0}
+.compareCards summary {color:#174a77;padding:9px 0 3px;cursor:pointer;font-weight:580;min-height:36px}
+.compareCards dl {margin:8px 0 0;grid-template-columns:34% minmax(0,1fr);gap:10px 14px;align-items:baseline}
+.compareCards dt {font-weight:600;font-size:12px;color:#455e77}
+.compareCards dd {margin:0}
+.compareExports {margin:10px 0 4px}
+#combinedTimes :focus-visible,.mergeActions button:focus-visible {outline:2px solid #24619e;outline-offset:2px}
+@container (max-width:680px){
+  .compareCards {grid-template-columns:minmax(0,1fr)}
+  #combinedTimes {padding:12px}
+  #combinedTimes h2 {flex-basis:100%}
+  .compareCards article {padding:8px 10px}
+}
+@container (max-width:400px){
+  .compareCards dl {display:block}
+  .compareCards dd {margin:2px 0 10px}
+}

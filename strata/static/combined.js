@@ -63,10 +63,12 @@
       </div>
     </div>
     <p id="combinedNotice" hidden></p>
+    <section id="combinedTimes" aria-label="UTC comparison" hidden></section>
     <div id="combinedRows"></div>`;
   const form=$("combinedForm"), recent=$("combinedRecent"), path=$("combinedPath");
   const status=$("combinedStatus"), controls=$("combinedControls"), pick=$("combinedPickMessage");
   const cases=[], titles=new Map(), limit=8;
+  const comparison=timeComparisonPanel($("combinedTimes"),$("combinedRows"));
   let reviewed=null, revision=0, picking=false, loaded=false, discardPreview;
   for(const key of ["activity","family","time_scope"]){
     const options=$("filters").elements[key].options;
@@ -111,6 +113,7 @@
     $("combinedCsv").removeAttribute("href");
     $("combinedJson").removeAttribute("href");
     $("combinedRows").replaceChildren();
+    comparison.restore();
     $("combinedSummary").textContent="";
     status.textContent=message;
     const n=Array.from($("combinedMore").querySelectorAll("input,select")).filter(c=>c.value).length;
@@ -285,7 +288,10 @@
     open.type="button";
     open.dataset.open=element.dataset.result;
     open.textContent="Open record in case "+String.fromCharCode(65+r.case_index);
-    body.prepend(open);
+    const actions=document.createElement("div");
+    actions.className="mergeActions";
+    actions.append(open,comparison.control(r,reviewed.clocks[element.dataset.result]));
+    body.prepend(actions);
     element.append(body);
   }
   $("combinedRows").addEventListener("toggle",event=>{
@@ -332,6 +338,7 @@
       return;
     }
     const prior=reviewed;
+    const priorTimes=comparison.selected();
     clear("Reading selected cases…");
     status.focus({preventScroll:true});
     revealStatus();
@@ -360,6 +367,7 @@
         return;
       }
       rows(data);
+      if(prior) comparison.restore(priorTimes);
       $("combinedReview").hidden=false;
       $("combinedReview").onclick=()=>{
         if(reviewed!==data) return;
@@ -383,7 +391,7 @@
       // Keep a filter visible if the reviewer moved there during the request.
       if(!controls.contains(document.activeElement)) controls.open=false;
       status.textContent="Records "+num(offset+1)+"–"+num(offset+count)+" · "+cases.length+" cases";
-      $("combinedNotice").textContent=(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"UTC order includes converted clocks. Check each time basis. Ties follow case order. "+
+      $("combinedNotice").textContent=(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"Expand two records to compare times. Check converted clocks and time bases. Ties follow case order. "+
         "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.")+
         browserExportWarning(data.filters);
       $("combinedNotice").hidden=false;

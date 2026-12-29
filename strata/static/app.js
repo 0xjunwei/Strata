@@ -3,6 +3,22 @@ const $ = id => document.getElementById(id);
 const esc = value => String(value ?? "—").replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
 const num = n => typeof n==="number" && Number.isFinite(n)?n.toLocaleString("en-US"):"—";
+function localCSVCell(value){
+  let s=String(value??"");
+  if(/^\s*[=+@-]|^[\t\r\n]/.test(s)) s="'"+s;
+  return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;
+}
+
+function downloadLocal(name,format,text){
+  const csv=format==="csv";
+  const url=URL.createObjectURL(new Blob([text],{type:csv?"text/csv;charset=utf-8":"application/json"}));
+  const link=document.createElement("a");
+  link.download="STRATA-"+name+"."+format;
+  link.href=url;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 // Keep wide integers as decimal text in the viewer. JSON.parse rounds them
 // before an ordinary reviver can recover the digits. Match complete strings
 // first so embedded numbers, escaped quotes and paths are left untouched.

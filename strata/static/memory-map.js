@@ -135,24 +135,14 @@ function memoryByte(map,by,raw){
 function memoryRangeCSV(data){
   const common={source:data.source,sha256:data.sha256,file_size:data.file_size,layout:data.coverage.Layout,
     address_role:data.coverage["Address role"],...data.selection};
-  const cell=value=>{
-    let s=String(value??"");
-    if(/^\s*[=+@-]|^[\t\r\n]/.test(s)) s="'"+s;
-    return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;
-  };
   const lines=[Object.keys({...common,...data.parts[0]}).join(",")];
-  for(const part of data.parts) lines.push(Object.values({...common,...part}).map(cell).join(","));
+  for(const part of data.parts) lines.push(Object.values({...common,...part}).map(localCSVCell).join(","));
   return "\ufeff"+lines.join("\r\n")+"\r\n";
 }
 
 function downloadMemoryRange(data,format){
   const csv=format==="csv", text=csv?memoryRangeCSV(data):JSON.stringify(data,null,2)+"\n";
-  const url=URL.createObjectURL(new Blob([text],{type:csv?"text/csv;charset=utf-8":"application/json"}));
-  const link=document.createElement("a");
-  link.download="STRATA-memory-range."+format;
-  link.href=url;
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  downloadLocal("memory-range",format,text);
 }
 
 function showMemoryRange(panel,data,offset=0){
