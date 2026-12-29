@@ -1067,3 +1067,25 @@ test("Core selection clips exact file bounds without mapping commands or leaking
   map.file_regions[2].segment=3;
   assert.throws(()=>page.memoryRange(map,"offset",String(offset+4n),"1"),/Inconsistent mapped/);
 });
+
+test("A late memory map response keeps focus on the analyst's next control", async () => {
+  let click,finish;
+  const document={body:{}}, status={focus(){document.activeElement=this;}};
+  const input={}, other={}, toggle={setAttribute(){}};
+  const rows={querySelector:sel=>sel==="[tabindex]"?status:null};
+  const panel={firstElementChild:toggle,lastElementChild:rows,querySelector:()=>({}),
+    hasAttribute:()=>false,setAttribute(){},removeAttribute(){}};
+  const button={dataset:{map:"0"},closest:()=>panel};
+  const context={document,esc:String,num:String,api:()=>new Promise(resolve=>{finish=resolve;}),
+    $:()=>({addEventListener:(event,handler)=>{if(event==="click") click=handler;}})};
+  runInNewContext(readFileSync(join(__dirname, "../strata/static/memory-map.js"), "utf8"),context);
+  for(const next of [input,other,button,document.body]){
+    document.activeElement=button;
+    const update=click({target:{closest:()=>button}});
+    document.activeElement=next;
+    finish({segments:[],total:0,offset:0,coverage:{Layout:"Bitmap"}});
+    await update;
+    assert.equal(document.activeElement,next===input||next===other?next:status);
+    assert.match(rows.innerHTML,/Review address gaps/);
+  }
+});
