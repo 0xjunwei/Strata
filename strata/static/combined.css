@@ -307,6 +307,13 @@
 #traceRows .crashLine {grid-template-columns:92px minmax(0,1.2fr) 124px 164px minmax(0,1fr) 14px;
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .crashLine>span,.crashLine bdi {min-width:0}
+@container (min-width:481px) {
+  #traceRows .werLine~dl {grid-template-columns:minmax(140px,200px) minmax(0,1fr)}
+}
+#traceRows .werCompare {margin:10px 6px;max-width:calc(100% - 12px);color:#174f80;white-space:normal}
+#traceRows .werCompare:hover {background:#eaf2fa}
+.werLine>span:nth-child(3) small {color:#834208;font-weight:600}
+.werLine>span:last-child small {font-family:var(--mono)}
 .crashLine>span:nth-child(3) bdi {font:600 13px/1.6 var(--sans,system-ui)}
 .crashLine>span:nth-child(4) bdi,.crashLine>span:last-child bdi {font:13px/1.6 var(--mono);color:#183b60}
 .crashLine>span:nth-child(4) small {font-family:var(--mono)}

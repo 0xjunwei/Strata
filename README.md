@@ -1190,6 +1190,23 @@ Open **Registry** in the demo. For a real investigation, import a disk or an ext
 
 A zero key timestamp means the clock is unavailable. If the key FILETIME falls outside the supported UTC range, STRATA preserves its unsigned decimal value in record details and exports, warns in coverage and withholds comparison for that reader. Check any separate activity time on its own merits.
 
+### Compare Windows error reports
+
+Import a folder containing `Report.wer` files or a supported NTFS volume. Look in the Windows Error Reporting `ReportQueue` and `ReportArchive` directories. Use **Case timeline → Activity → Windows error reports** to open a report. Verify the recorded application name, event type, source SHA-256 and field locations (one-based line and zero-based byte offset including the encoding marker). Disk imports retain the report file’s NTFS reference.
+
+**Combined timeline → Investigation → Windows · error reports** compares the selected cases. Leave the search blank, or enter an exact application filename, fault module, exception code, event type or report ID. Matching ignores case. A UUID searches report IDs only. Expand a row and choose **Compare this report ID** to replace the search while retaining UTC bounds.
+
+- **Same hash** counts matching report bytes across the filtered rows. **Same ID** flags multiple distinct hashes for an ID. Expanded rows and exports give example case letters and record numbers. A report can be copied or updated. Verify the source and host before counting incidents.
+- Only `EventTime` determines UTC order. STRATA retains decimal FILETIME ticks with 100 ns precision. Missing, malformed, zero and out-of-range times stay undated with warnings. Clear UTC bounds to see them. Upload time, folder clocks and executable timestamps cannot substitute for the event clock.
+- The reader accepts version 1 `APPCRASH` and `AppHangB1` with `NsAppName` in UTF-16LE with a BOM or UTF-8 with or without a BOM. Reports must be at most 1 MiB, fewer than 8,192 newlines and at most 32,768 characters per line. Duplicate selected keys cause rejection. Only explicitly labeled English `Fault Module Name` and `Exception Code` pairs at signature indices 0–9 are interpreted for crashes. Other labels, module lists, application paths, arguments and user fields are excluded. Source names and report IDs can be sensitive.
+
+```sh
+python -m strata trace ./case.sqlite --mode wer --value APPCRASH --format csv
+python -m strata trace ./case.sqlite ./peer.sqlite --mode wer --value c0000005 --format json
+```
+
+See [Microsoft’s WER overview](https://learn.microsoft.com/en-us/windows/win32/wer/about-wer) and [Report.wer field notes](https://venemalabs.com/artifacts/wer/). Reimport into a new case for this coverage. Existing cases are unchanged.
+
 ### Compare Windows DHCP settings
 
 Open a **fresh demo** or import an extracted `SYSTEM` hive with its matching logs, or a supported NTFS image. In **Case timeline → Activity → Windows DHCP settings**, open a row to inspect the interface GUID, selected control set, recorded DWORDs, key clock and hive citations. Existing cases stay unchanged. Import into a new case to index the settings.
@@ -1879,6 +1896,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | PowerShell_transcript.*.txt | Session headers, host and PID when present, recorded start, command and end markers | Recognized English frames only. Review skipped or incomplete sessions. No transcript body. |
 | EVTX | Selected Security and System events including startup, shutdown, computer name and clock changes, Defender, Sysmon, Terminal Services client and server, WinRM, task, WMI and PowerShell events | Provider-aware subset. Out-of-range FILETIMEs raise warnings. An event with an out-of-range creation FILETIME remains undated with its raw ticks. Boot and clock-change details retain affected scalar ticks separately from event creation time. No slack carving. Validate in source XML. |
 | Prefetch | SCCA and MAM files up to 16 MiB. Run slots, count and candidate path | No reliable user attribution. Limited slots. An accessed path alone cannot establish execution. |
+| Report.wer | [Windows error reports](#compare-windows-error-reports) with event clocks and signature fields | Version 1 APPCRASH and AppHangB1 reports up to 1 MiB |
 | PcaAppLaunchDic.txt | Windows 11 application compatibility paths and last recorded times | No complete launch history or user identity. |
 | SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |
 | MEGAsync.log | File transfer events and supporting dates | Selected plaintext formats only. Verify inferred time and file identity. |

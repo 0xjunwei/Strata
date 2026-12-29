@@ -1214,3 +1214,13 @@ test("IPS clocks and crash context stay separate from file and process relations
   assert.match(label({...fields,Signal:"<img>"}),/&lt;img&gt;/);
   assert.doesNotMatch(label({...fields,Signal:"<img>"}),/<img>|undefined/);
 });
+
+test("Windows error report labels retain event roles and escape module names", () => {
+  const label=d=>page.eventLabel({kind:"Windows Error Reporting",action:"Application crash reported",
+    path:"Editor.exe",details:JSON.stringify(d)},true);
+  const fields={EventType:"APPCRASH","Fault Module Name":"<img>","Exception Code":"c0000005",
+    "Time basis":"EventTime · UTC FILETIME"};
+  assert.match(label(fields),/Editor.exe.*APPCRASH.*&lt;img&gt;.*Exception c0000005/);
+  assert.doesNotMatch(label(fields),/<img>|FILETIME|undefined/);
+  assert.match(label({"Time basis":"Zero EventTime"}),/Zero EventTime/);
+});

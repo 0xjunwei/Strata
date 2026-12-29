@@ -103,6 +103,7 @@ const hints = {
   "Prefetch":"Undated slots and counts cannot establish a run time. Offsets refer to decoded SCCA bytes. Check candidate paths against process records. The Prefetch hash is not a content hash.",
   "PCA launches":"Windows 11 compatibility activity for a path. Check the last recorded launch against Prefetch and process creation events. The path alone does not identify the user.",
   "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
+  "Windows Error Reporting":"Check the recorded EventTime, source hash and report ID. Copies can recur. Verify process lifetime, host and cause independently.",
   "macOS crash reports":"Compare launch and crash clocks within the same report. A PID may be reused. Check the host and cause independently.",
   "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
@@ -519,6 +520,7 @@ function browserExportWarning(filters){
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
   if(filters.kind==="Windows DHCP settings" || filters.activity==="dhcp") return " Addresses and interface identifiers can be sensitive. Verify network use separately.";
+  if(filters.kind==="Windows Error Reporting" || filters.activity==="wer") return " Application names and report identifiers can be sensitive.";
   if(filters.kind==="macOS crash reports" || filters.activity==="macos-crashes") return " Process names and incident IDs may be sensitive.";
   if(filters.kind==="macOS launchd" || filters.activity==="launchd-schedules") return " Job labels and settings can be sensitive. Verify execution separately.";
   if(filters.kind==="Linux systemd timers" || filters.activity==="systemd-timers") return " Unit names and schedules may be sensitive. Verify actual execution separately.";
@@ -580,6 +582,10 @@ function dhcpLabels(d){
     d.DhcpServer && "Server "+d.DhcpServer,
     d["Scheduled expiry (UTC)"] && "Scheduled expiry "+dhcpClock(d["Scheduled expiry (UTC)"])+" UTC",
     d.Review].filter(Boolean);
+}
+function werLabels(d){
+  return [d.EventType,d["Fault Module Name"],d["Exception Code"] && "Exception "+d["Exception Code"],
+    d["Time basis"]==="EventTime · UTC FILETIME"?"":d["Time basis"]].filter(Boolean);
 }
 function crashLabels(d){
   return [d.PID && "PID "+d.PID,d.Exception,d.Signal,
@@ -714,6 +720,7 @@ function eventLabel(e, related) {
   let logon = "", isLogon = false;
   if(e.kind==="macOS launchd" && e.action==="launchd schedule setting")
     context.push(...launchdLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="Windows Error Reporting") context.push(...werLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS crash reports") context.push(...crashLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux systemd timers") context.push(...timerLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Hosts file mappings") context.push(...mappingLabels(JSON.parse(e.details)).map(esc));
@@ -833,7 +840,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && e.kind!=="macOS crash reports" && e.action!=="launchd schedule setting" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && e.kind!=="Windows Error Reporting" && e.kind!=="macOS crash reports" && e.action!=="launchd schedule setting" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -1259,7 +1266,9 @@ function evidenceDetails(container, row, data, caseLabel) {
       }
     }
   }
-  const subject = row.kind==="macOS crash reports" ?
+  const subject = row.kind==="Windows Error Reporting" ?
+    ["Application","EventType","EventTime","Time basis","Fault Module Name","Exception Code","ReportIdentifier"]
+      .map(key=>[key,data[key]]) : row.kind==="macOS crash reports" ?
     ["Process","PID","Incident","Exception","Signal","Clock field","Recorded timestamp","Time basis","Clock review"]
       .map(key=>[key,data[key]]) : transcript || row.kind==="macOS Safari downloads" || row.kind==="Linux Audit authentication" ? [] : row.kind==="Windows network profiles" ?
     ["ProfileName","Profile GUID","Category code"].map(key=>[key,data[key]]) : row.kind==="Windows DHCP settings" ?
@@ -1303,7 +1312,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
-  if(timezoneKind(row.kind) || ["macOS crash reports","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
+  if(timezoneKind(row.kind) || ["Windows Error Reporting","macOS crash reports","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
   const combined=row.case_index!=null;
   const groups=[
     ["Main hive and replay",differences],
@@ -1384,7 +1393,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.kind==="macOS crash reports" || e.action==="launchd schedule setting" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.action==="launchd schedule setting" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

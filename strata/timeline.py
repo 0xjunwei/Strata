@@ -24,6 +24,7 @@ ACTIONS = {
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download", *case.unix_artifacts.safari_downloads.ACTIONS.values()),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
+    case.wer.MODE: tuple(case.wer.ACTIONS.values()),
     case.unix_artifacts.mac_crashes.MODE: tuple(case.unix_artifacts.mac_crashes.ACTIONS.values()),
     case.unix_artifacts.launchd.MODE: (case.unix_artifacts.launchd.ACTION,),
     case.unix_artifacts.systemd_timers.MODE: (case.unix_artifacts.systemd_timers.ACTION,
@@ -56,6 +57,7 @@ ACTIONS = {
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
 _ACTIVITY_SOURCES = {"apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
+                     case.wer.MODE: case.wer.KIND,
                      case.unix_artifacts.mac_crashes.MODE: case.unix_artifacts.mac_crashes.KIND,
                      case.unix_artifacts.launchd.MODE: case.unix_artifacts.LAUNCH,
                      case.unix_artifacts.systemd_timers.MODE: case.unix_artifacts.systemd_timers.KIND,
@@ -132,7 +134,7 @@ def _log_match(raw, source, key, needle, path, action, time=None, locator=None):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
-    if source in (case.unix_artifacts.mac_crashes.KIND, case.unix_artifacts.systemd_timers.KIND) or (
+    if source in (case.wer.KIND, case.unix_artifacts.mac_crashes.KIND, case.unix_artifacts.systemd_timers.KIND) or (
             source == case.unix_artifacts.LAUNCH and action == case.unix_artifacts.launchd.ACTION):
         return 0
     if source == case.hosts_file.KIND:

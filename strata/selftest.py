@@ -21,6 +21,20 @@ def check(ok, message):
         raise RuntimeError("STRATA self-test failed: " + message)
 
 
+def _error_reports(root):
+    folder = root / "reports"
+    folder.mkdir()
+    data = b"\xff\xfe" + ("Version=1\r\nEventType=APPCRASH\r\nEventTime=133801632000000007\r\n"
+                          "NsAppName=Editor.exe\r\nAppPath=OMIT_TOKEN\r\n").encode("utf-16-le")
+    (folder / "Report.wer").write_bytes(data)
+    dest = root / "reports.sqlite"
+    case.build(folder, dest)
+    row, = investigation.scan([dest], "wer", "editor.exe")["records"]
+    check(row["time"] == "2025-01-01T00:00:00.0000007Z" and row["sha256"] == sha256(data).hexdigest()
+          and row["locator"] == "EventTime · line 3 · byte offset 64" and "OMIT_TOKEN" not in str(row),
+          "Windows error report FILETIME and byte offset")
+
+
 def _library_clocks(root):
     from .library import browser_inventory
 
@@ -514,6 +528,7 @@ def run():
         check((STATIC / filename).stat().st_size, "missing " + filename)
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
+        _error_reports(root)
         _report_clocks(root)
         _transcript_zone(root)
         _library_clocks(root)
