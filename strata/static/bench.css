@@ -636,6 +636,14 @@
 .captureCheck form button{background:white;border:1px solid #bdccdb;margin-bottom:0}
 .captureCheck form button[type=submit]{background:#194973;border-color:#194973;color:white}
 .captureCheck button:disabled{opacity:.55}
+.captureCheck .signalOpt label{margin-bottom:0}
+.captureCheck #signalHelp{margin:0 0 12px 24px;color:#425d76}
+.captureResult .elfSignal{background:white;margin:12px 0}
+.captureResult .elfSignal h4 code{padding-bottom:0}
+.captureResult .elfSignal h4.warning{margin-top:0}
+@container families (max-width:480px){
+ .captureResult .elfSignal dl{display:flex;gap:8px 22px}
+}
 .captureCheck form>div:not(.captureResult){display:flex;flex-wrap:wrap;gap:8px}
 .captureCheck form button{margin:0}
 .captureResult{margin-top:8px;padding-top:12px;border-top:1px solid #d1deea}

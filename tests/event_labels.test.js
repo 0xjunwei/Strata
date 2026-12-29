@@ -1180,3 +1180,27 @@ test("Exception review separates address coverage, numeric codes and source offs
   assert.doesNotMatch(unsafe,/<img>|<svg>|<bad>/);
   assert.match(unsafe,/&lt;img&gt;/);
 });
+
+test("Linux signal review requires an explicit choice in a managed ELF verification", () => {
+  assert.equal(page.captureCheckControls("Virtual address",true),"");
+  page.location.pathname="/token/view/case-id/";
+  try{
+    assert.doesNotMatch(page.captureCheckControls("Virtual address"),/elfSignal/);
+    assert.doesNotMatch(page.captureCheckControls(null,true),/elfSignal/);
+    const controls=page.captureCheckControls("Virtual address",true);
+    assert.match(controls,/name="elfSignal" type="checkbox"/);
+    assert.doesNotMatch(controls,/name="elfSignal"[^>]*checked/);
+  }finally{page.location.pathname="/";}
+  const data={status:"Recorded",si_signo:11,si_errno:0,si_code:0,code_name:"SI_USER",
+    signal_name:"SIGSEGV",program_header_index:0,header_offset:"64",note_segment_offset:"256",
+    note_segment_bytes:"148",note_offset:"256",descriptor_offset:"276",descriptor_bytes:128,
+    matches_seen:1,notes_checked:1};
+  const html=page.elfSignalResult(data);
+  assert.match(html,/SI_USER \(0\)/);
+  assert.match(html,/PT_NOTE index 0/);
+  assert.match(html,/No fault address interpreted/);
+  assert.doesNotMatch(html,/File offset|undefined/);
+  assert.match(page.elfSignalResult({...data,si_addr:"0x0",mapping:"Unbacked"}),/0x0.*Unbacked/);
+  assert.match(page.elfSignalResult({...data,code_name:"<img>"}),/&lt;img&gt;/);
+  assert.doesNotMatch(page.elfSignalResult({...data,status:"Withheld"}),/SIGSEGV|PT_NOTE/);
+});

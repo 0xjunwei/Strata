@@ -1840,6 +1840,63 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertNotIn(sha256(copy.read_bytes()).hexdigest(), result.inner_text())
                 self.assertEqual(dest.read_bytes(), original)
 
+    def test_verify_elf_signal(self):
+        from hashlib import sha256
+        from strata import sample_tasks
+
+        for width in (320, 1366):
+            source = self.case_file.parent / f"OMIT_signal{width}.core"
+            raw = (sample_tasks.elf32(40, notes=sample_tasks.signal_note(32, address=0xffffffff))
+                   if width == 320 else sample_tasks.elf(notes=sample_tasks.signal_note()))
+            source.write_bytes(raw)
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, fmt="memory", memory_os="linux", title="Signal review")
+            before = path.read_bytes()
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base + self.app.register(path))
+                self.navigate(page, "coverage")
+                if not page.locator(".memoryMap").is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                field = form.get_by_label("Local capture path")
+                option = form.get_by_role("checkbox", name="Review Linux signal note")
+                self.assertFalse(option.is_checked())
+                field.fill(str(source))
+                field.press("Enter")
+                result = form.locator(".captureResult")
+                result.wait_for()
+                self.assertNotIn("SIGSEGV", result.inner_text())
+                option.press("Space")
+                self.assertTrue(result.is_hidden())
+                form.get_by_role("button", name="Start verification").press("Enter")
+                report = form.get_by_role("region", name="Linux signal review")
+                report.locator("summary").press("Enter")
+                address = "0xffffffff" if width == 320 else "0xffff800000001003"
+                for label in ("SIGSEGV (11)", "SEGV_ACCERR (2)", "PT_NOTE index 0", "Descriptor offset 276",
+                              "PT_LOAD index 2", address, "Unbacked" if width == 320 else "File-backed"):
+                    self.assertIn(label, report.inner_text())
+                self.assertEqual("File offset" in report.inner_text(), width == 1366)
+                self.assertTrue(report.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt).press("Enter")
+                    data = download.value.path().read_bytes()
+                    for item in ("SEGV_ACCERR", address, sha256(raw).hexdigest(), "note_index_sha256"):
+                        self.assertIn(item.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                form.get_by_role("button", name="Clear").press("Enter")
+                self.assertTrue(result.is_hidden())
+                self.assertFalse(option.is_checked())
+                self.assertEqual(field.input_value(), "")
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(source.read_bytes(), raw)
+
     def test_verify_memory_capture(self):
         from hashlib import sha256
         from threading import Event

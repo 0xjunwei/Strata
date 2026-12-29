@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, case, jobs, memory_layout
+from . import __version__, case, elf_signal, jobs, memory_layout
 from .manager import readonly
 
 CHUNK = 1 << 20
@@ -147,7 +147,7 @@ def _same_map(data, fresh):
     return True
 
 
-def _compare(data, value, progress, check, ranges):
+def _compare(data, value, progress, check, ranges, signal):
     check()
     path = _capture_path(value)
     stat = path.lstat()
@@ -190,12 +190,15 @@ def _compare(data, value, progress, check, ranges):
             return "Layout unreadable", "Matched", "Unreadable"
         if not _same_map(data, fresh):
             return "Map differs", "Matched", "Different"
+        if signal is not None:
+            progress(1, "Checking ELF signal notes", 100)
+            signal.update(elf_signal.review(stream, fresh, check))
         if ranges:
             ranges.finish(stream, progress, check)
         return "Matched", "Matched", "Matched"
 
 
-def verify(path, capture, selection=None, *, progress=lambda *args: None, stopped=lambda: False):
+def verify(path, capture, selection=None, review_signal=False, *, progress=lambda *args: None, stopped=lambda: False):
     """Neither a path from the case nor a path from the analyst belongs in the result."""
     def check():
         if stopped():
@@ -214,9 +217,14 @@ def verify(path, capture, selection=None, *, progress=lambda *args: None, stoppe
                 raise ValueError("Range hashes require an indexed segment map. Verify the whole file instead.")
     except OSError:
         raise ValueError("Could not open the saved case.") from None
+    if type(review_signal) is not bool:
+        raise ValueError("Invalid ELF signal review option.")
+    if review_signal and "PT_NOTE index SHA-256" not in data.get("coverage", {}):
+        raise ValueError("Signal review requires an indexed ELF core with note coverage.")
+    signal = {} if review_signal else None
     ranges = _RangeHashes(data, selection) if selection is not None else None
     try:
-        result, hashed, decoded = _compare(data, capture, progress, check, ranges)
+        result, hashed, decoded = _compare(data, capture, progress, check, ranges, signal)
     except (ValueError, OSError, RuntimeError):
         raise ValueError("Cannot verify this file. Choose an unchanged local capture without links.") from None
     check()
@@ -236,6 +244,8 @@ def verify(path, capture, selection=None, *, progress=lambda *args: None, stoppe
         coverage = data["coverage"]
         report.update(layout=coverage["Layout"], segments=data["total"], map_check=coverage["Map check"],
                       map_sha256=coverage.get("Map SHA-256"))
+    if review_signal:
+        report["elf_signal"] = signal if result == "Matched" else {"status": "Withheld"}
     if ranges:
         report["range"] = ranges.report if result == "Matched" else None
     return report
@@ -248,9 +258,12 @@ def export(result, fmt):
         raise ValueError("Choose CSV or JSON.")
     out = StringIO(newline="")
     writer = csv.writer(out)
+    if "elf_signal" in result:
+        result = result.copy()
+        fields = result.pop("elf_signal")
+        result.update({"elf_signal_" + key: value for key, value in fields.items()})
+    from .timeline import _spreadsheet
     if result.get("range"):
-        from .timeline import _spreadsheet
-
         common = {k: v for k, v in result.items() if k != "range"}
         common.update({k: v for k, v in result["range"].items() if k != "parts"})
         parts = result["range"]["parts"]
@@ -260,5 +273,5 @@ def export(result, fmt):
                             for v in (*common.values(), *part.values()))
     else:
         writer.writerow(result)
-        writer.writerow(result.values())
+        writer.writerow(_spreadsheet(v) for v in result.values())
     return out.getvalue().encode("utf-8-sig")

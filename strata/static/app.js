@@ -1684,7 +1684,7 @@ function coverageSource(s){
         'failed validation. Check the original capture and case before relying on addresses. '+
         'Reimport into a separate case to rebuild the map.</p>':"")+
       memoryCSVReport(s)+(map?minidumpSystem(s.memory_run)+minidumpException(s.memory_run)+
-        memoryMapControls(s.memory_run["Address role"],s.memory_run.ExceptionStream)+
+        memoryMapControls(s.memory_run["Address role"],s.memory_run.ExceptionStream,!!s.memory_run["PT_NOTE index SHA-256"])+
         '<div class="mapMetrics">'+report+'</div>':report)+
       (s.memory_csv?"":sourceReview(s))+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+

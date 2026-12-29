@@ -1,6 +1,6 @@
 "use strict";
 
-function captureCheckControls(role="Address"){
+function captureCheckControls(role="Address",elfNotes=false){
   if(!/\/view\/[\w-]+\/$/.test(location.pathname)) return "";
   const flat=role===null;
   return '<section class="captureCheck" aria-label="Capture verification">'+
@@ -25,6 +25,9 @@ function captureCheckControls(role="Address"){
     'depending on your selection. STRATA may reread mapped bytes to preserve that order.</p>'+
     '<p>Each mapped part gets its own SHA-256. Gaps stay unhashed. Limit 256 parts. '+
     'Protect hashes, especially for short ranges.</p></fieldset>')+
+    (elfNotes && !flat?'<div class="signalOpt"><label class="hashOpt"><input name="elfSignal" type="checkbox" '+
+      'aria-describedby="signalHelp"> Review Linux signal note</label></div>'+
+      '<p id="signalHelp">After a match, check CORE / NT_SIGINFO. The report can include a sensitive fault address.</p>':"")+
     '<div><button type="submit" name="run">Start verification</button>'+
     '<button type="button" name="cancel" hidden>Cancel</button>'+
     '<button type="button" name="clear">Clear</button></div>'+
@@ -52,10 +55,40 @@ function captureRangeResult(range){
       '</article>').join("")+'</section>';
 }
 
+function elfSignalResult(s){
+  if(!s) return "";
+  if(s.status==="Withheld") return '<p class="warning">Signal review withheld. Verify the capture and map first.</p>';
+  const line=(...parts)=>'<code>'+parts.filter(Boolean).map(x=>'<span>'+esc(x)+'</span>').join("")+'</code>';
+  const field=(name,value)=>'<div><dt>'+name+'</dt><dd>'+esc(value)+'</dd></div>';
+  const named=(raw,name)=>name?name+" ("+raw+")":raw;
+  const recorded=s.status==="Recorded";
+  const heading=recorded?'<h4>Linux signal <code>'+esc(named(s.si_signo,s.signal_name))+'</code></h4>':
+    '<h4 class="warning">Linux signal · '+esc(s.status)+'</h4>';
+  let details="";
+  if(recorded){
+    details='<dl>'+field("Signal code",named(s.si_code,s.code_name))+field("si_errno",s.si_errno)+
+      (s.si_addr!=null?field("Fault address",s.si_addr)+field("Coverage",s.mapping)+
+        (s.file_offset!=null?field("File offset",s.file_offset):""):"")+'</dl>'+
+      '<p>'+(s.si_addr!=null?'The fault address may differ from the instruction address. ':
+        'No fault address interpreted for this signal and code. ')+'Verify the cause independently.</p>';
+  }
+  const note=s.program_header_index!=null?line("PT_NOTE index "+s.program_header_index,"Header offset "+s.header_offset,
+    "Segment offset "+s.note_segment_offset,s.note_segment_bytes+" bytes"):"";
+  const source=s.note_offset!=null?line("Note offset "+s.note_offset,"Descriptor offset "+s.descriptor_offset,
+    s.descriptor_bytes+" bytes",s.address_offset!=null && "Address field offset "+s.address_offset):"";
+  const load=s.segment!=null?line("Segment "+s.segment,"PT_LOAD index "+s.load_index,
+    "Header offset "+s.load_header_offset,s.load_start+" – "+s.load_end,s.permissions):"";
+  return '<section class="dumpException elfSignal" aria-label="Linux signal review">'+heading+details+
+    '<details><summary>Signal note coverage</summary><code>CORE / NT_SIGINFO</code>'+
+    line("Notes checked "+s.notes_checked,"Matching notes seen "+s.matches_seen,
+      s.stopped_offset!=null && "Stopped at offset "+s.stopped_offset)+note+source+load+
+    '<p>Program header indexes and file offsets start at zero.</p></details></section>';
+}
+
 function captureCheckResult(data,job){
   const flat=data.segments===null;
   const explanation={
-    "Matched":flat?"The input size and SHA-256 match the saved source.":"The selected bytes match the case SHA-256 and the saved segment fields agree with the decoded headers.",
+    "Matched":flat?"The input size and SHA-256 match the saved source.":"The capture SHA-256 matches the case and the saved segments agree with the decoded headers.",
     "Size differs":"The selected file has a different size. STRATA skipped hashing.",
     "SHA-256 differs":"The file size matches but the hash differs. Check the acquisition and file selection.",
     "Map differs":"The hash matches but the saved map disagrees with the decoded headers. Verify the source independently.",
@@ -72,7 +105,7 @@ function captureCheckResult(data,job){
     (flat?'No indexed map. The reader choice cannot establish the host, OS or input type.':
       'Segment headers · '+esc(data.segment_check))+'</p>'+
     '<p>This check cannot establish acquisition completeness or case authenticity.</p>'+
-    captureRangeResult(data.range)+
+    elfSignalResult(data.elf_signal)+captureRangeResult(data.range)+
     '<div class="mapExports"><span>Export check</span>'+link("csv")+link("json")+'</div>'+
     (flat?'<p>Reports include the saved hash and omit file paths.</p>':
       '<p>Reports include hashes and any selected coordinates. The file path is omitted.</p>');
@@ -116,6 +149,7 @@ function setupCaptureCheck(){
       fields.hashRange.disabled=value;
       selection.disabled=value || !fields.hashRange.checked;
     }
+    if(fields.elfSignal) fields.elfSignal.disabled=value;
     busy=toggle.disabled=input.disabled=fields.run.disabled=fields.clear.disabled=fields.browse.disabled=value;
     fields.cancel.hidden=!value;
     fields.cancel.disabled=false;
@@ -159,6 +193,7 @@ function setupCaptureCheck(){
     if(busy || fields.run.disabled) return;
     clear();
     const request={action:"start",capture:input.value};
+    if(fields.elfSignal?.checked) request.elf_signal=true;
     if(fields.hashRange?.checked){
       try{
         const start=memoryNumber(fields.startByte.value), count=memoryNumber(fields.bytes.value);
@@ -191,6 +226,8 @@ function setupCaptureCheck(){
       }else if(state.status==="complete"){
         status.textContent=state.result.result==="Matched"?
           (state.result.segments===null?"File size and SHA-256 matched.":"Capture and map matched."):state.result.result+".";
+        const signal=state.result.elf_signal;
+        if(signal) status.textContent+=signal.status==="Recorded"?" Signal fields available.":" Signal review · "+signal.status+".";
         const coverage=state.result.range?.coverage;
         if(coverage) status.textContent+=" Range coverage · "+coverage+".";
         status.classList.toggle("warning",state.result.result!=="Matched" || !!coverage && coverage!=="Complete");
