@@ -391,10 +391,34 @@ def _minidump(stream, size, check):
                     entry, pos, count, version, timestamp, flags, table, info)
 
 
+# Input signatures, independent of the platform selected by the examiner.
+# Matching one prevents a flat scan. Failing to match does not prove flat RAM.
+_ARCHIVES = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ", b"PK\x03\x04", b"PK\x05\x06",
+             b"\x28\xb5\x2f\xfd", b"\x04\x22\x4d\x18", b"7z\xbc\xaf\x27\x1c")
+_IMAGES = (b"EVF\x09", b"EVF2\r\n\x81\0", b"vhdxfile", b"QFI\xfb")
+
+
+def check_local(path):
+    if str(path).startswith(("//", "\\\\")):
+        raise ValueError("Select a local memory capture or firewall log.")
+
+
 def inspect(stream, check=lambda: None):
     """Never fall back to a flat scan on a recognized malformed layout."""
     stream.seek(0)
-    magic = stream.read(4)
+    header = stream.read(8)
+    if not header:
+        raise ValueError("Choose a nonempty flat RAM file, supported memory capture or firewall log.")
+    if header in (b"PAGEDUMP", b"PAGEDU64"):
+        raise ValueError("Windows crash dump signature detected. This layout is unsupported. "
+                         "Choose a supported minidump or uncompressed flat RAM.")
+    if header.startswith(_ARCHIVES):
+        raise ValueError("Archive or compression signature detected. Select an uncompressed copy of "
+                         "the flat RAM file, supported capture or firewall log.")
+    if header.startswith(_IMAGES):
+        raise ValueError("Disk image signature detected. Check the format and use Disk image for supported disks. "
+                         "Memory capture requires flat RAM, a supported capture or a firewall log.")
+    magic = header[:4]
     if magic in UNSUPPORTED:
         raise ValueError("Unsupported byte order or memory container. Check the original capture format.")
     reader = {b"MDMP": _minidump, b"EMiL": _lime, b"\xcf\xfa\xed\xfe": _mach, b"\x7fELF": _elf}.get(magic)

@@ -179,6 +179,67 @@ class Segments(unittest.TestCase):
         with self.assertRaises(case.ImportCancelled):
             memory_layout.inspect(BytesIO(core), cancel)
 
+    def test_unsupported_inputs_never_reach_flat_readers_or_volatility(self):
+        from strata import firewall, volatility
+        from strata.manager import Manager
+        from tests.test_firewall import TCP
+
+        src, dest = self.root/"capture", self.root/"invalid.sqlite"
+        with (closing(Manager(self.root/"manager", recent_limit=0)) as manager,
+              patch.object(firewall, "read") as windows, patch.object(raw_memory, "read") as unix,
+              patch.object(volatility, "analyze") as engine):
+            for header, message in ((b"PAGEDUMP", "Windows crash dump"), (b"PAGEDU64", "Windows crash dump"),
+                                    (b"PK\x03\x04", "Archive"), (b"\x1f\x8b", "compression"),
+                                    (b"EVF\x09", "Disk image"), (b"vhdxfile", "Disk image")):
+                raw = header + b"\0" + TCP + sample_tasks.flat("linux") + b"OMIT_PAYLOAD"
+                src.write_bytes(raw)
+                with self.subTest(header=header):
+                    with self.assertRaisesRegex(ValueError, message) as exc:
+                        manager.inspect(str(src), "memory")
+                    self.assertNotIn("OMIT_", str(exc.exception))
+                    for system in (None, "windows", "linux", "macos"):
+                        with self.assertRaisesRegex(ValueError, message):
+                            case.build(src, dest, fmt="memory", memory_os=system, volatility=system is not None)
+                        self.assertFalse(dest.exists())
+                    self.assertEqual(src.read_bytes(), raw)
+            windows.assert_not_called()
+            unix.assert_not_called()
+            engine.assert_not_called()
+
+    def test_cli_rejects_crash_dump_without_publishing_case(self):
+        from tests.test_firewall import TCP
+
+        src, dest = self.root/"capture", self.root/"invalid.sqlite"
+        src.write_bytes(b"PAGEDU64\0" + TCP)
+        result = subprocess.run([sys.executable, "-X", "utf8", "-m", "strata", "ingest", src, dest,
+                                 "--format", "memory"], capture_output=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Windows crash dump", result.stderr)
+        self.assertNotIn(b"Traceback", result.stderr)
+        self.assertNotIn(b"192.0.2.11", result.stdout + result.stderr)
+        self.assertFalse(dest.exists())
+
+    def test_input_signatures_only_at_origin(self):
+        from tests.test_firewall import TCP
+
+        for magic in (b"BZh", b"\xfd7zXZ", b"\x28\xb5\x2f\xfd", b"\x04\x22\x4d\x18", b"7z\xbc\xaf\x27\x1c",
+                      b"PK\x05\x06", b"EVF2\r\n\x81\0", b"QFI\xfb"):
+            stream = BytesIO(magic + b"\0"*64)
+            with self.assertRaises(ValueError):
+                memory_layout.inspect(stream)
+            self.assertEqual(stream.tell(), 8)
+        # PAGE alone is insufficient. An embedded signature cannot classify the whole file.
+        path = self.build("windows", b"PAGEabc\0PAGEDU64\0" + TCP)
+        with closing(readonly(path)) as db:
+            row, = timeline.page(db, {})["records"]
+            self.assertEqual(row["action"], "Firewall allow")
+            self.assertEqual(row["locator"], "Firewall text · byte offset 17")
+
+    def test_memory_input_rejects_network_paths_before_open(self):
+        for value in ("//example.invalid/file", r"\\example.invalid\file"):
+            with self.assertRaisesRegex(ValueError, "local memory"):
+                memory_layout.check_local(value)
+
     def test_wrong_platform_and_no_invalid_fallback(self):
         src, dest = self.root/"ram", self.root/"invalid.sqlite"
         for data, platform, engine in ((sample_tasks.lime(), "macos", False),
