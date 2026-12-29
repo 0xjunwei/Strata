@@ -9,6 +9,7 @@ from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
 from . import journal_export
+from . import tcc
 from . import artifact_databases, configured_names, downloads, install_history, instants, os_release, registry_version
 
 JOURNAL = journal_export.KIND
@@ -27,13 +28,14 @@ RELEASE = "Linux OS release"
 SYSTEM_VERSION = "macOS system version"
 LAUNCH = "macOS launchd"
 QUARANTINE = "macOS quarantine"
+PRIVACY = tcc.KIND
 SAFARI = "macOS Safari history"
 SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
 LINUX = (AUTH, JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
-MACOS = (LAUNCH, QUARANTINE, INSTALL, SYSTEM_VERSION, SAFARI, configured_names.MACOS)
+MACOS = (LAUNCH, QUARANTINE, PRIVACY, INSTALL, SYSTEM_VERSION, SAFARI, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
@@ -93,6 +95,8 @@ def identify(parts):
         return LAUNCH
     if name == "InstallHistory.plist":
         return INSTALL
+    if tuple(parts[-4:]) == ("Library", "Application Support", "com.apple.TCC", "TCC.db"):
+        return PRIVACY
     if name == "com.apple.LaunchServices.QuarantineEventsV2":
         return QUARANTINE
     if name == "History.db" and (tuple(parts[-2:-1]) == ("Safari",) or (
@@ -631,4 +635,5 @@ READERS = {AUTH: auth, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, C
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
+           PRIVACY: tcc.read,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

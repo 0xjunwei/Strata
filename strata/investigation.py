@@ -126,6 +126,12 @@ def _match(mode, key, row, data):
             if not key:
                 return {"Observation": action} if fields else {}
             return {label: str(value) for label, value in fields.items() if str(value) == key}
+        if kind == case.unix_artifacts.PRIVACY:
+            fields = case.unix_artifacts.tcc.verified_fields(action, row[5], row[6], path, data)
+            if not key:
+                return {"Observation": action} if fields else {}
+            return {label: key for label in ("TCC service", "Client bundle ID", "Stored decision")
+                    if fields.get(label) == key}
         if kind in case.configured_names.KINDS:
             names = case.configured_names
             role = names.verified_role(kind, action, row[5], row[6], path, data)
@@ -237,7 +243,12 @@ def _record(index, row, data, roles, mode):
                    if k in data}
         details["Context"] = case.registry_version.CONTEXT
         details.update(report.hive_fields(data, "SOFTWARE"))
-    if kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
+    if kind == case.unix_artifacts.PRIVACY:
+        details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
+        for key in ("Inode", "Inode byte offset", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
+            if type(data.get(key)) in (int, str):
+                details[key] = str(data[key])
+    elif kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
     if kind in (case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
@@ -471,7 +482,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                   ("Verify journal reception times and boot IDs separately. Authentication alone does not prove a session. "
                    "Journal entries, cron and service settings do not prove execution."
                    if mode == "linux" else
-                   "Quarantine records and launchd settings do not prove execution. Check the original database for WAL changes."))
+                   "Privacy settings do not prove use. Quarantine and launchd records do not prove execution. "
+                   "Check the original database for WAL changes."))
     if mode in ("ext4", "apfs"):
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
     if mode == "releases":

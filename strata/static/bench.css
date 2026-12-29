@@ -368,6 +368,8 @@
 .mapSelection [tabindex]{scroll-margin-top:80px}
 .mapSelection strong{color:#153d65}
 .mapLookup output:not(:empty){display:block;margin-top:10px;font:13px/1.6 var(--mono);color:#163c5e;overflow-wrap:anywhere}
+.clockSource>code bdi{display:inline-block;vertical-align:top;max-width:100%;overflow-wrap:anywhere;line-height:1.5}
+@media(max-width:540px){.clockSource>code bdi{max-width:min(100%,32ch)}}
 .clockSource .warning{margin:10px 0 0}
 .clockSource.memorySource{align-items:stretch;gap:4px;text-align:left;line-height:1.55}
 .clockSource.memorySource code{overflow-wrap:anywhere;line-height:1.55;margin:0}

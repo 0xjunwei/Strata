@@ -39,6 +39,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | macOS `Library/Preferences/SystemConfiguration/preferences.plist` | [Configured names](#compare-configured-names) and their individual plist keys | Binary or XML plist up to 2 MiB. Network service settings are excluded. |
 | `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid and timestamp from LSQuarantineEvent | Immutable main database only. No WAL recovery, URLs or inferred execution. The clock counts seconds from 2001-01-01 UTC. |
+| `Library/Application Support/com.apple.TCC/TCC.db` | [Privacy settings](#review-macos-privacy-settings), service, bundle ID where available, stored decision and row modification time |
 | `Safari/History.db` or `Safari/Profiles/<UUID>/History.db` | [Safari visits](#review-safari-visits), web hosts, visit and item IDs, optional load and synthesis flags | Main database only. Missing items and unsupported URLs keep the visit without a host. |
 
 The text and database readers stop at 250,000 lines or rows per file. The accounting readers stop at 250,000 records or slots, including empty lastlog slots. Empty slots are skipped. Nonempty slots with an unset clock stay undated. Partial lastlog layouts are rejected. Search for an exact label such as `UID 42`. Text lines over 64 KiB and unsupported record types can be omitted. UTC ranges exclude undated rows. Search the exact account spelling for these sources. AI preview hides login names and configuration filenames by default. Explicit parser details can disclose accounts, hosts, identifiers and addresses.
@@ -57,6 +58,14 @@ Choose **New case → Artifact folder** with the relative path above, or select 
 **Combined timeline → Investigation → Linux** searches exact account and remote host text. **Host or domain** and **IP address** look for host mentions. A remote host does not identify the computer that recorded the row. Check authentication logs, login accounting and account reuse independently. Treat these names and addresses as sensitive in exports and explicit AI details.
 
 The reader supports the [util-linux lastlog2](https://man7.org/linux/man-pages/man3/lastlog2.3.html) five-column table with a text account key. Entries can be replaced or [updated](https://man7.org/linux/man-pages/man3/ll2_update_login_time.3.html). A single entry cannot establish login history, session duration or who used the account. The main database can lag recent WAL changes. STRATA reads up to 250,000 rows and 1 GiB per database, subject to the smaller ext4 file limit. Check **Evidence coverage** for rejected schemas, omitted accounts and invalid fields.
+
+### Review macOS privacy settings
+
+Import an extracted folder containing the Library tree above or a supported APFS image. In **Case timeline → Activity → macOS privacy settings**, open a record to check the source SHA-256, access table rowid, raw decision code and clock. Clear UTC bounds to see undated rows. In **Combined timeline → Investigation → macOS**, enter an exact bundle ID, service or stored decision. For example, run `python -m strata trace ./mac.sqlite --mode macos --value kTCCServiceCamera`.
+
+* Compare [TCC databases](https://www.macforensics.app/en/artifacts/tcc-db) separately. Check system versus per-user scope and target restrictions independently. A stored setting alone cannot establish effective permission, actual access, execution or who made a change.
+* The [access schema](https://www.tccparser.com/en/blog/tcc-access-table-schema-versions) matters. Code 1 means Unknown in `auth_value` and Allowed in legacy `allowed`. STRATA rejects tables with both decision fields. Only positive, in-range integer `last_modified` Unix seconds date a row modification. Missing, zero or unusable times remain undated.
+* Only the main database is read. Check WAL coverage separately. Review warnings for unsupported services and the 100,000-row scan limit. Client paths, signing data and indirect identifiers are omitted. Bundle IDs can still be sensitive in exports and opt-in details.
 
 ### Review Safari visits
 

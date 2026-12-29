@@ -69,6 +69,18 @@ def lastlog2(path):
         """)
 
 
+def tcc(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA page_size=512")
+        db.execute("""CREATE TABLE access(service TEXT, client TEXT, client_type INTEGER,
+                   auth_value INTEGER, auth_reason INTEGER, last_modified INTEGER,
+                   csreq BLOB, indirect_object_identifier TEXT)""")
+        db.executemany("INSERT INTO access VALUES (?,?,?,?,?,?,?,?)", [
+            ("kTCCServiceCamera", "org.example.viewer", 0, 2, 2, 1735689600, b"OMIT_TOKEN", "OMIT_TOKEN"),
+            ("kTCCServiceMicrophone", "/synthetic/OMIT_TOKEN", 1, 0, 4, 0, None, None)])
+
+
 def safari(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:
@@ -94,6 +106,7 @@ def fixtures(root):
         "System": {"System": {"ComputerName": "Lab Desk", "HostName": "lab-node.example"},
                    "Network": {"HostNames": {"LocalHostName": "Lab-Desk"}}},
         "NetworkServices": {"Ignored": "OMIT_TOKEN"}}, fmt=plistlib.FMT_BINARY))
+    tcc(mac / "Library/Application Support/com.apple.TCC/TCC.db")
     safari(mac / "Library/Safari/History.db")
     put(linux, "usr/lib/os-release", b'NAME="Example Linux"\r\nID=example\r\nVERSION_ID="12.1"\r\n')
     put(mac, "System/Library/CoreServices/SystemVersion.plist", plistlib.dumps(

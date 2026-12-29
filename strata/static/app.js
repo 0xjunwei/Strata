@@ -119,6 +119,7 @@ const hints = {
   "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
+  "macOS privacy settings":"TCC main database only. The UTC time marks a row change. Settings do not prove effective permission or use. Check database scope and WAL separately.",
   "macOS quarantine":"Launch Services main database only. Check WAL coverage and corroborate file activity separately.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
@@ -436,6 +437,7 @@ function browserExportWarning(filters){
   if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Main database only.";
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
+  if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
   if(filters.kind==="macOS Safari history") return " Host names can be sensitive. Main database only.";
   if(filters.activity==="visit" || filters.kind==="Browser visits" || filters.kind==="Firefox Places")
     return " Browser records may include sensitive hosts, URLs and titles.";
@@ -460,6 +462,11 @@ function browserLabels(kind,data){
   }
   return [...labels,data["History view"],data["History comparison"]].filter(Boolean).map(esc);
 }
+function privacyLabels(d){
+  return [d["Client bundle ID"] && d["TCC service"],d["Stored decision"] && "Stored · "+d["Stored decision"],
+    d["Client form"]!=="Bundle identifier" && d["Client form"],
+    d["Time status"]==="Row modified"?"Row modified":"Undated"].filter(Boolean);
+}
 function versionKind(kind){
   return ["Windows OS version","Linux OS release","macOS system version"].includes(kind);
 }
@@ -480,6 +487,7 @@ function eventLabel(e, related) {
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "", isLogon = false;
+  if(e.kind==="macOS privacy settings") context.push(...privacyLabels(JSON.parse(e.details)).map(esc));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
@@ -975,7 +983,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=versionKind(e.kind) || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.kind==="macOS privacy settings" || versionKind(e.kind) || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
@@ -1191,7 +1199,7 @@ function minidumpSystem(report){
       "Product type "+field(info.product_type),"Platform ID "+field(info.platform_id))+locator);
 }
 function coverageSource(s){
-  if(s.memory_run || ["Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  if(s.memory_run || ["macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";

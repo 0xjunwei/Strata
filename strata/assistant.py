@@ -99,6 +99,9 @@ def _record(row, args):
                     if fields:
                         result["details"] = {**fields, "Value names": data["Value names"],
                                              **report.hive_fields(data, "SOFTWARE")}
+                elif row["kind"] == case.unix_artifacts.PRIVACY:
+                    result["details"] = case.unix_artifacts.tcc.verified_fields(
+                        row["action"], row["time"], row["locator"], row["path"], data)
                 else:
                     result["details"] = {key: val for key, val in data.items()
                                          if key in case.unix_artifacts.FIELDS and type(val) in (str, int, bool)}

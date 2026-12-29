@@ -987,6 +987,75 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(marker, hits.inner_text())
                 self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_macos_privacy(self):
+        from strata.sample_unix import tcc
+
+        folder = self.case_file.parent / "privacy-input"
+        tcc(folder / "Library/Application Support/com.apple.TCC/TCC.db")
+        dest = folder.with_suffix(".sqlite")
+        source, = case.build(folder, dest)["sources"]
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="macOS privacy settings").press("Enter")
+                card = page.locator(".clockSource").filter(has_text=source["sha256"])
+                card.wait_for()
+                self.assertIn("1 dated · 1 undated", card.inner_text())
+                self.assertIn("unresolved modification time", card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("m")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "privacy")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=privacy"]')
+                rows = page.locator("#results button.event")
+                rows.nth(1).wait_for()
+                self.assertIn("Stored · Allowed", rows.first.inner_text())
+                self.assertIn("Path omitted", rows.last.inner_text())
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for field in ("access · rowid 1", "org.example.viewer", "WAL excluded", "1735689600",
+                              "does not establish effective permission", "auth_value", source["sha256"]):
+                    self.assertIn(field, record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                for key in ("m", "ArrowDown", "Enter"):
+                    page.keyboard.press(key)
+                self.assertEqual(page.input_value("#traceMode"), "macos")
+                page.fill("#traceValue", "org.example.viewer")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                self.assertIn("kTCCServiceCamera", hit.inner_text())
+                self.assertIn("Stored · Allowed", hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedForm [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("m")
+                page.keyboard.press("Enter")
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details")
+                merged.nth(1).wait_for()
+                self.assertEqual(merged.count(), 2)
+                self.assertIn("Stored · Denied", merged.last.inner_text())
+                self.assertIn("Row modified", merged.first.inner_text())
+                self.assertNotIn("OMIT_TOKEN", page.locator("body").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_windows_version_review(self):
         for width in (320, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
@@ -1294,7 +1363,7 @@ class WorkbenchLayout(unittest.TestCase):
         from strata.sample_unix import fixtures
 
         for folder, option, target, expected in zip(fixtures(self.case_file.parent),
-                ("Linux · journal, logins, services and cron", "macOS · Safari, launchd and system records"), ("River", "org.example.demo"),
+                ("Linux · journal, logins, services and cron", "macOS · Safari, privacy and system records"), ("River", "org.example.demo"),
                 ("SSH authentication accepted", "launchd job configured")):
             path = folder.with_suffix(".sqlite")
             case.build(folder, path)

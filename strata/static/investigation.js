@@ -13,7 +13,7 @@ function investigationPanel(cases){
     ["linux","Linux · journal, logins, services and cron","Exact unit, boot ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
-    ["macos","macOS · Safari, launchd and system records","Exact web host, label, agent or name (optional)"],
+    ["macos","macOS · Safari, privacy and system records","Exact bundle ID, service, decision, web host or label (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
     ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)"],
@@ -121,6 +121,7 @@ function investigationPanel(cases){
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
       r.kind==="Linux journal export"?
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
+      r.kind==="macOS privacy settings"?privacyLabels(d):
       r.kind==="macOS Safari history"?
       ["Visit "+d["Visit ID"],d.Scheme,d["Host status"],
        d["Load successful flag"]==="0" && "Load flagged unsuccessful",

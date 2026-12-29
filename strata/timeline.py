@@ -24,6 +24,7 @@ ACTIONS = {
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download",),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
+    "privacy": (case.unix_artifacts.tcc.ACTION,),
     "os-version": ("Linux release declared", "macOS version declared", case.registry_version.ACTION),
     "configured-name": (case.configured_names.ACTION,),
     "zone": (zone.ACTION,),
@@ -44,6 +45,7 @@ ACTIONS = {
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
 _ACTIVITY_SOURCES = {"firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
+                     "privacy": case.unix_artifacts.PRIVACY,
                      "uploaded": case.transfers.KIND, "transcript": case.TRANSCRIPTS}
 STATUSES = ("snapshot", "reconstructed", "partial", "unresolved")
 USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "UserName", "ParentUser",

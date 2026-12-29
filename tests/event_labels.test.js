@@ -467,3 +467,13 @@ test("Mac save forwards one bounded selection and never retries failures as down
     delete page.Blob;
   }
 });
+
+test("Privacy settings separate the stored decision from a modification and escape service labels", () => {
+  const row = {kind:"macOS privacy settings", action:"Privacy setting recorded", path:"org.example.viewer"};
+  const label = page.eventLabel({...row, details:JSON.stringify({"TCC service":"<service>","Client bundle ID":row.path,
+    "Stored decision":"Allowed","Client form":"Bundle identifier","Time status":"Row modified"})});
+  assert.match(label,/Stored · Allowed/);
+  assert.match(label,/Row modified/);
+  assert.match(label,/&lt;service&gt;/);
+  assert.doesNotMatch(label,/<service>/);
+});
