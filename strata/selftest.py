@@ -306,12 +306,29 @@ def _task_exports(root):
               "Windows minidump address mapping without payload observations")
 
 
+def _report_clocks(root):
+    from . import report, sample_unix
+
+    folder = root / "clocks"
+    for name, fraction in (("one", ""), ("two", ".000000001")):
+        line = f"2025-01-01T12:00:00{fraction}Z lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2\n"
+        sample_unix.put(folder, name + "/auth.log", line.encode("ascii"))
+    info = case.build(folder, root / "clocks.sqlite")
+    span = info["coverage_ranges"]["Linux authentication"]
+    first, last = span["first"], span["last"]
+    page = report._coverage(info)
+    check(first["time"].endswith(".0000000Z") and last["time"].endswith(".000000001Z")
+          and first["source_id"] != last["source_id"] and page.index(first["time"]) < page.index(last["time"]),
+          "mixed precision in findings coverage")
+
+
 def run():
     check(callable(open_vmdk), "VMDK reader")
     for filename, _ in [*HOME.values(), *VIEW.values()]:
         check((STATIC / filename).stat().st_size, "missing " + filename)
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
+        _report_clocks(root)
         _transcript_zone(root)
         _library_clocks(root)
         _unix_folders(root)

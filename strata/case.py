@@ -1349,6 +1349,8 @@ def _has_paths(db):
 
 
 def summary(db):
+    from itertools import groupby
+
     result = rows(db, "SELECT * FROM info")[0]
     if (counts := folder_coverage.read(db)) is not None:
         result["folder_coverage"] = counts
@@ -1362,9 +1364,15 @@ def summary(db):
             SELECT s.*, COALESCE(t.n, 0) AS n, t.first, t.last{extra} FROM sources s
             LEFT JOIN source_totals t ON t.source_id=s.id ORDER BY s.kind,s.path""")
     else:
-        result["sources"] = rows(db, """
-            SELECT s.*, count(e.id) AS n, min(e.time) AS first, max(e.time) AS last
+        tick = instants.order(db, "e.time")
+        suffix = "" if tick == "e.time" else "||'Z'"
+        result["sources"] = rows(db, f"""
+            SELECT s.*, count(e.id) AS n, min({tick}){suffix} AS first, max({tick}){suffix} AS last
             FROM sources s LEFT JOIN events e ON e.source_id=s.id GROUP BY s.id ORDER BY s.kind,s.path""")
+    result["coverage_ranges"] = {
+        kind: instants.coverage_bounds(inputs)
+        for kind, inputs in groupby(result["sources"], key=lambda s: s["kind"])
+    }
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='log_ranges'").fetchone():
         ranges = {row["source_id"]: row for row in rows(db, "SELECT * FROM log_ranges")}
         for source in result["sources"]:

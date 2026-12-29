@@ -537,6 +537,26 @@ def _clock_totals(kind, inputs):
     return "".join(f"<small>{_text(label)} {n:,}</small>" for label, n in sorted(totals.items()))
 
 
+def _coverage_times(inputs, records):
+    from . import instants
+
+    span = instants.coverage_bounds(inputs)
+    lines = []
+    if span["first"]:
+        for field, label in (("first", "First"), ("last", "Last")):
+            point = span[field]
+            reference = f'Source {point["source_id"]}' if point["source_id"] else "Source ID unavailable"
+            if point["inputs"] > 1:
+                reference += f' · {point["inputs"]:,} inputs tied'
+            lines.append(f'<small><b>{label}</b> {_text(point["time"])} <span>{reference}</span></small>')
+    elif not span["unverified_inputs"]:
+        label = "Undated" if records else "No records" if inputs else "No input"
+        lines.append(f"<small>{label}</small>")
+    if span["unverified_inputs"]:
+        lines.append(f'<small class="uncertain">Unverified time ranges excluded · {span["unverified_inputs"]:,}</small>')
+    return "".join(lines)
+
+
 def _folder(case):
     if not case.get("folder_notes"):
         return ""
@@ -553,12 +573,7 @@ def _coverage(case):
     for kind, inputs in groups.items():
         records = sum(s["n"] for s in inputs)
         issues = sum(s["issues"] for s in inputs)
-        first = min((s["first"] for s in inputs if s.get("first")), default=None)
-        last = max((s["last"] for s in inputs if s.get("last")), default=None)
-        if first and last:
-            bounds = _text(first) if first == last else f"{_text(first)} – {_text(last)}"
-        else:
-            bounds = "Undated" if records else "No records" if inputs else "No input"
+        bounds = _coverage_times(inputs, records)
         # A range in a legacy index cannot tell us how many records are dated.
         split = ""
         if records and all(type(s.get("undated")) is int and 0 <= s["undated"] <= s["n"]
@@ -566,7 +581,7 @@ def _coverage(case):
             undated = sum(s["undated"] for s in inputs if s["n"])
             split = f"<small>{records - undated:,} dated · {undated:,} undated</small>"
         split += _clock_totals(kind, inputs)
-        rows.append(f'<tr><th scope="row">{_text(kind)}<small>{bounds}</small>{split}</th><td>{len(inputs):,}</td>'
+        rows.append(f'<tr><th scope="row">{_text(kind)}{bounds}{split}</th><td>{len(inputs):,}</td>'
                     f'<td>{records:,}</td><td>{issues:,}</td></tr>')
         for source in inputs:
             if not source["issues"]:
@@ -587,7 +602,9 @@ def _coverage(case):
     return f"""<h2>Evidence coverage</h2>
 <p>Counts and observed event times cover the whole case. Missing inputs, retention limits and parser issues can leave gaps.
 An empty result cannot establish absence of activity.</p>
-<table><thead><tr><th scope="col">Artifact family</th><th scope="col">Inputs</th>
+<p class="limit">Source numbers refer to this case’s JSON source list. When inputs share a UTC endpoint,
+one source is cited. Equal timestamps cannot establish event order.</p>
+<table class="reportCoverage"><thead><tr><th scope="col">Artifact family</th><th scope="col">Inputs</th>
 <th scope="col">Records</th><th scope="col">Issues</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 {('<h3>Source warnings</h3>' + ''.join(warnings)) if warnings else ''}"""
 
@@ -621,12 +638,25 @@ ul{padding-left:18px;margin:6px 0 0}
 table{border-collapse:collapse;width:100%;margin:16px 0 22px;font-variant-numeric:tabular-nums}
 td,th{text-align:right;padding:7px 5px;border-bottom:1px solid #d7e1ec}
 th:first-child{text-align:left}
+.reportCoverage th small span{color:var(--link);margin-left:.5em}
+.reportCoverage .uncertain{color:#864308;font-weight:600}
 th small{display:block;font-weight:400;font-variant-numeric:tabular-nums}
 thead th{color:var(--slate);font-weight:500;border-bottom:1px solid #94a9bf}
 footer{padding-top:16px;border-top:1px solid var(--border);margin-top:28px}
 @media screen and (max-width:620px){
  main{margin:0;padding:22px 16px}body{font-size:14px}dl div{display:block}dt{margin-bottom:3px}
  th,td{font-size:.9em;padding:5px 2px}
+ .reportCoverage,.reportCoverage tbody{display:block}
+ .reportCoverage thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .reportCoverage tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--border);padding:10px 0}
+ .reportCoverage tbody th{grid-column:1/-1;border:none;font-size:1em}
+ .reportCoverage th small{margin-top:5px;font-size:.95em}
+ .reportCoverage th small span{display:block;margin-left:0}
+ .reportCoverage td{border:none;text-align:left;background:var(--panel);padding:6px}
+ .reportCoverage td::before{display:block;color:var(--slate)}
+ .reportCoverage td:nth-child(2)::before{content:"Inputs"}
+ .reportCoverage td:nth-child(3)::before{content:"Records"}
+ .reportCoverage td:nth-child(4)::before{content:"Issues"}
 }
 @page{margin:16mm}
 @media print{

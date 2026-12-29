@@ -53,6 +53,14 @@ class WorkbenchLayout(unittest.TestCase):
             page.click("#ftToggle")
         page.click("#" + tab)
 
+    def enter_memory_path(self, page, source):
+        # The library appears after the initial state request. A hidden button
+        # can already match a key press selector without receiving focus.
+        page.locator("#libNew").wait_for(state="visible")
+        for button in ("libNew", "memory", "typePath"):
+            page.press("#"+button, "Enter")
+        page.fill("#sourcePath", str(source))
+
     def test_ext4_clock_review(self):
         from strata import sample_ext4
 
@@ -600,9 +608,7 @@ class WorkbenchLayout(unittest.TestCase):
                 urls = []
                 page.on("request", lambda request: urls.append(request.url))
                 page.goto(self.base)
-                for button in ("libNew", "memory", "typePath"):
-                    page.press("#"+button, "Enter")
-                page.fill("#sourcePath", str(source))
+                self.enter_memory_path(page, source)
                 page.press("#inspect", "Enter")
                 page.wait_for_selector("#capturePanel")
                 page.press('input[name="memoryOS"][value="windows"]', "ArrowRight")
@@ -751,9 +757,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.set_default_timeout(10000)
                 page.goto(self.base)
-                for button in ("libNew", "memory", "typePath"):
-                    page.press("#"+button, "Enter")
-                page.fill("#sourcePath", str(source))
+                self.enter_memory_path(page, source)
                 page.press("#inspect", "Enter")
                 page.wait_for_selector("#capturePanel")
                 self.assertIn("No payload scan", page.inner_text("#captureHelp"))
@@ -1032,9 +1036,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.set_default_timeout(10000)
                 page.goto(self.base)
-                for button in ("libNew", "memory", "typePath"):
-                    page.press("#"+button, "Enter")
-                page.fill("#sourcePath", str(source))
+                self.enter_memory_path(page, source)
                 page.press("#inspect", "Enter")
                 page.wait_for_selector("#capturePanel")
                 self.assertIn("file-backed bytes", page.inner_text("#captureHelp"))
@@ -1077,9 +1079,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.set_default_timeout(8000)
                 page.goto(self.base)
-                for button in ("libNew", "memory", "typePath"):
-                    page.press("#"+button, "Enter")
-                page.fill("#sourcePath", str(source))
+                self.enter_memory_path(page, source)
                 page.press("#inspect", "Enter")
                 page.fill("#firewallOffset", "+05:45")
                 page.press("#runVol", "Space")
@@ -2410,6 +2410,47 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn("Local clock and frame", first.inner_text())
                     self.assertIn("Time basis", first.inner_text())
                 self.assertTrue(first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_coverage_clock_citations(self):
+        from tests.test_report import clock_case
+
+        root = self.case_file.parent
+        path = clock_case(root)
+        with closing(manager.readonly(path)) as db:
+            record = db.execute("SELECT id FROM events ORDER BY id LIMIT 1").fetchone()[0]
+        notebook.Notebook(root).save(path, record, "Review source order")
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                summary = page.locator("#families summary").filter(has_text="Linux authentication")
+                summary.press("Enter")
+                refs = page.locator("#families details[open] .coverageRefs")
+                refs.scroll_into_view_if_needed()
+                first, last = refs.locator("dd").all_text_contents()
+                self.assertIn("2 inputs tied", first)
+                self.assertIn("alpha", last)
+                self.assertEqual(summary.locator("time").all_text_contents(),
+                                 ["2025-01-01T12:00:00.0000000Z", "2025-01-01T12:00:00.000000001Z"])
+                self.assertTrue(refs.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "findings")
+                with page.expect_download() as saved:
+                    page.get_by_role("link", name="HTML report").press("Enter")
+                with closing(self.browser.new_page(viewport=page.viewport_size)) as preview:
+                    preview.route("**/*", lambda r: r.abort())
+                    preview.set_content(saved.value.path().read_text(encoding="utf-8"))
+                    row = preview.locator(".reportCoverage tbody tr").filter(has_text="Linux authentication")
+                    row.evaluate("e=>e.scrollIntoView({block:'center'})")
+                    self.assertIn("2 inputs tied", row.inner_text())
+                    self.assertTrue(preview.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                    self.assertTrue(row.locator("th,td").evaluate_all(
+                        "cells=>cells.every(e=>e.scrollWidth<=e.clientWidth+1)"))
+                    preview.emulate_media(media="print")
+                    self.assertEqual(row.evaluate("e=>getComputedStyle(e).display"), "table-row")
 
     def test_finding_clock_and_keyboard(self):
         with closing(self.browser.new_page(viewport={"width": 320, "height": 680})) as page:

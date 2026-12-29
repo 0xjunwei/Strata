@@ -1334,7 +1334,7 @@ function coverageSource(s){
   if(s.registry && window.registryHiveDetails){
     return '<section class="hiveInventory">'+window.registryHiveDetails(s)+issues+'</section>';
   }
-  return '<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+' records · '+num(s.bytes||0)+
+  return '<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+(s.n===1?' record · ':' records · ')+num(s.bytes||0)+
     ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+issues+'</div>';
 }
 // Each mark is a separate source. Paginate the digests even when an image
@@ -1369,6 +1369,16 @@ $("families").addEventListener("click",event=>{
   control?.focus({preventScroll:true});
   holder.scrollTop=0;
 });
+function coverageReferences(span,sources){
+  if(!span?.first) return "";
+  const cite=(point,label)=>{
+    const source=point.source_id && sources.find(s=>s.id===point.source_id);
+    const reference=source?"Source "+esc(point.source_id)+" · <bdi>"+esc(source.path)+"</bdi>":"Source ID unavailable";
+    const tie=point.inputs>1?" · "+num(point.inputs)+" inputs tied":"";
+    return "<dt>"+label+" · UTC</dt><dd>"+reviewTime(point.time)+"<br>"+reference+tie+"</dd>";
+  };
+  return '<dl class="coverageRefs">'+cite(span.first,"First")+cite(span.last,"Last")+"</dl>";
+}
 function folderScan(notes,counts,sources){
   $("folderScan").hidden=!notes;
   if(!notes) return;
@@ -1400,13 +1410,12 @@ function coverage(){
     const failedMap=sources.some(s=>s.memory_map_error);
     const label=failedMap?"Check map":!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":mapped?"Mapped":"No records";
     const hint=failedMap?"Map lookup and export are unavailable. Review other observations independently.":mapped && !n?"Review the declared ranges below. Gaps may contain memory omitted from the file.":hints[k];
-    const dates=sources.filter(s=>s.first);
-    // The terminal Z sorts after digits. Compare only the UTC digits so
-    // a seven-digit tick sorts before its nanosecond successors.
-    const compareUTC=(a,b)=>a.slice(0,-1)<b.slice(0,-1)?-1:a===b?0:1;
-    const range=dates.length?"<time>"+reviewTime(dates.map(s=>s.first).sort(compareUTC)[0])+"</time> → <time>"+
-      reviewTime(dates.map(s=>s.last).sort(compareUTC).pop())+"</time>":
-      n?"Snapshot or undated reference":mapped?esc(mapped.Layout):"No dated records";
+    const span=info.coverage_ranges?.[k];
+    const warning=span?.unverified_inputs?'<span class="warning">Unverified time ranges excluded · '+
+      num(span.unverified_inputs)+'</span>':"";
+    const range=span?.first?"<time>"+reviewTime(span.first.time)+"</time> → <time>"+
+      reviewTime(span.last.time)+"</time>"+warning:
+      warning || (n?"Snapshot or undated reference":mapped?esc(mapped.Layout):"No dated records");
     const total=mapped && !n?num(mapped.Segments)+(mapped.Segments===1?" segment":" segments"):
       num(n)+(n===1?" record":" records");
     const rotations=sources.some(gzipSource);
@@ -1415,6 +1424,7 @@ function coverage(){
       '<span class="total">'+total+'</span><span class="badge '+(["Parsed","Mapped"].includes(label)?"ok":"")+'">'+label+
       '</span></summary><div class="sources'+(rotations?' gzipSources':browserKind(k)?' historySources':'')+'"'+scroll+'><p>'+esc(hint)+'</p>'+
       (n && shortcutKind(k)?'<div class="originTop"><button type="button" data-link-review="'+esc(k)+'" aria-label="Review in timeline · '+esc(k)+'">Review in timeline ›</button></div>':"")+
+      coverageReferences(span,sources)+
       (sources.length?(k==="Zone.Identifier"?zoneInventory(sources,n):sources.map(coverageSource).join("")):
         '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
   }).join("");
