@@ -106,6 +106,27 @@ def unix_utc(raw):
     return moment.isoformat(timespec="seconds") + f".{micros:06d}0Z", "Recorded UTC"
 
 
+def add_fields(meta, values, counts, loc, warn):
+    """Apply the shared field allowlist after each format validates its own framing."""
+    _, origin = _timestamp(meta, values.get(_SOURCE, ()), counts.get(_SOURCE, 0), source=True)
+    meta["Source timestamp status"] = origin
+    if origin not in ("Recorded UTC", "Missing"):
+        warn(loc + " · " + origin + " source timestamp. Source comparison unresolved.")
+    for key, label in ((b"_SYSTEMD_UNIT", "System unit"), (b"_TRANSPORT", "Transport"),
+                       (b"_BOOT_ID", "Boot ID"), (b"__MONOTONIC_TIMESTAMP", "Monotonic microseconds")):
+        if key not in values:
+            continue
+        raw = values[key][0] or b""
+        if counts[key] == 1 and (
+                key in _CLOCKS and _number(raw) is not None
+                or key == b"_SYSTEMD_UNIT" and _UNIT.fullmatch(raw)
+                or key == b"_TRANSPORT" and raw in _TRANSPORTS
+                or key == b"_BOOT_ID" and re.fullmatch(rb"[0-9a-fA-F]{32}", raw) and int(raw, 16)):
+            meta[label] = raw.decode("ascii")
+        else:
+            warn(loc + " · repeated or unsupported " + label + " omitted")
+
+
 def read(stream, emit, warn, *, check):
     for index in range(1, MAX_ENTRIES + 1):
         start = stream.tell()
@@ -127,23 +148,7 @@ def read(stream, emit, warn, *, check):
         meta["Time status"] = status
         if when is None:
             warn(loc + " · " + status + " reception timestamp. Entry undated.")
-        _, origin = _timestamp(meta, values.get(_SOURCE, ()), counts.get(_SOURCE, 0), source=True)
-        meta["Source timestamp status"] = origin
-        if origin not in ("Recorded UTC", "Missing"):
-            warn(loc + " · " + origin + " source timestamp. Source comparison unresolved.")
-        for key, label in ((b"_SYSTEMD_UNIT", "System unit"), (b"_TRANSPORT", "Transport"),
-                           (b"_BOOT_ID", "Boot ID"), (b"__MONOTONIC_TIMESTAMP", "Monotonic microseconds")):
-            if key not in values:
-                continue
-            raw = values[key][0] or b""
-            if counts[key] == 1 and (
-                    key in _CLOCKS and _number(raw) is not None
-                    or key == b"_SYSTEMD_UNIT" and _UNIT.fullmatch(raw)
-                    or key == b"_TRANSPORT" and raw in _TRANSPORTS
-                    or key == b"_BOOT_ID" and re.fullmatch(rb"[0-9a-fA-F]{32}", raw) and int(raw, 16)):
-                meta[label] = raw.decode("ascii")
-            else:
-                warn(loc + " · repeated or unsupported " + label + " omitted")
+        add_fields(meta, values, counts, loc, warn)
         emit(meta.get("System unit", f"Journal entry {index}"), ACTION, loc, meta, time=when)
     if stream.read(1):
         warn("Journal entry limit reached. Remaining entries omitted.")

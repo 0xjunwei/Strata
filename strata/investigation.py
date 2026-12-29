@@ -165,6 +165,9 @@ def _match(mode, key, row, data):
         if kind == case.unix_artifacts.LASTLOG2:
             values = {"User": data.get("User"), "Remote host": data.get("Remote host"), "Source": row[10]}
             return {role: value for role, value in values.items() if value == key}
+        if kind == case.unix_artifacts.NATIVE_JOURNAL:
+            return {label: key for label in ("System unit", "Boot ID", "Sequence ID", "File ID")
+                    if data.get(label) == key}
         if kind == case.unix_artifacts.JOURNAL:
             return {label: key for label in ("System unit", "Boot ID") if data.get(label) == key}
         if kind in case.unix_artifacts.RELEASES:
@@ -311,6 +314,9 @@ def _record(index, row, data, roles, mode):
     elif kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
+    if kind == case.unix_artifacts.NATIVE_JOURNAL:
+        details.update({k: str(v) for k, v in data.items()
+                        if k in case.unix_artifacts.native_journal.FIELDS and type(v) in (str, int)})
     if kind == case.unix_artifacts.FSEVENTS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.fsevents.FIELDS and type(v) in (str, int)})

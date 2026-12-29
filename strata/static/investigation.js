@@ -10,7 +10,7 @@ function investigationPanel(cases){
     ["tcp","TCP endpoint","Address and port"],["task","Scheduled task","Full task name"],
     ["service","Service","Service name"],["registry","Registry","Registry key"],
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
-    ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, user, UID 42, host or IP (optional)"],
+    ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42"],
     ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42"],
@@ -144,7 +144,7 @@ function investigationPanel(cases){
       r.kind==="Windows network profiles"?[...networkProfileLabels(d),d["Registry view"],d["Hive comparison"]]:
       release?versionLabels(r.kind,d):
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
-      r.kind==="Linux journal export"?
+      (r.kind==="Linux journal export" || r.kind==="Linux native journal")?
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
       r.kind==="macOS privacy settings"?privacyLabels(d):
       r.kind==="macOS quarantine"?[...quarantineLabels(d),"Main database only"]:

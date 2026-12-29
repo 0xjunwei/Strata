@@ -1,12 +1,12 @@
-"""Compare reception with source or monotonic readings in one journal export."""
+"""Compare reception with source or monotonic readings in one journal file."""
 import re
 
-from . import journal_export as journal
+from . import journal_export as journal, native_journal as native
 from .review import unique_metadata
 
-LIMITATION = ("Difference = elapsed reception time minus elapsed monotonic time, in export order. "
+LIMITATION = ("Difference = elapsed reception time minus elapsed monotonic time, in native index or export order. "
               "Only adjacent entries in one file with the same recorded boot ID and increasing monotonic "
-              "readings are compared. Suspend time, clock adjustments or an incomplete export can affect "
+              "readings are compared. Suspend time, clock adjustments or an incomplete file can affect "
               "interpretation. Verify the host and boot independently. Timeline timestamps are unchanged.")
 DIRECTIONS = ("negative", "positive", "equal", "unknown")
 _SIDE = ("id", "locator", "entry_bytes", "status", "realtime_us", "monotonic_us")
@@ -61,9 +61,11 @@ def _origin(fields):
     return dict(source_us=raw, source_utc=stamp, source_status=status, source_fields=count)
 
 
-def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches, *, source_clock=False):
+def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches, kind, *, source_clock=False):
     fields = unique_metadata(raw)
-    if (not fields or fields.get("Time basis") != journal.BASIS or fields.get("Precision") != "Microseconds"
+    binary = kind == native.KIND
+    basis = native.BASIS if binary else journal.BASIS
+    if (not fields or fields.get("Time basis") != basis or fields.get("Precision") != "Microseconds"
             or not action_matches or not isinstance(source, str) or not source
             or not isinstance(sha, str) or not re.fullmatch("[0-9a-fA-F]{64}", sha)
             or any(type(n) is not int or not 0 < n < 2**53 for n in (key, sid))):
@@ -72,8 +74,25 @@ def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches, *, 
         ("Record number", "Byte offset", "Entry bytes", "Reception fields"))
     if (any(type(n) is not int for n in (number, offset, length, size, count))
             or not 1 <= number <= journal.MAX_ENTRIES or not 0 <= count <= journal.MAX_FIELDS
-            or not 0 < length <= journal.MAX_ENTRY or offset < 0 or offset + length > min(size, journal.MAX_BYTES)
-            or locator != f"Entry {number} · byte offset {offset}"):
+            or not 0 < length <= journal.MAX_ENTRY or offset < 0 or offset + length > min(size, journal.MAX_BYTES)):
+        return None
+    sequence = identity = None
+    if binary:
+        identity = (fields.get("File ID"), fields.get("Sequence ID"), fields.get("Layout"))
+        slot = fields.get("Index slot offset")
+        sequence = fields.get("Sequence number")
+        width = {"Compact": 4, "Regular": 16}.get(str(fields.get("Layout")))
+        links, compressed = fields.get("Data references"), fields.get("Compressed fields")
+        if (not width or count != 1 or size > native.MAX_BYTES or not _unsigned(sequence)
+                or not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{32}", v) for v in identity[:2])
+                or type(slot) is not int or not native.MIN_HEADER+24 <= slot <= size-min(width, 8)
+                or slot % min(width, 8) or offset < native.MIN_HEADER or offset % 8
+                or not (slot + min(width, 8) <= offset or slot >= offset + length)
+                or type(links) is not int or not 1 <= links <= journal.MAX_FIELDS
+                or type(compressed) is not int or not 0 <= compressed <= links or length != 64 + width*links
+                or locator != native.locator(number, offset, slot) or not _unsigned(fields.get("Recorded timestamp"))):
+            return None
+    elif locator != f"Entry {number} · byte offset {offset}":
         return None
     boot = fields.get("Boot ID")
     mono = fields.get("Monotonic microseconds")
@@ -83,18 +102,34 @@ def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches, *, 
     if wall is not None:
         if count != 1 or not _unsigned(wall):
             return None
-        expected, status = journal.unix_utc(wall)
+        expected, status = (None, "Invalid") if binary and not int(wall) else journal.unix_utc(wall)
     else:
         expected = None
         status = "Missing" if count == 0 else "Repeated" if count > 1 else "Invalid"
     if stamp != expected or fields.get("Time status") != status:
         return None
-    origin = _origin(fields) if source_clock else {}
+    if binary and compressed:
+        if (fields.get("Source timestamp status") != "Compressed fields"
+                or any(k in fields for k in ("Source Unix microseconds", "Source timestamp fields", "Source data offset"))):
+            return None
+        origin = dict(source_us=None, source_utc=None, source_status="Compressed fields", source_fields=None)
+    else:
+        origin = _origin(fields) if source_clock else {}
     if origin is None:
         return None
+    if binary and source_clock and not compressed:
+        # Native imports always record field counts and the unique DATA locator.
+        at = fields.get("Source data offset")
+        if origin["source_fields"] is None or origin["source_fields"] > links:
+            return None
+        if origin["source_fields"] == 1:
+            if type(at) is not int or at % 8 or not native.MIN_HEADER <= at < offset:
+                return None
+        elif "Source data offset" in fields:
+            return None
     return dict(id=key, source_id=sid, source=source, sha256=sha, boot_id=boot, locator=locator, number=number,
                 offset=offset, entry_bytes=length, status=status, time=stamp, realtime_us=wall, monotonic_us=mono,
-                reception_fields=count, **origin)
+                reception_fields=count, sequence=sequence, identity=identity, **origin)
 
 
 def _comparison(first, second=None):
@@ -128,14 +163,15 @@ def _entries(db, columns, notices, max_rows, max_bytes, *, source_clock=False):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='by_source'").fetchone():
         notices.append("Journal review requires the source index. Verify the case.")
         return
-    if db.execute("SELECT 1 FROM sources WHERE kind=? AND issues>0 LIMIT 1", (journal.KIND,)).fetchone():
+    kinds = (journal.KIND, native.KIND)
+    if db.execute("SELECT 1 FROM sources WHERE kind IN (?,?) AND issues>0 LIMIT 1", kinds).fetchone():
         notices.append("Journal imports have warnings. Check Evidence coverage for unresolved or skipped entries.")
-    query = columns + """,CASE WHEN typeof(s.bytes)='integer' THEN s.bytes END,e.action=?
+    query = columns + """,CASE WHEN typeof(s.bytes)='integer' THEN s.bytes END,e.action=?,s.kind
                          FROM events e INDEXED BY by_source
-                         JOIN sources s ON s.id=e.source_id WHERE e.source_id IN (SELECT id FROM sources WHERE kind=?)
+                         JOIN sources s ON s.id=e.source_id WHERE e.source_id IN (SELECT id FROM sources WHERE kind IN (?,?))
                          ORDER BY e.source_id,e.id LIMIT ?"""
     size = skipped = 0
-    for index, values in enumerate(db.execute(query, (journal.ACTION, journal.KIND, max_rows+1))):
+    for index, values in enumerate(db.execute(query, (journal.ACTION, *kinds, max_rows+1))):
         size += sum(len(v.encode()) for v in values if isinstance(v, str))
         if index >= max_rows or size > max_bytes:
             notices.append("Partial journal review and exports. The scan limit precedes filters" +
@@ -146,7 +182,7 @@ def _entries(db, columns, notices, max_rows, max_bytes, *, source_clock=False):
             skipped += 1
         yield item
     if skipped:
-        notices.append(f"Skipped {skipped:,} inconsistent or oversized journal entries. Verify the original export.")
+        notices.append(f"Skipped {skipped:,} inconsistent or oversized journal entries. Verify the original journal file.")
 
 
 def source_comparisons(db, columns, notices, max_rows, max_bytes):
@@ -162,6 +198,15 @@ def source_comparisons(db, columns, notices, max_rows, max_bytes):
         yield row, difference
 
 
+def _successive(previous, item):
+    end = previous["offset"] + previous["entry_bytes"]
+    if previous["sequence"] is None:
+        return end == item["offset"]
+    # DATA, FIELD and other objects can intervene between two native entries.
+    return (previous["identity"] == item["identity"] and end <= item["offset"]
+            and 0 < int(previous["sequence"]) < int(item["sequence"]))
+
+
 def comparisons(db, columns, notices, max_rows, max_bytes):
     previous = None
     paired = False
@@ -169,7 +214,7 @@ def comparisons(db, columns, notices, max_rows, max_bytes):
         adjacent = bool(previous and item and previous["source_id"] == item["source_id"]
                         and previous["boot_id"] and previous["boot_id"] == item["boot_id"]
                         and previous["number"] + 1 == item["number"]
-                        and previous["offset"] + previous["entry_bytes"] == item["offset"])
+                        and _successive(previous, item))
         if adjacent:
             yield _comparison(previous, item)
         elif previous and not paired:

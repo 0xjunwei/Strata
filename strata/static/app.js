@@ -105,6 +105,7 @@ const hints = {
   "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
   "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
+  "Linux native journal":"Only entries linked by the file index are shown. Verify boot IDs, source integrity and system clocks separately. Unit labels do not establish execution. Message bodies and arguments are excluded.",
   "Linux journal export":"Journal reception times only. Verify boot IDs and system clocks independently. Messages and arguments are omitted. A unit label does not prove execution.",
   "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
   "Linux Audit authentication":"USER_AUTH and USER_LOGIN results only. Verify the node and account separately. A result cannot establish a completed session. Commands, arguments and enriched fields are omitted.",
@@ -394,7 +395,9 @@ function journalContext(data){
   const clock=status==="Recorded UTC"?"Reception UTC":
     status==="Outside UTC range"?"Reception outside UTC range":
     ["Missing","Invalid","Repeated"].includes(status)?status+" reception time":"Unresolved reception time";
-  return [clock,data.Transport && "Transport "+esc(data.Transport)].filter(Boolean);
+  return [clock,data.Transport && "Transport "+esc(data.Transport),
+    data["Sequence number"] && "Sequence "+esc(data["Sequence number"]),
+    data["Compressed fields"]?"Entry clocks only":""].filter(Boolean);
 }
 function apfsEntryContext(data){
   const items=[];
@@ -653,7 +656,7 @@ function eventLabel(e, related) {
     context.push(...uidContext(e));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Packet capture") context.push(...packetLabels(JSON.parse(e.details)).map(esc));
-  if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
+  if(e.kind==="Linux journal export" || e.kind==="Linux native journal") context.push(...journalContext(JSON.parse(e.details)));
   if(apfsInodeClock(e)){
     try{context.push(...apfsOwnerContext(JSON.parse(e.details)));}
     catch{context.push("Ownership unavailable");}
@@ -754,7 +757,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -960,6 +963,14 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["RecentDocs order",["RecentDocs list","Value name","MRU order","MRU position","MRU slots",
       "MRU missing values","MRUListEx value","MRUListEx byte offset","Key last write (shared)",
       "Key last write FILETIME","Key last write FILETIME status"]]);
+  }
+  if(row.kind==="Linux native journal"){
+    special.push(["Entry clocks",["Recorded timestamp","Time basis","Precision","Time status","Monotonic microseconds",
+                  "Boot ID","Source Unix microseconds","Source timestamp status","Source timestamp fields"]],
+                 ["Journal index",["Journal state","Layout","File ID","Sequence ID","Sequence number",
+                  "Record number","Index slot offset","Byte offset","Entry bytes"]],
+                 ["Referenced fields",["Data references","Compressed fields","System unit","Unit data offset",
+                  "Transport","Transport data offset","Source data offset","Context"]]);
   }
   if(row.kind==="macOS FSEvents"){
     special.push(["Volume activity",["FSEvent ID","Node ID","Flags","Recorded flags","Uninterpreted flags",
@@ -1288,7 +1299,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     program=details.Path;
   else if(e.kind==="Task definitions")
     program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
-  else if(e.kind==="macOS FSEvents" || e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" ||
+  else if(e.kind==="Linux native journal" || e.kind==="macOS FSEvents" || e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" ||
           details.Category==="Task" || details.Category==="Network profile") program=null;
   else if(e.kind==="Registry services" || e.kind==="Registry startup")
     program=details["Image path"] || details["Service DLL"];
@@ -1357,7 +1368,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=nonFile || e.kind==="macOS FSEvents" || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" || (!$("explorer").hidden && mode==="history");
+  $("pivot").hidden=nonFile || e.kind==="macOS FSEvents" || e.kind==="Linux native journal" || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";
@@ -1538,12 +1549,12 @@ function sourceReview(s){
 }
 function coverageSource(s){
   const gzip=gzipSource(s);
-  if(gzip || s.memory_csv || s.memory_map_error || s.memory_run || ["Packet capture","Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  if(gzip || s.memory_csv || s.memory_map_error || s.memory_run || ["Packet capture","Prefetch","macOS privacy settings","Linux native journal","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
     const sourceClass=gzip?"clockSource gzipSource":s.memory_csv || s.memory_map_error || s.memory_run?"clockSource memorySource":
-      s.kind==="Linux journal export"?"clockSource journalSource":
+      (s.kind==="Linux journal export" || s.kind==="Linux native journal")?"clockSource journalSource":
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
     const report=gzip?'<p class="clockBasis">Size and SHA-256 cover the gzip file. Byte offsets refer to the decoded log.</p>':

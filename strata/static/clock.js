@@ -14,7 +14,7 @@
     '<p id="clockWindowsIntro" class="clockIntro">Each row shows one Windows event. Change is the new time minus the previous time. STRATA leaves all timestamps as recorded. '+
       '<button type="button" id="fromClock">Check computer names ›</button></p>'+
     '<p id="clockLinuxIntro" class="clockIntro" hidden>Change is NEW_TIME minus the immediately preceding OLD_TIME in one file. Both records keep their original timestamps. Check unpaired markers separately.</p>'+
-    '<p id="clockJournalIntro" class="clockIntro" hidden>Compare adjacent entries within one export and boot. Difference is elapsed reception time minus elapsed monotonic time. Suspend can also cause a difference. Verify the original clocks before drawing conclusions.</p>'+
+    '<p id="clockJournalIntro" class="clockIntro" hidden>Compare adjacent entries in one file and boot, in native index or export order. Difference is elapsed reception time minus elapsed monotonic time. Suspend can also cause a difference. Verify the original clocks before drawing conclusions.</p>'+
     '<p id="clockOriginIntro" class="clockIntro" hidden>Compare reception with the source time in each Linux journal entry. Only reception time places an entry on the timeline. Unresolved readings stay visible here.</p>'+
     '<form id="clockFilters" autocomplete="off">'+
       '<label><span id="clockSearchLabel">Computer</span><input type="search" id="clockHost" maxlength="255" placeholder="Name contains…" spellcheck="false"></label>'+
@@ -170,7 +170,7 @@
       data.records.map(observation).join(""):
       '<p class="clockEmpty">'+(args.host||args.source||args.boot||args.direction||args.minimum?
         "No matching events. Reset the filters to review all clock records.":journal?
-        "No journal entries indexed. Check Evidence coverage for journal exports.":linux?
+        "No journal entries indexed. Check Evidence coverage for journal files or exports.":linux?
         "No wtmp clock markers indexed. Check Evidence coverage and verify the file layout.":
         "No clock events indexed. Check Windows log coverage before ruling out a change.")+'</p>';
     $("clockLimit").textContent=data.limitation;
@@ -305,7 +305,7 @@
     if(!started){
       const has=kind=>sources.some(s=>s.kind===kind);
       choose(has("Windows events")?"windows":has("Linux login accounting")?"wtmp":
-        has("Linux journal export")?"journal":"windows");
+        (has("Linux journal export") || has("Linux native journal"))?"journal":"windows");
     }
     else if(!response) load();
   };

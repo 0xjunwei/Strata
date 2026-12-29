@@ -336,10 +336,10 @@
       try{return '<span class="mergeContext">'+lastlog2Labels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
       catch{return "";}
     }
-    if(["Linux ext4 metadata","Linux journal export","Memory observations","Cloud transfers","Firewall records"].includes(r.kind)){
+    if(["Linux ext4 metadata","Linux native journal","Linux journal export","Memory observations","Cloud transfers","Firewall records"].includes(r.kind)){
       try{
         const format=r.kind==="Linux ext4 metadata"?ext4ClockContext:
-          r.kind==="Linux journal export"?journalContext:r.kind==="Firewall records"?firewallContext:
+          (r.kind==="Linux journal export" || r.kind==="Linux native journal")?journalContext:r.kind==="Firewall records"?firewallContext:
           r.kind==="Cloud transfers"?transferClockContext:memoryClockContext;
         const data=JSON.parse(r.details);
         const clock=format(data);

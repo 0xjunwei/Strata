@@ -30,6 +30,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
 | Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
+| Linux `*.journal` or `*.journal~` | [Native journal entries](#review-native-linux-journals), reception and boot clocks, selected metadata | No message contents, carving or seal verification |
 | Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
 | Linux `audit.log` and uncompressed numeric rotations | [Audit authentication and login results](#review-linux-audit-authentication) with serial, reported IDs, node and literal address | Selected text records only. Authentication alone cannot establish a session. |
 | Linux `etc/timezone` | [Timezone declaration](#review-timezone-declarations), line and byte offset | One text setting. No automatic conversion. |
@@ -174,9 +175,19 @@ python -m strata trace ./mac.sqlite --mode packages --value org.example.helper
 python -m unittest tests.test_package_history
 ```
 
+### Review native Linux journals
+
+Import a folder of lowercase .journal or .journal~ files or a supported ext4 volume. Open **Evidence coverage → Linux native journal**, check the source hash and warnings, and review the file in **Case timeline**. **Combined timeline → Investigation → Linux** matches exact system units, boot IDs, file IDs and sequence IDs. IDs describe recorded context. They cannot establish host identity or execution.
+
+The reader follows the global index in regular and compact [systemd Journal File Format](https://systemd.io/JOURNAL_FILE_FORMAT/) files. Cite the SHA-256, one-based entry number, zero-based index slot byte offset, ENTRY byte offset and length. The slot points to the ENTRY object. Sequence numbers and microsecond counters remain exact decimal strings. Reception time orders the UTC timeline. A zero or unrepresentable reception time remains undated. Use **Clock changes → Linux journal** for adjacent monotonic comparisons and **Journal source time** for source-to-reception differences.
+
+Only the selected plain system unit, transport and source clock fields are projected. Compressed DATA could conceal a duplicate, so an entry referencing it retains only ENTRY metadata and a warning. Messages, arguments, credentials and arbitrary fields are excluded from stored results. Online state, extra unindexed ENTRY objects and malformed entries are reported. An invalid global index rejects the file. A bad entry is omitted and breaks clock pairing. No recovery of orphaned records, hash table verification or seal verification is attempted.
+
+Limits per file are 128 MiB, two million objects, 250,000 entries, 1,024 references per entry and four million references total. Exceeding the total reference limit stops the scan with a warning. The file size limit on the image reader also applies.
+
 ### Review Linux journal exports
 
-Use **New case → Artifact folder** with an existing binary-safe [Journal Export Format](https://systemd.io/JOURNAL_EXPORT_FORMATS/) file named `journal.export` or ending in `.journal-export`. Preserve its original bytes, including LF separators and binary lengths. Supported ext4 images can contain these exports too. Native `.journal` files, JSON output and console text require a separate export. STRATA never invokes journalctl or consults the running system.
+Use **New case → Artifact folder** with an existing binary-safe [Journal Export Format](https://systemd.io/JOURNAL_EXPORT_FORMATS/) file named `journal.export` or ending in `.journal-export`. Preserve its original bytes, including LF separators and binary lengths. Supported ext4 images can contain these exports too. JSON output and console text require a separate export. STRATA never invokes journalctl or consults the running system.
 
 Open **Evidence coverage → Linux journal export** to compare dated and undated counts and inspect warnings. Cite the export SHA-256, entry number, zero-based byte offset and entry length. These identify a location in the export. Keep the original journal and export procedure separately. In the combined timeline, use the Linux investigation search for an exact system unit or 32-digit hexadecimal boot ID. Verify the source and boot independently before comparing entries.
 
@@ -1144,7 +1155,7 @@ When two records appear out of order, open **Clock changes** before drawing conc
 
 ### Linux journal clock comparisons
 
-After [importing a journal export](#review-linux-journal-exports), select **Linux journal**. STRATA compares neighboring entries in export order, even when reception timestamps run backward. Each pair must have consecutive entry numbers, contiguous byte ranges in one source and the same recorded boot ID. A skipped entry breaks the sequence. A middle entry can contribute to both neighboring pairs.
+After importing a [native journal](#review-native-linux-journals) or [journal export](#review-linux-journal-exports), select **Linux journal**. STRATA compares neighboring entries in native index or export order, even when reception timestamps run backward. Each pair must have consecutive entry numbers in one source and the same recorded boot ID. Native entries must have increasing sequence numbers and nonoverlapping ranges. Export entries must be contiguous. A skipped entry breaks the sequence. A middle entry can contribute to both neighboring pairs.
 
 The signed difference is the time elapsed on the [journal reception clock](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) minus the elapsed monotonic time. If reception advances four seconds while the monotonic clock advances one second, the difference is +3 seconds. Linux [CLOCK_MONOTONIC](https://man7.org/linux/man-pages/man3/clock_gettime.3.html) excludes time spent suspended. Verify suspend history, clock adjustments, host, boot and export completeness separately. A nonzero difference alone cannot establish a clock change or its cause.
 
