@@ -78,6 +78,17 @@ test("Audit labels escape node text, preserve serial digits and avoid PID attrib
   assert.doesNotMatch(html,/<lab>|1234|OMIT_TOKEN/);
 });
 
+test("Safari download labels identify the entry and escape names without exposing URLs", () => {
+  const data={"Download index":"0","Destination name":"<file>.zip","Entry clocks":"Finish precedes addition",
+    "DownloadEntryURL":"https://example.org/OMIT_TOKEN","Progress bytes":"9007199254740993"};
+  const label=page.eventLabel({kind:"macOS Safari downloads",path:"example.org · <file>.zip",
+    action:"Safari download added",details:JSON.stringify(data)},false);
+  assert.match(label,/&lt;file&gt;.zip/);
+  assert.match(label,/Entry 0 · Finish precedes addition/);
+  assert.doesNotMatch(label,/<file>|OMIT_TOKEN|9007199/);
+  assert.match(page.browserExportWarning({kind:"macOS Safari downloads"}),/destination names/);
+});
+
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
   const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");

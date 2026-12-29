@@ -254,7 +254,7 @@
       try{return '<span class="mergeContext">'+apfsEntryContext(JSON.parse(r.details)).join(" · ")+'</span>';}
       catch{return "";}
     }
-    const browser=browserKind(r.kind) || r.kind==="macOS Safari history";
+    const browser=browserKind(r.kind) || r.kind==="macOS Safari history" || r.kind==="macOS Safari downloads";
     if(browser || r.kind==="Prefetch" || r.kind==="macOS privacy settings" || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
       try{
         const context=versionKind(r.kind)?versionLabels(r.kind,JSON.parse(r.details)).map(esc):

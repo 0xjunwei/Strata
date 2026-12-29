@@ -139,6 +139,10 @@ def _unix_folders(root):
     check(origin["matches"] == {"Origin URL host": "Archive.Example"}
           and origin["details"]["Data URL host"] == "2001:db8::42"
           and "OMIT_TOKEN" not in json.dumps(origin), "Quarantine URL roles and omissions")
+    downloads = investigation.scan(paths, "domain", "files.example")["records"]
+    check([r["time"] for r in downloads] == ["2025-01-02T11:22:30.1250000Z", "2025-01-02T11:22:35.0000000Z"]
+          and all(r["sha256"] and "DownloadHistory[0]" in r["locator"] for r in downloads)
+          and "OMIT_TOKEN" not in json.dumps(downloads), "Safari download dates, citations and exclusions")
     visit, = investigation.scan(paths, "domain", "review.example")["records"]
     check(visit["kind"] == unix_artifacts.SAFARI and visit["time"] == "2025-01-01T00:00:00.1250000Z"
           and "OMIT_TOKEN" not in json.dumps(visit), "Safari host, timestamp and URL exclusions")

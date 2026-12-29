@@ -105,6 +105,16 @@ AUDIT = (b'type=EXECVE msg=audit(1735689600.016:71): argc=1 a0="OMIT_TOKEN"\r\n'
          b'msg=\'op=login id=1002 exe="/OMIT_TOKEN" hostname=? addr=2001:db8::41 res=success\'\x1dUID="OMIT_TOKEN"\n')
 
 
+SAFARI_DOWNLOADS = plistlib.dumps({"DownloadHistory": [
+    {"DownloadEntryURL": "https://files.example/OMIT_TOKEN?code=OMIT_TOKEN",
+     "DownloadEntryPath": "/OMIT_TOKEN/Review.zip", "DownloadEntryBookmarkBlob": b"OMIT_TOKEN",
+     "DownloadEntryDateAddedKey": datetime(2025, 1, 2, 11, 22, 30, 125000),
+     "DownloadEntryDateFinishedKey": datetime(2025, 1, 2, 11, 22, 35),
+     "DownloadEntryProgressBytesSoFar": 2048, "DownloadEntryProgressTotalToLoad": 2048},
+    {"DownloadEntryURL": "https://[2001:db8::42]/OMIT_TOKEN", "DownloadEntryProgressTotalToLoad": -1}
+]}, fmt=plistlib.FMT_BINARY)
+
+
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
     put(linux, "journal.export", JOURNAL)
@@ -115,6 +125,7 @@ def fixtures(root):
         "NetworkServices": {"Ignored": "OMIT_TOKEN"}}, fmt=plistlib.FMT_BINARY))
     tcc(mac / "Library/Application Support/com.apple.TCC/TCC.db")
     safari(mac / "Library/Safari/History.db")
+    put(mac, "Library/Safari/Downloads.plist", SAFARI_DOWNLOADS)
     put(linux, "usr/lib/os-release", b'NAME="Example Linux"\r\nID=example\r\nVERSION_ID="12.1"\r\n')
     put(mac, "System/Library/CoreServices/SystemVersion.plist", plistlib.dumps(
         {"ProductName": "Example OS", "ProductVersion": "14.2", "ProductBuildVersion": "23X001"},

@@ -180,6 +180,8 @@ def caution(kind, *sources, fields=()):
         note += " BAM/DAM associates activity with a SID but cannot identify the person or prove a start time."
     if case.unix_artifacts.AUDIT in sources:
         note += " " + case.unix_artifacts.linux_audit.CAUTION
+    if case.unix_artifacts.DOWNLOADS in sources:
+        note += " " + case.unix_artifacts.safari_downloads.CAUTION
     if case.AMCACHE in sources:
         note += " Amcache file inventory does not establish execution or identify a user."
     if case.ZONE in sources:

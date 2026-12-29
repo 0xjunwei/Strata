@@ -1,19 +1,15 @@
 """Bounded projection of macOS InstallHistory.plist. No generic object deserialization."""
-from datetime import datetime, timedelta
-from decimal import Decimal
-import math
 import re
 import struct
 from xml.etree import ElementTree as ET
 
-from . import instants, plist_fields
+from . import plist_fields
 
 _MAX_BYTES = 8 << 20
 _MAX_RECORDS = 20_000
 _MAX_IDS = 128
 _LABELS = {"displayName": "Display name", "displayVersion": "Display version", "processName": "Installer label"}
 _KEYS = {*_LABELS, "date", "packageIdentifiers"}
-_XML_DATE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z")
 
 
 def _xml(raw):
@@ -51,34 +47,6 @@ class _Binary(plist_fields.Binary):
             else:
                 row[k] = self.string(v)
         return row
-
-
-def _clock(value, meta):
-    if isinstance(value, bytes):
-        seconds, = struct.unpack(">d", value)
-        meta.update({"Time basis": "CFDate · seconds since 2001-01-01 UTC",
-                     "Recorded timestamp": repr(seconds), "Date bits": value.hex(), "Precision": "Binary64"})
-        if not math.isfinite(seconds) or not -63113904000 <= seconds < 252423993600:
-            return
-        # Use the shortest round-trip decimal representation. Keep the original bits.
-        ns = Decimal(repr(seconds)) * 1_000_000_000
-        if ns != int(ns):
-            return
-        whole, nanos = divmod(int(ns), 1_000_000_000)
-        instant = datetime(2001, 1, 1) + timedelta(seconds=whole)
-        fraction = f"{nanos:09d}"
-    elif isinstance(value, str) and re.fullmatch(r"[0-9T:Z.+-]{1,48}", value):
-        meta.update({"Time basis": "XML plist date", "Recorded timestamp": value})
-        match = _XML_DATE.fullmatch(value)
-        if not match:
-            return
-        instant = datetime.fromisoformat(match[1])
-        fraction = match[2] or ""
-        meta["Precision"] = f"{len(fraction)} fractional digits" if fraction else "Seconds"
-    else:
-        return
-    if instant.year >= 1601:
-        return instant.isoformat(timespec="seconds") + "." + instants.fraction(fraction) + "Z"
 
 
 def read(stream, emit, warn, *, check):
@@ -122,7 +90,7 @@ def read(stream, emit, warn, *, check):
             warn(loc + " · malformed install history entry or limit exceeded")
             continue
         try:
-            when = _clock(row.get("date"), meta)
+            when = plist_fields.clock(row.get("date"), meta)
         except (ValueError, OverflowError):
             when = None
         if when is None:

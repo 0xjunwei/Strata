@@ -1866,6 +1866,74 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertFalse(errors)
                 self.assertEqual(remote, [])
 
+    def test_safari_downloads_keyboard_and_citations(self):
+        from strata.sample_unix import SAFARI_DOWNLOADS, put
+
+        folder = self.case_file.parent / "safari-downloads"
+        put(folder, "Library/Safari/Downloads.plist", SAFARI_DOWNLOADS)
+        path = folder.with_suffix(".sqlite")
+        case.build(folder, path, title="Synthetic Safari")
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                remote = []
+
+                def offline(route):
+                    if route.request.url.startswith(self.base):
+                        route.continue_()
+                    else:
+                        remote.append(route.request.resource_type)
+                        route.abort()
+
+                page.route("**/*", offline)
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("b")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "download")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=download"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 3)
+                self.assertIn("No date keys recorded", rows.last.inner_text())
+                self.assertIn("Review.zip", rows.first.inner_text())
+                page.fill("#match", "review.zip")
+                page.press("#match", "Enter")
+                page.wait_for_selector('#json[href*="q=review.zip"]')
+                self.assertEqual(rows.count(), 2)
+                rows.first.evaluate("e=>e.scrollIntoView({block:'center'})")
+                rows.first.press("Enter")
+                panel = page.locator("#record[open]")
+                panel.wait_for()
+                for marker in ("Entry clock", "DownloadEntryDateAddedKey", "Date bits", "DownloadHistory[0]",
+                               "Review.zip", "Progress bytes", "files.example"):
+                    self.assertIn(marker, panel.inner_text())
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertNotIn("OMIT_TOKEN", panel.inner_text())
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("h")
+                page.keyboard.press("Enter")
+                page.fill("#traceValue", "files.example")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.nth(1).wait_for()
+                self.assertEqual(hits.count(), 2)
+                hits.last.locator("summary").press("Enter")
+                hits.last.evaluate("e=>e.scrollIntoView({block:'start'})")
+                for marker in ("DownloadEntryDateFinishedKey", "Source SHA-256", "Review.zip"):
+                    self.assertIn(marker, hits.last.inner_text())
+                self.assertTrue(hits.last.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertEqual(remote, [])
+
     def test_safari_history_keyboard_and_host(self):
         from strata.sample_unix import safari
 

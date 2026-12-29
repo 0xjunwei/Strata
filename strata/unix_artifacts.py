@@ -12,6 +12,7 @@ from . import journal_export
 from . import tcc
 from . import quarantine as quarantine_events
 from . import linux_audit
+from . import safari_downloads
 from . import artifact_databases, configured_names, downloads, install_history, instants, os_release, registry_version
 
 JOURNAL = journal_export.KIND
@@ -33,12 +34,13 @@ LAUNCH = "macOS launchd"
 QUARANTINE = quarantine_events.KIND
 PRIVACY = tcc.KIND
 SAFARI = "macOS Safari history"
+DOWNLOADS = safari_downloads.KIND
 SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
 LINUX = (AUTH, AUDIT, JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
-MACOS = (LAUNCH, QUARANTINE, PRIVACY, INSTALL, SYSTEM_VERSION, SAFARI, configured_names.MACOS)
+MACOS = (LAUNCH, QUARANTINE, PRIVACY, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
@@ -55,6 +57,7 @@ FIELDS = frozenset((
     "ExecStart present", "Type", "Group", "Restart", "Schedule", "Label", "Encoding", "RunAtLoad",
     "Disabled", "KeepAlive", "StartInterval present", "StartCalendarInterval present", "Program present",
     "ProgramArguments present", "Database view", "Agent", "Agent bundle ID", "Quarantine type", "Event identifier",
+    *safari_downloads.FIELDS,
     "Visit ID", "History item ID", "Web host", "Host status", "Scheme", "Load successful flag", "Synthesized flag",
     "Filesystem UUID", "Inode", "Inode generation", "Inode byte offset", "Size", "Mode", "Links",
     "Directory", "Parent inode", "Directory entry offset", "Nanoseconds", "Precision",
@@ -107,6 +110,8 @@ def identify(parts):
         return PRIVACY
     if name == "com.apple.LaunchServices.QuarantineEventsV2":
         return QUARANTINE
+    if tuple(parts[-2:]) == ("Safari", "Downloads.plist"):
+        return DOWNLOADS
     if name == "History.db" and (tuple(parts[-2:-1]) == ("Safari",) or (
             tuple(parts[-4:-2]) == ("Safari", "Profiles")
             and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", parts[-2]))):
@@ -616,7 +621,7 @@ def safari(stream, emit, warn, *, check):
 
 READERS = {AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
-           SAFARI: safari, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
+           SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
            PRIVACY: tcc.read,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

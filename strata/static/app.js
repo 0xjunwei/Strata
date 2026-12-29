@@ -119,6 +119,7 @@ const hints = {
   "Windows computer names":"Check Select\\Current and the SYSTEM hive view. A shared key timestamp cannot date a rename. Verify the active name independently.",
   "macOS computer names":"Compare display, host and local host names separately. Confirm the active device with independent evidence.",
   "macOS system version":"Compare the product and build versions. Check the original volume before attributing the running system.",
+  "macOS Safari downloads":"Match dates by source and entry index. A finish time or matching byte counts cannot confirm a complete file. Full URLs, directory paths and bookmarks are omitted.",
   "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
@@ -448,6 +449,7 @@ function srumContext(raw,action){
 }
 function browserExportWarning(filters){
   if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Main database only.";
+  if(filters.kind==="macOS Safari downloads") return " Safari hosts and destination names can be sensitive.";
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
   if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
@@ -471,7 +473,12 @@ function quarantineLabels(data){
   if(data["Time status"]) labels.push(data["Time status"]);
   return labels;
 }
+function safariDownloadLabels(data){
+  return [data["Download index"]!=null && "Entry "+data["Download index"],
+    data["Host status"],data["Time status"],data["Entry clocks"]].filter(Boolean);
+}
 function browserLabels(kind,data){
+  if(kind==="macOS Safari downloads") return safariDownloadLabels(data).map(esc);
   const labels=[];
   if(kind==="macOS Safari history"){
     if(data["Host status"]) labels.push(esc(data["Host status"]));
@@ -569,7 +576,7 @@ function eventLabel(e, related) {
     if(data["Attribute list SHA-256"]) context.push("Attribute list");
   }
   if(e.kind==="macOS quarantine") context.push(...quarantineLabels(JSON.parse(e.details)).map(esc));
-  if(browserKind(e.kind) || e.kind==="macOS Safari history") context.push(...browserLabels(e.kind,JSON.parse(e.details)));
+  if(browserKind(e.kind) || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads") context.push(...browserLabels(e.kind,JSON.parse(e.details)));
   if(e.kind==="Linux lastlog2") context.push(...lastlog2Labels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows events"){
     const a=JSON.parse(e.details);
@@ -629,7 +636,7 @@ function eventLabel(e, related) {
     const parent = JSON.parse(e.details)["Parent reference"];
     if (parent) context.push("Parent "+esc(parent));
   }
-  if (related && !isLogon && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && !shortcutKind(e.kind))
+  if (related && !isLogon && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -793,6 +800,12 @@ function evidenceDetails(container, row, data, caseLabel) {
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
   const special=[];
+  if(row.kind==="macOS Safari downloads"){
+    special.push(["Download entry",["Download index","Web host","Scheme","Host status","Destination name",
+                  "Progress bytes","Expected bytes"]],
+                 ["Entry clock",["Clock key","Recorded timestamp","Precision","Time basis","Date bits",
+                  "Time status","Entry clocks","Encoding","Context"]]);
+  }
   if(row.kind==="Linux Audit authentication"){
     special.push(["Audit result",["Record type","Audit result","Audit node","SourceIp","User","Account encoding","Account ID"]],
                  ["Record clock",["Recorded timestamp","Recorded precision","Time basis","Time status","Audit serial"]],
@@ -969,7 +982,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       }
     }
   }
-  const subject = transcript || row.kind==="Linux Audit authentication" ? [] : row.kind==="Windows network profiles" ?
+  const subject = transcript || row.kind==="macOS Safari downloads" || row.kind==="Linux Audit authentication" ? [] : row.kind==="Windows network profiles" ?
     ["ProfileName","Profile GUID","Category code"].map(key=>[key,data[key]]) : row.kind==="Windows shutdown clock" ?
     ["Time status","FILETIME","Value bytes (hex)","Time basis","Data offset in hive view","Registry key",
       "Value name","Select Current","Control set","Key last write (UTC)","Key last write FILETIME"].map(key=>[key,data[key]]) :
@@ -1097,7 +1110,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     program=details.Path;
   else if(e.kind==="Task definitions")
     program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
-  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" || e.kind==="macOS quarantine" ||
+  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" ||
           details.Category==="Task" || details.Category==="Network profile") program=null;
   else if(e.kind==="Registry services" || e.kind==="Registry startup")
     program=details["Image path"] || details["Service DLL"];
@@ -1166,7 +1179,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=nonFile || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || e.kind==="macOS quarantine" || (!$("explorer").hidden && mode==="history");
+  $("pivot").hidden=nonFile || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";

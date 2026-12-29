@@ -508,6 +508,14 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
         if expected and action == expected:
             yield from _addresses(kinds, details, (("SourceIp", None),))
         return
+    if source_kind == case.unix_artifacts.DOWNLOADS:
+        downloads = case.unix_artifacts.safari_downloads
+        host = _text(details, "Web host")
+        key = details.get("Clock key")
+        if ((key is None or isinstance(key, str)) and action and downloads.ACTIONS.get(key) == action
+                and details.get("Scheme") in ("http", "https") and host and downloads.target(details) == path):
+            yield from _host(kinds, host, "Web host")
+        return
     if source_kind == case.unix_artifacts.SAFARI:
         host = _text(details, "Web host")
         if (action == case.unix_artifacts.SAFARI_VISIT and details.get("Scheme") in ("http", "https")
