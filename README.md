@@ -589,6 +589,18 @@ When investigating remote access, start with a process and its network record on
 - The hash is read from the case index. STRATA does not reopen the original or deduplicate records. Two imports can share a main database or hive but differ in WAL contents, replay, time basis or parser settings. Common files can occur on unrelated hosts. A match alone cannot prove a common event, host or independent corroboration.
 - Compared CSV and JSON rows include `source_hash_status` and `source_hash_peer_indexes`. The list gives other case indexes in selection order (A = 0, B = 1), encoded as JSON in CSV. JSON also includes totals for the filtered selection. Masked MCP source groups remain limited to the reviewed page.
 
+**Compare native memory captures, including cases with no events.** Under **Combined timeline → Investigation**, select **Memory · capture comparison** and choose **Compare captures**. You can review one to eight selected cases. Use **Shared only** for repeated inputs or enter a full capture SHA-256. Timeline filters, dates and saved findings do not restrict this undated inventory.
+
+```sh
+python -m strata trace ./intake.sqlite ./working.sqlite --mode memory-captures
+python -m strata trace ./intake.sqlite ./working.sqlite --mode memory-captures --value shared --format csv
+```
+
+- The reader uses the saved native input for each Windows, Linux or macOS case. It never reopens the original capture or runs a plugin. **Case coverage** lists exclusions, including missing or invalid indexes. A memory CSV or plugin report alone is not a capture. A single eligible case has no comparison.
+- The summary shows a 12-digit hash prefix for orientation. A match requires the full recorded SHA-256 and byte count in another case. If one hash has conflicting sizes, the entire group is withheld from shared results. Expand a row for the full digest, case-local source ID, reader, import warnings and peer case letters.
+- Segmented captures also show map checksums and byte coverage. A saved map checksum includes case-specific information such as the source path. STRATA compares address roles and sorted segment boundaries, mapped starts, file offsets and lengths separately. This comparison excludes permissions and embedded metadata. Flat inputs supply no map. **Structure only** indicates an older index without a map checksum.
+- CSV and JSON include all matching captures in selection order. Peer lists use zero-based case indexes (A = 0, B = 1) and are JSON arrays in CSV. Reports contain case titles and hashes and omit capture paths. A shared input cannot establish host identity, timing or independent corroboration. Use **Evidence coverage → Verify capture…** in the original case to check the bytes.
+
 **Compare transcript clock interpretations.** If the same PowerShell transcript was imported into two or more cases, select **Combined timeline → More filters → Source SHA-256 → Transcript clock differences**. Clear UTC bounds and include undated rows to see skipped or repeated local times alongside fixed-offset readings. Expand each record to check its clock, both candidates where available, and the source locator.
 
 - STRATA compares up to 25,000 filtered transcript rows across all pages. Each side must pass the filters, including **Saved findings** when selected. It requires the same source SHA-256, marker type, encoding, session offset, line, byte offset and recorded wall second. The filename, PID and computer name do not participate.

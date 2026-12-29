@@ -500,6 +500,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise ValueError("Select one to eight distinct cases.")
     if not isinstance(value, str) or len(value) > 4096:
         raise ValueError("Invalid investigation value.")
+    if mode == "memory-captures":
+        from . import capture_comparison
+        return capture_comparison.scan(paths, value, start, end, progress, stopped)
     if mode == "host-label":
         key = host_labels.key(value)
     elif mode in ("network", "transfers"):
