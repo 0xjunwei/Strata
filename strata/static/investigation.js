@@ -126,6 +126,7 @@ function investigationPanel(cases){
       r.kind==="Linux journal export"?
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
       r.kind==="macOS privacy settings"?privacyLabels(d):
+      r.kind==="macOS quarantine"?[...quarantineLabels(d),"Main database only"]:
       r.kind==="macOS Safari history"?
       ["Visit "+d["Visit ID"],d.Scheme,d["Host status"],
        d["Load successful flag"]==="0" && "Load flagged unsuccessful",

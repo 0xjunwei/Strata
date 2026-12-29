@@ -58,6 +58,17 @@ test("Gzip coverage labels decoded offsets and escapes paths and warnings", () =
   assert.equal(page.gzipSource({...s,path:"auth.log.2"}),false);
 });
 
+test("Quarantine labels escape both host roles and distinguish legacy records", () => {
+  const row=details=>page.eventLabel({kind:"macOS quarantine",action:"Quarantine event recorded",
+    path:"Example",details:JSON.stringify(details)});
+  const html=row({"Quarantine rowid":"3","Origin URL host":"<bad>","Data URL host":"a&b"});
+  assert.match(html,/Origin host · &lt;bad&gt;/);
+  assert.match(html,/Data host · a&amp;b/);
+  assert.doesNotMatch(html,/<bad>|not indexed/);
+  assert.match(row({}),/URL roles not indexed/);
+  assert.match(page.browserExportWarning({kind:"macOS quarantine"}),/sensitive/);
+});
+
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
   const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");

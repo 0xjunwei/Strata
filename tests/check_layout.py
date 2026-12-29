@@ -1596,6 +1596,65 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth+1"))
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
+    def test_quarantine_roles_and_host_search(self):
+        from tests.test_quarantine import NAME, fixture
+
+        folder = self.case_file.parent / "quarantine-input"
+        fixture(folder / NAME)
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                remote, errors = [], []
+
+                def offline(route):
+                    if route.request.url.startswith(self.base):
+                        route.continue_()
+                    else:
+                        remote.append(route.request.resource_type)
+                        route.abort()
+
+                page.route("**/*", offline)
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                rows.first.wait_for()
+                self.assertIn("Origin host · Review.Example", rows.first.inner_text())
+                self.assertIn("Data host · 2001:db8::42", rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for label in ("Quarantine URL fields", "Origin URL host", "Data URL host", "WAL excluded",
+                              "Quarantine clock", "Date bits", "rowid 9007199254740993"):
+                    self.assertIn(label, record.inner_text())
+                self.assertNotIn("OMIT_", record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("h")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "domain")
+                page.fill("#traceValue", "review.example")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                for label in ("Review.Example", "Origin URL host", "Data URL host", "Source SHA-256",
+                              "Source computer unrecorded", "Main database only"):
+                    self.assertIn(label, hit.inner_text())
+                self.assertNotIn("OMIT_", hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertFalse(errors)
+                self.assertEqual(remote, [])
+
     def test_safari_history_keyboard_and_host(self):
         from strata.sample_unix import safari
 

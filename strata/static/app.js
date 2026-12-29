@@ -122,7 +122,7 @@ const hints = {
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
   "macOS privacy settings":"TCC main database only. The UTC time marks a row change. Settings do not prove effective permission or use. Check database scope and WAL separately.",
-  "macOS quarantine":"Launch Services main database only. Check WAL coverage and corroborate file activity separately.",
+  "macOS quarantine":"Launch Services main database only. Origin and data hosts come from separate URL fields. Check WAL coverage. Verify network activity, file receipt and execution independently.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
   "Memory observations":"Kernel banners can be cached copies. Verify the active kernel, capture, symbols and recorded clock. Task names may change. Linux TIDs can differ from PIDs. Verify PID reuse independently.",
@@ -450,7 +450,7 @@ function browserExportWarning(filters){
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
   if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
-  if(filters.kind==="macOS Safari history") return " Host names can be sensitive. Main database only.";
+  if(["macOS Safari history","macOS quarantine"].includes(filters.kind)) return " Host names can be sensitive. Main database only.";
   if(filters.activity==="visit" || filters.kind==="Browser visits" || filters.kind==="Firefox Places")
     return " Browser records may include sensitive hosts, URLs and titles.";
   return "";
@@ -458,6 +458,17 @@ function browserExportWarning(filters){
 function lastlog2Labels(data){
   return [data["PAM service"] && "PAM · "+data["PAM service"],data.Terminal,
     data["Remote host"] && "Remote · "+data["Remote host"],data["Time status"],"Main database only"].filter(Boolean);
+}
+
+function quarantineLabels(data){
+  const labels=[];
+  for(const role of ["Origin","Data"]){
+    const host=data[role+" URL host"];
+    if(host) labels.push(role+" host · "+host);
+  }
+  if(!data["Quarantine rowid"]) labels.push("URL roles not indexed");
+  if(data["Time status"]) labels.push(data["Time status"]);
+  return labels;
 }
 function browserLabels(kind,data){
   const labels=[];
@@ -550,6 +561,7 @@ function eventLabel(e, related) {
     else if(data.ReferrerUrl) context.push("ReferrerUrl recorded");
     if(data["Attribute list SHA-256"]) context.push("Attribute list");
   }
+  if(e.kind==="macOS quarantine") context.push(...quarantineLabels(JSON.parse(e.details)).map(esc));
   if(browserKind(e.kind) || e.kind==="macOS Safari history") context.push(...browserLabels(e.kind,JSON.parse(e.details)));
   if(e.kind==="Linux lastlog2") context.push(...lastlog2Labels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows events"){
@@ -882,6 +894,11 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["Threat and resource",["Threat Name","Threat ID","Severity Name","Category Name","Resource type","Path",
                   "Resource process ID","Resource process start (raw)","Process Name","Defender fields omitted"]]);
   }
+  if(row.kind==="macOS quarantine"){
+    special.push(["Quarantine URL fields",["Origin URL host","Origin URL scheme","Origin URL status",
+      "Data URL host","Data URL scheme","Data URL status"]]);
+    special.push(["Quarantine clock",["Time basis","Recorded timestamp","Clock storage","Date bits","Time status"]]);
+  }
   const shown=new Set(special.flatMap(([,keys])=>keys));
   const registry = row.entity?.startsWith("registry:");
   const browser = browserKind(row.kind);
@@ -1068,7 +1085,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     program=details.Path;
   else if(e.kind==="Task definitions")
     program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
-  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" ||
+  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" || e.kind==="macOS quarantine" ||
           details.Category==="Task" || details.Category==="Network profile") program=null;
   else if(e.kind==="Registry services" || e.kind==="Registry startup")
     program=details["Image path"] || details["Service DLL"];
@@ -1137,7 +1154,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=nonFile || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
+  $("pivot").hidden=nonFile || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || e.kind==="macOS quarantine" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";

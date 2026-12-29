@@ -102,6 +102,10 @@ def _unix_folders(root):
     check(setting["details"]["Stored decision"] == "Allowed" and setting["locator"] == "access · rowid 1"
           and setting["time"] == "2025-01-01T00:00:00.0000000Z" and "OMIT_TOKEN" not in json.dumps(setting),
           "TCC setting, row modification time and exclusions")
+    origin, = investigation.scan(paths, "domain", "archive.example")["records"]
+    check(origin["matches"] == {"Origin URL host": "Archive.Example"}
+          and origin["details"]["Data URL host"] == "2001:db8::42"
+          and "OMIT_TOKEN" not in json.dumps(origin), "Quarantine URL roles and omissions")
     visit, = investigation.scan(paths, "domain", "review.example")["records"]
     check(visit["kind"] == unix_artifacts.SAFARI and visit["time"] == "2025-01-01T00:00:00.1250000Z"
           and "OMIT_TOKEN" not in json.dumps(visit), "Safari host, timestamp and URL exclusions")

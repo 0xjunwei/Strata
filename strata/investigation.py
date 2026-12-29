@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import instants
+from . import instants, quarantine
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -122,7 +122,7 @@ def _match(mode, key, row, data):
         return {}
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
-    host_search = kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2) and mode in ("ip", "domain")
+    host_search = kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2, quarantine.KIND) and mode in ("ip", "domain")
     if not host_search and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
                             or kind in (case.configured_names.WINDOWS, case.registry_version.KIND)):
         if mode != "packages" and kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
@@ -165,6 +165,8 @@ def _match(mode, key, row, data):
                 return {"Package and architecture": key} if key == path else {}
         values = {"Name": name, "Source": row[10], "Target": path, **{k: data.get(k) for k in (
             "Computer", "User", "Remote host", "SourceIp", "Label", "Agent", "Agent bundle ID")}}
+        if kind == quarantine.KIND and action == quarantine.ACTION:
+            values.update({label: host for _, host, label, _ in quarantine.hosts(data)})
         return {role: v for role, v in values.items() if v == key}
     if mode in case.unix_artifacts.PLATFORMS:
         return {}
@@ -262,6 +264,8 @@ def _record(index, row, data, roles, mode):
     elif kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
+    if kind == quarantine.KIND:
+        details.update({k: data[k] for k in quarantine.FIELDS if isinstance(data.get(k), str)})
     if kind == case.apfs.KIND and action == case.apfs.ENTRY:
         details.update({k: data[k] for k in case.apfs.ENTRY_FIELDS if isinstance(data.get(k), str)})
     if kind in (case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
@@ -517,6 +521,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == "packages":
         limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")
+    if any(r["kind"] == quarantine.KIND for r in results):
+        limits += " " + quarantine.CAUTION + " Main database only. Check WAL coverage."
     if any(r["kind"] == case.unix_artifacts.SAFARI for r in results):
         limits += (" Safari history uses the main database only. A URL host is a mention. "
                    "Verify load flags, synchronization and device of origin separately.")

@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import re
 
-from . import case, evtx, indicator_fields, observables, paths
+from . import case, evtx, indicator_fields, observables, paths, quarantine
 from .lineage import _guid
 from .log_coverage import correlation_computer_key
 
@@ -182,6 +182,8 @@ def caution(kind, *sources, fields=()):
         note += " Amcache file inventory does not establish execution or identify a user."
     if case.ZONE in sources:
         note += " Zone.Identifier is editable, undated metadata. Verify the transfer and any network activity separately."
+    if quarantine.KIND in sources:
+        note += " " + quarantine.CAUTION
     if any(source in indicator_fields.LINK_SOURCES for source in sources):
         note += " " + indicator_fields.LINK_CAUTION
     if case.MEMORY in sources:

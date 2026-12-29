@@ -10,6 +10,7 @@ from xml.parsers.expat import ExpatError
 
 from . import journal_export
 from . import tcc
+from . import quarantine as quarantine_events
 from . import artifact_databases, configured_names, downloads, install_history, instants, os_release, registry_version
 
 JOURNAL = journal_export.KIND
@@ -27,7 +28,7 @@ INSTALL = "macOS install history"
 RELEASE = "Linux OS release"
 SYSTEM_VERSION = "macOS system version"
 LAUNCH = "macOS launchd"
-QUARANTINE = "macOS quarantine"
+QUARANTINE = quarantine_events.KIND
 PRIVACY = tcc.KIND
 SAFARI = "macOS Safari history"
 SAFARI_VISIT = "Safari visit recorded"
@@ -527,32 +528,7 @@ def _apple_time(raw, meta):
 
 
 def _events(db, warn, check):
-    columns = downloads._columns(db, "LSQuarantineEvent")
-    names = ("LSQuarantineTimeStamp", "LSQuarantineEventIdentifier", "LSQuarantineAgentName",
-             "LSQuarantineAgentBundleIdentifier", "LSQuarantineTypeNumber")
-    if names[0].lower() not in columns or any(k in columns for k in ("rowid", "_rowid_", "oid")):
-        raise ValueError("Unsupported LSQuarantineEvent table")
-    projection = ", ".join(k if k.lower() in columns else "NULL" for k in names)
-    for i, row in enumerate(db.execute(f"SELECT rowid, {projection} FROM LSQuarantineEvent")):
-        check()
-        if i == _MAX:
-            warn("Quarantine event limit reached.")
-            break
-        rid, raw, identifier, agent, bundle, category = row
-        loc = f"LSQuarantineEvent · rowid {rid}"
-        meta = {"Time basis": "LSQuarantineTimeStamp · seconds since 2001-01-01 UTC",
-                "Database view": "Main database only · WAL excluded",
-                "Context": "A quarantine record does not establish file receipt, opening or execution."}
-        for key, value in (("Event identifier", identifier), ("Agent", agent), ("Agent bundle ID", bundle)):
-            if _text(value):
-                meta[key] = value
-        if type(category) is int:
-            meta["Quarantine type"] = category
-        when = _apple_time(raw, meta)
-        if not when:
-            meta["Time status"] = "Missing, outside range, invalid or finer than 1 ns"
-            warn(loc + " · unresolved quarantine timestamp")
-        yield meta.get("Agent bundle ID") or meta.get("Agent") or "Quarantine", "Quarantine event recorded", loc, meta, when
+    yield from quarantine_events.events(db, warn, check, limit=_MAX, convert_time=_apple_time)
 
 
 def quarantine(stream, emit, warn, *, check):

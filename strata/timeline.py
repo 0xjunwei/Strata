@@ -112,7 +112,7 @@ def _log_match(raw, source, key, needle, path, action):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
-    if (source in indicator_fields.LINK_SOURCES or source in (case.packets.KIND, case.unix_artifacts.SAFARI)
+    if (source in indicator_fields.LINK_SOURCES or source in (case.packets.KIND, case.unix_artifacts.SAFARI, case.unix_artifacts.QUARANTINE)
             or (source == case.unix_artifacts.LASTLOG2 and key == "ip")):
         # Keep literal IP mentions consistent with the indicator sweep.
         # Arguments, working directories and display text aren't endpoints.

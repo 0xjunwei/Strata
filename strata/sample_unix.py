@@ -140,8 +140,9 @@ def fixtures(root):
         db.executescript("""
             CREATE TABLE LSQuarantineEvent(LSQuarantineEventIdentifier,LSQuarantineTimeStamp,
                 LSQuarantineAgentName, LSQuarantineAgentBundleIdentifier, LSQuarantineTypeNumber,
-                LSQuarantineDataURLString);
-            INSERT INTO LSQuarantineEvent VALUES('test-1',757382400.125,'Example','org.example.agent',3,'OMIT_TOKEN');
-            INSERT INTO LSQuarantineEvent VALUES('test-2',NULL,'Other',NULL,1,'OMIT_TOKEN');
+                LSQuarantineDataURLString,LSQuarantineOriginURLString);
+            INSERT INTO LSQuarantineEvent VALUES('test-1',757382400.125,'Example','org.example.agent',3,
+                'https://[2001:db8::42]/OMIT_TOKEN','https://OMIT_TOKEN@Archive.Example:8443/OMIT_TOKEN');
+            INSERT INTO LSQuarantineEvent VALUES('test-2',NULL,'Other',NULL,1,'file:///OMIT_TOKEN',NULL);
             """)
     return linux, mac

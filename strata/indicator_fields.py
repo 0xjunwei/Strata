@@ -8,7 +8,7 @@ import re
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from . import case, defender, directory, evtx, observables, paths, srum, task_xml, transcripts
+from . import case, defender, directory, evtx, observables, paths, quarantine, srum, task_xml, transcripts
 from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
@@ -495,6 +495,12 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
         # service may resemble indicators but have different meanings.
         if action == case.unix_artifacts.LASTLOG2_ACTION and path == details.get("User"):
             yield from _host(kinds, _text(details, "Remote host"), "Remote host")
+        return
+    if source_kind == quarantine.KIND:
+        if action == quarantine.ACTION and ("ip" in kinds or "domain" in kinds):
+            for kind, host, label, _ in quarantine.hosts(details):
+                if kind in kinds:
+                    yield kind, host, label
         return
     if source_kind == case.unix_artifacts.SAFARI:
         host = _text(details, "Web host")
