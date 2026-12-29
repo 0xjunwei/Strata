@@ -107,6 +107,13 @@ def main():
     trace.add_argument("--start", default="", help="First UTC second, YYYY-MM-DDTHH:MM:SS")
     trace.add_argument("--end", default="", help="Last UTC second, YYYY-MM-DDTHH:MM:SS")
     trace.add_argument("--format", choices=("csv", "json"), default="json")
+    disk = commands.add_parser("verify-disk", help="Compare one local file with a saved disk input SHA-256")
+    disk.add_argument("case", type=Path)
+    disk.add_argument("file", help="Local copy of the selected physical input or extracted ZIP member")
+    pick = disk.add_mutually_exclusive_group(required=True)
+    pick.add_argument("--part", type=int, help="Physical input number in import order, starting at 1")
+    pick.add_argument("--member", action="store_true", help="Compare the extracted disk with its ZIP member hash")
+    disk.add_argument("--format", choices=("csv", "json"), default="json")
     recover = commands.add_parser("recover-bin", help="Copy an independently verified Recycle Bin companion")
     recover.add_argument("case", type=Path)
     recover.add_argument("id", type=int, help="Case record number of the $I observation")
@@ -175,6 +182,16 @@ def main():
             raise SystemExit(1)
         if selection and result["range"]["coverage"] != "Complete":
             raise SystemExit(2)
+        return
+    if args.command == "verify-disk":
+        from . import disk_check
+        try:
+            result = disk_check.verify(args.case, args.file, "member" if args.member else args.part)
+            sys.stdout.buffer.write(disk_check.export(result, args.format))
+        except KeyboardInterrupt:
+            raise SystemExit(130) from None
+        if result["result"] != "Matched":
+            raise SystemExit(3)
         return
     if args.command == "memory-map":
         from .manager import readonly

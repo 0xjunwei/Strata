@@ -17,6 +17,7 @@
 <script src="app.js" defer></script>
 <script src="memory-map.js" defer></script>
 <script src="capture-check.js" defer></script>
+<script src="disk-check.js" defer></script>
 <script src="timeline.js" defer></script>
 <script src="lineage.js" defer></script>
 <script src="connections.js" defer></script>
@@ -271,6 +272,31 @@
 </section>
 </main>
 <dialog id="record"><div class="modalhead"><h2>Record details</h2><button id="close" aria-label="Close">✕</button></div><div class="recordTools"><button id="context">View ±5 minutes</button><button id="pivot">Open file history</button><button id="sessionPivot" hidden>Check logon sessions</button><button id="bootPivot" hidden>Check boot activity</button><button id="taskPivot" hidden>Compare task evidence</button><button id="programPivot" hidden>Compare program evidence</button><button id="timelinePid" hidden>Find PID in case</button><button id="sourceProcessPid" hidden>Find source PID</button><button id="targetProcessPid" hidden>Find target PID</button><button id="pidPivot" hidden>Compare PID history</button><button id="processPivot" hidden>Show process tree</button><button id="relationshipPivot" hidden>Explore links</button><button id="reviewRecord" hidden>Review with AI</button></div><div id="noteTools" hidden></div><div id="content"></div></dialog>
+<dialog id="diskCheck" aria-labelledby="diskHeading">
+  <div class="modalhead"><h2 id="diskHeading">Verify disk input</h2><button id="diskClose" aria-label="Close">✕</button></div>
+  <form id="diskForm">
+    <strong id="diskScope"></strong>
+    <bdi id="diskLabel"></bdi>
+    <p id="diskHint"></p>
+    <div class="diskHash"><strong>Saved SHA-256</strong><code id="diskExpected"></code></div>
+    <label for="diskPath">Local file to compare</label>
+    <div class="diskButtons">
+      <input id="diskPath" type="text" autocomplete="off" spellcheck="false" required autofocus placeholder="Full file path">
+      <button type="button" id="diskBrowse">Browse…</button>
+    </div>
+    <div class="diskButtons">
+      <button id="diskRun" type="submit">Compare SHA-256</button>
+      <button type="button" id="diskCancel" hidden>Cancel check</button>
+    </div>
+    <p id="diskStatus" role="status" tabindex="-1"></p>
+    <section id="diskResults" hidden>
+      <p id="diskSize"></p>
+      <div class="diskHash"><strong>Selected file SHA-256</strong><code id="diskActual"></code></div>
+      <p id="diskLimits"></p>
+      <div class="diskButtons"><a id="diskCSV" download>Export CSV</a><a id="diskJSON" download>Export JSON</a></div>
+    </section>
+  </form>
+</dialog>
 <dialog id="caseName" aria-labelledby="caseNameHeading">
   <div class="modalhead"><h2 id="caseNameHeading">Current case</h2>
     <form method="dialog"><button aria-label="Close case name">✕</button></form>

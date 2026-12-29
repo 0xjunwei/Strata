@@ -97,6 +97,44 @@ test("Descriptor context preserves FD zero and treats platform labels as text", 
   assert.deepEqual([...page.memoryClockContext({"CSV method":"sockstat",FD:0})],[]);
 });
 
+test("Closing a disk check forgets the selection and cancels a late start", async () => {
+  const elements = new Map(), requests = [];
+  const get = id => {
+    if(!elements.has(id)) elements.set(id, {
+      addEventListener(type, fn){ this["on"+type]=fn; },
+      removeAttribute(key){ delete this[key]; },
+      showModal(){ this.open=true; },
+      close(){ this.open=false; this.onclose(); },
+      focus(){}
+    });
+    return elements.get(id);
+  };
+  let resolveStart;
+  const fetch = async (url, options) => {
+    assert.equal(url,"disk-check");
+    const data=JSON.parse(options.body);
+    requests.push(data);
+    if(data.action==="start") await new Promise(resolve=>{ resolveStart=resolve; });
+    return {ok:true,json:async()=>({job:"temporary",status:"running"})};
+  };
+  const info={image:{parts:[{name:"untrusted label",sha256:"a".repeat(64)}]}};
+  runInNewContext(readFileSync(join(__dirname,"../strata/static/disk-check.js"),"utf8"),
+    {$:get,info,fetch});
+  get("provenance").onclick({target:{closest:()=>({dataset:{diskInput:"1"}})}});
+  assert.equal(get("diskPath").value,"");
+  get("diskPath").value="chosen-copy.raw";
+  const pending=get("diskForm").onsubmit({preventDefault(){}});
+  get("diskClose").onclick();
+  resolveStart();
+  await pending;
+  assert.equal(get("diskPath").value,"");
+  assert.equal(get("diskResults").hidden,true);
+  assert.equal(get("diskJSON").href,undefined);
+  assert.equal(requests[0].file,"chosen-copy.raw");
+  assert.deepEqual(requests[1],{action:"clear",job:"temporary"});
+  assert.equal(requests.length,2);
+});
+
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
   const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");

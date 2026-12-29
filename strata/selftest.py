@@ -171,12 +171,15 @@ def _unix_folders(root):
 
 
 def _ext4(root):
-    from . import sample_ext4, unix_artifacts
+    from . import disk_check, sample_ext4, unix_artifacts
     path = root / "ext4.raw"
     path.write_bytes(sample_ext4.clock_image())
     output = root / "ext4.sqlite"
     summary = case.build(path, output)
     check(summary["image"]["serial"] == sample_ext4.UUID_TEXT, "ext4 volume")
+    verified = disk_check.verify(output, path, 1)
+    check(verified["result"] == "Matched" and verified["observed_sha256"] == summary["image"]["parts"][0]["sha256"],
+          "physical disk input SHA-256")
     with closing(readonly(output)) as db:
         item, = timeline.page(db, {"kind": unix_artifacts.AUTH})["records"]
         check(item["source"] == "/auth.log" and json.loads(item["details"])["Inode"] == 11,

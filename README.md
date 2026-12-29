@@ -1473,6 +1473,20 @@ STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the select
 
 **Evidence coverage** records the image format, partition offset, volume size, NTFS serial and SHA-256 of each physical input, including descriptors and segments. Artifact hashes cover their logical streams. These hashes identify the files read. Use independent acquisition verification for original media hashes, EWF checksums and acquisition errors. Hashing an entire disk or a logically large sparse journal can take time. Allow working space for the SQLite indexes and temporary files.
 
+### Recheck an input after a disk import
+
+In the GUI open **Evidence coverage**, expand the disk image and choose **Verify input 1…** or another numbered input. Select a local copy of that physical file and choose **Compare SHA-256**. For a split E01 or VMDK, check each listed component separately in import order, including any descriptor. The saved names are labels only. A moved or renamed copy works. For ZIP imports, **Verify extracted member…** checks an already extracted disk against the member hash. Use **Verify input 1…** to check the ZIP archive itself.
+
+```sh
+python -m strata verify-disk case.sqlite copy.E01 --part 1
+python -m strata verify-disk case.sqlite copy.E02 --part 2 --format csv
+python -m strata verify-disk zip-case.sqlite extracted.raw --member
+```
+
+Use a regular file on local storage, outside linked directories. In the GUI supply its full path. The check reads one file without mounting, parsing or extracting it. Different byte counts skip hashing. Otherwise a streamed SHA-256 comparison can take time on large files. Cancelled reads and detected input or case changes produce no report. CSV and JSON include the scope, UTC check time, counts and available hashes, and omit filenames and paths. The CLI exits 0 for a match, 3 for a mismatch, 1 on a verification error and 130 on interruption.
+
+A match relates only to the saved case hash. It cannot authenticate the case, check sibling segments, validate acquisition errors or verify the original media. Preserve independent acquisition hashes. The comparison does not update the case, findings or timelines. In the GUI, export before editing the selection, closing the dialog or starting another disk check.
+
 Disk imports also hash selected allocated executables, libraries, drivers, installers, scripts and archives under Users, Tools, Shares, ProgramData and Windows/Temp. See [the scope and byte limits](strata/filehash.py). The maximum is 64 MiB per file and 2 GiB or 10,000 files per case. **File SHA-256** covers the unnamed data stream of a file at acquisition. **SHA-256 of source** on a snapshot covers the MFT. Earlier file versions can have different contents.
 
 For a disk plus memory exports, use the optional GUI selection or the CLI. Supply a dedicated folder or select files explicitly. For externally supplied process, module and socket observations, first process the capture with [Volatility 3](https://volatility3.readthedocs.io/en/latest/getting-started-windows-tutorial.html).

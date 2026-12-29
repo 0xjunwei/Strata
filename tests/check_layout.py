@@ -167,6 +167,65 @@ class WorkbenchLayout(unittest.TestCase):
                 for text in (FILE.hex(), PARENT.hex(), str(USN)):
                     self.assertIn(text, merged.first.inner_text())
                 self.assertTrue(merged.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_disk_input_verification(self):
+        import zipfile
+        from hashlib import sha256
+        from tests.test_images import mbr, ntfs
+
+        root = self.case_file.parent
+        raw = mbr(ntfs())
+        archive = root / "archive.zip"
+        member = root / "copy.dd"
+        member.write_bytes(raw)
+        wrong = root / "changed.dd"
+        wrong.write_bytes(b"X"+raw[1:])
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("folder/disk.raw", raw)
+        dest = root / "disk-check.sqlite"
+        case.build(archive, dest)
+        url = self.base+self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#provenance summary").press("Enter")
+                button = page.get_by_role("button", name="Verify extracted member…")
+                button.press("Enter")
+                dialog = page.locator("#diskCheck[open]")
+                self.assertTrue(dialog.locator("#diskPath").evaluate("e=>document.activeElement===e"))
+                self.assertEqual(page.input_value("#diskPath"), "")
+                self.assertEqual(page.inner_text("#diskExpected"), sha256(raw).hexdigest())
+                page.fill("#diskPath", str(member))
+                page.press("#diskPath", "Enter")
+                page.wait_for_selector("#diskStatus.matched")
+                self.assertEqual(page.inner_text("#diskActual"), sha256(raw).hexdigest())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("JSON", "CSV"):
+                    with page.expect_download() as event:
+                        page.press("#disk"+fmt, "Enter")
+                    data = event.value.path().read_bytes()
+                    self.assertIn(b"Extracted ZIP member", data)
+                    self.assertNotIn(member.name.encode(), data)
+                page.fill("#diskPath", str(wrong))
+                self.assertTrue(page.locator("#diskResults").is_hidden())
+                self.assertIsNone(page.get_attribute("#diskJSON", "href"))
+                page.press("#diskRun", "Enter")
+                page.wait_for_selector("#diskStatus.warning")
+                self.assertIn("SHA-256 differs", page.inner_text("#diskStatus"))
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                page.get_by_role("button", name="Verify input 1…").press("Enter")
+                self.assertEqual(page.input_value("#diskPath"), "")
+                self.assertEqual(page.inner_text("#diskScope"), "Physical input 1 of 1")
+                page.fill("#diskPath", str(archive))
+                page.press("#diskRun", "Enter")
+                page.wait_for_selector("#diskStatus.matched")
+                self.assertEqual(page.inner_text("#diskActual"), sha256(archive.read_bytes()).hexdigest())
+                page.press("#diskClose", "Enter")
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
     def test_folder_scan_review(self):

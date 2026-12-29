@@ -20,6 +20,7 @@ STRICT_REVIEW_ROUTES = ("memory-gaps", "memory-gaps.csv", "memory-gaps.json",
                         "pids", "pids.csv", "pids.json", "navigation", "origins", "zone-groups", "link-groups")
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
+        "disk-check.js": ("disk-check.js", "text/javascript"),
         "memory-map.js": ("memory-map.js", "text/javascript"),
         "capture-check.js": ("capture-check.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
@@ -151,7 +152,7 @@ def server(path=None, port=0, *, manager=None):
     if manager:
         assistant = Assistant()
         explorer = relationships.Explorer()
-        reviews = {name: jobs.Searches() for name in ("indicators", "leads", "investigation", "capture-check")}
+        reviews = {name: jobs.Searches() for name in ("indicators", "leads", "investigation", "capture-check", "disk-check")}
         library = notebook.Notebook(manager.library)
         demo = notebook.Notebook(Path(manager.temp.name))
 
@@ -294,7 +295,9 @@ def server(path=None, port=0, *, manager=None):
                     return self.download((body,), route)
                 if manager and source and route in ("indicators.json", "indicators.html", "leads.json", "leads.html",
                                                        "investigation.json", "investigation.csv",
-                                                       "capture-check.json", "capture-check.csv"):
+                                                       "capture-check.json", "capture-check.csv",
+                                                       "disk-check.json", "disk-check.csv"):
+
                     kind = route.split(".")[0]
                     params = parse_qs(urlsplit(self.path).query, max_num_fields=1)
                     try:
@@ -304,6 +307,9 @@ def server(path=None, port=0, *, manager=None):
                     if kind == "capture-check":
                         from . import capture_check
                         return self.download((capture_check.export(data, route.split(".")[1]),), route)
+                    if kind == "disk-check":
+                        from . import disk_check
+                        return self.download((disk_check.export(data, route.split(".")[1]),), route)
                     if route == "investigation.csv":
                         from .investigation import export_csv
                         return self.download((export_csv(data),), route)
@@ -426,7 +432,7 @@ def server(path=None, port=0, *, manager=None):
                 return self.mcp()
             try:
                 route = self.route()
-                match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(findings|indicators|leads|investigation|capture-check|relationships|assistant/[a-z]+)", route)
+                match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(findings|indicators|leads|investigation|capture-check|disk-check|relationships|assistant/[a-z]+)", route)
                 if not manager or not (match or route.startswith("api/")):
                     raise PermissionError
                 # JSON + a custom header disallow cross-site form submissions.
@@ -465,6 +471,14 @@ def server(path=None, port=0, *, manager=None):
                                 capture_check.validate_selection(args["selection"])
                             return self.respond(searches.start(view, capture_check.verify, source, args["capture"],
                                                                args.get("selection")))
+                        if operation == "disk-check":
+                            from . import disk_check
+                            if (set(args) != {"action", "file", "part", "expected"}
+                                    or not isinstance(args["file"], str) or not Path(args["file"]).is_absolute()
+                                    or not isinstance(args["expected"], str)):
+                                raise ValueError("Select a disk input and a local file.")
+                            return self.respond(searches.start(view, disk_check.verify, source, args["file"],
+                                                              args["part"], args["expected"]))
                         if operation == "investigation":
                             from . import investigation
                             peers = args.get("peers", [])

@@ -550,3 +550,33 @@
 .rangeHashes article p{margin:5px 0 9px}
 .rangeHashes article code{margin:4px 0 0}
 .rangeHashes article strong{color:#163c5e}
+
+/* Disk input verification */
+.diskVerify,#diskForm button,#diskForm a{display:inline-flex;align-items:center;justify-content:center;min-height:38px;
+  padding:7px 12px;border-radius:6px;background:#edf2f8;color:#1d4e79;font-weight:600;font-size:13px;text-decoration:none}
+.diskVerify{margin-top:9px}
+#diskCheck{width:min(560px,95vw);max-height:90dvh;scroll-padding-top:74px}
+#diskCheck .modalhead{padding:14px 16px 10px clamp(14px,4vw,24px);background:white}
+#diskClose{min-width:38px;min-height:38px;border:1px solid #ced8e2;border-radius:6px}
+#diskClose:hover,.diskVerify:hover,#diskForm a:hover{background:#e3edf7}
+@media(max-width:560px){
+  #provenance .sources dl{grid-template-columns:minmax(0,1fr);gap:4px}
+  #provenance .sources dt{font-weight:600}
+  #provenance .sources dd+dt{margin-top:8px}
+}
+#diskForm,#diskResults{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;line-height:1.5;overflow-wrap:anywhere}
+#diskForm{padding:clamp(14px,4vw,24px);color:#203650}
+#diskForm p{color:#435e79;font-size:13px}
+#diskForm label,#diskScope{font-weight:650}
+#diskForm bdi{margin-top:-8px}
+#diskForm .diskHash{padding:12px;background:#f2f6fa;border-radius:6px;font-size:13px}
+#diskForm code{display:block;font:12px/1.6 var(--mono);margin-top:4px}
+.diskButtons{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#diskPath{min-width:0;width:100%;flex:1 1 155px;padding:9px;border:1px solid #9eb3c9;border-radius:6px}
+#diskForm #diskRun{background:#214f79;color:white}
+#diskForm button:disabled{opacity:.6}
+#diskForm :focus-visible,.diskVerify:focus-visible{outline:2px solid #2467a2;outline-offset:2px}
+#diskForm #diskStatus{font-weight:650}
+#diskForm #diskStatus.matched{color:#166045}
+#diskForm #diskStatus.warning{color:#9c4100}
+#diskForm [hidden],#diskForm #diskStatus:empty{display:none}

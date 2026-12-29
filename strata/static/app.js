@@ -1342,6 +1342,8 @@ function imageDetails(image) {
   panel.hidden = !image;
   if (!image) return;
   const parts = image.parts ?? [];
+  const verify=(part,label)=>$("cases").hidden?"":'<button type="button" class="diskVerify" data-disk-input="'+
+    part+'">'+label+'</button>';
   const warnings = image.warnings ?? [];
   const bytes = n => n == null ? "Unknown" : esc(num(n))+" bytes";
   const facts = {
@@ -1371,8 +1373,9 @@ function imageDetails(image) {
     '<small>'+esc(image.filesystem||"NTFS")+' volume '+esc(image.volume)+' · '+bytes(image.size)+'</small></span>'+
     '<span class="parts-count">'+num(parts.length)+(parts.length===1?" input file":" input files")+'</span></summary>'+
     '<div class="sources"><dl>'+Object.entries(facts).map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join("")+'</dl>'+
-    parts.map(p=>'<div><strong>'+esc(p.name)+'</strong> · '+bytes(p.bytes)+
-      '<code>SHA-256 &nbsp;'+esc(p.sha256)+'</code></div>').join("")+'</div></details>'+
+    (image.member?verify("member","Verify extracted member…"):"")+
+    parts.map((p,i)=>'<div><strong><bdi>'+esc(p.name)+'</bdi></strong> · '+bytes(p.bytes)+
+      '<code>SHA-256 &nbsp;'+esc(p.sha256)+'</code>'+verify(i+1,"Verify input "+(i+1)+"…")+'</div>').join("")+'</div></details>'+
     warnings.map(w=>'<p class="notice">'+esc(w)+'</p>').join("");
 }
 function pathReport(counts) {
