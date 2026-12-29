@@ -228,6 +228,98 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#diskClose", "Enter")
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_history_switch_hides_stale_record_and_export(self):
+        with closing(self.browser.new_page(viewport={"width": 1366, "height": 850})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(8000)
+            page.goto(self.url)
+            page.wait_for_selector("#scopeFile")
+            pending = []
+            page.route("**/history?*", lambda r: pending.append(r))
+            files = page.locator("#files button.file")
+            with page.expect_request("**/history?*"):
+                files.nth(1).press("Enter")
+            self.assertEqual(page.locator("#detail .subject, #detail [data-record], #scopeFile").count(), 0)
+            page.wait_for_selector("#detail [role=status]")
+            self.assertEqual(len(pending), 1)
+            with page.expect_request("**/history?*"):
+                files.nth(2).press("Enter")
+            page.wait_for_selector("#detail [role=status]")
+            self.assertEqual(len(pending), 2)
+            pending[1].continue_()
+            page.wait_for_selector("#scopeFile")
+            expected = page.inner_text("#detail .subject")
+            self.assertIn(files.nth(2).locator("strong").inner_text(), expected)
+            with page.expect_response("**/history?*"):
+                pending[0].continue_()
+            page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+            self.assertEqual(page.inner_text("#detail .subject"), expected)
+            with page.expect_request("**/history?*"):
+                files.first.press("Enter")
+            page.wait_for_selector("#detail [role=status]")
+            pending[2].abort()
+            page.wait_for_selector("#detail [role=alert]")
+            self.assertEqual(page.locator("#detail .subject, #detail [data-record], #scopeFile").count(), 0)
+
+    def test_review_one_indexed_source(self):
+        import csv
+        from io import StringIO
+
+        with closing(manager.readonly(self.case_file)) as db:
+            sid, = db.execute("SELECT source_id FROM events WHERE id=?", (self.record,)).fetchone()
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="USN Journal").first.press("Enter")
+                action = page.locator(f'button[data-review-source="{sid}"]')
+                action.focus()
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                action.press("Enter")
+                scope = page.locator("#sourceScope")
+                page.wait_for_selector(f'#json[href*="source_id={sid}"]')
+                self.assertIn(f"Source {sid} ·", scope.inner_text())
+                self.assertTrue(page.is_disabled("#kind"))
+                self.assertTrue(page.locator("#match").evaluate("e=>document.activeElement===e"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.fill("#match", "precision.txt")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector("#results button.event:only-of-type")
+                self.assertEqual(page.locator("#results button.event").count(), 1)
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        page.press("#"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    if fmt == "csv":
+                        row, = csv.DictReader(StringIO(data.decode("utf-8-sig")))
+                    else:
+                        export = json.loads(data)
+                        self.assertEqual(export["filters"]["source_id"], str(sid))
+                        row, = export["records"]
+                    self.assertEqual((str(row["id"]), row["source_id"]), (str(self.record), str(sid)))
+                page.press("#results button.event", "Enter")
+                self.assertIn("Case source ID", page.inner_text("#record[open]"))
+                page.keyboard.press("Escape")
+                page.press("#reviewPage", "Enter")
+                page.wait_for_selector("#aiRows button")
+                self.assertIn(f"Case source {sid}.", page.inner_text("#aiSummary"))
+                preview, = json.loads(page.text_content("#aiJSON"))["records"]
+                self.assertEqual(preview["id"], self.record)
+                self.assertNotIn("source_id", preview)
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.navigate(page, "timeline")
+                page.press("#backToInput", "Enter")
+                self.assertTrue(action.evaluate("e=>document.activeElement===e"))
+                action.press("Enter")
+                page.wait_for_selector(f'#json[href*="source_id={sid}"]')
+                page.press("#removeLogScope", "Enter")
+                page.wait_for_selector('#json:not([href*="source_id="])')
+                self.assertTrue(scope.is_hidden())
+                self.assertEqual(page.input_value("#kind"), "")
+                self.assertTrue(page.is_enabled("#kind"))
+
     def test_folder_scan_review(self):
         from tests.test_folder_coverage import mixed
         import csv

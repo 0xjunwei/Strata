@@ -495,6 +495,9 @@ const reviewSelection=(()=>{
         throw new Error("Open Case timeline and apply your filters before previewing a page.");
       const data={...projection(),scope:$("aiScope").value,id:selectedId,filters:isScope("timeline")?timelineResult.filters:{}};
       render(await post("preview",data));
+      if(data.filters.source_id){
+        $("aiSummary").textContent="Case source "+data.filters.source_id+". "+$("aiSummary").textContent;
+      }
       if(data.filters.zone_anchor || data.filters.link_anchor){
         // Display the reviewed scope locally without changing the JSON projection.
         $("aiSummary").textContent=groupScopeTitle(data.filters)+". "+$("aiSummary").textContent;

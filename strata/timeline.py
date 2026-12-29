@@ -11,7 +11,7 @@ from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"memory_source", "usn_file_id", "host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+SOURCE_FILTERS = EVENT_FILTERS | {"source_id", "memory_source", "usn_file_id", "host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
                                  "link_anchor", "link_key", "ext4_owner", "inode_owner"}
 
 PAGE_SIZE = 75
@@ -60,7 +60,7 @@ USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "User
 ADDRESS_FIELDS = ("IpAddress", "SourceIp", "DestinationIp", "ClientAddress", "Address",
                   "Local address", "Foreign address")
 FIELDS = ("id", "time", "kind", "action", "name", "path", "entity", "historical_path",
-          "path_status", "path_explanation", "source", "locator", "sha256", "details")
+          "path_status", "path_explanation", "source", "locator", "sha256", "details", "source_id")
 
 
 def _second(value):
@@ -81,12 +81,15 @@ def _log_source(db, value):
     return _source_id(db, value, case.EVENTS, "Windows log")
 
 
-def _source_id(db, value, kind, label):
+def _source_id(db, value, kind=None, label="case"):
     if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value):
         value = int(value)
     if type(value) is not int or not 0 < value < 2**63:
         raise ValueError(f"Use a positive {label} source ID.")
-    if not db.execute("SELECT 1 FROM sources WHERE id=? AND kind=?", (value, kind)).fetchone():
+    source = db.execute("SELECT kind FROM sources WHERE id=?", (value,)).fetchone()
+    if not source or (kind is not None and source[0] != kind):
+        if kind is None:
+            raise ValueError("Choose a source in this case.")
         raise ValueError(f"Choose a {label} in this case.")
     return value
 
@@ -337,6 +340,12 @@ def _filter(db, args, *, times_only=False):
             raise ValueError("Choose a numeric ZoneId or other.")
         clauses.append(_event_test(predicate))
         conditions["zone_id"] = value
+    if "source_id" in args:
+        # Paths and hashes can be shared even within a single artifact family.
+        sid = _source_id(db, args["source_id"])
+        clauses.append("s.id=?")
+        params.append(sid)
+        conditions["source_id"] = str(sid)
     if "history_source" in args:
         from .navigation import profile_sources
         profile = profile_sources(db, args["history_source"])
@@ -501,7 +510,7 @@ def _filter(db, args, *, times_only=False):
     if times_only:
         return "SELECT e.time" + sql, sql, params, conditions
     select = f"""SELECT e.id, e.time, s.kind, e.action, e.name, e.path, e.entity,
-                 {columns}, s.path AS source, e.locator, s.sha256, e.details"""
+                 {columns}, s.path AS source, e.locator, s.sha256, e.details, CAST(s.id AS TEXT) AS source_id"""
     # With either bound present SQLite can use the partial index on dated records.
     tick = instants.order(db, "e.time")
     order = (f" ORDER BY {tick}, e.id" if "start" in conditions or "end" in conditions

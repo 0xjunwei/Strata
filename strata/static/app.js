@@ -801,12 +801,34 @@ function select(f) {
 }
 async function loadEvents(append=false){
   const request=++eventRequest;
+  const detail=$("detail");
+  const switching=detail.contains(document.activeElement) && document.activeElement.dataset.mode===mode;
+  if(!append){
+    // The selected file has already changed. Never leave the old records or
+    // export control actionable while the next history request is in flight.
+    events=[];
+    detail.innerHTML='<p class="empty" role="status">Loading file history…</p>';
+  }
   if(!selected) {
     $("detail").innerHTML='<p class="empty">Try a current or former filename, a folder path, or review evidence coverage.</p>';
     return;
   }
   const f=selected, related=mode==="related";
-  const batch=await api(mode,{id:f.id,offset:append?events.length:0});
+  let batch;
+  try{
+    batch=await api(mode,{id:f.id,offset:append?events.length:0});
+  }catch{
+    if(request!==eventRequest) return;
+    if(!append) detail.replaceChildren();
+    detail.querySelector(".historyError")?.remove();
+    const error=document.createElement("p");
+    error.className="warning historyError";
+    error.setAttribute("role","alert");
+    error.textContent=append?"Could not load more records. Try again.":
+      "Could not load this history. Select the file again to retry.";
+    detail.append(error);
+    return;
+  }
   if(request!==eventRequest) return;
   const start=append?events.length:0;
   events=append?events.concat(batch):batch;
@@ -834,15 +856,13 @@ async function loadEvents(append=false){
   html+=eventHTML(events,related);
   if(!events.length) html+='<p class="empty">No other records share these names.</p>';
   if(batch.length===100) html+='<button class="more" id="older">Show more records ↓</button>';
-  const detail=$("detail"), active=document.activeElement;
-  const paging=append && active===$("older");
-  const switching=detail.contains(active) && active.dataset.mode===mode;
+  const paging=append && document.activeElement===$("older");
   detail.innerHTML=html;
   if(paging){
     const next=detail.querySelector('[data-record="'+Math.min(start,events.length-1)+'"]');
     next?.focus({preventScroll:true});
     next?.scrollIntoView({block:"center"});
-  }else if(switching){
+  }else if(switching && document.activeElement===document.body && !$("explorer").hidden){
     detail.querySelector(".tabs .active")?.focus();
   }
 }
@@ -1199,6 +1219,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       ...registryLogFields(data["Applied Registry logs"])
     ]:[]],
     ["Source and verification",[
+      ["Case source ID",typeof row.source_id==="string" || Number.isSafeInteger(row.source_id)?row.source_id:null],
       ["Source",row.source], ["Record locator",row.locator],
       [browser?"Main database SHA-256":zone?"Stream SHA-256":
         ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
@@ -1425,7 +1446,7 @@ function browserInventory(s,issues){
   return '<article class="historyInventory"><div class="historyHeading"><strong><bdi>'+path+'</bdi></strong>'+profile+'</div>'+
     '<div class="historyState">'+historyView(r)+' · '+num(s.n)+(s.n===1?" record":" records")+'</div>'+
     (r?.reason && !issues.includes(esc(r.reason))?'<p>'+esc(r.reason)+'</p>':"")+issues+
-    historyComparison(r?.comparison)+
+    historyComparison(r?.comparison)+sourceReview(s)+
     '<details><summary>Source files and SHA-256</summary><dl class="historyFacts">'+
     (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
 }
@@ -1492,6 +1513,17 @@ function gzipSource(s){
   return typeof s.path==="string" && s.path.endsWith(".gz") &&
     ["Linux authentication","Linux login accounting","Linux dpkg history"].includes(s.kind);
 }
+function canReviewSource(s){
+  if(!s.n) return false;
+  if(Number.isSafeInteger(s.id)) return s.id>0;
+  return typeof s.id==="string" && /^[1-9][0-9]{15,18}$/.test(s.id) &&
+    BigInt(s.id)>=2n**53n && BigInt(s.id)<2n**63n;
+}
+function sourceReview(s){
+  if(!canReviewSource(s)) return "";
+  return '<button type="button" class="sourceReview" data-review-source="'+s.id+
+    '" aria-label="Review source '+s.id+' in Case timeline · '+esc(s.path)+'">Review source '+s.id+' ›</button>';
+}
 function coverageSource(s){
   const gzip=gzipSource(s);
   if(gzip || s.memory_csv || s.memory_map_error || s.memory_run || ["Packet capture","Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
@@ -1513,6 +1545,7 @@ function coverageSource(s){
         'Reimport into a separate case to rebuild the map.</p>':"")+
       memoryCSVReport(s)+(map?minidumpSystem(s.memory_run)+memoryMapControls(s.memory_run["Address role"])+
         '<div class="mapMetrics">'+report+'</div>':report)+
+      (s.memory_csv?"":sourceReview(s))+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
         (s.issues>warnings.length?' · first '+num(warnings.length)+' shown':'')+'</p>'+
         '<ul class="warning">'+warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>':"")+'</div>';
@@ -1523,13 +1556,13 @@ function coverageSource(s){
   if(s.kind==="Zone.Identifier"){
     return '<div><bdi>'+esc(s.path)+'</bdi> · '+(s.n?"Parsed":"No record")+
       (s.bytes==null?"":" · "+num(s.bytes)+" bytes")+
-      '<code>Stream SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+issues+'</div>';
+      '<code>Stream SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+sourceReview(s)+issues+'</div>';
   }
   if(s.registry && window.registryHiveDetails){
-    return '<section class="hiveInventory">'+window.registryHiveDetails(s)+issues+'</section>';
+    return '<section class="hiveInventory">'+window.registryHiveDetails(s)+sourceReview(s)+issues+'</section>';
   }
   return '<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+(s.n===1?' record · ':' records · ')+num(s.bytes||0)+
-    ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+issues+'</div>';
+    ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+sourceReview(s)+issues+'</div>';
 }
 // Each mark is a separate source. Paginate the digests even when an image
 // has thousands of streams so the case summary stays inexpensive to render.

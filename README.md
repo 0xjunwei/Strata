@@ -1353,6 +1353,12 @@ Use two distinct evidence databases without symbolic links. Supply the client fi
 
 ## Review and export a timeline
 
+In **Evidence coverage**, expand an artifact family and choose **Review source** for an input with indexed records. This opens **Case timeline** for just that source, including undated records. It starts with fresh filters. Refine the selection by time, activity or other fields. **Back to source** returns to the coverage entry. **Remove source** releases the source and artifact restriction while retaining other filters. **Reset** clears the selection.
+
+Source IDs distinguish separate indexed entries even when paths and hashes match. For browser history, **Profile timeline** can combine visits and downloads. **Review source** keeps them separate. A source ID is local to a case and can change on reimport. Cite the case, record ID, source hash and locator together. Duplicate inputs do not establish independent corroboration.
+
+The timeline, activity chart, full CSV/JSON exports and offline AI preview use the same selection. The appended `source_id` field in timeline records and exports is decimal text to preserve large IDs. Combined exports also include the case index. Timeline JSON still includes the full case inventory, even when records are filtered. Review it for sensitive names before sharing. A source filter does not grant access to additional fields in AI review.
+
 **Case timeline** combines all artifact families. Search for the path present at each observation, or filter by NTFS record and sequence number to follow the same file across names. The path filter accepts either slash direction. Use **Filter & export** in a file history to start from a single group. A path-only group may include different files with the same name or location.
 
 Select a record to inspect its source hash and locator. **View ±5 minutes** opens a new case-wide window around the selected second, clearing prior filters. It includes both whole UTC boundary seconds and stops at the limits of the Windows timeline (1601 through 9999). **Open file history** pivots from a timeline record to its group. Use **Reset** to clear all filters. UTC ranges include the entire first and last seconds. Setting either time boundary excludes undated references and snapshots.

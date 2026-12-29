@@ -26,6 +26,36 @@ function syncArtifactHints(){
 }
 
 $("families").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-review-source]");
+  if(button){
+    const source=info.sources.find(s=>canReviewSource(s) && String(s.id)===button.dataset.reviewSource);
+    if(!source) return;
+    const family=button.closest("details");
+    initTimeline();
+    clearFilters();
+    logScope={source_id:String(source.id),kind:source.kind};
+    $("kind").value=source.kind;
+    $("kind").disabled=true;
+    $("sourceScopeName").textContent="Source "+source.id+" · "+source.path;
+    $("sourceScopeProvider").textContent=source.kind+" · Indexed records from this source only. "+
+      "The source ID is local to this case. JSON includes the case inventory.";
+    $("sourceScope").hidden=false;
+    $("backToCoverage").hidden=true;
+    $("backToInput").hidden=false;
+    $("backToInput").onclick=()=>{
+      page("coverage");
+      if(button.isConnected){
+        family.open=true;
+        button.focus({preventScroll:true});
+        button.scrollIntoView({block:"center"});
+      }else family.querySelector("summary").focus();
+    };
+    $("removeLogScope").textContent="Remove source ×";
+    timelinePage();
+    $("match").focus({preventScroll:true});
+    window.scrollTo(0,0);
+    return;
+  }
   const link=event.target.closest("button[data-link-review]")?.dataset.linkReview;
   if(!shortcutKind(link) && !event.target.closest("button[data-zone-review]")) return;
   initTimeline();
@@ -173,7 +203,8 @@ async function timelinePage(offset=0){
   } catch {
     if(request!==timelineRequest) return;
     $("matches").textContent="";
-    warnTimeline(filters.zone_anchor?"Check the source record and filters, or clear the stream match.":
+    warnTimeline(filters.source_id?"Check this case source and the selected filters. Return to coverage to review the input.":
+      filters.zone_anchor?"Check the source record and filters, or clear the stream match.":
       filters.link_anchor?"Check the source record and filters, or clear the link match.":
       "Check the UTC range, event IDs, IP address and local case connection.");
   }
@@ -193,7 +224,10 @@ function clearLogScope(){
     $("filters").elements.activity.disabled=false;
     for(const option of $("kind").options) option.disabled=false;
   }
+  if(logScope?.source_id) $("kind").value="";
   logScope=null;
+  $("backToInput").hidden=true;
+  $("backToInput").onclick=null;
   $("zoneSource").hidden=true;
   $("zoneSource").onclick=null;
   $("historyCompare").hidden=true;

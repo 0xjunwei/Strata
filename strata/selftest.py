@@ -594,6 +594,12 @@ def run():
                   "Registry startup and profile mappings")
             download, = timeline.page(db, {"activity": "download"})["records"]
             check(download["time"] == "2026-03-12T07:59:30.0000000Z", "browser download time")
+            source_filter = {"source_id": download["source_id"]}
+            selected = timeline.page(db, source_filter)
+            chart = timeline.histogram(db, source_filter)
+            check(selected["total"] == chart["dated"] + chart["undated"]
+                  and [row["id"] for row in selected["records"]] == [download["id"]],
+                  "exact source selection across profile and timeline")
             mark, = timeline.page(db, {"zone_id": "3", "q": "Travel.pdf"})["records"]
             groups = zone_groups.page(db, {"record": mark["id"]})
             check({g["key"]: g["count"] for g in groups["groups"]} ==

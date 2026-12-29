@@ -86,7 +86,12 @@ def query(db, route, args):
             return case.memory_layout.page(db, limit=case.memory_layout.LIMIT)
         return case.memory_layout.page(db, offset)
     if route == "summary":
-        return case.summary(db)
+        data = case.summary(db)
+        for source in data["sources"]:
+            # Match timeline IDs without rounding SQLite integers in a browser.
+            if type(source["id"]) is int and source["id"] >= 2**53:
+                source["id"] = str(source["id"])
+        return data
     if route == "files":
         return case.search(db, args.get("q", ""), offset)
     if route == "histogram":
@@ -392,7 +397,7 @@ def server(path=None, port=0, *, manager=None):
                 if strict and any(not v[0].strip() for v in values.values()):
                     raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items()
-                        if v[0] or k in ("log_source", "history_source", "history_change", "zone_id",
+                        if v[0] or k in ("source_id", "log_source", "history_source", "history_change", "zone_id",
                                         "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer", "host_label")}
                 with closing(readonly(source)) as db:
                     if route in ("memory-gaps.csv", "memory-gaps.json"):

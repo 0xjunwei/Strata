@@ -495,6 +495,18 @@ test("OS version labels preserve conflicts, zero revisions and untrusted text", 
   assert.match(row("Linux OS release",{"Distribution ID":"example","Version ID":"02.5"}),/ID example · Version 02\.5/);
 });
 
+test("Source review buttons require a safe indexed ID and escape untrusted paths", () => {
+  for(const id of [null, 0, -1, true, 1.5, "1", 2**53])
+    assert.equal(page.sourceReview({id,n:2,path:"file"}),"");
+  assert.equal(page.sourceReview({id:3,n:0,path:"empty"}),"");
+  assert.match(page.sourceReview({id:"9007199254740993",n:2}),/data-review-source="9007199254740993"/);
+  assert.equal(page.sourceReview({id:"9223372036854775808",n:2}),"");
+  const html=page.sourceReview({id:42,n:2,path:'"><script>bad</script>'});
+  assert.match(html,/data-review-source="42"/);
+  assert.match(html,/Review source 42/);
+  assert.doesNotMatch(html,/<script>/);
+});
+
 test("Memory ranges keep unmapped bytes separate and exact above 2^53", () => {
   const map={source:'=a,"b"',file_size:"9007199254740997",coverage:{"Address role":"Virtual address"},
     segments:[{segment:1,address_start:"0xfffffffffffffff8",address_end:"0xffffffffffffffff",

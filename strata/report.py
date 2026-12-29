@@ -476,6 +476,7 @@ def _finding(number, entry):
         ])
     facts.extend([
         ("Case record ID", record["id"]),
+        ("Case source ID", record.get("source_id")),
         ("Source", record["source"]),
         ("Record locator", record["locator"]),
         (source_hash_label(record["kind"]), record["sha256"]),
