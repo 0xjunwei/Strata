@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, evtx, indicator_fields, inode_owners, instants, review, srum, zone
+from . import __version__, case, evtx, indicator_fields, inode_owners, instants, review, srum, unix_accounts, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
@@ -109,7 +109,7 @@ def _fold_provider(raw):
     return value.casefold() if value.isprintable() and len(value) <= 256 else None
 
 
-def _log_match(raw, source, key, needle, path, action):
+def _log_match(raw, source, key, needle, path, action, time=None, locator=None):
     if source == case.SRUM:
         # Reporting intervals carry a SID but no endpoint or account name.
         if key != "principal" or action != srum.ACTION:
@@ -120,6 +120,9 @@ def _log_match(raw, source, key, needle, path, action):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
+    if source in unix_accounts.KINDS:
+        return int(key == "principal" and path == needle and
+                   unix_accounts.verified(source, action, time, locator, path, fields))
     if (source in indicator_fields.LINK_SOURCES or source in (case.packets.KIND, case.unix_artifacts.SAFARI, case.unix_artifacts.DOWNLOADS, case.unix_artifacts.QUARANTINE)
             or (source == case.unix_artifacts.LASTLOG2 and key == "ip")):
         # Keep literal IP mentions consistent with the indicator sweep.
@@ -174,7 +177,16 @@ def _log_match(raw, source, key, needle, path, action):
     return 0
 
 
-def _uid_match(source, action, raw, uid):
+UID_KINDS = (*unix_accounts.KINDS, case.unix_artifacts.AUTH, case.unix_artifacts.LASTLOG, case.MEMORY)
+
+
+def uid_number(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}", value) or int(value) >= 2**32 - 1:
+        raise ValueError("Enter a decimal Unix UID from 0 to 4294967294.")
+    return int(value)
+
+
+def _uid_match(source, action, raw, uid, time=None, locator=None, path=None):
     """Match only the recorded UID role. Do not infer owners from names or other numeric IDs."""
     if isinstance(raw, bytes):
         try:
@@ -184,19 +196,28 @@ def _uid_match(source, action, raw, uid):
     fields = review.unique_metadata(raw)
     if not fields:
         return False
+    return bool(uid_role(source, action, fields, uid, time, locator, path))
+
+
+def uid_role(source, action, fields, uid, time, locator, path):
+    """One definition for the case, combined and cross-case investigation views."""
     value = fields.get("UID")
     if source == case.unix_artifacts.AUTH:
-        return (action in ("PAM session opened", "PAM session closed")
-                and isinstance(value, str) and bool(re.fullmatch(r"[0-9]{1,10}", value))
-                and int(value) == uid)
+        if (action in ("PAM session opened", "PAM session closed")
+                and isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value) and int(value) == uid):
+            return "PAM session UID"
+        return
     if type(value) is not int or value != uid:
-        return False
-    if source == case.unix_artifacts.LASTLOG:
-        return action == "Last login slot recorded"
+        return
+    if unix_accounts.verified(source, action, time, locator, path, fields):
+        return "Listed account UID"
+    if source == case.unix_artifacts.LASTLOG and action == "Last login slot recorded":
+        return "Last login slot UID"
     if source == case.MEMORY:
-        return ((action == case.memory.UNIX_ACTIONS["linux"] and fields.get("Platform") == "Linux")
-                or (action == case.memory.UNIX_ACTIONS["mac"] and fields.get("Platform") == "macOS"))
-    return False
+        if action == case.memory.UNIX_ACTIONS["linux"] and fields.get("Platform") == "Linux":
+            return "Task UID"
+        if action == case.memory.UNIX_ACTIONS["mac"] and fields.get("Platform") == "macOS":
+            return "Process UID"
 
 
 def _registry(db, args, clauses, params, conditions):
@@ -279,16 +300,14 @@ def _filter(db, args, *, times_only=False):
         params.extend((host_labels.MAX_METADATA, needle))
         conditions["host_label"] = args["host_label"]
     if "uid" in args:
-        value = args["uid"]
-        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}", value) or int(value) >= 2**32 - 1:
-            raise ValueError("Enter a decimal Unix UID from 0 to 4294967294.")
-        db.create_function("matches_uid", 4, _uid_match, deterministic=True)
+        value = uid_number(args["uid"])
+        db.create_function("matches_uid", 7, _uid_match, deterministic=True)
         # Bound untrusted case metadata before passing it to the Python callback.
-        clauses.append("s.kind IN (?,?,?)")
+        clauses.append("s.kind IN (" + ",".join("?" for _ in UID_KINDS) + ")")
         clauses.append("""CASE WHEN typeof(e.details)='text' AND length(CAST(e.details AS BLOB))<=?
-                          THEN matches_uid(s.kind,e.action,CAST(e.details AS BLOB),?) END""")
-        params.extend((case.unix_artifacts.AUTH, case.unix_artifacts.LASTLOG, case.MEMORY, 256 * 1024, int(value)))
-        conditions["uid"] = str(int(value))
+                          THEN matches_uid(s.kind,e.action,CAST(e.details AS BLOB),?,e.time,e.locator,e.path) END""")
+        params.extend((*UID_KINDS, 256 * 1024, value))
+        conditions["uid"] = str(value)
     if "pid" in args:
         from . import timeline_pid
         pid = timeline_pid.number(args["pid"])
@@ -310,7 +329,7 @@ def _filter(db, args, *, times_only=False):
         clauses.append("s.kind IN (" + ",".join("?" for _ in kinds) + ")")
         params.extend(kinds)
     if args.get("principal") or args.get("ip"):
-        db.create_function("log_match", 6, _log_match, deterministic=True)
+        db.create_function("log_match", 8, _log_match, deterministic=True)
     links_only = "link_anchor" in args or "link_key" in args or args.get("activity") == "shortcut"
     if "link_anchor" in args or "link_key" in args:
         from . import link_groups
@@ -422,7 +441,7 @@ def _filter(db, args, *, times_only=False):
             params.extend(int(code) for code in codes)
         elif key in ("principal", "ip"):
             value = _address(value.strip()) if key == "ip" else value.strip()
-            clauses.append(_event_test("log_match(e.details,s.kind,?,?,e.path,e.action)=1"))
+            clauses.append(_event_test("log_match(e.details,s.kind,?,?,e.path,e.action,e.time,e.locator)=1"))
             params.extend([key, value])
         elif key == "detail":
             # Details are stored as json.dumps output. Match an escaped fragment

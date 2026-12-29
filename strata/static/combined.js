@@ -69,7 +69,7 @@
           </div>
           <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept. For clock differences, compare up to 25,000 PowerShell transcript rows.</p>
           <p id="combinedHostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
-          <p id="combinedUidScope">Unix UID matches PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
+          <p id="combinedUidScope">Unix UID matches local account listings, PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
           <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. USN v3 file IDs are local to a journal. Verify the source before linking matches.</p>
         </details>
         <div class="mergeRun">
@@ -318,7 +318,7 @@
         return '<span class="mergeContext">'+apfsOwnerContext(JSON.parse(r.details)).join(" · ")+'</span>';
       }catch{return "";}
     }
-    if(r.kind==="Linux authentication" || r.kind==="Linux lastlog"){
+    if(accountListing(r.kind) || r.kind==="Linux authentication" || r.kind==="Linux lastlog"){
       const labels=uidContext(r);
       return labels.length?'<span class="mergeContext">'+labels.join(" · ")+'</span>':"";
     }

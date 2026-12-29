@@ -29,6 +29,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
+| [Unix account listings](#compare-recorded-unix-user-ids) in `etc/passwd` and macOS local directory user plists | Short name, recorded UID and primary GID with source citations | Undated snapshots. Names and IDs can be reused. Verify the host and namespace independently. |
 | Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
 | Linux `*.journal` or `*.journal~` | [Native journal entries](#review-native-linux-journals), reception and boot clocks, selected metadata | No message contents, carving or seal verification |
 | Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
@@ -111,11 +112,24 @@ Import an artifact folder containing `Library/Safari/Downloads.plist` or select 
 
 In **Case timeline**, expand **Time coverage** and enter a decimal **Unix UID**. In **Combined timeline**, use **More filters** to compare cases or saved findings. Enter 0 through 4294967294. Leading zeros match numerically. The reserved all-ones value is excluded. Rows with unreadable or duplicate metadata fields or more than 256 KiB of parser details are skipped by this filter.
 
+- Local account listings match the listed UID. A primary GID with the same digits is a separate field. Each declaration retains its own source hash and locator.
 - Linux PAM session messages match the UID recorded beside the session user. The caller's UID and numeric account names are separate.
 - Linux lastlog matches the numeric slot. An unset clock stays undated. A slot can be overwritten or reused.
 - Linux and macOS memory process observations match the recorded UID. A Linux effective UID (EUID) can differ and is displayed separately. PIDs, group IDs and other ID roles do not match.
 
-A shared number is a lead. Confirm the host, user namespace, account history and clock independently. Combining **Account or SID** with **Unix UID** requires both fields on the same observation. STRATA performs no account lookup or automatic join. Timeline exports retain original field values and source citations. JSON also records the normalized filter. Existing cases need no reimport.
+A shared number is a lead. Confirm the host, user namespace, account history and clock independently. Combining **Account or SID** with **Unix UID** requires both fields on the same observation. STRATA performs no account lookup or automatic join. Timeline exports retain original field values and source citations. JSON also records the normalized filter. Existing cases remain unchanged. To add account listings, import the collection into a new case with its directory structure intact.
+
+In **Combined timeline → Investigation**, choose **Unix UID · accounts, logins and memory**, enter a decimal UID and select **Trace evidence**. Compare counts by role within each case. A warning highlights multiple listed names for the same UID within a case. Clear UTC bounds to include undated entries. Use **Source and verification** to compare record locations and hashes. For inode ownership use the separate disk ownership review.
+
+```sh
+python -m strata trace first.sqlite second.sqlite --mode unix-uid --value 42 --format json
+```
+
+The account readers work on folders and supported filesystem images. They cover a subset of local account formats.
+
+- The [passwd(5) reader](https://man7.org/linux/man-pages/man5/passwd.5.html) looks for `etc/passwd` and requires seven fields. It records line number, byte offset and byte length including any line ending. Limits are 8 MiB per file, 250,000 lines and 64 KiB per line. The Linux review includes this format wherever found. Its presence alone cannot identify the operating system.
+- The [macOS local directory reader](https://github.com/ydkhatri/mac_apt/blob/master/plugins/helpers/macinfo.py) looks for `var/db/dslocal/nodes/Default/users/*.plist`, including under `private/`. Binary and XML plists up to 1 MiB must have a single string in each of the `uid` and `gid` arrays. Only `name[0]` and the name count are kept from up to 64 names. Filenames never supply missing fields.
+- Both readers select ASCII short names up to 255 characters and unsigned decimal IDs of up to ten digits in the range above. Unsupported records, including negative system IDs, generate import warnings. A missing match cannot establish that an account was absent. Password fields, shadow data, account policies, full names, home directories and shells are excluded from account details. Short names, source paths and exported citations may still be sensitive.
 
 ### Review Safari visits
 

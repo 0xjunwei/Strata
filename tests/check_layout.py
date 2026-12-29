@@ -3109,6 +3109,64 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(merged.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_unix_account_context(self):
+        from tests.test_unix_accounts import build
+
+        first, second = build(self.case_file.parent / "accounts")
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7500)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#eventFilters > summary", "Enter")
+                field = page.locator("#filters").get_by_label("Unix UID", exact=True)
+                field.fill("42")
+                field.press("Enter")
+                page.locator('#json[href*="uid=42"]').wait_for()
+                page.locator("#results button.event").filter(has_text="Listed UID 00042").first.press("Enter")
+                rec = page.locator("#record[open]")
+                rec.wait_for()
+                for label in ("Local account declaration", "Primary GID", "Line 2 · byte offset 13"):
+                    self.assertIn(label, rec.inner_text())
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(rec.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.get_by_role("option", name="Unix UID · accounts, logins and memory", exact=True).wait_for()
+                page.keyboard.type("unix")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "unix-uid")
+                page.fill("#traceValue", "4294967295")
+                page.press("#traceRun", "Enter")
+                self.assertIn("Enter a decimal Unix UID", page.inner_text("#traceStatus"))
+                self.assertTrue(page.is_hidden("#traceJSON"))
+                page.fill("#traceValue", "00042")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows")
+                rows.locator("summary").first.wait_for()
+                self.assertIn("2 listed names", page.locator("#traceCoverage").inner_text())
+                for label in ("Listed UID 00042", "First short name only", "Process UID", "PAM session UID"):
+                    self.assertIn(label, rows.inner_text() + page.locator("#traceCoverage").inner_text())
+                rows.locator("article").filter(has_text="Creek").locator("summary").first.press("Enter")
+                self.assertIn("Default user record", rows.inner_text())
+                self.assertTrue(rows.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        page.press("#trace" + fmt, "Enter")
+                    raw = event.value.path().read_bytes()
+                    self.assertIn(b"Creek", raw)
+                    self.assertNotIn(b"OMIT_", raw)
+                self.assertEqual(len(json.loads(raw)["records"]), 8)
+
     def test_unix_uid_scope(self):
         from tests.test_unix_uid import build
 

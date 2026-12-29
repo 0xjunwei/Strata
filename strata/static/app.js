@@ -110,6 +110,8 @@ const hints = {
   "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
   "Linux Audit authentication":"USER_AUTH and USER_LOGIN results only. Verify the node and account separately. A result cannot establish a completed session. Commands, arguments and enriched fields are omitted.",
   "Linux login accounting":"Selected Linux 384-byte little-endian wtmp and btmp records. Verify the layout. Compare adjacent wtmp clock markers in Clock changes.",
+  "Unix passwd entries":"Undated local account entry. Check the original file, host, namespace and account history. Shared UIDs do not identify a person or prove a login.",
+  "macOS local accounts":"Undated local directory record. Only the first short name is shown. Verify account history and host before comparing UIDs.",
   "Linux lastlog":"Latest recorded slot per numeric UID, using the 292-byte little-endian layout. Verify the account and session independently.",
   "Linux lastlog2":"One editable last-login entry per account in the main database. WAL changes are excluded. Check account reuse, session logs and the remote host separately.",
   "Linux systemd services":"Service file metadata only. Drop-ins, enabled state and execution are not inferred.",
@@ -620,10 +622,21 @@ function pidInTaskLabel(row,fields){
   return (row.action==="Linux memory task observed" && label==="Linux PID "+fields.PID+" · TID "+fields.TID) ||
     (row.action==="macOS memory process observed" && label==="macOS PID "+fields.PID);
 }
+function accountListing(kind){
+  return kind==="Unix passwd entries" || kind==="macOS local accounts";
+}
+function accountLabels(data){
+  const uid=data["Recorded UID"], gid=data["Recorded GID"];
+  if(!validUnixUid(uid) || !validUnixUid(gid)) return [];
+  return ["Listed UID "+uid,"Primary GID "+gid,"Undated setting",
+          ...(Number(data["Name count"])>1?["First short name only"]:[])];
+}
 function uidContext(row,fields){
   if(fields===undefined){
     try{fields=JSON.parse(row.details);}catch{return [];}
   }
+  if(accountListing(row.kind) && row.action==="Local account listed" && fields)
+    return accountLabels(fields).map(esc);
   const value=fields?.UID;
   if(row.kind==="Linux authentication" && ["PAM session opened","PAM session closed"].includes(row.action))
     return validUnixUid(value)?["PAM session UID "+value,
@@ -652,7 +665,7 @@ function eventLabel(e, related) {
   }
   if(e.kind==="Linux Audit authentication") context.push(...auditLabels(JSON.parse(e.details),e.path).map(esc));
   if(timezoneKind(e.kind)) context.push(...timezoneLabels(JSON.parse(e.details)).map(esc));
-  if(e.kind==="Linux authentication" || e.kind==="Linux lastlog")
+  if(accountListing(e.kind) || e.kind==="Linux authentication" || e.kind==="Linux lastlog")
     context.push(...uidContext(e));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Packet capture") context.push(...packetLabels(JSON.parse(e.details)).map(esc));
@@ -757,7 +770,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -963,6 +976,10 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["RecentDocs order",["RecentDocs list","Value name","MRU order","MRU position","MRU slots",
       "MRU missing values","MRUListEx value","MRUListEx byte offset","Key last write (shared)",
       "Key last write FILETIME","Key last write FILETIME status"]]);
+  }
+  if(accountListing(row.kind)){
+    special.push(["Local account declaration",["User","Recorded UID","UID","Recorded GID","Primary GID",
+                  "Name count","Encoding","Line number","Byte offset","Line bytes","Context"]]);
   }
   if(row.kind==="Linux native journal"){
     special.push(["Entry clocks",["Recorded timestamp","Time basis","Precision","Time status","Monotonic microseconds",
@@ -1289,7 +1306,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

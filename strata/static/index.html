@@ -234,7 +234,7 @@
           <label class="journalFileID">USN v3 file ID<input name="usn_file_id" title="32 hexadecimal digits in stored order" placeholder="32 hex digits in stored order" pattern="[0-9a-fA-F]{32}" spellcheck="false" autocomplete="off"></label>
         </div>
         <p id="hostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
-        <p id="uidScope">Unix UID matches PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
+        <p id="uidScope">Unix UID matches local account listings, PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
         <p id="familyHint">Family, event IDs and Computer apply to Windows logs. PID also checks memory, firewall lines and transcript headers. Compare the host, time and field role before linking matches.</p>
       </details>
     </form>

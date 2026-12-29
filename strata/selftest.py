@@ -145,6 +145,9 @@ def _unix_folders(root):
     change, = investigation.scan(paths, "macos", "9007199254740993")["records"]
     check(change["details"]["Node ID"] == "42" and change["time"] is None and
           change["locator"] == "Gzip · decoded log · Page 1 · byte offset 12", "FSEvents provenance")
+    listings = investigation.scan(paths, "unix-uid", "511")["records"]
+    check({r["path"] for r in listings} == {"Brook", "Creek"} and all(r["time"] is None for r in listings)
+          and "OMIT_TOKEN" not in str(listings), "Unix UID listings remain separate and undated")
     journal = investigation.scan(paths, "linux", "00112233445566778899aabbccddeeff")["records"]
     check(len(journal) == 1 and journal[0]["time"] == "2025-01-01T00:00:00.1234560Z"
           and journal[0]["details"]["Monotonic microseconds"] == "123456"

@@ -4,10 +4,11 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
-from . import prefetch
+from . import prefetch, unix_accounts
 
 
 _LIMITS = {
+    **dict.fromkeys(unix_accounts.KINDS, unix_accounts.CONTEXT),
     "Windows network profiles": "Local profile clocks have no UTC offset. The key last write can reflect other changes. "
                                 "Matching labels alone cannot identify a network, computer or user.",
     "Windows shutdown clock": "One stored SYSTEM value. Verify the hive view and computer independently. "

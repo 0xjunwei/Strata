@@ -8,7 +8,7 @@ import re
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from . import case, defender, directory, evtx, observables, paths, quarantine, srum, task_xml, transcripts
+from . import case, defender, directory, evtx, observables, paths, quarantine, srum, task_xml, transcripts, unix_accounts
 from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
@@ -487,7 +487,7 @@ def _event(kinds, d, action):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None):
     """Read only fields with known semantics in each source's parser."""
-    if source_kind in (*case.configured_names.KINDS, *case.unix_artifacts.RELEASES, case.unix_artifacts.PRIVACY):
+    if source_kind in (*unix_accounts.KINDS, *case.configured_names.KINDS, *case.unix_artifacts.RELEASES, case.unix_artifacts.PRIVACY):
         # Bundle identifiers, names and version labels cannot establish a file or network observation.
         return
     if source_kind == case.unix_artifacts.LASTLOG2:
