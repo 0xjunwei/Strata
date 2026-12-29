@@ -1585,8 +1585,17 @@ class WorkbenchLayout(unittest.TestCase):
                 self.navigate(page, "combined")
                 page.locator("#investigation summary").first.press("Enter")
                 page.locator("#investigation .ftChoice").first.press("Enter")
-                for key in ("m", "ArrowDown", "Enter"):
-                    page.keyboard.press(key)
+                page.keyboard.press("m")
+                active = page.locator("#ftChoiceList .ftActive")
+                for _ in range(page.locator("#traceMode option").count()):
+                    label = active.inner_text()
+                    self.assertTrue(label.startswith("macOS"), label)
+                    if "privacy" in label:
+                        break
+                    page.keyboard.press("ArrowDown")
+                else:
+                    self.fail("macOS privacy review was unreachable by keyboard")
+                page.keyboard.press("Enter")
                 self.assertEqual(page.input_value("#traceMode"), "macos")
                 page.fill("#traceValue", "org.example.viewer")
                 page.press("#traceRun", "Enter")
@@ -2396,7 +2405,7 @@ class WorkbenchLayout(unittest.TestCase):
                         page.press("#combinedPath", "Enter")
                         page.wait_for_selector("#combinedRun:enabled")
                     page.press(more+" > summary", "Enter")
-                    field = page.locator(form).get_by_label("ext4 ownership", exact=True)
+                    field = page.locator(form).get_by_label("Inode ownership", exact=True)
                     field.fill("UID 4294967295")
                     field.press("Enter")
                     page.get_by_text("Enter UID or GID followed", exact=False).first.wait_for()
@@ -2407,7 +2416,7 @@ class WorkbenchLayout(unittest.TestCase):
                     field.fill(f"uid {UID}")
                     self.assertTrue(page.locator(form).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                     field.press("Enter")
-                    page.locator(link+'[href*="ext4_owner="]').wait_for()
+                    page.locator(link+'[href*="inode_owner="]').wait_for()
                     result = page.locator(rows)
                     for text in (f"Owner UID {UID}", f"Group GID {GID}", "/linked.log", "/auth.log"):
                         self.assertIn(text, result.inner_text())
@@ -2417,7 +2426,7 @@ class WorkbenchLayout(unittest.TestCase):
                     with page.expect_download() as event:
                         page.press(link, "Enter")
                     data = json.loads(event.value.path().read_bytes())
-                    self.assertEqual(data["filters"]["ext4_owner"], f"UID {UID}")
+                    self.assertEqual(data["filters"]["inode_owner"], f"UID {UID}")
                     self.assertEqual(len(data["records"]), 8)
                     self.assertTrue(all(r["details"]["UID high (+120)"] == 32769 for r in data["records"]))
                 if not page.locator("#combinedControls").evaluate("e=>e.open"):
@@ -2433,6 +2442,61 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("Inode 11", trace.inner_text())
                 self.assertIn("Hard links", page.inner_text("#traceLimits"))
                 self.assertTrue(trace.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_cross_volume_inode_ownership(self):
+        from tests.test_inode_owners import build, UID, GID
+
+        paths, pos = build(self.case_file.parent)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#eventFilters > summary", "Enter")
+                owner = page.locator("#filters").get_by_label("Inode ownership", exact=True)
+                owner.fill(f"GID {GID}")
+                owner.press("Enter")
+                page.locator('#json[href*="inode_owner"]').wait_for()
+                self.assertEqual(page.locator("#results button.event").count(), 4)
+                self.assertIn(f"Owner UID {UID}", page.inner_text("#results"))
+                page.locator("#results button.event").first.press("Enter")
+                details = page.locator("#record[open]")
+                for item in ("2a000180", "UID bytes (+72)", "Group GID", "Volume XID", str(pos)):
+                    self.assertIn(item, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(paths[2]))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedMore > summary", "Enter")
+                field = page.locator("#combinedForm").get_by_label("Inode ownership", exact=True)
+                field.fill(f"UID {UID}")
+                field.press("Enter")
+                page.locator('#combinedJson[href*="inode_owner"]').wait_for()
+                results = page.locator("#combinedRows")
+                self.assertEqual(results.locator("details").count(), 12)
+                self.assertEqual(results.inner_text().count(f"Owner UID {UID}"), 12)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.get_by_role("option", name="Disk · ext4 and APFS ownership", exact=True).click()
+                page.fill("#traceValue", f"UID {UID}")
+                page.press("#traceRun", "Enter")
+                coverage = page.locator("#traceCoverage")
+                coverage.get_by_text("1 inode · 2 paths", exact=False).wait_for()
+                self.assertIn("1 inode · 1 path", coverage.inner_text())
+                self.assertTrue(coverage.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                with page.expect_download() as event:
+                    page.press("#traceJSON", "Enter")
+                data = json.loads(event.value.path().read_bytes())
+                self.assertEqual([c["path_count"] for c in data["cases"]], [1, 2])
+                self.assertEqual({r["kind"] for r in data["records"]}, {"Linux ext4 metadata", "macOS APFS metadata"})
 
     def test_investigation_trace_and_offline_choice(self):
         for width, zoom in ((320, 1), (390, 1), (1220, 1.5), (1440, 1)):

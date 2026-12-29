@@ -6,13 +6,13 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, evtx, indicator_fields, instants, review, srum, zone
+from . import __version__, case, evtx, indicator_fields, inode_owners, instants, review, srum, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
 SOURCE_FILTERS = EVENT_FILTERS | {"host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
-                                 "link_anchor", "link_key", "ext4_owner"}
+                                 "link_anchor", "link_key", "ext4_owner", "inode_owner"}
 
 PAGE_SIZE = 75
 ACTIONS = {
@@ -250,12 +250,8 @@ def _filter(db, args, *, times_only=False):
         # candidates in the details cannot put the record into UTC order.
         clauses.append("(e.time IS NULL)=1" if scope == "undated" else "e.time IS NOT NULL")
         conditions["time_scope"] = scope
-    if "ext4_owner" in args:
-        role, number = case.ext4.owner_query(args["ext4_owner"])
-        db.create_function("ext4_owner_match", 5, case.ext4.matches_raw, deterministic=True)
-        clauses.extend(("s.kind=?", "ext4_owner_match(e.action,e.locator," + case.ext4.DETAILS_SQL + ",?,?)"))
-        params.extend((case.ext4.KIND, case.ext4.MAX_DETAILS, role, number))
-        conditions["ext4_owner"] = f"{role} {number}"
+    if "inode_owner" in args or "ext4_owner" in args:
+        inode_owners.filter_rows(db, args, clauses, params, conditions)
     reg_order = _registry(db, args, clauses, params, conditions)
     activity_source = _ACTIVITY_SOURCES.get(args.get("activity"))
     network = args.get("activity") == "network"

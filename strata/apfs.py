@@ -5,6 +5,7 @@ volume trees. Never open a keybag or interpret encrypted file contents.
 """
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
+import re
 import stat
 from struct import unpack_from
 from uuid import UUID
@@ -32,6 +33,51 @@ def _u32(data, pos):
 
 def _u64(data, pos):
     return unpack_from("<Q", data, pos)[0]
+
+
+# Apple File System Reference, j_inode_val_t. These offsets are relative
+# to the start of the inode value, never the directory record or key.
+_CLOCKS = (("creation", 16), ("modification", 24), ("metadata change", 32), ("access", 40))
+_IDS = {"UID": ("Owner UID", "UID bytes (+72)", 72), "GID": ("Group GID", "GID bytes (+76)", 76)}
+OWNER_FIELDS = {"Ownership basis", "Owner UID", "Group GID", "UID bytes (+72)", "GID bytes (+76)"}
+OWNER_BASIS = "Stored APFS inode, little-endian. Ownership time and actor unknown."
+
+
+def _ownership(inode, number, pos, warn):
+    fields = {"Ownership basis": OWNER_BASIS}
+    for role, (label, raw, offset) in _IDS.items():
+        value = _u32(inode, offset)
+        fields[raw] = inode[offset:offset+4].hex()
+        if value == 0xffffffff:
+            warn(f"Inode {number} · container byte {pos} · {role} +{offset} all ones · raw bytes only")
+        else:
+            fields[label] = value
+    return fields
+
+
+def owner_match(action, locator, fields, role, number):
+    if not fields or fields.get("Time basis") != "APFS inode · Unix UTC":
+        return False
+    for key in ("Container UUID", "Filesystem UUID"):
+        value = fields.get(key)
+        if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", value):
+            return False
+    for key in ("Checkpoint XID", "Volume XID"):
+        value = fields.get(key)
+        if not isinstance(value, str) or not re.fullmatch("[1-9][0-9]{0,19}", value) or int(value) >= 2**64:
+            return False
+    if int(fields["Volume XID"]) > int(fields["Checkpoint XID"]):
+        return False
+    inode, pos = fields.get("Inode"), fields.get("Inode byte offset")
+    if (not isinstance(inode, str) or not re.fullmatch("[1-9][0-9]{0,18}", inode)
+            or int(inode) > _MASK or type(pos) is not int or not 0 <= pos < 2**63):
+        return False
+    if not any(action == f"APFS {clock} time" and locator == f"Inode {inode} · container byte {pos} · field +{offset}"
+               for clock, offset in _CLOCKS):
+        return False
+    label, raw, _ = _IDS[role]
+    return (type(fields.get(label)) is int and fields[label] == number
+            and fields.get(raw) == number.to_bytes(4, "little").hex())
 
 
 def _uuid(data, pos):
@@ -324,10 +370,12 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
             if when is None:
                 warn(f"{loc} · {details['Time status']} · kept undated")
             emit(path, ENTRY, loc, {**meta, **details}, identity=str(number), time=when)
-        for field, base in (("creation", 16), ("modification", 24), ("metadata change", 32), ("access", 40)):
+        ownership = _ownership(inode, number, pos, warn)
+        for field, base in _CLOCKS:
             when, details = _clock(unpack_from("<q", inode, base)[0], "APFS inode · Unix UTC")
             loc = f"Inode {number} · container byte {pos} · field +{base}"
-            emit(path, "APFS " + field + " time", loc, {**meta, **details}, identity=str(number), time=when)
+            emit(path, "APFS " + field + " time", loc, {**meta, **ownership, **details},
+                 identity=str(number), time=when)
         if directory:
             if number in visited or len(parts) >= 64:
                 warn(f"Inode {number} · repeated directory or depth limit")

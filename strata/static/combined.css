@@ -131,7 +131,8 @@
 #investigation :focus-visible {outline:3px solid #326a9e;outline-offset:2px}
 #traceStatus {font-weight:550;color:#294a68}
 #traceReport .exports {margin-block:10px;flex-wrap:wrap}
-#traceCoverage {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
+#traceCoverage .inodeTotals {font-weight:600;color:#234663}
+#traceCoverage {margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
 #traceFlows article {padding-block:12px;border-block-start:1px solid var(--line);overflow-wrap:anywhere}
 #traceFlows>div {max-height:48vh;overflow:auto}
 #traceCoverage section,#traceRows article {min-width:0;border-radius:7px;padding:14px;border:1px solid var(--line);background:white}

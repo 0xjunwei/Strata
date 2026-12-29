@@ -203,20 +203,25 @@ Choose **Undated only** to check invalid nanoseconds and all-zero creation field
 
 Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of directory and selected file data. Each directory is limited to 16 MiB and each selected file to 64 MiB. Synthetic tests cover raw volumes, MBR, GPT and a single raw ZIP member. The 0.24.0 candidate packages do not include these development readers.
 
-### Check ext4 ownership
+### Compare ext4 and APFS ownership
 
-After importing a supported disk image, open **Case timeline → Time coverage** and enter `UID 42` or `GID 20` in **ext4 ownership**. Use **More filters** in the combined timeline to compare cases or saved findings. For a focused report, open **Investigation → Linux · ext4 ownership** or run
+Open **Case timeline → Time coverage** and enter `UID 501` or `GID 20` under **Inode ownership**. Use **Combined timeline → More filters** to compare cases or saved findings. Limit the artifact type to one filesystem if needed.
+
+For counts by case, choose **Investigation → Disk · ext4 and APFS ownership**. Each case shows the number of matching inode clocks, distinct inodes and paths within the selected rows. To review one filesystem, choose **Linux · ext4 ownership** or **macOS · APFS ownership**. JSON includes the per-case counts. CSV retains each matching clock row.
 
 ```sh
-python -m strata trace ./volume.sqlite --mode ext4-owner --value "UID 42"
-python -m strata trace ./volume.sqlite --mode ext4-owner --value "GID 20" --format csv
+python -m strata trace ./linux.sqlite ./mac.sqlite --mode inode-owner --value "UID 501"
+python -m strata trace ./mac.sqlite --mode apfs-owner --value "GID 20" --format csv
+python -m strata trace ./linux.sqlite --mode ext4-owner --value "UID 42"
 ```
 
 Each match is a clock row for an allocated directory entry. A single inode can have several clocks and names. Compare the volume hash, filesystem UUID, inode number, generation, directory offsets and locator before counting files. Date bounds select inode clocks. They cannot date ownership, identify who changed a file or prove a login. Treat a matching account number in another source as a lead and check host, user namespace and reuse. An embedded log's session user is separate from its inode owner.
 
-On Linux-created volumes, STRATA combines the two little-endian 16-bit words for each ID. Check the [superblock](https://docs.kernel.org/filesystems/ext4/super.html) creator code at volume byte 1096 and the [inode](https://docs.kernel.org/filesystems/ext4/inodes.html) words at offsets +2 and +120 for UID and +24 and +122 for GID. Add these offsets to the **Inode byte offset** within the volume. A partition's image offset is separate.
+On Linux-created ext4 volumes, STRATA combines the two little-endian 16-bit words for each ID. Check the [superblock](https://docs.kernel.org/filesystems/ext4/super.html) creator code at volume byte 1096 and the [inode](https://docs.kernel.org/filesystems/ext4/inodes.html) words at offsets +2 and +120 for UID and +24 and +122 for GID. Add these offsets to the **Inode byte offset** within the volume. A partition's image offset is separate.
 
-Search accepts decimal IDs from 0 through 4294967294. The all-ones value retains raw words with a warning. Other creator codes retain clocks and a coverage warning. Missing, inconsistent or duplicate fields and parser details over 256 KiB are excluded from ownership searches. Older cases remain unchanged. To recover missing fields, import the source into a separate new case.
+On APFS, STRATA reads the unsigned little-endian owner and group at +72 and +76 of the inode value. See `j_inode_val_t` in Apple's [File System Reference](https://developer.apple.com/support/downloads/Apple-File-System-Reference.pdf). The four original bytes for each role appear in hex in storage order. Add each offset to **Inode byte offset** within the container. Check the volume UUID and checkpoint and volume transaction IDs. Two APFS volumes can share a container hash. Directory-entry dates and observations parsed from file contents are outside this search.
+
+Search accepts decimal IDs from 0 through 4294967294. The all-ones value retains raw words with a warning. Other ext4 creator codes retain clocks and a coverage warning. Missing, inconsistent or duplicate fields and parser details over 256 KiB are excluded from ownership searches. Older cases remain unchanged. To recover missing fields, import the source into a separate new case.
 
 ### Inspect an APFS container
 

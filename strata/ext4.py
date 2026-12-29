@@ -11,7 +11,7 @@ from uuid import UUID
 import re
 import stat
 
-from . import review, unix_artifacts
+from . import unix_artifacts
 
 KIND = unix_artifacts.EXT4
 MAX_NODES = 100_000
@@ -42,13 +42,8 @@ def _u32(data, pos):
 # Linux i_osd2, inside the original 128 bytes even on larger inodes.
 _OWNER_WORDS = {"UID": ("Owner UID", 2, 120), "GID": ("Group GID", 24, 122)}
 OWNER_BASIS = "Stored inode snapshot. No ownership time or actor is established."
-OWNER_LIMITS = ("Each result is an inode clock. Hard links and multiple clocks can repeat one owner. "
-                "Ownership is a snapshot. Verify host, namespace and ID reuse. Older cases may lack owner fields.")
 OWNER_FIELDS = {"Creator OS code", "Ownership basis", "Owner UID", "Group GID",
                 "UID low (+2)", "UID high (+120)", "GID low (+24)", "GID high (+122)"}
-MAX_DETAILS = 256 * 1024
-DETAILS_SQL = """CASE WHEN typeof(e.details)='text' AND length(CAST(e.details AS BLOB))<=?
-                 THEN CAST(e.details AS BLOB) END"""
 
 
 def _ownership(inode, creator, loc, warn):
@@ -67,13 +62,6 @@ def _ownership(inode, creator, loc, warn):
         else:
             fields[name] = value
     return fields
-
-
-def owner_query(value):
-    m = re.fullmatch(r"(UID|GID) +([0-9]{1,10})", value, re.ASCII | re.I) if isinstance(value, str) else None
-    if not m or int(m[2]) >= 0xffffffff:
-        raise ValueError("Enter UID or GID followed by a decimal ID from 0 to 4294967294.")
-    return m[1].upper(), int(m[2])
 
 
 def owner_match(action, locator, fields, role, number):
@@ -99,19 +87,6 @@ def owner_match(action, locator, fields, role, number):
         if type(fields.get(key)) is not int or fields[key] != expected:
             return False
     return True
-
-
-def owner_metadata(raw):
-    if isinstance(raw, bytes):
-        try:
-            return review.unique_metadata(raw.decode("utf-8"))
-        except UnicodeDecodeError:
-            pass
-    return None
-
-
-def matches_raw(action, locator, raw, role, number):
-    return owner_match(action, locator, owner_metadata(raw), role, number)
 
 
 def probe(sb, size):

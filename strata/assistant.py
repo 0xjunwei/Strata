@@ -16,7 +16,7 @@ PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
 PREVIEW_FIELDS = PLAN_FIELDS | {"uid", "file", "offset", "log_source", "history_source", "history_change", "provider", "computer", "host_label",
-                                "zone_key", "zone_anchor", "link_key", "link_anchor", "ext4_owner", "time_scope"}
+                                "zone_key", "zone_anchor", "link_key", "link_anchor", "ext4_owner", "inode_owner", "time_scope"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.

@@ -12,7 +12,9 @@ function investigationPanel(cases){
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
     ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
+    ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42"],
     ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42"],
+    ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501"],
     ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
     ["macos","macOS · Safari, privacy and system records","Exact bundle ID, service, decision, web host or label (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
@@ -75,7 +77,7 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=mode.value==="ext4-owner" || !/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
+    value.required=mode.value.endsWith("-owner") || !/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -86,10 +88,13 @@ function investigationPanel(cases){
   function coverage(c,i){
     const stages=result.stages.map(s=>'<span class="'+(c.stages[s]?"observed":"missing")+'">'+
       esc(s)+' · '+num(c.stages[s] || 0)+'</span>').join("");
+    const countLabel=c.inode_count!=null?(c.direct===1?" inode clock":" inode clocks"):(c.direct===1?" match":" matches");
     return '<section><strong>'+letter(i)+' '+literal(c.title)+'</strong>'+
       (c.shadow?'<p>Shadow copy · '+reviewTime(c.shadow.created)+'<br>'+literal(c.shadow.id)+'</p>':"")+
-      '<p>'+num(c.direct)+(c.direct===1?' match':' matches')+
+      '<p>'+num(c.direct)+countLabel+
       (c.related?' · '+num(c.related)+' by NTFS reference':'')+' · '+num(c.undated)+' undated</p>'+
+      (c.inode_count!=null?'<p class="inodeTotals">'+num(c.inode_count)+(c.inode_count===1?" inode":" inodes")+" · "+
+        num(c.path_count)+(c.path_count===1?" path":" paths")+' within matches</p>':"")+
       (stages?'<div class="traceStages">'+stages+'</div>':"")+
       (c.warnings || c.ambiguous?'<p class="warning">'+[
         c.warnings && num(c.warnings)+(c.warnings===1?' import issue':' import issues'),
@@ -144,7 +149,7 @@ function investigationPanel(cases){
       [d["Display version"] && "Version "+d["Display version"],d["Installer label"],d["Time status"],
        r.matches["Package identifier"]]:
       r.kind==="Linux Audit authentication"?auditLabels(d,r.path):
-      r.kind==="Linux ext4 metadata"?
+      r.kind==="Linux ext4 metadata" || apfsInodeClock(r)?
       [d.Inode && "Inode "+d.Inode,d["Owner UID"] && "Owner UID "+d["Owner UID"],
        d["Group GID"] && "Group GID "+d["Group GID"],d["Time status"]]:
       ["linux","macos","ext4","apfs"].includes(result.mode)?
@@ -183,7 +188,7 @@ function investigationPanel(cases){
     e.preventDefault();
     if(run.disabled || !cases.length) return;
     reset();
-    if(mode.value==="ext4-owner" && !validOwner(value.value)){
+    if(mode.value.endsWith("-owner") && !validOwner(value.value)){
       status.textContent=ownerError;
       value.focus();
       return;

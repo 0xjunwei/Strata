@@ -780,3 +780,16 @@ test("ext4 ownership labels require the stored high and low ID words", () => {
   for(const text of ["UID 0","gid 42","UID 4294967294"]) assert.ok(page.validOwner(text));
   for(const text of ["42","uid 4294967295","UID -1","uid ４２","GID 3.5"]) assert.ok(!page.validOwner(text));
 });
+
+test("APFS inode labels use little-endian bytes and keep directory clocks separate", () => {
+  const data={"Owner UID":2147549226,"UID bytes (+72)":"2a000180","Group GID":0,"GID bytes (+76)":"00000000"};
+  assert.equal(page.apfsOwnerContext(data).join(" / "),"Stored inode / Owner UID 2147549226 / Group GID 0");
+  assert.equal(page.apfsOwnerContext({})[0],"Ownership unavailable");
+  for(const value of [42,"2147549226",false,null,"<script>"])
+    assert.doesNotMatch(page.apfsOwnerContext({...data,"Owner UID":value}).join(),/UID|script/);
+  assert.doesNotMatch(page.apfsOwnerContext({...data,"UID bytes (+72)":"8001002a"}).join(),/UID/);
+  const row={kind:"macOS APFS metadata",action:"APFS metadata change time"};
+  assert.ok(page.apfsInodeClock(row));
+  assert.ok(!page.apfsInodeClock({...row,action:"APFS directory entry added"}));
+  assert.ok(!page.apfsInodeClock({...row,kind:"Linux ext4 metadata"}));
+});

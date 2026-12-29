@@ -88,7 +88,7 @@ const fileIcon = name => {
 };
 const hints = {
   "Linux ext4 metadata":"Allocated inode times from the selected volume. Owner and group are snapshots. No actor is established. Verify hard links and clock precision. No journal replay or deleted file recovery.",
-  "macOS APFS metadata":"Current volume only. Check the UUID, checkpoint, inode and nanosecond precision. No snapshots or sealed volumes.",
+  "macOS APFS metadata":"Current volume only. Owner and group describe the stored inode. Check the UUID, checkpoint, inode and nanosecond precision. No snapshots or sealed volumes.",
   "Task definitions":"Task files show settings at collection. Check the event log to establish activity. Commands exclude arguments.",
   "Registry TaskCache":"Tree and Tasks keys map registered names to IDs. Check the same hive and its recovery status before interpreting differences.",
   "BAM/DAM":"Activity is associated with a SID. The recorded time can reflect a start or exit. Keep device paths and package identifiers separate from verified filenames.",
@@ -418,11 +418,24 @@ function transferClockContext(data){
   else if(data["Time status"]) items.push(esc(data["Time status"]));
   return items;
 }
-const ownerHint="Stored inode ownership only. A clock does not date ownership or identify an actor. Hard links and clocks repeat IDs. Older cases may lack owner fields.";
+const ownerHint="Stored inode ownership only. A clock does not date ownership or identify an actor. Check the volume and namespace. Hard links and clocks repeat IDs. Older cases may lack owner fields.";
 const ownerError="Enter UID or GID followed by a decimal ID from 0 to 4294967294.";
 function validOwner(value){
   const match=/^(?:UID|GID) +([0-9]{1,10})$/i.exec(value);
   return !!match && Number(match[1])<4294967295;
+}
+function apfsInodeClock(row){
+  return row.kind==="macOS APFS metadata" && /^APFS (creation|modification|metadata change|access) time$/.test(row.action);
+}
+function apfsOwnerContext(data){
+  const labels=[];
+  for(const [label,raw] of [["Owner UID","UID bytes (+72)"],["Group GID","GID bytes (+76)"]]){
+    const n=data?.[label];
+    if(!Number.isInteger(n) || n<0 || n>=4294967295) continue;
+    const bytes=[0,8,16,24].map(shift=>((n>>>shift)&255).toString(16).padStart(2,"0")).join("");
+    if(data[raw]===bytes) labels.push(label+" "+n);
+  }
+  return labels.length?["Stored inode",...labels]:["Ownership unavailable"];
 }
 function ext4OwnerContext(data){
   if(data?.["Creator OS code"]!==0) return ["Ownership unavailable"];
@@ -625,6 +638,10 @@ function eventLabel(e, related) {
     context.push(...uidContext(e));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
+  if(apfsInodeClock(e)){
+    try{context.push(...apfsOwnerContext(JSON.parse(e.details)));}
+    catch{context.push("Ownership unavailable");}
+  }
   if(e.kind==="Linux ext4 metadata"){
     try{const d=JSON.parse(e.details);context.push(...ext4ClockContext(d),...ext4OwnerContext(d));}
     catch{context.push("Ownership unavailable");}

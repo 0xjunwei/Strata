@@ -191,6 +191,8 @@ def _apfs(root):
         item, = timeline.page(db, {"kind": unix_artifacts.LAUNCH})["records"]
         check(item["source"] == "/LaunchAgents/review.plist" and json.loads(item["details"])["Inode"] == "17",
               "APFS artifact provenance")
+        check(timeline.page(db, {"inode_owner": "GID 0", "q": "/LaunchAgents/review.plist"})["total"] == 4,
+              "APFS inode group and clock scope")
         entry, = timeline.page(db, {"activity": "apfs-entry", "q": item["source"]})["records"]
         fields = json.loads(entry["details"])
         check(fields["Parent inode"] == "16" and fields["Directory time (raw)"] == "1720000000000000000"
