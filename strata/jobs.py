@@ -9,6 +9,20 @@ class Cancelled(Exception):
     """A cancelled search never publishes a partial negative result."""
 
 
+class WorkerUnavailable(Exception):
+    """The operating system could not start the requested background work."""
+
+
+def start_worker(*, target, args, daemon, kwargs=None, name=None):
+    """Start under the caller's lock. Only publish a job after this returns."""
+    try:
+        worker = threading.Thread(target=target, args=args, kwargs=kwargs, name=name, daemon=daemon)
+        worker.start()
+    except (RuntimeError, OSError):
+        raise WorkerUnavailable("STRATA could not start the task. Close unused applications and try again.") from None
+    return worker
+
+
 def identity(path):
     if any(Path(str(path) + suffix).exists() for suffix in ("-wal", "-shm", "-journal")):
         raise ValueError("Use a closed STRATA case without pending SQLite sidecars.")
@@ -32,12 +46,13 @@ class Searches:
         with self.lock:
             if self.state and self.state["status"] in ("running", "cancelling"):
                 raise ValueError("Another review of this type is active. Finish or cancel it first.")
+            state = dict(job=secrets.token_urlsafe(18), status="running", case=1, cases=cases,
+                         phase="Opening case", candidates=0)
             self.stop.clear()
-            self.view, self.job, self.result = view, secrets.token_urlsafe(18), None
-            self.state = dict(job=self.job, status="running", case=1, cases=cases,
-                              phase="Opening case", candidates=0)
-            threading.Thread(target=self._run, args=(function, args), daemon=True).start()
-            return self.state.copy()
+            start_worker(target=self._run, args=(function, args), daemon=True)
+            # Progress and completion also take this lock, even for an instant result.
+            self.view, self.job, self.state, self.result = view, state["job"], state, None
+            return state.copy()
 
     def _run(self, function, args):
         def update(number, phase, rows):

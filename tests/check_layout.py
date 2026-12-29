@@ -1397,6 +1397,55 @@ class WorkbenchLayout(unittest.TestCase):
                 toggle.press("Enter")
                 self.assertEqual(panel.locator("input[name=count]").input_value(), "")
 
+    def test_worker_refusal_and_keyboard_retry(self):
+        from strata import jobs, sample_tasks
+
+        source = self.case_file.parent / "synthetic.dmp"
+        source.write_bytes(sample_tasks.minidump())
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base)
+                self.enter_memory_path(page, source)
+                page.press("#inspect", "Enter")
+                page.wait_for_selector("#capturePanel")
+                title = f"Retry {width}"
+                page.fill("#name", title)
+                create = page.locator("#create")
+                with patch.object(jobs, "threading") as threads:
+                    threads.Thread.return_value.start.side_effect = RuntimeError("OMIT_DETAIL")
+                    create.press("Enter")
+                    warning = page.locator("#createError[role=alert]")
+                    warning.filter(has_text="try again").wait_for()
+                self.assertNotIn("OMIT_", warning.inner_text())
+                self.assertEqual(page.input_value("#name"), title)
+                self.assertTrue(create.is_enabled())
+                self.assertTrue(create.evaluate("e=>e===document.activeElement"))
+                self.assertTrue(page.is_hidden("#job"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.keyboard.press("Enter")
+                page.press("#view:visible", "Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                field = form.get_by_label("Local capture path")
+                field.fill(str(source))
+                status = form.get_by_role("status")
+                with patch.object(jobs, "threading") as threads:
+                    threads.Thread.return_value.start.side_effect = OSError("OMIT_DETAIL")
+                    field.press("Enter")
+                    status.filter(has_text="could not start").wait_for()
+                self.assertNotIn("OMIT_", status.inner_text())
+                self.assertEqual(field.input_value(), str(source))
+                self.assertTrue(form.locator(".captureResult").is_hidden())
+                self.assertTrue(form.locator("[name=run]").evaluate("e=>e===document.activeElement && !e.disabled"))
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Enter")
+                status.filter(has_text="Capture and map matched").wait_for()
+                self.assertTrue(form.locator(".captureResult").is_visible())
+                self.assertEqual(source.read_bytes(), sample_tasks.minidump())
+
     def test_unsupported_memory_input_and_recovery(self):
         from tests.test_firewall import TCP
 

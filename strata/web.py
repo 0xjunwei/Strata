@@ -610,6 +610,8 @@ def server(path=None, port=0, *, manager=None):
                     self.respond({}, status=403)
             except (KeyError, TypeError, RecursionError):
                 self.respond({"error": "Invalid request."}, status=400)
+            except jobs.WorkerUnavailable as error:
+                self.respond({"error": str(error), "code": "worker_unavailable"}, status=503)
             except (OSError, sqlite3.Error, ValueError, OverflowError) as error:
                 self.respond({"error": str(error)[:512]}, status=400)
 

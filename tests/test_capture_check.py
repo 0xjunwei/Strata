@@ -196,6 +196,15 @@ class CaptureCheck(unittest.TestCase):
                         {"address": "0", "length": "5", "whole_range": "true"}):
             request(post, dict(start, selection=invalid), 400)
         start["selection"] = {"address": "0x4000", "length": "6"}
+        # Only refuse the review worker, leaving the loopback request threads intact.
+        with patch.object(jobs, "threading") as threads, patch.object(verify, "verify") as check:
+            threads.Thread.return_value.start.side_effect = RuntimeError("OMIT_DETAIL")
+            failure = json.loads(request(post, start, 503))
+            self.assertEqual(failure["code"], "worker_unavailable")
+            self.assertIn("try again", failure["error"])
+            self.assertNotIn("OMIT_", str(failure))
+            self.assertNotIn("job", failure)
+            check.assert_not_called()
         job = json.loads(request(post, start))["job"]
         state = {"action": "status", "job": job}
         request(other+"capture-check", state, 400)
