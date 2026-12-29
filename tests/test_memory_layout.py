@@ -100,6 +100,63 @@ class Segments(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(len(json.loads(result.stdout)["segments"]), 26)
 
+    def test_mach_protection_citations_are_scoped_and_not_execution(self):
+        path = self.build("macos", sample_tasks.core())
+        record, = investigation.scan([path], "memory-banner")["records"]
+        details = record["details"]
+        self.assertEqual((details["Mach-O initprot"], details["Mach-O maxprot"]), ("0x00000003", "0x00000007"))
+        self.assertEqual((details["Initial permissions"], details["Maximum permissions"]), ("rw-", "rwx"))
+        self.assertNotIn("ELF flags", details)
+        self.assertNotIn("Protection warning", details)
+        self.assertEqual(details["Header offset"], "104")
+        self.assertIsNone(record["time"])
+        with closing(readonly(path)) as db:
+            self.assertEqual(timeline.page(db, {"activity": "launch"})["total"], 0)
+            self.assertEqual(timeline.page(db, {"time_scope": "undated"})["total"], 1)
+            for fmt in ("csv", "json"):
+                raw = b"".join(timeline.export(db, {}, fmt))
+                for marker in (b"Maximum permissions", b"Mach-O initprot", b"0x00000007", b"File offset 515"):
+                    self.assertIn(marker, raw)
+                self.assertNotIn(b"OMIT_", raw)
+        self.notes.save(path, record["id"], "Verify the original mapping.")
+        args = {"scope": "findings", "paths": True}
+        self.assertNotIn("initprot", json.dumps(assistant.preview(path, self.notes, args)))
+        explicit = json.dumps(assistant.preview(path, self.notes, dict(args, details=True)))
+        self.assertIn("Mach-O initprot", explicit)
+        self.assertNotIn("Verify the original mapping.", explicit)
+        self.assertNotIn("OMIT_", explicit)
+
+    def test_mach_protection_words_and_anomalies(self):
+        raw = sample_tasks.core(0x01000007)
+        for bits, label in enumerate(("---", "r--", "-w-", "rw-", "--x", "r-x", "-wx", "rwx")):
+            data = changed(raw, 104+60, "I", bits)
+            info = memory_layout.inspect(BytesIO(data))
+            row = info.ranges[1].row()
+            self.assertEqual(row["initial_rwx"], label)
+            self.assertEqual(row["initprot"], f"0x{bits:08x}")
+            self.assertIsNone(row["protection_warning"])
+        # Preserve unknown words separately. Do not label them using the low three bits.
+        data = changed(raw, 104+60, "I", 0x80000007)
+        data = changed(data, 176+56, "I", 0)
+        path = self.build("macos", data)
+        with closing(readonly(path)) as db:
+            report = memory_layout.page(db)
+            empty, high, last = report["segments"]
+            self.assertEqual(report["coverage"]["Segments with protection warnings"], 2)
+            self.assertEqual(empty["initial_rwx"], "---")
+            self.assertIsNone(empty["file_offset"])
+            self.assertEqual(high["initprot"], "0x80000007")
+            self.assertIsNone(high["initial_rwx"])
+            self.assertEqual(high["maximum_rwx"], "rwx")
+            self.assertIn("Additional", high["protection_warning"])
+            self.assertIn("exceed", last["protection_warning"])
+            self.assertEqual(last["maximum_rwx"], "---")
+            observed, = timeline.page(db, {})["records"]
+            details = json.loads(observed["details"])
+            self.assertEqual(details["Initial permissions"], "Unresolved")
+            self.assertEqual(details["Protection warning"], high["protection_warning"])
+            self.assertEqual(details["Mach-O initprot"], high["initprot"])
+
     def test_reject_inconsistent_or_unsupported_layouts(self):
         lime, core = sample_tasks.lime(), sample_tasks.core()
         invalid = [lime[:-1], lime+b"x", core[:-1], core[:100], b"LiME", b"\xfe\xed\xfa\xcf",
@@ -180,7 +237,9 @@ class Segments(unittest.TestCase):
         with self.assertRaises(ValueError):
             memory_layout.inspect(BytesIO(raw[:-1]))
         # Both address and file offset have the same nonzero remainder modulo 8192.
-        self.assertEqual(memory_layout.inspect(BytesIO(changed(raw, 224, "Q", 8192))), info)
+        aligned = memory_layout.inspect(BytesIO(changed(raw, 224, "Q", 8192)))
+        self.assertEqual(aligned.summary(), info.summary())
+        self.assertEqual(aligned.ranges[1].row(), {**info.ranges[1].row(), "p_align": "8192"})
         # Preserve nonzero p_paddr as recorded, never treat it as the virtual mapping.
         atypical = changed(raw, 200, "Q", 0xdead0000)
         info = memory_layout.inspect(BytesIO(atypical))

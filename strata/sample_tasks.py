@@ -5,6 +5,15 @@ MAC = (b"TreeDepth,OFFSET,NAME,PID,UID,GID,Start Time,PPID,Args\r\n"
        b"0,0xffffba1000002222,Example Worker,73,501,20,2025-04-02 01:02:03.123456 ,1,OMIT_ARGS\r\n")
 
 
+def large_csv():
+    """An apparent process row inside excluded text must never become an observation."""
+    header = b"\xef\xbb\xbfPID,PPID,ImageFileName,CreateTime,CommandLine\r\n"
+    first = b'41,1,first.exe,2025-02-03T04:05:06Z,"OMIT_ONE\r\ncontinued"\r\n'
+    oversized = (b'42,1,large.exe,-,"' + b"X"*70000 + b'\r\n999,1,decoy.exe,-,OMIT_TWO\r\n""end"""\r\n')
+    last = b'43,1,after.exe,-,"OMIT_THREE"\r\n'
+    return header + first + oversized + last
+
+
 def folders(root):
     for system, raw in (("linux", LINUX), ("mac", MAC)):
         folder = root / (system + "-memory")
@@ -31,6 +40,21 @@ def modules(root):
         folder.mkdir()
         (folder / name).write_bytes(raw)
         yield folder
+
+
+DESCRIPTORS = {
+    "linux.lsof.Lsof.csv": (
+        b"TreeDepth,PID,TID,Process,FD,Path,Device,Inode,Type,Mode,Changed,Modified,Accessed,Size\r\n"
+        b'0,73,81,worker,0,"/srv/Team, Report (deleted)",8:1,18446744073709551615,REG,-rw-r-----,'
+        b"2025-04-02 01:02:03.123456789+05:45,2025-04-02 01:02:03 UTC,2025-04-02 01:02:03,9007199254740993\r\n"
+        b"0,73,81,worker,5,socket:[713],-,713,SOCK,-,-,-,-,0\r\n"),
+    "mac.lsof.csv": (
+        b"PID,File Descriptor,File Path\r\n73,3,/Volumes/Example/Report\r\n"),
+    "windows.handles.csv": (
+        b"PID,Process,Offset,HandleValue,Type,GrantedAccess,Name\r\n"
+        b"73,viewer.exe,0xffff800000000001,0x44,File,0x120089,\\Device\\Example\\Report\r\n"
+        b"73,viewer.exe,0xffff800000000002,0x48,Key,0x10,ExampleKey\r\n"),
+}
 
 
 SOCKETS = {
@@ -72,13 +96,27 @@ def core(cpu=0x0100000C):
     data = b"abc"+BANNERS["macos"]+b"\0"
     header = struct.pack("<8I", 0xFEEDFACF, cpu, 0, 4, 3, 216, 0, 0)
 
-    def segment(base, size, file, length, flags):
-        return struct.pack("<II16s4Q4I", 25, 72, b"OMIT_LABEL", base, size, file, length, 3, 3, 0, flags)
+    def segment(base, size, file, length, flags, maximum, initial):
+        return struct.pack("<II16s4Q4I", 25, 72, b"OMIT_LABEL", base, size, file, length, maximum, initial, 0, flags)
 
-    commands = (segment(0x1000, 4096, 0, 0, 0)
-                + segment(0xffff800000000000, len(data)+64, 512, len(data), 1)
-                + segment(0x2000, 1, 512+len(data), 1, 0))
+    commands = (segment(0x1000, 4096, 0, 0, 0, 0, 0)
+                + segment(0xffff800000000000, len(data)+64, 512, len(data), 1, 7, 3)
+                + segment(0x2000, 1, 512+len(data), 1, 0, 5, 1))
     return (header+commands+BANNERS["macos"]+b"\0").ljust(512, b"\0") + data + b"x"
+
+
+def elf32(machine=3):
+    """ELF32 note, omitted load and partial load ending at the last virtual byte."""
+    import struct
+
+    header = struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\x01\x01\x01", 4, machine, 1,
+                         0, 52, 0, 0, 52, 32, 3, 0, 0, 0)
+    note = b"OMIT_NOTE\0" + BANNERS["linux"] + b"\0"
+    data = b"abc" + BANNERS["linux"] + b"\0"
+    entries = (struct.pack("<8I", 4, 256, 0, 0, len(note), 0, 0, 4)
+               + struct.pack("<8I", 1, 4096, 0x8000, 0, 0, 4096, 6, 4096)
+               + struct.pack("<8I", 1, 4096, 0xfffff000, 0x13570000, len(data), 4096, 5, 4096))
+    return ((header+entries).ljust(256, b"\0")+note).ljust(4096, b"\0")+data
 
 
 def elf(machine=62):
@@ -95,7 +133,7 @@ def elf(machine=62):
     return ((header+entries).ljust(256, b"\0")+note).ljust(4096, b"\0")+payload
 
 
-def minidump(*, wide=True):
+def minidump(*, wide=True, system_info=False):
     """Synthetic memory list with two disjoint virtual ranges in descending order."""
     import struct
 
@@ -106,9 +144,15 @@ def minidump(*, wide=True):
         records = struct.pack("<6Q", 2, 256, high, len(first), 0x4000, len(second))
     else:
         records = struct.pack("<IQIIQII", 2, high, len(first), 256, 0x4000, len(second), 208)
-    directory = struct.pack("<9I", 10, 13, 160, 0, 0, 0, 9 if wide else 5, len(records), 96)
+    system = (7, 56, 288) if system_info else (0, 0, 0)
+    directory = struct.pack("<9I", 10, 13, 160, *system, 9 if wide else 5, len(records), 96)
     data = (header + directory).ljust(96, b"\0") + records
     data = data.ljust(160, b"\0") + b"OMIT_COMMENT\0"
     if not wide:
         data = data.ljust(208, b"\0") + second
-    return data.ljust(256, b"\0") + first + (second if wide else b"")
+    data = data.ljust(256, b"\0") + first + (second if wide else b"")
+    if system_info:
+        info = struct.pack("<HHHBB6I", 9 if wide else 12, 6, 4, 8, 1, 10, 0, 22631, 2, 352, 0)
+        data = data.ljust(288, b"\0") + info + b"OMIT_CPU".ljust(24, b"\0")
+        data = data.ljust(352, b"\0") + b"OMIT_SERVICE_PACK"
+    return data

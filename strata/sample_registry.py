@@ -21,7 +21,7 @@ def _time(hour, minute, second):
     return int((moment - EPOCH).total_seconds()) * 10_000_000
 
 
-def hive(keys, *, timestamp=None):
+def hive(keys, *, timestamp=None, key_times=None):
     """Encode key paths mapped to named str, int and bytes values as SZ, DWORD and BINARY."""
     timestamp = _time(9, 55, 1) if timestamp is None else timestamp
     page = bytearray(4096)
@@ -60,7 +60,8 @@ def hive(keys, *, timestamp=None):
     def node(name, path, children, parent):
         encoded = name.encode("ascii")
         data = bytearray(76)
-        pack_into("<2sHQ", data, 0, b"nk", 0x20 if path else 0x2C, timestamp)
+        written = (key_times or {}).get(path, timestamp)
+        pack_into("<2sHQ", data, 0, b"nk", 0x20 if path else 0x2C, written)
         pack_into("<I", data, 16, parent)
         for field in (28, 32, 40, 44, 48):
             pack_into("<I", data, field, 0xffffffff)
@@ -97,18 +98,27 @@ def hive(keys, *, timestamp=None):
     return bytes(header + page)
 
 
-def system(start=2, *, activity=False):
+def system(start=2, *, activity=False, shutdown=False):
     keys = {
         "Select": {"Current": 1},
         SERVICE: {"DisplayName": "Example Service", "ImagePath": EXAMPLE,
                   "Start": start, "Type": 16, "ObjectName": "LocalSystem"},
     }
     if activity:
+        keys[r"ControlSet001\Control\TimeZoneInformation"] = {
+            "TimeZoneKeyName": "Eastern Standard Time", "Bias": 300,
+            "StandardBias": 0, "DaylightBias": 0xffffffc4, "DynamicDaylightTimeDisabled": 0,
+        }
         keys[r"ControlSet001\Control\ComputerName\ComputerName"] = {"ComputerName": "DEMO"}
         keys[r"ControlSet001\Services\bam\State\UserSettings" + "\\" + SID] = {
             r"\Device\HarddiskVolume3\Tools\example.exe": pack("<Q16x", _time(9, 10, 4)),
         }
-    return hive(keys, timestamp=_time(9, 11, 0) if activity else _time(8, 45, 0))
+    times = {}
+    if shutdown:
+        key = r"ControlSet001\Control\Windows"
+        keys[key] = {"ShutdownTime": pack("<Q", _time(11, 30, 2)+2345678)}
+        times[key] = _time(11, 30, 3)
+    return hive(keys, timestamp=_time(9, 11, 0) if activity else _time(8, 45, 0), key_times=times)
 
 
 def amcache():
@@ -121,7 +131,7 @@ def amcache():
     }, timestamp=_time(9, 15, 0))
 
 
-def software(*, tasks=False, version=False):
+def software(*, tasks=False, version=False, profiles=False):
     keys = {
         PROFILE: {"ProfileImagePath": r"C:\Users\Casey"},
         RUN: {"ExampleMonitor": EXAMPLE},
@@ -130,6 +140,8 @@ def software(*, tasks=False, version=False):
         keys[r"Microsoft\Windows NT\CurrentVersion"] = {
             "ProductName": "Example Windows", "EditionID": "Professional", "InstallationType": "Client",
             "DisplayVersion": "24H2", "CurrentBuild": "26100", "CurrentBuildNumber": "26100", "UBR": 1234}
+    if profiles:
+        keys[NETWORK_KEY] = network_values()
     if tasks:
         cache = r"Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache"
         guid = "{D3425C13-15BA-46F3-8840-3D33A5821EB9}"
@@ -144,7 +156,7 @@ def ntuser(filename="Budget Q1.xlsx"):
     pack_into("<I", activity, 4, 1)
     pack_into("<Q", activity, 60, _time(9, 10, 0))
     return hive({
-        RECENT: {"0": (filename + "\0").encode("utf-16-le")},
+        RECENT: {"MRUListEx": pack("<II", 0, 0xffffffff), "0": (filename + "\0").encode("utf-16-le")},
         COUNT: {codecs.encode(EXAMPLE, "rot_13"): bytes(activity)},
         USER_RUN: {"CaseyNotes": r"C:\Users\Casey\AppData\Local\Northwind\Notes.exe"},
     })
@@ -183,8 +195,23 @@ def transaction_log(name, before, after, sequence):
     return transaction_header(after, name, sequence, sequence, log=True) + head + pack("<Q", marvin32(head)) + body
 
 
-def pending_service():
+def pending_service(*, shutdown=False):
     """One synthetic service switches from manual to automatic start."""
-    before, after = system(start=3, activity=True), system(activity=True)
+    before = system(start=3, activity=True, shutdown=shutdown)
+    after = system(activity=True, shutdown=shutdown)
     main = transaction_header(before, "SYSTEM", 61, 60) + before[512:]
     return main, transaction_log("SYSTEM", before, after, 60)
+
+
+NETWORK_KEY = r"Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles\{00000000-0000-4000-8000-000000000101}"
+
+
+def network_values(last_hour=1):
+    return {"ProfileName": "Example / Guest", "Category": 0,
+            "DateCreated": pack("<8H", 2025, 3, 0, 9, 2, 30, 0, 0),
+            "DateLastConnected": pack("<8H", 2025, 11, 0, 2, last_hour, 30, 0, 123),
+            "Description": "OMIT_TOKEN"}
+
+
+def network_profiles(*, last_hour=1):
+    return hive({NETWORK_KEY: network_values(last_hour)}, timestamp=_time(8, 50, 0))

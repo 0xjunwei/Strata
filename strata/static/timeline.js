@@ -9,6 +9,7 @@ function initTimeline(){
   if($("kind").options.length===1 && info){
     for(const kind of info.kinds) $("kind").add(new Option(kind,kind));
   }
+  $("inodeFilter").hidden=!info?.kinds.some(kind=>kind==="Linux ext4 metadata" || kind==="macOS APFS metadata");
   page("timeline");
 }
 
@@ -25,6 +26,36 @@ function syncArtifactHints(){
 }
 
 $("families").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-review-source]");
+  if(button){
+    const source=info.sources.find(s=>canReviewSource(s) && String(s.id)===button.dataset.reviewSource);
+    if(!source) return;
+    const family=button.closest("details");
+    initTimeline();
+    clearFilters();
+    logScope={source_id:String(source.id),kind:source.kind};
+    $("kind").value=source.kind;
+    $("kind").disabled=true;
+    $("sourceScopeName").textContent="Source "+source.id+" · "+source.path;
+    $("sourceScopeProvider").textContent=source.kind+" · Indexed records from this source only. "+
+      "The source ID is local to this case. JSON includes the case inventory.";
+    $("sourceScope").hidden=false;
+    $("backToCoverage").hidden=true;
+    $("backToInput").hidden=false;
+    $("backToInput").onclick=()=>{
+      page("coverage");
+      if(button.isConnected){
+        family.open=true;
+        button.focus({preventScroll:true});
+        button.scrollIntoView({block:"center"});
+      }else family.querySelector("summary").focus();
+    };
+    $("removeLogScope").textContent="Remove source ×";
+    timelinePage();
+    $("match").focus({preventScroll:true});
+    window.scrollTo(0,0);
+    return;
+  }
   const link=event.target.closest("button[data-link-review]")?.dataset.linkReview;
   if(!shortcutKind(link) && !event.target.closest("button[data-zone-review]")) return;
   initTimeline();
@@ -67,6 +98,13 @@ async function timelinePage(offset=0){
   $("matches").textContent="Searching…";
   $("results").replaceChildren();
   const filters=Object.fromEntries([...new FormData($("filters"))].filter(([,value])=>value));
+  if(filters.inode_owner && !validOwner(filters.inode_owner)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline(ownerError);
+    $("filters").elements.inode_owner.focus();
+    return;
+  }
   if(filters.zone_id==="other" && $("zoneNumber").value){
     const id=$("zoneNumber").value;
     if(!/^[0-9]{1,10}$/.test(id) || Number(id)<5 || Number(id)>4294967295){
@@ -76,11 +114,24 @@ async function timelinePage(offset=0){
     }
     filters.zone_id=String(Number(id));
   }
+  if(filters.uid && !validUnixUid(filters.uid)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline(uidError);
+    $("filters").elements.uid.focus();
+    return;
+  }
   if(filters.pid && (!/^(?:[0-9]{1,10}|0x[0-9a-f]{1,8})$/i.test(filters.pid) ||
       Number(filters.pid)<1 || Number(filters.pid)>4294967295)){
     filterChanged();
     $("eventFilters").open=true;
     warnTimeline("Enter a positive process ID such as 3280 or 0xcd0.");
+    return;
+  }
+  if(filters.host_label && !validHostLabel(filters.host_label)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline("Enter a complete ASCII host name with a letter. Omit placeholders, IP addresses and spaces.");
     return;
   }
   if(filters.computer && !validComputer(filters.computer)){
@@ -127,12 +178,14 @@ async function timelinePage(offset=0){
     timelineResult={...result,filters:{...filters,offset}};
     const {records,total,page_size:size}=result;
     activity.draw(filters,total,request);
-    if(filters.pid) warnTimeline("PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. Sysmon 8 and 10 can match either source or target PID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.");
+    if(filters.uid || filters.pid) warnTimeline((filters.uid?uidNotice(filters.uid):"")+
+      (filters.pid?"PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. Sysmon 8 and 10 can match either source or target PID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.":""));
+    if(filters.inode_owner) warnTimeline(ownerHint);
     const range=num(offset+1)+"–"+num(offset+records.length);
     $("matches").textContent=num(total)+" matching record"+(total===1?"":"s")+
       (total>size?" · Showing "+range:"")+
       (filters.time_scope==="undated"?" · Undated only":filters.time_scope==="dated"?" · Dated only":"");
-    $("results").innerHTML=records.length?eventHTML(records,true):
+    $("results").innerHTML=records.length?eventHTML(records,true,!!filters.host_label):
       '<p class="empty">No matching records. Try a different window or remove a filter.</p>';
     $("pager").hidden=total<=size;
     $("pageCount").textContent=range+" of "+num(total);
@@ -143,13 +196,15 @@ async function timelinePage(offset=0){
       (total?"Exports include all matches across pages.":"")+
       (total && !$("zoneFilter").hidden?" Exports may include sensitive URLs.":"")+
       (total && !$("linkHint").hidden?" Link details may include private paths and arguments.":"")+
+      (filters.host_label?" Confirm host identity separately.":"")+
       (total?browserExportWarning(filters):"");
     const params=new URLSearchParams(filters);
     for(const fmt of ["csv","json"]) $(fmt).href="timeline."+fmt+"?"+params;
   } catch {
     if(request!==timelineRequest) return;
     $("matches").textContent="";
-    warnTimeline(filters.zone_anchor?"Check the source record and filters, or clear the stream match.":
+    warnTimeline(filters.source_id?"Check this case source and the selected filters. Return to coverage to review the input.":
+      filters.zone_anchor?"Check the source record and filters, or clear the stream match.":
       filters.link_anchor?"Check the source record and filters, or clear the link match.":
       "Check the UTC range, event IDs, IP address and local case connection.");
   }
@@ -169,7 +224,10 @@ function clearLogScope(){
     $("filters").elements.activity.disabled=false;
     for(const option of $("kind").options) option.disabled=false;
   }
+  if(logScope?.source_id) $("kind").value="";
   logScope=null;
+  $("backToInput").hidden=true;
+  $("backToInput").onclick=null;
   $("zoneSource").hidden=true;
   $("zoneSource").onclick=null;
   $("historyCompare").hidden=true;
@@ -267,6 +325,25 @@ function focusComputer(name){
   timelinePage();
   window.scrollTo(0,0);
 }
+$("families").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-memory-source]");
+  if(!button) return;
+  const source=info.sources.find(s=>s.id===Number(button.dataset.memorySource) && s.kind==="Memory observations");
+  if(!source) return;
+  initTimeline();
+  clearFilters();
+  logScope={memory_source:String(source.id),kind:source.kind};
+  $("kind").value=source.kind;
+  $("kind").disabled=true;
+  $("sourceScopeName").textContent="Source "+source.id+" · "+source.path;
+  $("sourceScopeProvider").textContent="Indexed CSV rows only. A shared PID does not establish identity.";
+  $("sourceScope").hidden=false;
+  $("backToCoverage").hidden=true;
+  $("removeLogScope").textContent="All sources ×";
+  timelinePage();
+  $("match").focus({preventScroll:true});
+  window.scrollTo(0,0);
+});
 function focusLog(source,record){
   initTimeline();
   clearFilters();

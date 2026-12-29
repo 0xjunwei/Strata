@@ -2,7 +2,7 @@
 import json
 import re
 
-from . import unix_artifacts as unix
+from . import gzip_logs, unix_artifacts as unix
 from .review import distinct_fields
 
 
@@ -21,12 +21,16 @@ def _marker(key, sid, when, raw, path, digest, locator):
     data = json.loads(raw, object_pairs_hook=distinct_fields)
     if not isinstance(data, dict):
         raise ValueError
+    compressed = path.endswith(".gz")
+    if (compressed and data.get("Compression") != "gzip") or (not compressed and "Compression" in data):
+        raise ValueError
+    prefix = gzip_logs.PREFIX if compressed else ""
     number, offset, kind, seconds, micros = (data.get(k) for k in
         ("Record number", "Byte offset", "Record type", "Unix seconds", "Microseconds"))
     if (any(type(v) is not int for v in (number, offset, kind, seconds, micros))
             or kind not in unix.CLOCK_TYPES or unix.CLOCK_TYPES[kind] != data.get("Clock marker")
             or not 1 <= number <= 250_000 or offset != (number-1)*384
-            or locator != f"Record {number} · byte offset {offset}"
+            or locator != prefix + f"Record {number} · byte offset {offset}"
             or not (-2**31 <= seconds < 2**31 and -2**31 <= micros < 2**31)
             or when != unix.utmp_time(seconds, micros)):
         raise ValueError

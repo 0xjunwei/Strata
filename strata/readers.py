@@ -8,6 +8,7 @@ from itertools import chain
 from dissect.ntfs.exceptions import Error as NtfsError
 from dissect.ntfs.mft import MftRecord
 from dissect.ntfs.util import segment_reference
+from dissect.regf.exceptions import Error as RegfError
 from dissect.regf.regf import RegistryHive, RegistryKeyNotFoundError
 
 from . import zone_ntfs
@@ -117,8 +118,13 @@ REASONS = {
 }
 
 
+# FILE_ID_128 is a byte array, not an NTFS segment/sequence or a GUID.
+_USN_HEADERS = {2: struct.Struct("<QQqQIIIIHH"), 3: struct.Struct("<16s16sqQIIIIHH")}
+UNUSABLE_IDS = ("00" * 16, "ff" * 16)
+
+
 def usn(f, emit, warn, *, check=lambda: None):
-    """Read USN v2. Stop at the page boundary if a record length cannot be trusted."""
+    """Read USN v2 and v3. Stop at the page boundary if a record length cannot be trusted."""
     last_usn = None
     gap_start = None
     # NTFS retains logical offsets when old journal pages roll off.
@@ -151,19 +157,23 @@ def usn(f, emit, warn, *, check=lambda: None):
                 if length < 8 or length % 8 or pos + length > len(page):
                     raise ValueError("Invalid or truncated record length")
                 data = page[pos:pos+length]
-                if version != 2:
+                header = _USN_HEADERS.get(version)
+                if header is None:
                     warn(f"Unsupported USN v{version} at offset {offset}")
                     pos += length
                     continue
-                file_id, parent, number, ticks, mask, source, sid, attrs, n, start = struct.unpack_from(
-                    "<QQqQIIIIHH", data, 8)
+                if length < 8 + header.size:
+                    raise ValueError(f"Truncated USN v{version} header")
+                file_id, parent, number, ticks, mask, source, sid, attrs, n, start = header.unpack_from(data, 8)
                 locator = f"USN {number} · offset {offset}"
-                # The complete v2 header and aligned length fit this page. A bad
+                # The complete fixed header and aligned length fit this page. A bad
                 # filename cannot justify scanning inside the record for a new one.
                 try:
-                    if start < 60 or start % 2 or not n or n % 2 or start + n > length:
+                    if start < 8 + header.size or start % 2 or not n or n % 2 or start + n > length:
                         raise ValueError("Invalid filename bounds")
                     name = data[start:start+n].decode("utf-16-le")
+                    if version == 3 and any(c in name for c in ("\\", "/", "\0")):
+                        raise ValueError("Invalid filename component")
                 except ValueError as exc:
                     reason = "Invalid UTF-16 filename" if isinstance(exc, UnicodeDecodeError) else str(exc)
                     warn(f"{locator} · {reason}. Skipped record of {length} bytes")
@@ -175,11 +185,22 @@ def usn(f, emit, warn, *, check=lambda: None):
                 actions = [label for bit, label in REASONS.items() if mask & bit]
                 if mask & ~sum(REASONS):
                     actions.append("Other change")
-                meta = {"Parent reference": ref(parent), "Reason mask": hex(mask),
-                        "Attributes": hex(attrs), "Source info": hex(source), "Security ID": sid,
-                        "Record length": length, "USN": number}
+                meta = {"Reason mask": hex(mask), "Attributes": hex(attrs), "Source info": hex(source),
+                        "Security ID": sid, "Record length": length, "USN": number}
+                if version == 3:
+                    identity = file_id.hex()
+                    meta.update({"USN version": f"3.{minor}", "File ID bytes": identity,
+                                 "Parent ID bytes": parent.hex(), "USN": str(number),
+                                 "Filename offset": start, "Filename bytes": n,
+                                 "ID basis": "128-bit IDs in stored byte order. No MFT or parent path inference."})
+                    if identity in UNUSABLE_IDS:
+                        warn(f"{locator} · Unusable USN v3 file ID. Observation kept separately.")
+                        meta["ID status"] = "All zero or all ones. No grouping."
+                else:
+                    identity = ref(file_id)
+                    meta["Parent reference"] = ref(parent)
                 time = _filetime(ticks, meta, warn, locator)
-                emit(name, " + ".join(actions) or "Journal record", locator, meta, identity=ref(file_id), time=time)
+                emit(name, " + ".join(actions) or "Journal record", locator, meta, identity=identity, time=time)
                 pos += length
             except (ValueError, OverflowError, struct.error) as exc:
                 warn(f"Offset {offset}: {exc}. Skipped remainder of page")
@@ -237,6 +258,69 @@ def target_name(path):
     return name
 
 
+_MRU_SLOTS = 1024
+
+
+def _recent_values(values):
+    # KeyValue caches its payload on first access. Release each descriptor
+    # before loading the next, including when falling back to hive order.
+    values.reverse()
+    while values:
+        yield values.pop()
+
+
+def _recent_order(key, path, warn):
+    """Join by exact value name within this key. Never compress a missing slot."""
+    values = iter(key.values())
+    pending = []
+    orders = []
+    names = set()
+    duplicate = False
+    budget = 65536
+    for value in values:
+        budget -= len(value.name)
+        if len(pending) == 2048 or budget < 0:
+            warn(f"{path} · MRUListEx lookup limit reached")
+            return chain(_recent_values(pending), (value,), values), {}, {"MRU order": "Lookup limit reached"}
+        pending.append(value)
+        if value.name.lower() == "mrulistex":
+            orders.append(value)
+        elif value.name.isdecimal():
+            duplicate |= value.name in names
+            names.add(value.name)
+    if not orders:
+        return _recent_values(pending), {}, {"MRU order": "No MRUListEx"}
+
+    def invalid(reason):
+        warn(f"{path} · MRUListEx · {reason}")
+        return _recent_values(pending), {}, {"MRU order": reason}
+
+    if len(orders) != 1 or duplicate:
+        return invalid("Ambiguous value names")
+    order, = orders
+    if order.type != 3 or not 4 <= order.size <= 4 * (_MRU_SLOTS + 1) or order.size % 4:
+        return invalid("Unsupported type or length")
+    try:
+        raw = order.data
+    except (RegfError, EOFError, struct.error, ValueError, OverflowError):
+        return invalid("Unreadable list")
+    if len(raw) != order.size:
+        return invalid("Truncated list")
+    *slots, end = struct.unpack(f"<{len(raw) // 4}I", raw)
+    if end != 0xffffffff or 0xffffffff in slots:
+        return invalid("Invalid terminator")
+    positions = {str(number): i for i, number in enumerate(slots, 1)}
+    if len(positions) != len(slots):
+        return invalid("Duplicate slots")
+    info = {"MRUListEx value": order.name, "MRU slots": len(slots)}
+    missing = len(positions.keys() - names)
+    if missing:
+        info["MRU missing values"] = missing
+        warn(f"{path} · MRUListEx references {missing} missing value(s)")
+    pending.sort(key=lambda v: positions.get(v.name, len(slots) + 1))
+    return _recent_values(pending), positions, info
+
+
 def recent(f, emit, warn):
     if f.read(4) != b"regf":
         raise ValueError("Expected a REGF hive")
@@ -256,12 +340,23 @@ def recent(f, emit, warn):
         ticks = key.cell.LastWriteTime & ((1 << 64) - 1)
         clock = {"Key last write FILETIME": str(ticks)}
         clock["Key last write (shared)"] = _filetime(ticks, clock, warn, path, "Key last write")
-        for value in key.values():
+        values, positions, info = _recent_order(key, path, warn)
+        info["RecentDocs list"] = "RecentDocs" + path[len(RECENT):]
+        for value in values:
+            if value.name in positions and value.type != 3:
+                warn(f"Unsupported RecentDocs type in {path} / {value.name}")
             if value.name.isdecimal() and value.type == 3:
                 if value.size > 1024 * 1024:
                     warn(f"Oversized RecentDocs value in {path} / {value.name}")
                     continue
-                data = value.data
+                try:
+                    data = value.data
+                except (RegfError, EOFError, struct.error, ValueError, OverflowError):
+                    warn(f"Unreadable RecentDocs value in {path} / {value.name}")
+                    continue
+                if len(data) != value.size:
+                    warn(f"Truncated RecentDocs value in {path} / {value.name}")
+                    continue
                 stop = next((i for i in range(0, len(data)-1, 2) if data[i:i+2] == b"\0\0"), None)
                 if not stop:
                     warn(f"Invalid RecentDocs string in {path} / {value.name}")
@@ -274,5 +369,10 @@ def recent(f, emit, warn):
                 if not target_name(target):
                     warn(f"Invalid RecentDocs target in {path} / {value.name}")
                     continue
-                emit(target, "RecentDocs reference", path + " / " + value.name,
-                     clock.copy())
+                details = {**clock, **info, "Value name": value.name}
+                if position := positions.get(value.name):
+                    details.update({"MRU order": "Listed", "MRU position": position,
+                                    "MRUListEx byte offset": (position - 1) * 4})
+                else:
+                    details.setdefault("MRU order", "Not listed")
+                emit(target, "RecentDocs reference", path + " / " + value.name, details)

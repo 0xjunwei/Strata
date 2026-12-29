@@ -3,6 +3,48 @@ const $ = id => document.getElementById(id);
 const esc = value => String(value ?? "—").replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
 const num = n => typeof n==="number" && Number.isFinite(n)?n.toLocaleString("en-US"):"—";
+function localCSVCell(value){
+  let s=String(value??"");
+  if(/^\s*[=+@-]|^[\t\r\n]/.test(s)) s="'"+s;
+  return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;
+}
+
+async function downloadLocal(name,format,text,controls){
+  // Native navigation is restricted to the loopback app. A Blob URL would
+  // be cancelled by the Mac window, so let it present its own save sheet.
+  const native=window.webkit?.messageHandlers?.saveSelection;
+  if(native){
+    let status=controls.querySelector("[role=status]");
+    if(!status){
+      status=document.createElement("span");
+      status.setAttribute("role","status");
+      controls.append(status);
+    }
+    if(controls.getAttribute("aria-busy")==="true") return;
+    controls.setAttribute("aria-busy","true");
+    try{
+      if(new Blob([text]).size>16*1024*1024){
+        status.textContent="Selection exceeds 16 MiB. Choose a smaller selection.";
+        return;
+      }
+      const saved=await native.postMessage({name,format,text});
+      status.textContent=saved?"Selection saved.":"Save cancelled.";
+    }catch{
+      status.textContent="Could not save. Choose a new filename in a writable folder.";
+    }finally{
+      controls.removeAttribute("aria-busy");
+    }
+    return;
+  }
+  const csv=format==="csv";
+  const url=URL.createObjectURL(new Blob([text],{type:csv?"text/csv;charset=utf-8":"application/json"}));
+  const link=document.createElement("a");
+  link.download="STRATA-"+name+"."+format;
+  link.href=url;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 // Keep wide integers as decimal text in the viewer. JSON.parse rounds them
 // before an ordinary reviver can recover the digits. Match complete strings
 // first so embedded numbers, escaped quotes and paths are left untouched.
@@ -24,7 +66,9 @@ function exactRecordId(details,locator){
   return n;
 }
 const stamp = t => t ? t.slice(0,19).replace("T"," ") : "Undated";
-const ident = key => key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
+const ident = key => key.startsWith("usn3:") ?
+  (/^usn3:\d+:[a-f0-9]{32}$/.test(key) ? "USN v3 · "+key.split(":")[2] : "USN v3 · ungrouped") :
+  key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   /^(apfs|ext4):\d+:\d+$/.test(key) ? (key.startsWith("apfs:")?"APFS":"ext4")+" inode "+key.split(":")[2] :
   key.startsWith("artifact:") ? "Source observation" :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
@@ -45,8 +89,9 @@ const fileIcon = name => {
     (type==="sheet"?'<path d="M7 12h9v8H7z M7 16h9 M11.5 12v8"/>':'<path d="M7 13h9M7 17h7"/>')+'</svg></span>';
 };
 const hints = {
-  "Linux ext4 metadata":"Allocated inode times from the selected volume. Verify hard links and clock precision. No journal replay or deleted file recovery.",
-  "macOS APFS metadata":"Current volume only. Check the UUID, checkpoint, inode and nanosecond precision. No snapshots or sealed volumes.",
+  "Packet capture":"Check the interface, clock basis and packet hash. An undated packet stands alone. Traffic cannot prove receipt or process ownership.",
+  "Linux ext4 metadata":"Allocated inode times from the selected volume. Owner and group are snapshots. No actor is established. Verify hard links and clock precision. No journal replay or deleted file recovery.",
+  "macOS APFS metadata":"Current volume only. Owner and group describe the stored inode. Check the UUID, checkpoint, inode and nanosecond precision. No snapshots or sealed volumes.",
   "Task definitions":"Task files show settings at collection. Check the event log to establish activity. Commands exclude arguments.",
   "Registry TaskCache":"Tree and Tasks keys map registered names to IDs. Check the same hive and its recovery status before interpreting differences.",
   "BAM/DAM":"Activity is associated with a SID. The recorded time can reflect a start or exit. Keep device paths and package identifiers separate from verified filenames.",
@@ -55,27 +100,36 @@ const hints = {
   "Registry services":"Service and driver settings in the control set selected by SYSTEM. Start mode describes configuration. Look for separate evidence of installation and execution.",
   "Registry profiles":"ProfileList links a SID to a recorded directory. A folder name alone cannot identify the signed-in user. The key timestamp does not date a logon.",
   "SRUM network usage":"Traffic totals for one application and account over a reporting interval. These bytes cannot identify files, a destination or a successful transfer. ESE logs were not replayed.",
-  "Prefetch":"Each dated slot supports a run. The run count can exceed the retained timestamps. Check the candidate executable path against process records. The Prefetch hash is not a content hash.",
+  "Prefetch":"Undated slots and counts cannot establish a run time. Offsets refer to decoded SCCA bytes. Check candidate paths against process records. The Prefetch hash is not a content hash.",
   "PCA launches":"Windows 11 compatibility activity for a path. Check the last recorded launch against Prefetch and process creation events. The path alone does not identify the user.",
   "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
   "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
+  "Linux journal export":"Journal reception times only. Verify boot IDs and system clocks independently. Messages and arguments are omitted. A unit label does not prove execution.",
   "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
+  "Linux Audit authentication":"USER_AUTH and USER_LOGIN results only. Verify the node and account separately. A result cannot establish a completed session. Commands, arguments and enriched fields are omitted.",
   "Linux login accounting":"Selected Linux 384-byte little-endian wtmp and btmp records. Verify the layout. Compare adjacent wtmp clock markers in Clock changes.",
   "Linux lastlog":"Latest recorded slot per numeric UID, using the 292-byte little-endian layout. Verify the account and session independently.",
+  "Linux lastlog2":"One editable last-login entry per account in the main database. WAL changes are excluded. Check account reuse, session logs and the remote host separately.",
   "Linux systemd services":"Service file metadata only. Drop-ins, enabled state and execution are not inferred.",
   "Linux cron":"System cron entries. A configured schedule does not prove a run.",
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
+  "Windows network profiles":"Both profile clocks lack a UTC offset. A key last write can reflect other changes. Verify host and network independently. The profile name alone cannot identify a network or a user.",
+  "Windows shutdown clock":"ShutdownTime is a stored SYSTEM value. Check the hive view, host and nearby events. A shared key write can reflect other changes. The value alone cannot prove a clean shutdown.",
+  "Windows timezone settings":"Check the selected SYSTEM control set and hive view. A key last write cannot date a change. No timestamps were converted using this setting.",
+  "Linux timezone declaration":"The text setting can differ from the active timezone. No timestamps were converted using this declaration.",
   "Windows OS version":"Windows product labels can be stale. Verify the build numbers and UBR separately. A key timestamp cannot date installation.",
   "Linux OS release":"Compare declarations in /etc and /usr/lib separately. Verify the booted OS and check for containers.",
   "Linux hostname":"Static file setting. Question marks are unexpanded template characters. Check for overrides and containers.",
   "Windows computer names":"Check Select\\Current and the SYSTEM hive view. A shared key timestamp cannot date a rename. Verify the active name independently.",
   "macOS computer names":"Compare display, host and local host names separately. Confirm the active device with independent evidence.",
   "macOS system version":"Compare the product and build versions. Check the original volume before attributing the running system.",
+  "macOS Safari downloads":"Match dates by source and entry index. A finish time or matching byte counts cannot confirm a complete file. Full URLs, directory paths and bookmarks are omitted.",
   "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
-  "macOS quarantine":"Launch Services main database only. Check WAL coverage and corroborate file activity separately.",
+  "macOS privacy settings":"TCC main database only. The UTC time marks a row change. Settings do not prove effective permission or use. Check database scope and WAL separately.",
+  "macOS quarantine":"Launch Services main database only. Origin and data hosts come from separate URL fields. Check WAL coverage. Verify network activity, file receipt and execution independently.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
   "Memory observations":"Kernel banners can be cached copies. Verify the active kernel, capture, symbols and recorded clock. Task names may change. Linux TIDs can differ from PIDs. Verify PID reuse independently.",
@@ -212,7 +266,7 @@ function registryLogFields(logs){
 }
 function reviewSource(row){
   const label=row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
-    ["Registry services","Windows computer names","Windows OS version"].includes(row.kind)?"Main hive SHA-256":
+    ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":
     row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
   const fields={...row.event,...(row.kind==="Registry services"?row.service:{})};
   const details=Object.entries(fields).flatMap(([key,value])=>
@@ -220,7 +274,7 @@ function reviewSource(row){
   const clock=row.kind==="PowerShell transcripts"?Object.entries(row.clock || {}).map(([key,value])=>
     [key,evidenceValue(row.kind,key,value)]):[];
   const extra=row.kind==="Firewall records"?row.firewall:row.kind==="Memory observations"?row.memory:
-    row.kind==="Zone.Identifier"?row.zone:null;
+    row.kind==="Prefetch"?row.prefetch:row.kind==="Zone.Identifier"?row.zone:null;
   const transfer=row.kind==="Cloud transfers"?Object.entries(row.transfer || {}).flatMap(([key,value])=>
     key==="Year evidence" && Array.isArray(value)?value.map((v,i)=>[key+" "+(i+1),v]):[[key,value]]):[];
   const module=row.kind==="Memory observations" && row.action==="Memory module observed";
@@ -334,6 +388,19 @@ function serviceLabels(data){
   if(data.SubjectUserName) labels.push("Installing subject · "+data.SubjectUserName);
   return labels;
 }
+function journalContext(data){
+  const status=data["Time status"];
+  const clock=status==="Recorded UTC"?"Reception UTC":
+    status==="Outside UTC range"?"Reception outside UTC range":
+    ["Missing","Invalid","Repeated"].includes(status)?status+" reception time":"Unresolved reception time";
+  return [clock,data.Transport && "Transport "+esc(data.Transport)].filter(Boolean);
+}
+function apfsEntryContext(data){
+  const items=[];
+  if(data["Parent inode"]!=null) items.push("Parent inode "+esc(data["Parent inode"]));
+  if(data["Time status"]) items.push(esc(data["Time status"]));
+  return items;
+}
 function firewallContext(data){
   const items=[];
   if(data.Direction) items.push(esc(data.Direction));
@@ -343,6 +410,10 @@ function firewallContext(data){
   if(data["Local time status"]==="Outside UTC range") items.push("Outside UTC range");
   return items;
 }
+function ext4ClockContext(data){
+  if(data["Time status"]) return [esc(data["Time status"])];
+  return data.Precision==="seconds"?["Whole seconds"]:[];
+}
 function transferClockContext(data){
   const items=[];
   if(data["Recorded time"]) items.push("Client clock "+esc(data["Recorded time"]));
@@ -350,8 +421,42 @@ function transferClockContext(data){
   else if(data["Time status"]) items.push(esc(data["Time status"]));
   return items;
 }
+const ownerHint="Stored inode ownership only. A clock does not date ownership or identify an actor. Check the volume and namespace. Hard links and clocks repeat IDs. Older cases may lack owner fields.";
+const ownerError="Enter UID or GID followed by a decimal ID from 0 to 4294967294.";
+function validOwner(value){
+  const match=/^(?:UID|GID) +([0-9]{1,10})$/i.exec(value);
+  return !!match && Number(match[1])<4294967295;
+}
+function apfsInodeClock(row){
+  return row.kind==="macOS APFS metadata" && /^APFS (creation|modification|metadata change|access) time$/.test(row.action);
+}
+function apfsOwnerContext(data){
+  const labels=[];
+  for(const [label,raw] of [["Owner UID","UID bytes (+72)"],["Group GID","GID bytes (+76)"]]){
+    const n=data?.[label];
+    if(!Number.isInteger(n) || n<0 || n>=4294967295) continue;
+    const bytes=[0,8,16,24].map(shift=>((n>>>shift)&255).toString(16).padStart(2,"0")).join("");
+    if(data[raw]===bytes) labels.push(label+" "+n);
+  }
+  return labels.length?["Stored inode",...labels]:["Ownership unavailable"];
+}
+function ext4OwnerContext(data){
+  if(data?.["Creator OS code"]!==0) return ["Ownership unavailable"];
+  const labels=[];
+  for(const [name,lo,hi] of [["Owner UID","UID low (+2)","UID high (+120)"],
+                             ["Group GID","GID low (+24)","GID high (+122)"]]){
+    const value=data[name];
+    if(Number.isInteger(value) && value>=0 && value<4294967295 &&
+       data[lo]===value%65536 && data[hi]===Math.floor(value/65536)) labels.push(name+" "+value);
+  }
+  return labels.length?["Snapshot",...labels]:["Ownership unavailable"];
+}
+
 function memoryClockContext(data){
   const items=[];
+  if(data["CSV method"]==="lsof" && data.FD!=null){
+    items.push(esc(data.Platform),"FD "+esc(data.FD),"Open time unknown");
+  }
   if(data["Lifetime warning"]) items.push(esc(data["Lifetime warning"]));
   if(data.Direction) items.push("Direction · "+esc(data.Direction));
   for(const role of ["Creation","Load","Exit"]){
@@ -381,15 +486,49 @@ function srumContext(raw,action){
     parts.push("User SID "+esc(data.UserID));
   return parts;
 }
+function recentDocsLabels(data){
+  const status=data["MRU order"], pos=data["MRU position"], count=data["MRU slots"];
+  if(!status) return [];
+  const labels=[esc(data["RecentDocs list"] || "RecentDocs")];
+  if(status==="Listed" && Number.isInteger(pos) && Number.isInteger(count) &&
+     pos>=1 && pos<=count && count<=1024 && data["MRUListEx byte offset"]===4*(pos-1))
+    labels.push("MRU "+pos+" of "+count);
+  else labels.push(status==="Not listed"?"Outside MRU list":"Order unavailable");
+  if(data["MRU missing values"]) labels.push("Missing references");
+  return labels;
+}
 function browserExportWarning(filters){
+  if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Main database only.";
+  if(filters.kind==="macOS Safari downloads") return " Safari hosts and destination names can be sensitive.";
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
-  if(filters.kind==="macOS Safari history") return " Host names can be sensitive. Main database only.";
+  if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
+  if(["macOS Safari history","macOS quarantine"].includes(filters.kind)) return " Host names can be sensitive. Main database only.";
   if(filters.activity==="visit" || filters.kind==="Browser visits" || filters.kind==="Firefox Places")
     return " Browser records may include sensitive hosts, URLs and titles.";
   return "";
 }
+function lastlog2Labels(data){
+  return [data["PAM service"] && "PAM · "+data["PAM service"],data.Terminal,
+    data["Remote host"] && "Remote · "+data["Remote host"],data["Time status"],"Main database only"].filter(Boolean);
+}
+
+function quarantineLabels(data){
+  const labels=[];
+  for(const role of ["Origin","Data"]){
+    const host=data[role+" URL host"];
+    if(host) labels.push(role+" host · "+host);
+  }
+  if(!data["Quarantine rowid"]) labels.push("URL roles not indexed");
+  if(data["Time status"]) labels.push(data["Time status"]);
+  return labels;
+}
+function safariDownloadLabels(data){
+  return [data["Download index"]!=null && "Entry "+data["Download index"],
+    data["Host status"],data["Time status"],data["Entry clocks"]].filter(Boolean);
+}
 function browserLabels(kind,data){
+  if(kind==="macOS Safari downloads") return safariDownloadLabels(data).map(esc);
   const labels=[];
   if(kind==="macOS Safari history"){
     if(data["Host status"]) labels.push(esc(data["Host status"]));
@@ -403,6 +542,43 @@ function browserLabels(kind,data){
     labels.push(data["Download time status"],data["Redirect chain status"]);
   }
   return [...labels,data["History view"],data["History comparison"]].filter(Boolean).map(esc);
+}
+function packetLabels(d){
+  return [d["Capture block"],d.Interface && "Interface "+d.Interface,
+    d["Time status"] || (d["Ticks per second"]==="1000000000" && "Nanosecond clock")].filter(Boolean);
+}
+function privacyLabels(d){
+  return [d["Client bundle ID"] && d["TCC service"],d["Stored decision"] && "Stored · "+d["Stored decision"],
+    d["Client form"]!=="Bundle identifier" && d["Client form"],
+    d["Time status"]==="Row modified"?"Row modified":"Undated"].filter(Boolean);
+}
+function prefetchLabels(data){
+  return [data["Run slot"]!=null && "Slot "+data["Run slot"],
+    data["FILETIME status"]!=="Recorded UTC" && data["FILETIME status"],
+    data["Run count"]!=null && "Recorded count "+data["Run count"]].filter(Boolean).map(esc);
+}
+function profileEventLabels(data){
+  if(data.Category!=="Network profile") return [];
+  return [data["Profile GUID"] && "GUID "+data["Profile GUID"],
+    data["Category code"]!=null && "Category code "+data["Category code"],
+    data["Profile fields omitted"] && "Omitted · "+data["Profile fields omitted"]].filter(Boolean);
+}
+function networkProfileLabels(data){
+  return [["DateCreated","Created"],["DateLastConnected","Last connected"]].map(([key,label])=>{
+    const status=data[key+" status"];
+    const stamp=data[key];
+    if(!stamp) return label+" · "+(status || "Unavailable");
+    return label+" · "+String(stamp).replace(/^(\d{4}-\d\d-\d\d)T/,"$1 ")+" local"+(status==="Local · weekday mismatch"?" · weekday mismatch":"");
+  });
+}
+function timezoneKind(kind){
+  return kind==="Windows timezone settings" || kind==="Linux timezone declaration";
+}
+function timezoneLabels(d){
+  const labels=["Configuration only",d["Control set"] || d.Setting];
+  if(Number.isInteger(d["Bias (minutes)"])) labels.push("Base bias "+d["Bias (minutes)"]+" min");
+  if(d.DynamicDaylightTimeDisabled===1) labels.push("Dynamic daylight time disabled");
+  return labels.filter(Boolean);
 }
 function versionKind(kind){
   return ["Windows OS version","Linux OS release","macOS system version"].includes(kind);
@@ -419,13 +595,71 @@ function versionLabels(kind,d){
   return [d["Distribution ID"] && "ID "+d["Distribution ID"],version && "Version "+version,
     d["Version extra"],build && "Build "+build].filter(Boolean);
 }
+function auditLabels(data,target){
+  return [data["Record type"]!==target && data["Record type"],data["Audit serial"] && "Serial "+data["Audit serial"],
+    data["Audit node"] && "Node "+data["Audit node"],data.SourceIp && "Address "+data.SourceIp,
+    data["Account ID"] && "Account ID "+data["Account ID"],data["Time status"]].filter(Boolean);
+}
+function validUnixUid(text){
+  return typeof text==="string" && /^[0-9]{1,10}$/.test(text) && Number(text)<4294967295;
+}
+const uidError="Enter a decimal Unix UID from 0 to 4294967294.";
+function uidNotice(uid){
+  return "UID "+Number(uid)+" can be reused. Check the host, namespace and time before attributing activity. ";
+}
+function pidInTaskLabel(row,fields){
+  const label=row.historical_path || row.path;
+  return (row.action==="Linux memory task observed" && label==="Linux PID "+fields.PID+" · TID "+fields.TID) ||
+    (row.action==="macOS memory process observed" && label==="macOS PID "+fields.PID);
+}
+function uidContext(row,fields){
+  if(fields===undefined){
+    try{fields=JSON.parse(row.details);}catch{return [];}
+  }
+  const value=fields?.UID;
+  if(row.kind==="Linux authentication" && ["PAM session opened","PAM session closed"].includes(row.action))
+    return validUnixUid(value)?["PAM session UID "+value,
+      ...(typeof fields.Computer==="string" && fields.Computer.length<=255?["Host "+esc(fields.Computer)]:[])]:[];
+  if(!Number.isInteger(value) || value<0 || value>=4294967295) return [];
+  if(row.kind==="Linux lastlog" && row.action==="Last login slot recorded") return [esc(row.locator)];
+  if(row.kind!=="Memory observations") return [];
+  if(row.action==="macOS memory process observed" && fields.Platform==="macOS") return ["Process UID "+value];
+  if(row.action!=="Linux memory task observed" || fields.Platform!=="Linux") return [];
+  const labels=["Task UID "+value], effective=fields.EUID;
+  if(Number.isInteger(effective) && effective>=0 && effective<4294967295) labels.push("EUID "+effective);
+  return labels;
+}
+
 function eventLabel(e, related) {
   const status = pathLabels.get(e.path_status);
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
   const context = [];
   let logon = "", isLogon = false;
+  if(e.kind==="macOS privacy settings") context.push(...privacyLabels(JSON.parse(e.details)).map(esc));
+  const profile=e.kind==="Windows network profiles";
+  if(profile) context.push(...networkProfileLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="Windows shutdown clock"){
+    const d=JSON.parse(e.details);
+    context.push(...[d["Control set"],d["Time status"]].filter(Boolean).map(esc));
+  }
+  if(e.kind==="Linux Audit authentication") context.push(...auditLabels(JSON.parse(e.details),e.path).map(esc));
+  if(timezoneKind(e.kind)) context.push(...timezoneLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="Linux authentication" || e.kind==="Linux lastlog")
+    context.push(...uidContext(e));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
+  if(e.kind==="Packet capture") context.push(...packetLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
+  if(apfsInodeClock(e)){
+    try{context.push(...apfsOwnerContext(JSON.parse(e.details)));}
+    catch{context.push("Ownership unavailable");}
+  }
+  if(e.kind==="Linux ext4 metadata"){
+    try{const d=JSON.parse(e.details);context.push(...ext4ClockContext(d),...ext4OwnerContext(d));}
+    catch{context.push("Ownership unavailable");}
+  }
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
+  if(e.kind==="macOS APFS metadata" && e.action==="APFS directory entry added")
+    context.push(...apfsEntryContext(JSON.parse(e.details)));
   if(e.kind==="PowerShell transcripts") context.push(...transcriptContext(JSON.parse(e.details)));
   if(shortcutKind(e.kind)){
     const data=JSON.parse(e.details);
@@ -445,7 +679,9 @@ function eventLabel(e, related) {
     else if(data.ReferrerUrl) context.push("ReferrerUrl recorded");
     if(data["Attribute list SHA-256"]) context.push("Attribute list");
   }
-  if(browserKind(e.kind) || e.kind==="macOS Safari history") context.push(...browserLabels(e.kind,JSON.parse(e.details)));
+  if(e.kind==="macOS quarantine") context.push(...quarantineLabels(JSON.parse(e.details)).map(esc));
+  if(browserKind(e.kind) || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads") context.push(...browserLabels(e.kind,JSON.parse(e.details)));
+  if(e.kind==="Linux lastlog2") context.push(...lastlog2Labels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows events"){
     const a=JSON.parse(e.details);
     isLogon=securityLogon(a);
@@ -453,7 +689,7 @@ function eventLabel(e, related) {
     context.push(...networkLabels(a).map(esc),...processRoleLabels(a,e.path).map(esc),...serviceLabels(a).map(esc));
     const rdp=rdpServerCode(a);
     context.push(...logonContext(a).map(esc),...rdpLabels(a,e.path).map(esc));
-    if((isLogon || rdp || a.Category==="Task" || sysmonNetwork(a) || sysmonPair(a)) && a.Computer) context.push("Host "+esc(a.Computer));
+    if((isLogon || rdp || a.Category==="Task" || a.Category==="Network profile" || sysmonNetwork(a) || sysmonPair(a)) && a.Computer) context.push("Host "+esc(a.Computer));
     context.push("Event "+esc(a["Event ID"])+" · Record "+esc(exactRecordId(a,e.locator)));
     const user=isLogon ? a.TargetUserName : a.TargetUserName||a.User||a.SubjectUserName||a.AccountName;
     const ip=a.IpAddress||a.SourceIp||a.Address||a.ClientAddress;
@@ -461,6 +697,7 @@ function eventLabel(e, related) {
     if(ip && !rdp && !isLogon && !sysmonNetwork(a)) context.push(esc(ip));
     if(!logon && a.LogonType!=null) context.push("Logon type "+esc(a.LogonType));
     if(a.DestinationIp && !sysmonNetwork(a)) context.push("Destination "+esc(networkEndpoint(a.DestinationIp,a.DestinationPort)));
+    context.push(...profileEventLabels(a).map(esc));
     if(a.Category==="Task") context.push(...schedulerLabels(a).map(esc));
     if(a.Category==="Process" && a["Event ID"]===4688 && a.NewProcessId) context.push("New PID "+esc(a.NewProcessId));
     if(a.Category==="PowerShell" && a.Execution_ProcessID) context.push("Writer PID "+esc(a.Execution_ProcessID));
@@ -473,40 +710,50 @@ function eventLabel(e, related) {
   if(e.kind==="SRUM network usage") context.push(...srumContext(e.details,e.action));
   if(e.entity?.startsWith("registry:") || e.kind==="RecentDocs" || e.kind==="UserAssist"){
     const a=JSON.parse(e.details);
+    if(e.kind==="RecentDocs") context.push(...recentDocsLabels(a));
     if(a["Registry view"]) context.push(esc(a["Registry view"]));
     if(a["Hive comparison"]) context.push(esc(a["Hive comparison"]));
-    for(const key of ["Value name","Scope","Service name","Start mode","Profile SID","Manager","User SID","Target type","Publisher"]){
+    if(e.kind==="RecentDocs"){
+      if(a["Value name"]) context.push("Value "+esc(a["Value name"]));
+    }else for(const key of ["Value name","Scope","Service name","Start mode","Profile SID","Manager","User SID","Target type","Publisher"]){
       if(a[key] && a[key]!==e.path) context.push(esc(a[key]));
     }
   }
   if(e.kind==="Prefetch" || e.kind==="UserAssist"){
     const a=JSON.parse(e.details);
-    context.push("Count "+esc(a["Run count"]??a["Recorded count"]),esc(e.source));
+    if(e.kind==="Prefetch") context.push(...prefetchLabels(a));
+    else context.push("Count "+esc(a["Recorded count"]??a["Run count"]));
+    context.push(esc(e.source));
   }
   if(e.kind==="Memory observations"){
     const a=JSON.parse(e.details);
-    if(a.PID!=null) context.push("PID "+esc(a.PID));
+    if(a.PID!=null && !pidInTaskLabel(e,a)) context.push("PID "+esc(a.PID));
     if(a.PPID!=null) context.push("Parent PID "+esc(a.PPID));
     if(a["Session ID"]!=null) context.push("Session "+esc(a["Session ID"]));
     if(a["User name"]) context.push("Account context "+esc(a["User name"]));
     if(a.Owner) context.push("Owner "+esc(a.Owner));
     if(a.State) context.push(esc(a.State));
     if(a["File offset"]!=null) context.push("File offset "+esc(a["File offset"]));
-    context.push(...memoryClockContext(a));
+    context.push(...uidContext(e,a),...memoryClockContext(a));
     context.push(esc(e.source));
   }
   // A rename pair can also record a move. Keep the observed parent IDs visible
   // even when one of the parent paths is missing or ambiguous.
-  if (e.kind === "USN Journal" && e.action.includes("Rename")) {
-    const parent = JSON.parse(e.details)["Parent reference"];
-    if (parent) context.push("Parent "+esc(parent));
+  if(e.kind==="USN Journal" && (e.entity?.startsWith("usn3:") || e.action.includes("Rename"))){
+    const journal=JSON.parse(e.details);
+    const parent=journal["Parent ID bytes"] || journal["Parent reference"];
+    if(journal["USN version"]){
+      context.push("USN v"+esc(journal["USN version"]));
+      if(related) context.push(journal["ID status"]?"Ungrouped":"File "+esc(journal["File ID bytes"]));
+    }
+    if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && !isLogon && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && !shortcutKind(e.kind))
+  if (related && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
     '<small><bdi class="event-path">'+esc(e.historical_path || e.path)+'</bdi>'+
-    (context.length ? ' · '+context.join(" · ") : "")+'</small>';
+    (profile ? "<br>"+context.join("<br>") : context.length ? ' · '+context.join(" · ") : "")+'</small>';
 }
 let info, files=[], selected, mode="history", events=[], more=false, listRequest=0, eventRequest=0;
 async function api(route, params={}) {
@@ -554,22 +801,47 @@ function select(f) {
 }
 async function loadEvents(append=false){
   const request=++eventRequest;
+  const detail=$("detail");
+  const switching=detail.contains(document.activeElement) && document.activeElement.dataset.mode===mode;
+  if(!append){
+    // The selected file has already changed. Never leave the old records or
+    // export control actionable while the next history request is in flight.
+    events=[];
+    detail.innerHTML='<p class="empty" role="status">Loading file history…</p>';
+  }
   if(!selected) {
     $("detail").innerHTML='<p class="empty">Try a current or former filename, a folder path, or review evidence coverage.</p>';
     return;
   }
   const f=selected, related=mode==="related";
-  const batch=await api(mode,{id:f.id,offset:append?events.length:0});
+  let batch;
+  try{
+    batch=await api(mode,{id:f.id,offset:append?events.length:0});
+  }catch{
+    if(request!==eventRequest) return;
+    if(!append) detail.replaceChildren();
+    detail.querySelector(".historyError")?.remove();
+    const error=document.createElement("p");
+    error.className="warning historyError";
+    error.setAttribute("role","alert");
+    error.textContent=append?"Could not load more records. Try again.":
+      "Could not load this history. Select the file again to retry.";
+    detail.append(error);
+    return;
+  }
   if(request!==eventRequest) return;
   const start=append?events.length:0;
   events=append?events.concat(batch):batch;
   const ntfs=f.entity.startsWith("ntfs:"), memory=f.entity.startsWith("memory:");
   const inode=/^(apfs|ext4):\d+:\d+$/.test(f.entity);
-  const subtitle=memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
+  const journal=f.entity.startsWith("usn3:");
+  const subtitle=journal?esc(ident(f.entity)):memory?"Memory observation":ntfs ? "File reference "+esc(f.entity.slice(5))+" &nbsp;·&nbsp; "+num(f.n)+" records" : esc(f.path);
   const visit=f.entity.startsWith("visit:");
   const explanation=f.entity.startsWith("transcript:") && !related?hints["PowerShell transcripts"]:visit?"Same exact URL in a single History view. "+hints["Browser visits"]:memory?(related?"These records share a name or endpoint. Verify the capture, host and creation time before linking them.":hints["Memory observations"]):
     related?"These observations share a current or former name. Verify the path, volume and file reference before linking them.":
-    inode?esc(ident(f.entity))+" on one volume. Hard links may share these timestamps. Verify the path and source offsets.":
+    journal?(f.entity.includes(":row-")?"The stored file ID is unusable. This observation is separate.":
+      "Same 128-bit file ID in one journal. Names may change. Verify the parent ID and source before linking records."):
+    inode?esc(ident(f.entity))+" on one volume. Hard links share inode clocks. Check each name and parent separately.":
     f.entity.startsWith("artifact:")?"One source observation. Check the original record and corroborate related activity.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("zone:")?hints["Zone.Identifier"]:
@@ -584,15 +856,13 @@ async function loadEvents(append=false){
   html+=eventHTML(events,related);
   if(!events.length) html+='<p class="empty">No other records share these names.</p>';
   if(batch.length===100) html+='<button class="more" id="older">Show more records ↓</button>';
-  const detail=$("detail"), active=document.activeElement;
-  const paging=append && active===$("older");
-  const switching=detail.contains(active) && active.dataset.mode===mode;
+  const paging=append && document.activeElement===$("older");
   detail.innerHTML=html;
   if(paging){
     const next=detail.querySelector('[data-record="'+Math.min(start,events.length-1)+'"]');
     next?.focus({preventScroll:true});
     next?.scrollIntoView({block:"center"});
-  }else if(switching){
+  }else if(switching && document.activeElement===document.body && !$("explorer").hidden){
     detail.querySelector(".tabs .active")?.focus();
   }
 }
@@ -616,7 +886,20 @@ function eventTime(value){
   return '<time datetime="'+esc(value)+'" title="'+esc(value)+'" aria-label="'+esc(value)+'">'+
     esc(clock.slice(0,8))+(clock.length>8?'<small>'+esc(clock.slice(8))+'</small>':"")+'</time>';
 }
-function eventHTML(records,related){
+function validHostLabel(text){
+  if(typeof text!=="string" || !/^[A-Za-z0-9._-]{1,254}$/.test(text) || !/[A-Za-z]/.test(text)) return false;
+  const name=text.replace(/\.$/,""), parts=name.split(".");
+  return name.length<=253 && !["unknown","localhost","localhost6","ip6-localhost","none","null","unspecified"].includes(parts[0].toLowerCase()) &&
+    parts.every(part=>/^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?$/.test(part));
+}
+function hostLabelCaption(row){
+  const data=JSON.parse(row.details);
+  if(row.kind==="Windows events") return "Event computer · "+esc(data.Computer);
+  if(row.kind==="PowerShell transcripts") return "Transcript machine · "+esc(data.Machine);
+  if(row.kind==="Linux authentication") return "Authentication log · "+esc(data.Computer);
+  return "Configuration · "+esc(data["Name role"]);
+}
+function eventHTML(records,related,hostLabel=false){
   let html="";
   let previous="";
   for (const [i,e] of records.entries()) {
@@ -630,6 +913,7 @@ function eventHTML(records,related){
       e.action.includes("Rename")?"blue":!e.time?"grey":"";
     html+='<button class="event '+tone+'" data-record="'+i+'">'+eventTime(e.time)+
       '<span class="track"></span><span class="action">'+eventLabel(e,related)+
+      (hostLabel?'<small>'+hostLabelCaption(e)+'</small>':"")+
       '</span><span class="tag">'+esc(e.kind)+
       '</span><span class="arrow">›</span></button>';
   }
@@ -646,6 +930,10 @@ function evidenceValue(kind,key,value) {
   }
   return typeof value==="object"?JSON.stringify(value):value;
 }
+function evidenceText(kind,key,value){
+  // Give narrow dialogs a wrap point without adding characters to copied timestamps.
+  return esc(evidenceValue(kind,key,value)).replace(/^(\d{4}-\d\d-\d\d)(?=T\d\d:\d\d:\d\d)/,"$1<wbr>");
+}
 // Keep both values even when an event also contains a field named "Source".
 function evidenceDetails(container, row, data, caseLabel) {
   const taskTriggers=row.kind==="Task definitions" ? window.taskTriggerGroups?.(data) || [] : [];
@@ -661,6 +949,35 @@ function evidenceDetails(container, row, data, caseLabel) {
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
   const special=[];
+  if(row.kind==="RecentDocs" && data["MRU order"]){
+    hint="Position 1 is most recent within this key. The shared key time cannot date a reference or prove a file was opened.";
+    special.push(["RecentDocs order",["RecentDocs list","Value name","MRU order","MRU position","MRU slots",
+      "MRU missing values","MRUListEx value","MRUListEx byte offset","Key last write (shared)",
+      "Key last write FILETIME","Key last write FILETIME status"]]);
+  }
+  if(row.kind==="macOS Safari downloads"){
+    special.push(["Download entry",["Download index","Web host","Scheme","Host status","Destination name",
+                  "Progress bytes","Expected bytes"]],
+                 ["Entry clock",["Clock key","Recorded timestamp","Precision","Time basis","Date bits",
+                  "Time status","Entry clocks","Encoding","Context"]]);
+  }
+  if(row.kind==="Linux Audit authentication"){
+    special.push(["Audit result",["Record type","Audit result","Audit node","SourceIp","User","Account encoding","Account ID"]],
+                 ["Record clock",["Recorded timestamp","Recorded precision","Time basis","Time status","Audit serial"]],
+                 ["Reported identifiers",["Log PID","Audit UID","Login UID","Audit session","Context"]]);
+  }
+  if(row.kind==="Linux ext4 metadata"){
+    hint="Inode clocks can be shared by hard links. Verify the generation and volume. Field offsets start at the inode byte offset. Precision cannot establish clock accuracy.";
+    special.push(["Inode clock",["Time status","Recorded timestamp","Precision","Time basis","Unix seconds","Nanoseconds"]],
+                 ["On-disk clock words",["Inode byte offset","i_extra_isize","Seconds offset in inode","Seconds word",
+                                         "Extra offset in inode","Extra word","Epoch bits"]]);
+  }
+  if(row.kind==="Windows network profiles"){
+    special.push(["Recorded profile clocks",["Time basis","DateCreated","DateCreated status","DateCreated SYSTEMTIME",
+                                            "DateLastConnected","DateLastConnected status","DateLastConnected SYSTEMTIME"]],
+                 ["SOFTWARE key",["Registry key","Value names","Key last write FILETIME","Key last write (UTC)",
+                                  "Key last write FILETIME status"]]);
+  }
   const scheduler=row.kind==="Windows events" && schedulerCode(data);
   if(scheduler){
     if(["107","108","109","110","118","119","153","322","324","325"].includes(scheduler))
@@ -687,6 +1004,11 @@ function evidenceDetails(container, row, data, caseLabel) {
                  ["Requesting subject",["SubjectUserName","SubjectDomainName","SubjectUserSid","SubjectLogonId"]],
                  ["Unsupported session fields",["TargetLogonId","TargetLinkedLogonId","LogonId"]]);
   }
+  if(row.kind==="Windows events" && data.Category==="Network profile"){
+    hint="UTC comes from the event log. Compare the GUID with local Registry snapshots. This event alone cannot establish Internet access, a user or a session duration.";
+    special.push(["Recorded network profile",["Network name","Profile GUID","Category code","Type code",
+                  "State code","Profile fields omitted"]]);
+  }
   if(row.kind==="Windows events" && data.Category==="Service"){
     hint="Compare the reported service name and display label separately. Configuration, state or a failed request alone cannot identify a process or prove persistence.";
     special.push(["Service record",["ServiceName","Service display name","Service executable","ServiceType",
@@ -708,11 +1030,25 @@ function evidenceDetails(container, row, data, caseLabel) {
                  ["Target process",["TargetImage","TargetProcessId","TargetProcessGuid","TargetUser"]],
                  ["Reported operation",["GrantedAccess","Sysmon fields omitted"]]);
   }
+  if(row.kind==="macOS APFS metadata" && row.action==="APFS directory entry added"){
+    hint="This clock belongs to one name in its parent directory. It cannot prove file creation, a move or execution. Offsets and the source hash refer to the shared APFS container.";
+    special.push(["Directory entry clock",["Time status","Recorded timestamp","Time basis","Precision","Clock field",
+                  "Directory time (raw)","Unix seconds","Nanoseconds"]],
+                 ["Directory record",["Parent inode","Inode","Directory entry offset","Clock byte offset",
+                  "Filesystem UUID","Container UUID","Checkpoint XID","Volume XID"]]);
+  }
   if(row.kind==="Cloud transfers"){
     special.push(["Client clock and year evidence",["Recorded time","Time precision","Time status",
                                                    "Time basis","Inferred year","Year evidence"]]);
   }
   if(row.kind==="Memory observations"){
+    if(row.action==="Memory descriptor observed"){
+      special.push(["Descriptor snapshot",["Platform","Task name","PID","TID","FD","Device","Inode","Inode type",
+        "File mode","Size (bytes)","Context"]]);
+      special.push(["Inode times",["changed","modified","accessed"].flatMap(k=>[
+        "Recorded inode "+k,"Inode "+k+" (UTC)","Inode "+k+" time status"])]);
+    }
+    special.push(["CSV location",["CSV first line","CSV last line","CSV byte offset","CSV row bytes"]]);
     special.push(["CSV timestamps",["Time basis","Recorded creation","Created (UTC)","Creation time status",
                                    "Recorded load","Loaded (UTC)","Load time status",
                                    "Recorded exit","Exited (UTC)","Exit time status","Lifetime warning"]]);
@@ -744,6 +1080,11 @@ function evidenceDetails(container, row, data, caseLabel) {
     }
     special.push(["Threat and resource",["Threat Name","Threat ID","Severity Name","Category Name","Resource type","Path",
                   "Resource process ID","Resource process start (raw)","Process Name","Defender fields omitted"]]);
+  }
+  if(row.kind==="macOS quarantine"){
+    special.push(["Quarantine URL fields",["Origin URL host","Origin URL scheme","Origin URL status",
+      "Data URL host","Data URL scheme","Data URL status"]]);
+    special.push(["Quarantine clock",["Time basis","Recorded timestamp","Clock storage","Date bits","Time status"]]);
   }
   const shown=new Set(special.flatMap(([,keys])=>keys));
   const registry = row.entity?.startsWith("registry:");
@@ -803,7 +1144,14 @@ function evidenceDetails(container, row, data, caseLabel) {
       }
     }
   }
-  const subject = transcript ? [] : row.kind==="Windows OS version" ?
+  const subject = transcript || row.kind==="macOS Safari downloads" || row.kind==="Linux Audit authentication" ? [] : row.kind==="Windows network profiles" ?
+    ["ProfileName","Profile GUID","Category code"].map(key=>[key,data[key]]) : row.kind==="Windows shutdown clock" ?
+    ["Time status","FILETIME","Value bytes (hex)","Time basis","Data offset in hive view","Registry key",
+      "Value name","Select Current","Control set","Key last write (UTC)","Key last write FILETIME"].map(key=>[key,data[key]]) :
+    timezoneKind(row.kind) ?
+    ["Declared timezone","Setting","Control set","Registry key","Key last write (UTC)","Byte offset",
+      "Bias (minutes)","StandardBias (minutes)","DaylightBias (minutes)","ActiveTimeBias (minutes)",
+      "Bias convention","DynamicDaylightTimeDisabled"].map(key=>[key,data[key]]) : row.kind==="Windows OS version" ?
     ["ProductName","DisplayVersion","EditionID","InstallationType","CurrentBuild","CurrentBuildNumber","UBR",
       "Registry key","Value names"].map(key=>[key,data[key]]) : row.kind==="Windows computer names" ? [
     ["Configured name",row.path],["Name role",data["Name role"]],["Control set",data["Control set"]],
@@ -837,7 +1185,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
-  if(row.kind==="Windows OS version") subject.forEach(([key])=>shown.add(key));
+  if(timezoneKind(row.kind) || ["Windows OS version","Windows network profiles","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
   const combined=row.case_index!=null;
   const groups=[
     ["Main hive and replay",differences],
@@ -871,9 +1219,10 @@ function evidenceDetails(container, row, data, caseLabel) {
       ...registryLogFields(data["Applied Registry logs"])
     ]:[]],
     ["Source and verification",[
+      ["Case source ID",typeof row.source_id==="string" || Number.isSafeInteger(row.source_id)?row.source_id:null],
       ["Source",row.source], ["Record locator",row.locator],
       [browser?"Main database SHA-256":zone?"Stream SHA-256":
-        ["Registry services","Windows computer names","Windows OS version"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
+        ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
   container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+
@@ -883,7 +1232,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       const entries=pairs.filter(([,value])=>value!=null).map(([k,v])=>{
         const digest=(browser || zone || shortcut) && k.endsWith("SHA-256") && /^[0-9a-f]{64}$/i.test(v);
         return '<div><dt><bdi>'+esc(k)+'</bdi></dt><dd><bdi'+(digest?' class="historyDigest"':"")+'>'+
-          esc(evidenceValue(row.kind,k,v))+'</bdi></dd></div>';
+          evidenceText(row.kind,k,v)+'</bdi></dd></div>';
       });
       return entries.length?'<section class="recordGroup"><h3>'+esc(title)+'</h3><dl>'+entries.join("")+'</dl></section>':"";
     }).join("");
@@ -917,8 +1266,9 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const declaration=versionKind(e.kind) || ["Windows computer names","Linux hostname","macOS computer names"].includes(e.kind);
-  let program=e.action==="Shortcut icon reference" || declaration?null:e.path;
+  const nonFile=timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+    "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
+  let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
     program=details.NewProcessName || details.Image;
   else if(e.kind==="Windows events" && e.action==="Task process created" && details["Event ID"]===129 &&
@@ -926,8 +1276,8 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     program=details.Path;
   else if(e.kind==="Task definitions")
     program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
-  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" ||
-          details.Category==="Task") program=null;
+  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" ||
+          details.Category==="Task" || details.Category==="Network profile") program=null;
   else if(e.kind==="Registry services" || e.kind==="Registry startup")
     program=details["Image path"] || details["Service DLL"];
   else if(!["Prefetch","PCA launches","UserAssist","BAM/DAM","Amcache"].includes(e.kind) &&
@@ -995,7 +1345,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=declaration || e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
+  $("pivot").hidden=nonFile || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";
@@ -1013,6 +1363,8 @@ function imageDetails(image) {
   panel.hidden = !image;
   if (!image) return;
   const parts = image.parts ?? [];
+  const verify=(part,label)=>$("cases").hidden?"":'<button type="button" class="diskVerify" data-disk-input="'+
+    part+'">'+label+'</button>';
   const warnings = image.warnings ?? [];
   const bytes = n => n == null ? "Unknown" : esc(num(n))+" bytes";
   const facts = {
@@ -1042,8 +1394,9 @@ function imageDetails(image) {
     '<small>'+esc(image.filesystem||"NTFS")+' volume '+esc(image.volume)+' · '+bytes(image.size)+'</small></span>'+
     '<span class="parts-count">'+num(parts.length)+(parts.length===1?" input file":" input files")+'</span></summary>'+
     '<div class="sources"><dl>'+Object.entries(facts).map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join("")+'</dl>'+
-    parts.map(p=>'<div><strong>'+esc(p.name)+'</strong> · '+bytes(p.bytes)+
-      '<code>SHA-256 &nbsp;'+esc(p.sha256)+'</code></div>').join("")+'</div></details>'+
+    (image.member?verify("member","Verify extracted member…"):"")+
+    parts.map((p,i)=>'<div><strong><bdi>'+esc(p.name)+'</bdi></strong> · '+bytes(p.bytes)+
+      '<code>SHA-256 &nbsp;'+esc(p.sha256)+'</code>'+verify(i+1,"Verify input "+(i+1)+"…")+'</div>').join("")+'</div></details>'+
     warnings.map(w=>'<p class="notice">'+esc(w)+'</p>').join("");
 }
 function pathReport(counts) {
@@ -1093,17 +1446,20 @@ function browserInventory(s,issues){
   return '<article class="historyInventory"><div class="historyHeading"><strong><bdi>'+path+'</bdi></strong>'+profile+'</div>'+
     '<div class="historyState">'+historyView(r)+' · '+num(s.n)+(s.n===1?" record":" records")+'</div>'+
     (r?.reason && !issues.includes(esc(r.reason))?'<p>'+esc(r.reason)+'</p>':"")+issues+
-    historyComparison(r?.comparison)+
+    historyComparison(r?.comparison)+sourceReview(s)+
     '<details><summary>Source files and SHA-256</summary><dl class="historyFacts">'+
     (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
 }
 function sourceClockCoverage(s){
-  const clock=s.transcript_clock || s.transfer_clock || s.firewall_clock;
+  const clock=s.packet_clock || s.transcript_clock || s.transfer_clock || s.firewall_clock || s.journal_clock;
   if(!clock?.basis || !clock.counts) return "";
   const {basis,counts}=clock;
   const policy=[basis["Time basis"],basis["IANA zone"],basis["Timezone database"],basis["UTC offset"]]
     .filter(Boolean).map(esc).join(" · ");
   const statuses=["Unique","Fixed offset","Undated","Ambiguous","Skipped","Outside UTC range",
+    "Recorded UTC","Missing","Repeated","Invalid",
+    "Exact UTC","No timestamp in simple packet block","Invalid or ambiguous interface options",
+    "Fraction outside recorded second","Not an exact nanosecond",
     "Inferred UTC","No same-day reference","Insufficient independent references","Conflicting years"]
     .filter(key=>Number.isSafeInteger(counts[key]) && counts[key]>0);
   if(statuses.reduce((n,key)=>n+counts[key],0)!==s.n)
@@ -1111,19 +1467,85 @@ function sourceClockCoverage(s){
   return '<p class="clockBasis">'+policy+'</p><ul class="clockCounts" aria-label="Records by clock status">'+statuses.map(key=>
     '<li>'+key+' <strong>'+num(counts[key])+'</strong></li>').join("")+'</ul>';
 }
+function memoryCSVReport(s){
+  const r=s.memory_csv;
+  if(!r || s.kind!=="Memory observations") return "";
+  const counters=[["Indexed",r.indexed],["Oversized",r.oversized],["Invalid",r.invalid],["Excluded",r.excluded]];
+  const complete=r.status==="End of file";
+  if(!counters.every(([,n])=>Number.isSafeInteger(n) && n>=0) || r.indexed!==s.n ||
+     !Number.isSafeInteger(s.bytes) || s.bytes<0 || !Number.isSafeInteger(r.next_line) || r.next_line<1 || typeof r.status!=="string" ||
+     typeof r.next_byte!=="string" || !/^\d{1,19}$/.test(r.next_byte) || BigInt(r.next_byte)>BigInt(s.bytes) ||
+     (complete && r.next_byte!==String(s.bytes)))
+    return '<p class="warning">CSV coverage is inconsistent. Check the original export.</p>';
+  const label=complete?"Reached end of CSV":esc(r.status)+" · stopped at line "+num(r.next_line)+" · byte "+r.next_byte;
+  const action=s.n && Number.isSafeInteger(s.id) && s.id>0?
+    '<button type="button" data-memory-source="'+s.id+'" aria-label="Review indexed rows for '+esc(s.path)+'">Review indexed rows ›</button>':"";
+  return '<div class="memoryCSV"><strong>'+label+'</strong>'+
+    '<ul class="clockCounts" aria-label="CSV data rows">'+counters.map(([k,n])=>
+      '<li>'+k+' <strong>'+num(n)+'</strong></li>').join("")+'</ul>'+
+    '<p>Lines start at 1. Byte offsets start at 0 in the CSV, separate from memory addresses.</p>'+action+'</div>';
+}
+function minidumpSystem(report){
+  if(typeof report?.Layout!=="string" || !report.Layout.startsWith("Minidump · ")) return "";
+  const info=report.SystemInfoStream;
+  const note=text=>'<p class="dumpSystem">'+text+'</p>';
+  if(!info) return note("System information was not indexed in this case.");
+  if(info.status==="Absent") return note("No SystemInfoStream in the directory.");
+  if(info.status==="Multiple streams") return note('<strong class="warning">'+esc(String(info.count))+
+    ' system streams. No system selected.</strong>');
+  const field=value=>esc(String(value));
+  const line=(...items)=>'<code>'+items.map(text=>'<span>'+text+'</span>').join("")+'</code>';
+  const locator=line("Directory entry offset "+field(info.directory_offset),
+    "Stream offset "+field(info.stream_offset),field(info.stream_bytes)+" bytes");
+  if(info.status==="Short stream") return note('<strong class="warning">Short SystemInfoStream. System unknown.</strong>'+locator);
+  if(info.status!=="Recorded") return note("Unrecognized system information. Verify the source.");
+  return note('<strong>Reported system · '+field(info.architecture)+' · OS '+field(info.major)+'.'+
+    field(info.minor)+' build '+field(info.build)+'</strong>'+
+    line("Architecture code "+field(info.architecture_code),"Processors "+field(info.processors),
+      "Product type "+field(info.product_type),"Platform ID "+field(info.platform_id))+locator);
+}
+function coverageValue(value){
+  if(typeof value==="string" && /^[0-9a-f]{64}$/i.test(value))
+    return '<bdi class="coverageHash">'+value.match(/.{16}/g).join("<wbr>")+'</bdi>';
+  return esc(String(value));
+}
+function gzipSource(s){
+  return typeof s.path==="string" && s.path.endsWith(".gz") &&
+    ["Linux authentication","Linux login accounting","Linux dpkg history"].includes(s.kind);
+}
+function canReviewSource(s){
+  if(!s.n) return false;
+  if(Number.isSafeInteger(s.id)) return s.id>0;
+  return typeof s.id==="string" && /^[1-9][0-9]{15,18}$/.test(s.id) &&
+    BigInt(s.id)>=2n**53n && BigInt(s.id)<2n**63n;
+}
+function sourceReview(s){
+  if(!canReviewSource(s)) return "";
+  return '<button type="button" class="sourceReview" data-review-source="'+s.id+
+    '" aria-label="Review source '+s.id+' in Case timeline · '+esc(s.path)+'">Review source '+s.id+' ›</button>';
+}
 function coverageSource(s){
-  if(s.memory_run || ["PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  const gzip=gzipSource(s);
+  if(gzip || s.memory_csv || s.memory_map_error || s.memory_run || ["Packet capture","Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
-    const sourceClass=s.memory_run?"clockSource memorySource":
+    const sourceClass=gzip?"clockSource gzipSource":s.memory_csv || s.memory_map_error || s.memory_run?"clockSource memorySource":
+      s.kind==="Linux journal export"?"clockSource journalSource":
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
-    const report=s.memory_run?Object.entries(s.memory_run).map(([label,value])=>
-      '<code>'+esc(label)+' · '+esc(String(value))+'</code>').join(""):sourceClockCoverage(s);
+    const report=gzip?'<p class="clockBasis">Size and SHA-256 cover the gzip file. Byte offsets refer to the decoded log.</p>':
+      s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream").map(([label,value])=>
+      '<code>'+esc(label)+' · '+coverageValue(value)+'</code>').join(""):sourceClockCoverage(s);
     return '<div class="'+sourceClass+'"><span><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
-      ' bytes</span><code>SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+
-      (map?memoryMapControls(s.memory_run["Address role"])+'<div class="mapMetrics">'+report+'</div>':report)+
+      ' bytes</span><code>SHA-256 '+coverageValue(s.sha256 || "Unavailable")+'</code>'+
+      (s.flat_input?captureCheckControls(null):"")+
+      (s.memory_map_error?'<p class="warning mapError" role="alert">Memory map unavailable. The saved index or report '+
+        'failed validation. Check the original capture and case before relying on addresses. '+
+        'Reimport into a separate case to rebuild the map.</p>':"")+
+      memoryCSVReport(s)+(map?minidumpSystem(s.memory_run)+memoryMapControls(s.memory_run["Address role"])+
+        '<div class="mapMetrics">'+report+'</div>':report)+
+      (s.memory_csv?"":sourceReview(s))+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
         (s.issues>warnings.length?' · first '+num(warnings.length)+' shown':'')+'</p>'+
         '<ul class="warning">'+warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>':"")+'</div>';
@@ -1134,13 +1556,13 @@ function coverageSource(s){
   if(s.kind==="Zone.Identifier"){
     return '<div><bdi>'+esc(s.path)+'</bdi> · '+(s.n?"Parsed":"No record")+
       (s.bytes==null?"":" · "+num(s.bytes)+" bytes")+
-      '<code>Stream SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+issues+'</div>';
+      '<code>Stream SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+sourceReview(s)+issues+'</div>';
   }
   if(s.registry && window.registryHiveDetails){
-    return '<section class="hiveInventory">'+window.registryHiveDetails(s)+issues+'</section>';
+    return '<section class="hiveInventory">'+window.registryHiveDetails(s)+sourceReview(s)+issues+'</section>';
   }
-  return '<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+' records · '+num(s.bytes||0)+
-    ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+issues+'</div>';
+  return '<div><strong>'+esc(s.path)+'</strong> · '+num(s.n)+(s.n===1?' record · ':' records · ')+num(s.bytes||0)+
+    ' bytes<code>SHA-256 &nbsp;'+esc(s.sha256)+'</code>'+sourceReview(s)+issues+'</div>';
 }
 // Each mark is a separate source. Paginate the digests even when an image
 // has thousands of streams so the case summary stays inexpensive to render.
@@ -1174,6 +1596,16 @@ $("families").addEventListener("click",event=>{
   control?.focus({preventScroll:true});
   holder.scrollTop=0;
 });
+function coverageReferences(span,sources){
+  if(!span?.first) return "";
+  const cite=(point,label)=>{
+    const source=point.source_id && sources.find(s=>s.id===point.source_id);
+    const reference=source?"Source "+esc(point.source_id)+" · <bdi>"+esc(source.path)+"</bdi>":"Source ID unavailable";
+    const tie=point.inputs>1?" · "+num(point.inputs)+" inputs tied":"";
+    return "<dt>"+label+" · UTC</dt><dd>"+reviewTime(point.time)+"<br>"+reference+tie+"</dd>";
+  };
+  return '<dl class="coverageRefs">'+cite(span.first,"First")+cite(span.last,"Last")+"</dl>";
+}
 function folderScan(notes,counts,sources){
   $("folderScan").hidden=!notes;
   if(!notes) return;
@@ -1202,24 +1634,28 @@ function coverage(){
     const sources=loaded.filter(s=>s.kind===k);
     const n=sources.reduce((a,s)=>a+s.n,0), errors=sources.reduce((a,s)=>a+s.issues,0);
     const mapped=sources.find(s=>s.memory_run?.Segments)?.memory_run;
-    const label=!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":mapped?"Mapped":"No records";
-    const hint=mapped && !n?"Review the declared ranges below. Gaps may contain memory omitted from the file.":hints[k];
-    const dates=sources.filter(s=>s.first);
-    // The terminal Z sorts after digits. Compare only the UTC digits so
-    // a seven-digit tick sorts before its nanosecond successors.
-    const compareUTC=(a,b)=>a.slice(0,-1)<b.slice(0,-1)?-1:a===b?0:1;
-    const range=dates.length?"<time>"+reviewTime(dates.map(s=>s.first).sort(compareUTC)[0])+"</time> → <time>"+
-      reviewTime(dates.map(s=>s.last).sort(compareUTC).pop())+"</time>":
-      n?"Snapshot or undated reference":mapped?esc(mapped.Layout):"No dated records";
+    const failedMap=sources.some(s=>s.memory_map_error);
+    const label=failedMap?"Check map":!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":mapped?"Mapped":"No records";
+    const hint=failedMap?"Map lookup and export are unavailable. Review other observations independently.":mapped && !n?"Review the declared ranges below. Gaps may contain memory omitted from the file.":hints[k];
+    const span=info.coverage_ranges?.[k];
+    const warning=span?.unverified_inputs?'<span class="warning">Unverified time ranges excluded · '+
+      num(span.unverified_inputs)+'</span>':"";
+    const range=span?.first?"<time>"+reviewTime(span.first.time)+"</time> → <time>"+
+      reviewTime(span.last.time)+"</time>"+warning:
+      warning || (n?"Snapshot or undated reference":mapped?esc(mapped.Layout):"No dated records");
     const total=mapped && !n?num(mapped.Segments)+(mapped.Segments===1?" segment":" segments"):
       num(n)+(n===1?" record":" records");
-    return '<details'+(mapped?' class="mappedFamily"':'')+'><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
+    const rotations=sources.some(gzipSource);
+    const scroll=rotations && sources.length>3?' tabindex="0" role="region" aria-label="'+esc(k)+' sources"':'';
+    return '<details'+(mapped || failedMap?' class="mappedFamily"':'')+'><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
       '<span class="total">'+total+'</span><span class="badge '+(["Parsed","Mapped"].includes(label)?"ok":"")+'">'+label+
-      '</span></summary><div class="sources'+(browserKind(k)?' historySources':'')+'"><p>'+esc(hint)+'</p>'+
+      '</span></summary><div class="sources'+(rotations?' gzipSources':browserKind(k)?' historySources':'')+'"'+scroll+'><p>'+esc(hint)+'</p>'+
       (n && shortcutKind(k)?'<div class="originTop"><button type="button" data-link-review="'+esc(k)+'" aria-label="Review in timeline · '+esc(k)+'">Review in timeline ›</button></div>':"")+
+      coverageReferences(span,sources)+
       (sources.length?(k==="Zone.Identifier"?zoneInventory(sources,n):sources.map(coverageSource).join("")):
         '<p>No matching artifact collected. Absence of activity cannot be inferred.</p>')+'</div></details>';
   }).join("");
+  setupCaptureCheck();
   assess();
 }
 function assess(){
@@ -1329,7 +1765,7 @@ async function init(){
   $("stats").textContent=num(info.files)+" groups · "+num(info.sources.reduce((a,s)=>a+s.n,0))+" records";
   coverage();
   if(!info.files && !location.hash && $("history").classList.contains("active")){
-    const map=$("families").querySelector(".memoryMap");
+    const map=$("families").querySelector(".memoryMap, .mapError");
     if(map){
       page("coverage");
       const family=map.closest("details");

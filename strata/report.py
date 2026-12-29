@@ -4,10 +4,24 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
+from . import prefetch
+
 
 _LIMITS = {
+    "Windows network profiles": "Local profile clocks have no UTC offset. The key last write can reflect other changes. "
+                                "Matching labels alone cannot identify a network, computer or user.",
+    "Windows shutdown clock": "One stored SYSTEM value. Verify the hive view and computer independently. "
+                              "The clock cannot establish a clean shutdown or identify the next boot.",
+    "macOS quarantine": "Launch Services main database only. Verify file receipt, network activity and execution "
+                        "independently. Origin and data hosts can differ.",
+    "Linux Audit authentication": "A reported authentication or login result cannot establish a completed session. "
+                                  "Verify the node, clock and account against independent sources.",
+    "macOS Safari downloads": "List entries can have separate added and finished clocks. Verify file contents, transfer "
+                               "outcome and any subsequent activity independently.",
     "Windows OS version": "A Windows product label can be stale. Check the build values and hive view. "
                           "The shared key last write cannot date installation.",
+    "Windows timezone settings": "Verify the SYSTEM hive view. A shared key time cannot date a timezone change.",
+    "Linux timezone declaration": "This text file can be stale. Verify the active timezone independently.",
     "Windows computer names": "A SYSTEM key timestamp can reflect other changes. Verify the hive view, "
                               "the active name and any rename independently.",
     "BAM/DAM": "SID-associated activity can reflect process start or exit. A package identifier cannot establish a file path.",
@@ -18,10 +32,11 @@ _LIMITS = {
     "Amcache": "Inventory supports recorded file presence. The key time cannot date a launch. Large-file hashes may cover only a prefix.",
     "SRUM network usage": "Intervals aggregate traffic. They cannot identify the files or prove receipt. ESE logs were not replayed.",
     "UserAssist": "Explorer activity in a profile. Check for corroborating process creation records.",
-    "Prefetch": "Limited execution slots. A referenced path requires corroboration. A Prefetch hash is not a file digest.",
+    "Prefetch": "Undated metadata cannot establish a run time. A run count can exceed the retained slots. A referenced path requires corroboration. A Prefetch hash is not a file digest.",
     "PCA launches": "Compatibility assistant path and time. Corroborate user context independently.",
     "Memory observations": "A kernel banner may be a cached copy. Check Volatility symbols, capture time, host and PID reuse. "
-                           "An endpoint alone cannot establish direction or completion.",
+                           "An endpoint alone cannot establish direction or completion. Descriptor and File handle "
+                           "observations cannot date an open, read or write.",
     "Windows events": "Selected Windows logs and event IDs only. Corroborate the host, session, account and logon type before attributing an action.",
     "USN Journal": "A record can combine several reasons. A close flag alone cannot establish user activity.",
     "MFT": "A file record is a snapshot. Its timestamps cannot establish when a deletion occurred.",
@@ -31,7 +46,7 @@ _LIMITS = {
     "Cloud transfers": "A client completion entry describes the recorded transfer. Confirm the date basis, file contents and recipient independently.",
     "Shortcuts": "Times belong to the recorded target. A tracker match alone cannot prove movement or execution.",
     "Jump Lists": "A DestList time dates an entry modification. Confirm any use of the target with independent evidence.",
-    "RecentDocs": "The Registry key shares its last-write time across entries. Individual references are undated.",
+    "RecentDocs": "MRU positions apply only within one key. Its shared time cannot date a reference or prove a file was opened.",
     "Browser visits": "History can include redirects, imported or synced visits. A URL or page title alone "
                       "cannot establish a local connection, user intent or download.",
     "Browser downloads": "The event time records the download start. Check the recorded state and corroborate "
@@ -42,7 +57,7 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
-    if kind in ("Registry services", "Windows computer names", "Windows OS version"):
+    if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles", "Windows shutdown clock", "Windows timezone settings"):
         return "Main hive SHA-256"
     return "Zone.Identifier stream SHA-256" if kind == "Zone.Identifier" else "Source SHA-256"
 
@@ -173,6 +188,12 @@ def event_citation(kind, details):
                 fields["Service interpretation"] = "The display name alone cannot establish a service key or process."
             elif code == 7040:
                 fields["Service interpretation"] = "A change in start type cannot establish that the service ran."
+    if details.get("Category") == "Network profile":
+        from .network_profiles import event_fields
+
+        if profile := event_fields(details):
+            fields.update(profile)
+            fields["Profile interpretation"] = "Check the GUID against this host’s Registry. Internet access and session duration remain unverified."
     if details.get("Category") == "Task":
         from .tasks import scheduler_citation
 
@@ -295,7 +316,8 @@ def source_citations(kind, details):
     citations = {}
     for name, select in (("event", event_citation), ("history", history_citation), ("clock", transcript_clock),
                          ("firewall", firewall_citation), ("memory", memory_citation), ("zone", zone_citation),
-                         ("transfer", transfer_citation), ("service", service_configuration)):
+                         ("transfer", transfer_citation), ("service", service_configuration),
+                         ("prefetch", prefetch.citation)):
         if fields := select(kind, details):
             citations[name] = fields
     return citations
@@ -340,6 +362,9 @@ def citation_fields(record):
         yield from firewall.items()
         yield "Interpretation", _LIMITS[kind]
     yield from zone_citation(kind, record.get("zone")).items()
+    if fields := prefetch.citation(kind, record.get("prefetch")):
+        yield from fields.items()
+        yield "Interpretation", _LIMITS[kind]
 
 
 def zone_citation(kind, details):
@@ -451,6 +476,7 @@ def _finding(number, entry):
         ])
     facts.extend([
         ("Case record ID", record["id"]),
+        ("Case source ID", record.get("source_id")),
         ("Source", record["source"]),
         ("Record locator", record["locator"]),
         (source_hash_label(record["kind"]), record["sha256"]),
@@ -519,6 +545,26 @@ def _clock_totals(kind, inputs):
     return "".join(f"<small>{_text(label)} {n:,}</small>" for label, n in sorted(totals.items()))
 
 
+def _coverage_times(inputs, records):
+    from . import instants
+
+    span = instants.coverage_bounds(inputs)
+    lines = []
+    if span["first"]:
+        for field, label in (("first", "First"), ("last", "Last")):
+            point = span[field]
+            reference = f'Source {point["source_id"]}' if point["source_id"] else "Source ID unavailable"
+            if point["inputs"] > 1:
+                reference += f' · {point["inputs"]:,} inputs tied'
+            lines.append(f'<small><b>{label}</b> {_text(point["time"])} <span>{reference}</span></small>')
+    elif not span["unverified_inputs"]:
+        label = "Undated" if records else "No records" if inputs else "No input"
+        lines.append(f"<small>{label}</small>")
+    if span["unverified_inputs"]:
+        lines.append(f'<small class="uncertain">Unverified time ranges excluded · {span["unverified_inputs"]:,}</small>')
+    return "".join(lines)
+
+
 def _folder(case):
     if not case.get("folder_notes"):
         return ""
@@ -535,12 +581,7 @@ def _coverage(case):
     for kind, inputs in groups.items():
         records = sum(s["n"] for s in inputs)
         issues = sum(s["issues"] for s in inputs)
-        first = min((s["first"] for s in inputs if s.get("first")), default=None)
-        last = max((s["last"] for s in inputs if s.get("last")), default=None)
-        if first and last:
-            bounds = _text(first) if first == last else f"{_text(first)} – {_text(last)}"
-        else:
-            bounds = "Undated" if records else "No records" if inputs else "No input"
+        bounds = _coverage_times(inputs, records)
         # A range in a legacy index cannot tell us how many records are dated.
         split = ""
         if records and all(type(s.get("undated")) is int and 0 <= s["undated"] <= s["n"]
@@ -548,7 +589,7 @@ def _coverage(case):
             undated = sum(s["undated"] for s in inputs if s["n"])
             split = f"<small>{records - undated:,} dated · {undated:,} undated</small>"
         split += _clock_totals(kind, inputs)
-        rows.append(f'<tr><th scope="row">{_text(kind)}<small>{bounds}</small>{split}</th><td>{len(inputs):,}</td>'
+        rows.append(f'<tr><th scope="row">{_text(kind)}{bounds}{split}</th><td>{len(inputs):,}</td>'
                     f'<td>{records:,}</td><td>{issues:,}</td></tr>')
         for source in inputs:
             if not source["issues"]:
@@ -569,7 +610,9 @@ def _coverage(case):
     return f"""<h2>Evidence coverage</h2>
 <p>Counts and observed event times cover the whole case. Missing inputs, retention limits and parser issues can leave gaps.
 An empty result cannot establish absence of activity.</p>
-<table><thead><tr><th scope="col">Artifact family</th><th scope="col">Inputs</th>
+<p class="limit">Source numbers refer to this case’s JSON source list. When inputs share a UTC endpoint,
+one source is cited. Equal timestamps cannot establish event order.</p>
+<table class="reportCoverage"><thead><tr><th scope="col">Artifact family</th><th scope="col">Inputs</th>
 <th scope="col">Records</th><th scope="col">Issues</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 {('<h3>Source warnings</h3>' + ''.join(warnings)) if warnings else ''}"""
 
@@ -603,12 +646,25 @@ ul{padding-left:18px;margin:6px 0 0}
 table{border-collapse:collapse;width:100%;margin:16px 0 22px;font-variant-numeric:tabular-nums}
 td,th{text-align:right;padding:7px 5px;border-bottom:1px solid #d7e1ec}
 th:first-child{text-align:left}
+.reportCoverage th small span{color:var(--link);margin-left:.5em}
+.reportCoverage .uncertain{color:#864308;font-weight:600}
 th small{display:block;font-weight:400;font-variant-numeric:tabular-nums}
 thead th{color:var(--slate);font-weight:500;border-bottom:1px solid #94a9bf}
 footer{padding-top:16px;border-top:1px solid var(--border);margin-top:28px}
 @media screen and (max-width:620px){
  main{margin:0;padding:22px 16px}body{font-size:14px}dl div{display:block}dt{margin-bottom:3px}
  th,td{font-size:.9em;padding:5px 2px}
+ .reportCoverage,.reportCoverage tbody{display:block}
+ .reportCoverage thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .reportCoverage tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--border);padding:10px 0}
+ .reportCoverage tbody th{grid-column:1/-1;border:none;font-size:1em}
+ .reportCoverage th small{margin-top:5px;font-size:.95em}
+ .reportCoverage th small span{display:block;margin-left:0}
+ .reportCoverage td{border:none;text-align:left;background:var(--panel);padding:6px}
+ .reportCoverage td::before{display:block;color:var(--slate)}
+ .reportCoverage td:nth-child(2)::before{content:"Inputs"}
+ .reportCoverage td:nth-child(3)::before{content:"Records"}
+ .reportCoverage td:nth-child(4)::before{content:"Issues"}
 }
 @page{margin:16mm}
 @media print{
@@ -631,6 +687,9 @@ def render(report):
     demo = '<p class="demo">Demo case · Synthetic evidence</p>' if case.get("demo") else ""
     provenance = _fields([("Exported (UTC)", report["exported_utc"]),
                           ("Case database SHA-256", report["case_sha256"])])
+    context = ('<p class="limit">Selected findings only. Case inventory and coverage omitted. '
+               'Review the original case before drawing conclusions about coverage.</p>'
+               if report.get("scope") == "selected" else _image(case.get("image")) + _folder(case) + _coverage(case))
     entries = "".join(_finding(i, item) for i, item in enumerate(report["findings"], 1))
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -644,7 +703,7 @@ def render(report):
 <p class="limit">The database digest identifies the case file. Investigator notes are separate.
 Confirm significant findings against the original artifacts. A shared path or name alone cannot establish file identity.</p>
 <h2>Selected records</h2>{entries or '<p>No findings selected.</p>'}
-{_image(case.get('image'))}{_folder(case)}{_coverage(case)}
+{context}
 <footer>Source hashes identify the acquired artifacts. Control and direction marks may appear as escaped code points.
 Handle this report as sensitive case material.</footer>{demo}
 </main></body></html>""".encode("utf-8")

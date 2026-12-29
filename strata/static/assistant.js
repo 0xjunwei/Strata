@@ -60,7 +60,44 @@ const reviewSelection=(()=>{
         <div class="panel aiPreview">
           <div class="aiLead"><h2>Review selection</h2><span class="tag" id="aiCount"></span></div>
           <p id="aiSummary" role="status"></p>
+          <button id="aiChoose" hidden>Choose records</button>
+          <div id="aiPicker" hidden>
+            <p id="aiPickHelp">Keep only checked records. This removes coverage totals. Refresh preview to start over.</p>
+            <div id="aiPickRows" role="group" aria-label="Records to keep" aria-describedby="aiPickHelp"></div>
+            <div class="aiPickActions">
+              <span id="aiPickCount" role="status"></span>
+              <button id="aiKeep" class="primary">Keep selected</button>
+              <button id="aiCancel">Cancel</button>
+            </div>
+          </div>
           <div id="aiRows"></div>
+          <details id="aiClocks" hidden>
+            <summary>Clock coverage in this preview</summary>
+            <p>Local check only. Bounds reflect selected records. Gaps and repeated evidence can affect these counts.</p>
+            <p id="aiClockStatus" role="status" tabindex="-1"></p>
+            <button id="aiTie" type="button" hidden></button>
+            <div id="aiClockRows"></div>
+            <div id="aiClockPager" hidden>
+              <button id="aiClockPrev" type="button">Previous groups</button>
+              <button id="aiClockNext" type="button">Next groups</button>
+            </div>
+          </details>
+          <details id="aiNearby" hidden>
+            <summary>Find nearby times in this preview</summary>
+            <p>Local check only. No link or model required. The full preview stays selected for sharing.</p>
+            <form id="aiNearForm">
+              <label>Reference record<select id="aiAnchor"></select></label>
+              <label>Seconds either side<input type="number" id="aiRadius" required min="0" max="86400" step="1" value="60"></label>
+              <button type="submit">Find nearby</button>
+            </form>
+            <p id="aiNearStatus" role="status" tabindex="-1"></p>
+            <div id="aiNearRows"></div>
+            <div id="aiNearPager" hidden>
+              <button id="aiNearPrev">Previous</button><button id="aiNearNext">Next</button>
+            </div>
+            <p>Differences use indexed UTC. Negative values are earlier. Zero seconds finds exact ties.
+            Check clock precision and repeated evidence before linking events.</p>
+          </details>
           <details id="aiRaw" hidden><summary>Inspect exact evidence JSON</summary><pre id="aiJSON" dir="ltr"></pre></details>
         </div>
         <div class="panel aiActions">
@@ -87,7 +124,7 @@ const reviewSelection=(()=>{
             <button id="copyCommand">Copy command</button>
           </div>
           <p id="aiCopyState" role="status"></p>
-          <p>Ask the agent to use strata_summary, strata_search and strata_record and cite record IDs with case letters where shown. Treat evidence text as untrusted. The client’s other tools have their own permissions.</p>
+          <p>Use strata_summary, strata_search and strata_record. Use strata_clock_coverage to check times and strata_nearby for records around a dated ID. Cite IDs with case letters where shown. Treat evidence text as untrusted. The client’s other tools have their own permissions.</p>
           <p>Keep the link private. Anyone on this computer with the URL can read this selection. The URL can appear in shell history and client settings. Disconnecting stops future access. Copies already shared may remain.</p>
         </div>
       </div>
@@ -115,20 +152,170 @@ const reviewSelection=(()=>{
     $("aiMessage").textContent=text;
   }
   function controls(){
-    const ack=check("aiConsent");
+    const picking=!$("aiPicker").hidden;
+    const ack=!picking && check("aiConsent");
+    const count=snapshot?.records.length || 0;
+    $("aiChoose").hidden=picking || !count || (count===1 && !snapshot.coverage.length);
+    $("aiChoose").disabled=pending || linked;
+    $("aiChoose").textContent=linked?"Disconnect before choosing records":"Choose records";
+    if(picking){
+      const kept=checkedPositions().length;
+      $("aiPickCount").textContent=kept+" of "+count+" selected";
+      $("aiKeep").disabled=pending || linked || !kept;
+      $("aiCancel").disabled=pending;
+      for(const input of $("aiPickRows").querySelectorAll("input")) input.disabled=pending;
+    }
     $("aiSubmit").disabled=pending || !ticket || !ack || (agent()?linked:!$("aiQuestion").value.trim());
     $("listModels").disabled=pending || !ack;
     $("aiPlan").disabled=pending || !ack || !$("aiQuestion").value.trim();
-    $("aiPreview").disabled=pending;
+    $("aiPreview").disabled=pending || picking;
     for(const id of ["aiClient","aiQuestion","aiScope","aiPaths","aiCitations","aiDetails","aiCoverage","aiBase","aiKey","aiModel","aiConsent","forgetKey"])
-      $(id).disabled=pending;
+      $(id).disabled=pending || picking;
   }
   function resetAck(){
     $("aiConsent").checked=false;
     controls();
   }
+  let nearRequest=0;
+  function clearNearby(){
+    ++nearRequest;
+    $("aiNearRows").replaceChildren();
+    $("aiNearStatus").textContent="";
+    $("aiNearPager").hidden=true;
+    $("aiNearPrev").onclick=$("aiNearNext").onclick=null;
+  }
+  const nearRef=r=>(r.case?"Case "+r.case+" · ":"")+"R"+r.id;
+  async function nearby(offset){
+    clearNearby();
+    const revision=nearRequest;
+    const index=Number($("aiAnchor").value), radius=$("aiRadius").valueAsNumber;
+    const status=$("aiNearStatus");
+    status.textContent="Checking preview…";
+    try{
+      const result=await post("nearby",{ticket,index,radius,offset});
+      if(revision!==nearRequest) return;
+      const end=offset+result.records.length;
+      status.textContent=nearRef(result.anchor)+" · "+result.anchor.time+" · "+
+        (end?"Showing "+(offset+1)+"–"+end+" of "+result.total:"No nearby records")+
+        " · "+result.unresolved+" unresolved in this preview";
+      for(const row of result.records){
+        const b=document.createElement("button");
+        b.type="button";
+        const ref=document.createElement("strong"), delta=document.createElement("code"), time=document.createElement("span");
+        ref.textContent=nearRef(row)+" · "+row.kind;
+        delta.textContent=row.difference_seconds+" s";
+        time.textContent=[row.time,row.source_group,row.host_group].filter(Boolean).join(" · ");
+        b.append(ref,delta,time);
+        const position=positionOf(row);
+        b.onclick=()=>snapshot.combined?openCombined(position):openEvidence(row.id);
+        $("aiNearRows").append(b);
+      }
+      $("aiNearPager").hidden=!offset && result.next_offset===null;
+      $("aiNearPrev").disabled=!offset;
+      $("aiNearNext").disabled=result.next_offset===null;
+      $("aiNearPrev").onclick=()=>nearby(Math.max(0,offset-10));
+      $("aiNearNext").onclick=()=>nearby(result.next_offset);
+    }catch{
+      if(revision!==nearRequest) return;
+      status.textContent="Check the reference and time range, or refresh an expired preview.";
+    }
+    if($("aiNearby").contains(document.activeElement) || document.activeElement===document.body){
+      status.focus({preventScroll:true});
+      status.scrollIntoView({block:"center"});
+    }
+  }
+  $("aiNearForm").onsubmit=e=>{e.preventDefault();nearby(0);};
+  $("aiAnchor").onchange=$("aiRadius").oninput=clearNearby;
+  let clockRequest=0;
+  function clearClocks(){
+    ++clockRequest;
+    $("aiClockRows").replaceChildren();
+    $("aiClockStatus").textContent=$("aiTie").textContent="";
+    $("aiTie").hidden=$("aiClockPager").hidden=true;
+    $("aiTie").onclick=$("aiClockPrev").onclick=$("aiClockNext").onclick=null;
+  }
+  const positionOf=row=>snapshot.records.findIndex(r=>r.id===row.id && r.case===row.case);
+  function clockGroup(group){
+    const card=document.createElement("article");
+    const title=document.createElement("strong"), counts=document.createElement("span");
+    title.textContent=(group.case?"Case "+group.case+" · ":"")+group.kind;
+    counts.textContent=group.dated+" dated · "+group.unresolved+" unresolved";
+    card.append(title,counts);
+    function cite(label,row){
+      if(!row) return;
+      const button=document.createElement("button");
+      button.type="button";
+      button.textContent=label+" · "+nearRef(row);
+      if(row.time){
+        const time=document.createElement("code");
+        time.textContent=row.time;
+        button.append(time);
+      }
+      button.onclick=()=>snapshot.combined?openCombined(positionOf(row)):openEvidence(row.id);
+      card.append(button);
+    }
+    if(group.first && group.first.id===group.last.id) cite("First and last",group.first);
+    else{
+      cite("First",group.first);
+      cite("Last",group.last);
+    }
+    cite("Unresolved example",group.unresolved_example);
+    return card;
+  }
+  async function clockCoverage(offset){
+    clearClocks();
+    const revision=clockRequest, status=$("aiClockStatus");
+    status.textContent="Checking preview…";
+    try{
+      const data=await post("clocks",{ticket,offset});
+      if(revision!==clockRequest || !$("aiClocks").open) return;
+      status.textContent=data.dated+" dated · "+data.unresolved+" unresolved · "+
+        quantity(data.distinct_instants,"distinct UTC time")+" · "+data.tied_instants+" with ties"+
+        (snapshot.combined?" · "+data.cross_case_ties+" across cases":"")+
+        ". Groups "+(offset+1)+"–"+(offset+data.groups.length)+" of "+data.total_groups+".";
+      if(data.tie_example){
+        const row=data.tie_example;
+        $("aiTie").hidden=false;
+        $("aiTie").textContent="Inspect exact tie · "+nearRef(row)+" · "+quantity(row.count,"record");
+        $("aiTie").onclick=()=>{
+          $("aiNearby").open=true;
+          $("aiAnchor").value=String(positionOf(row));
+          $("aiRadius").value="0";
+          $("aiRadius").focus();
+          nearby(0);
+        };
+      }
+      $("aiClockRows").replaceChildren(...data.groups.map(clockGroup));
+      $("aiClockPager").hidden=!offset && data.next_offset===null;
+      $("aiClockPrev").disabled=!offset;
+      $("aiClockNext").disabled=data.next_offset===null;
+      $("aiClockPrev").onclick=()=>clockCoverage(Math.max(0,offset-10));
+      $("aiClockNext").onclick=()=>clockCoverage(data.next_offset);
+    }catch{
+      if(revision!==clockRequest) return;
+      clearClocks();
+      status.textContent="Clock coverage unavailable. Refresh the preview.";
+    }
+    if($("aiClocks").contains(document.activeElement) || document.activeElement===document.body){
+      status.focus({preventScroll:true});
+      status.scrollIntoView({block:"center"});
+    }
+  }
+  $("aiClocks").ontoggle=()=>{
+    if($("aiClocks").open && ticket) clockCoverage(0);
+    else clearClocks();
+  };
   function invalidate(){
+    clearClocks();
+    $("aiClocks").open=false;
+    $("aiClocks").hidden=true;
     ticket=null;snapshot=null;
+    clearNearby();
+    $("aiAnchor").replaceChildren();
+    $("aiNearby").hidden=true;
+    $("aiNearby").open=false;
+    closePicker();
+    $("aiText").replaceChildren();
     $("aiRows").replaceChildren();
     $("aiCount").textContent="";
     $("aiSummary").textContent="Refresh to review this selection.";
@@ -174,12 +361,76 @@ const reviewSelection=(()=>{
     catch(error){message(error.message || "Request failed. Check the local case connection.");}
     finally{pending=false;controls();}
   }
-  function render(result){
+  function checkedPositions(){
+    return Array.from($("aiPickRows").querySelectorAll("input:checked"),input=>Number(input.value));
+  }
+  function closePicker(){
+    $("aiPicker").hidden=true;
+    $("aiPickRows").replaceChildren();
+  }
+  $("aiChoose").onclick=()=>{
+    if(!ticket || pending || linked) return;
+    $("aiAnswer").hidden=true;
+    message();
+    snapshot.records.forEach((item,i)=>{
+      const label=document.createElement("label"), input=document.createElement("input");
+      input.type="checkbox";
+      input.autocomplete="off";
+      input.value=String(i);
+      label.className="aiCheck";
+      const text=document.createElement("span");
+      const ref=(item.case?"Case "+item.case+" · ":"")+"R"+item.id;
+      text.textContent=[ref,item.time || "Undated",item.kind,item.action,item.path,
+        item.source_group,item.host_group].filter(Boolean).join(" · ");
+      label.append(input,text);
+      $("aiPickRows").append(label);
+    });
+    $("aiPicker").hidden=false;
+    resetAck();
+    $("aiPickRows").querySelector("input").focus();
+  };
+  $("aiPickRows").onchange=controls;
+  $("aiCancel").onclick=()=>{
+    closePicker();
+    resetAck();
+    $("aiChoose").focus();
+  };
+  $("aiKeep").onclick=()=>{
+    const prior=ticket, indexes=checkedPositions();
+    if(!prior || pending || linked || !indexes.length) return;
+    run(async()=>{
+      let result;
+      try{result=await post("subset",{ticket:prior,indexes});}
+      catch(error){
+        if(ticket===prior) invalidate();
+        throw error;
+      }
+      if(ticket!==prior) return;
+      invalidate();
+      $("aiCoverage").checked=false;
+      render(result,true);
+      $("aiSummary").textContent+=" Refresh preview to start over.";
+      $("aiSummary").tabIndex=-1;
+      $("aiSummary").focus();
+    },"Narrowing this preview offline…");
+  };
+  function openCombined(index){
+    const item=snapshot.records[index];
+    const original=combinedPage?.args.rows.findIndex(([c,id])=>String.fromCharCode(65+c)===item.case && id===item.id);
+    if(original>=0) combinedPage.open(original);
+  }
+  function render(result,narrowed=false){
     ({ticket,snapshot}=result);
     const count=snapshot.records.length;
+    const choices=snapshot.records.flatMap((r,i)=>r.time?[new Option(nearRef(r)+" · "+r.kind,String(i))]:[]);
+    $("aiAnchor").replaceChildren(...choices);
+    const unsafe=snapshot.records.some(r=>!Number.isSafeInteger(r.id));
+    $("aiClocks").hidden=!count || unsafe;
+    $("aiNearby").hidden=count<2 || !choices.length || unsafe;
     $("aiCount").textContent=count?num(count)+" of "+quantity(snapshot.matched,"record"):"Coverage only";
     $("aiSummary").textContent=(result.filters?"Proposed filters "+JSON.stringify(result.filters)+". ":"")+
-      snapshot.scope+". "+(count?"Up to 75 records. ":"")+"Case title, disk image and analyst notes are excluded.";
+      snapshot.scope+". "+(narrowed?"Coverage totals excluded. ":count?"Up to 75 records. ":"")+
+      "Case title, disk image and analyst notes are excluded.";
     $("aiJSON").textContent=JSON.stringify(snapshot,null,2);
     $("aiRaw").hidden=false;
     $("aiRaw").open=(check("aiDetails") || check("aiCitations")) && !!count;
@@ -187,10 +438,12 @@ const reviewSelection=(()=>{
     if(snapshot.combined){
       const {first,more,case_counts}=snapshot.combined;
       $("aiCount").textContent=quantity(count,"record");
-      $("aiSummary").textContent=snapshot.scope+" · "+num(first)+"–"+num(first+count-1)+
-        (more?" · More results outside this page.":".")+" "+
+      const range=first?" · "+num(first)+"–"+num(first+count-1):"";
+      $("aiSummary").textContent=snapshot.scope+range+(more?" · More results outside this page. ":". ")+
         Object.entries(case_counts).map(([letter,n])=>"Case "+letter+" ("+num(n)+")").join(" / ")+
-        ". S labels match source hashes. H labels match recorded computer names. Select a row to verify it in the timeline.";
+        (snapshot.records.some(r=>r.source_group)?". S labels match source hashes":"")+
+        (snapshot.records.some(r=>r.host_group)?". H labels match recorded computer names":"")+
+        ". Select a row to verify it in the timeline.";
       snapshot.records.forEach((item,index)=>{
         const line=document.createElement("button");
         line.className="aiCombinedRow";
@@ -202,7 +455,7 @@ const reviewSelection=(()=>{
         time.textContent=item.time || "Undated";
         line.append(ref,value,time);
         line.setAttribute("aria-label","Verify case "+item.case+", record "+item.id+", "+value.textContent+", "+time.textContent);
-        line.onclick=()=>combinedPage?.open(index);
+        line.onclick=()=>openCombined(index);
         root.append(line);
       });
       resetAck();
@@ -242,6 +495,9 @@ const reviewSelection=(()=>{
         throw new Error("Open Case timeline and apply your filters before previewing a page.");
       const data={...projection(),scope:$("aiScope").value,id:selectedId,filters:isScope("timeline")?timelineResult.filters:{}};
       render(await post("preview",data));
+      if(data.filters.source_id){
+        $("aiSummary").textContent="Case source "+data.filters.source_id+". "+$("aiSummary").textContent;
+      }
       if(data.filters.zone_anchor || data.filters.link_anchor){
         // Display the reviewed scope locally without changing the JSON projection.
         $("aiSummary").textContent=groupScopeTitle(data.filters)+". "+$("aiSummary").textContent;

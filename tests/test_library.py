@@ -92,12 +92,86 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(self.query()["records"], big + 5)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_nanosecond_ranges_mix_precisions_without_rounding(self):
+        zero = "2025-01-01T00:00:00.0000000Z"
+        one = "2025-01-01T00:00:00.000000001Z"
+        five = "2025-01-01T00:00:00.000000005+00:00"
+        self.change("CREATE TABLE inventory_totals(kind,inputs,n,issues,first,last)")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executemany("INSERT INTO inventory_totals VALUES (?,1,2,0,?,?)", [
+                ("Linux authentication", zero, one), ("ext4", one, five),
+                ("APFS", five, five), ("Padded UTC", zero, zero[:-1]+"00Z"),
+                ("Malformed", zero, "2025-02-30T00:00:00.123456789Z")])
+        before = self.path.read_bytes()
+        card, = browser_inventory(self.root, self.recent)
+        self.assertEqual(card["status"], "ready")
+        rows = {r["kind"]: r for r in card["kinds"]}
+        self.assertEqual(rows["Linux authentication"]["span"], [0, 20])
+        self.assertEqual(rows["ext4"]["span"], [20, 100])
+        self.assertEqual(rows["ext4"]["last"], five)
+        self.assertEqual(rows["APFS"]["span"], [100, 100])
+        self.assertEqual(rows["Padded UTC"]["span"], [0, 0])
+        self.assertNotIn("span", rows["Malformed"])
+        self.assertEqual(self.path.read_bytes(), before)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE inventory_totals SET first=?, last=? WHERE kind='ext4'", (one, zero))
+        self.assertEqual(self.query()["status"], "unavailable")
+
+    def test_legacy_extrema_use_clock_order_across_sources(self):
+        start = "2025-06-01T00:00:00.1111111Z"
+        later = "2025-06-01T00:00:00.111111101Z"
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executemany("UPDATE source_totals SET first=?, last=? WHERE source_id=?",
+                           [(later, later, 1), (start, start, 3)])
+        card, = browser_inventory(self.root, self.recent)
+        group = card["kinds"][1]
+        self.assertEqual((group["first"], group["last"]), (start, later))
+        self.assertEqual(group["span"], [0, 100])
+
+    def test_interrupted_preview_discards_counts_and_allows_refresh(self):
+        self.change("""WITH RECURSIVE seq(i) AS (
+                       VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<500)
+                       INSERT INTO sources(kind) SELECT 'USN Journal' FROM seq;""")
+        before = self.path.read_bytes()
+        with patch("strata.library.monotonic", side_effect=[5.0, 5.41]):
+            card, = browser_inventory(self.root, self.recent)
+        self.assertEqual(card["status"], "limited")
+        self.assertIsNone(card["records"])
+        self.assertEqual(card["kinds"], [])
+        self.assertEqual(self.query()["records"], 10)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_instruction_limit_is_distinct_from_an_unrelated_sqlite_failure(self):
+        def expensive(db):
+            db.execute("""WITH RECURSIVE seq(i) AS (
+                        VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<150000)
+                        SELECT sum(i) FROM seq""").fetchone()
+            self.fail("Expected a bounded inventory read")
+
+        with patch("strata.library.monotonic", return_value=0), patch("strata.library._read_metadata", expensive):
+            self.assertEqual(self.query()["status"], "limited")
+        with patch("strata.library._read_metadata", side_effect=sqlite3.OperationalError("interrupted")):
+            self.assertEqual(self.query()["status"], "unavailable")
+
+    def test_legacy_row_limit_never_presents_truncated_totals(self):
+        self.change("""WITH RECURSIVE seq(i) AS (
+                       VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<65537)
+                       INSERT INTO sources(kind) SELECT 'Zone.Identifier' FROM seq;""")
+        with patch("strata.library.monotonic", return_value=0):
+            card = self.query()
+        self.assertEqual(card["status"], "limited")
+        self.assertEqual(card["kinds"], [])
+        self.assertIsNone(card["records"])
+
     def test_large_legacy_inventory_preserves_totals(self):
         self.change("""WITH RECURSIVE seq(i) AS (
                        VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<20000)
                        INSERT INTO sources(kind) SELECT 'Zone.Identifier' FROM seq;
                        INSERT INTO source_totals(source_id,n,first,last) SELECT id,1,NULL,NULL FROM sources WHERE id>4;""")
-        card = self.query()
+        # Exercise aggregation independently of scheduler delays. The deadline
+        # and the instruction budget are tested separately above.
+        with patch("strata.library.monotonic", return_value=0):
+            card = self.query()
         self.assertEqual(card["status"], "ready")
         self.assertEqual(card["records"], 20010)
         self.assertEqual(card["kinds"][-1]["inputs"], 20000)

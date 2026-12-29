@@ -2,7 +2,7 @@
 
 (() => {
   const root=$("programView");
-  const categories=["Process creation","Memory","Launch trace","Activity","Inventory","Configuration"];
+  const categories=["Process creation","Memory","Launch trace","Activity","Inventory","Configuration","Metadata"];
   const sources=["Sysmon","Security","Scheduler 129","Memory","Prefetch","PCA","BAM","DAM","UserAssist","Amcache","Startup","Services","Task XML"];
   const allLocations="All locations";
   root.innerHTML=
@@ -64,7 +64,7 @@
         ' omitted because the log channel conflicts with the process provider. Check the original records in Case timeline.</p>':'')+
       (result.omitted>result.channel_conflicts?'<p>'+amount(result.omitted-result.channel_conflicts,"record")+
         ' omitted without a usable program field. This includes task definitions with only COM handlers.</p>':'')+
-      '<p>Inventory and configuration alone cannot establish execution. Prefetch observations use the program name. Open the record to check for a candidate path.</p>'+
+      '<p>Inventory and configuration alone cannot establish execution. Prefetch metadata includes undated slots and count-only records. Check candidate paths against process records.</p>'+
       '<p>Path counts distinguish exact spellings. Drive letters and device paths can refer to the same file. Multiple service or task targets can share a case row ID.</p>';
   }
   toggle.onclick=()=>{

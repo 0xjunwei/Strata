@@ -1,0 +1,217 @@
+"use strict";
+
+function captureCheckControls(role="Address"){
+  if(!/\/view\/[\w-]+\/$/.test(location.pathname)) return "";
+  const flat=role===null;
+  return '<section class="captureCheck" aria-label="Capture verification">'+
+    '<button type="button" aria-expanded="false" aria-controls="captureForm">Verify capture…</button>'+
+    '<form id="captureForm" hidden autocomplete="off">'+
+    '<p>Choose the original input or a copy on local storage. STRATA reads the entire file if the size matches. '+
+    (flat?'Only file size and SHA-256 are checked. No segment map or address checks are available. ':
+      'STRATA compares segment headers if SHA-256 matches. ')+'The case stays unchanged.</p>'+
+    '<div class="capturePick"><label>Local capture path<input name="capture" required spellcheck="false" '+
+    'autocomplete="off" placeholder="Full path to the file"></label>'+
+    '<button type="button" name="browse">Browse…</button></div>'+
+    (flat?"":'<label class="hashOpt"><input name="hashRange" type="checkbox" aria-controls="hashSelection"> '+
+    'Hash a memory range</label>'+
+    '<fieldset id="hashSelection" hidden disabled><legend>Range to verify</legend>'+
+    '<label><input name="axis" type="radio" value="address" checked> '+esc(role)+'</label>'+
+    '<label><input name="axis" type="radio" value="file_offset"> File offset</label>'+
+    '<div class="capturePick"><label>Range start<input name="startByte" required maxlength="20" '+
+    'spellcheck="false" placeholder="Decimal or 0x hex"></label>'+
+    '<label>Byte count<input name="bytes" required maxlength="20" spellcheck="false" placeholder="Up to 64 MiB"></label></div>'+
+    '<label><input type="checkbox" name="wholeRange" aria-describedby="wholeHelp"> Also hash the whole range</label>'+
+    '<p id="wholeHelp">Requires every byte to be mapped. Uses increasing address or file offset order, '+
+    'depending on your selection. STRATA may reread mapped bytes to preserve that order.</p>'+
+    '<p>Each mapped part gets its own SHA-256. Gaps stay unhashed. Limit 256 parts. '+
+    'Protect hashes, especially for short ranges.</p></fieldset>')+
+    '<div><button type="submit" name="run">Start verification</button>'+
+    '<button type="button" name="cancel" hidden>Cancel</button>'+
+    '<button type="button" name="clear">Clear</button></div>'+
+    '<p role="status" aria-live="polite"></p><div class="captureResult" hidden></div></form></section>';
+}
+
+function captureRangeResult(range){
+  if(range===undefined) return "";
+  if(!range) return '<p class="warning">Range hashes withheld. Verify the capture and map first.</p>';
+  const line=(label,start,end)=>start==null?"":'<code>'+esc(label)+' '+esc(start)+(start===end?"":" – "+esc(end))+'</code>';
+  const axis=range.axis==="address"?range.address_role:"File offset";
+  const whole=range.range_sha256===undefined?"":
+    range.coverage==="Complete" && range.range_sha256?
+      '<div class="wholeHash"><strong>Whole range SHA-256</strong><p>'+esc(range.range_order)+' · '+
+      esc(range.range_read)+'</p><code>'+coverageValue(range.range_sha256)+'</code></div>':
+      '<p class="warning">Whole range SHA-256 withheld. Some requested bytes are unmapped.</p>';
+  return '<section class="rangeHashes" aria-label="Range hashes"><p><strong>'+esc(range.coverage)+
+    '</strong> · '+esc(range.file_backed_bytes)+' of '+esc(range.requested_bytes)+' bytes hashed</p>'+
+    line(axis,range.start,range.end)+whole+'<p>Parts in selection order. End positions are inclusive.</p>'+
+    range.parts.map(p=>'<article><strong>'+esc(p.status)+'</strong> · '+esc(p.bytes)+(p.bytes==="1"?" byte":" bytes")+
+      (p.segment?'<p>Segment '+esc(p.segment)+' · '+esc(range.offset_kind)+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+
+      line(range.address_role,p.address_start,p.address_end)+line("File offset",p.file_offset,p.file_end)+
+      (p.part_sha256?'<code>Part SHA-256 '+coverageValue(p.part_sha256)+'</code>':'<p>No hash</p>')+
+      '</article>').join("")+'</section>';
+}
+
+function captureCheckResult(data,job){
+  const flat=data.segments===null;
+  const explanation={
+    "Matched":flat?"The input size and SHA-256 match the saved source.":"The selected bytes match the case SHA-256 and the saved segment fields agree with the decoded headers.",
+    "Size differs":"The selected file has a different size. STRATA skipped hashing.",
+    "SHA-256 differs":"The file size matches but the hash differs. Check the acquisition and file selection.",
+    "Map differs":"The hash matches but the saved map disagrees with the decoded headers. Verify the source independently.",
+    "Layout unreadable":"The hash matches but the current decoder could not read the layout. Review the capture format."
+  };
+  const link=fmt=>'<a download href="capture-check.'+fmt+'?job='+encodeURIComponent(job)+
+    '" aria-label="Export capture check as '+fmt.toUpperCase()+'">'+fmt.toUpperCase()+'</a>';
+  return '<p>'+esc(explanation[data.result] || "Unable to confirm the capture.")+'</p>'+
+    '<p>Checked '+esc(data.checked_utc)+' · '+esc(data.layout)+' · '+
+    (flat?'Source '+esc(String(data.source_id))+' · '+esc(data.parser_platform)+' reader':
+      num(data.segments)+(data.segments===1?' segment':' segments'))+'</p>'+
+    '<p>Indexed input size · '+esc(data.case_bytes)+' bytes</p><code>Indexed input SHA-256 '+coverageValue(data.case_sha256)+'</code>'+
+    '<p>Capture SHA-256 · '+esc(data.capture_sha256_check)+'<br>'+
+    (flat?'No indexed map. The reader choice cannot establish the host, OS or input type.':
+      'Segment headers · '+esc(data.segment_check))+'</p>'+
+    '<p>This check cannot establish acquisition completeness or case authenticity.</p>'+
+    captureRangeResult(data.range)+
+    '<div class="mapExports"><span>Export check</span>'+link("csv")+link("json")+'</div>'+
+    (flat?'<p>Reports include the saved hash and omit file paths.</p>':
+      '<p>Reports include hashes and any selected coordinates. The file path is omitted.</p>');
+}
+
+function setupCaptureCheck(){
+  const form=$("captureForm");
+  if(!form) return;
+  const toggle=form.previousElementSibling, fields=form.elements, input=fields.capture;
+  const status=form.querySelector('[role="status"]'), output=form.querySelector(".captureResult");
+  let job=null, busy=false, cancelled=false;
+
+  async function post(body,route="capture-check"){
+    const response=await fetch(route,{method:"POST",headers:{"X-STRATA":"1","Content-Type":"application/json"},
+      body:JSON.stringify(body)});
+    const reply=await response.json();
+    if(!response.ok) throw new Error("Check unavailable");
+    return reply;
+  }
+  function clear(){
+    if(job) post({action:"clear",job}).catch(()=>{});
+    job=null;
+    output.hidden=true;
+    output.replaceChildren();
+    status.textContent="";
+    status.classList.remove("warning");
+  }
+  const selection=$("hashSelection");
+  function reset(){
+    form.reset();
+    if(selection) selection.hidden=selection.disabled=true;
+  }
+  if(selection) fields.hashRange.onchange=()=>{
+    selection.hidden=selection.disabled=!fields.hashRange.checked;
+    if(!selection.hidden) fields.startByte.focus();
+  };
+  function working(value){
+    if(selection){
+      fields.hashRange.disabled=value;
+      selection.disabled=value || !fields.hashRange.checked;
+    }
+    busy=toggle.disabled=input.disabled=fields.run.disabled=fields.clear.disabled=fields.browse.disabled=value;
+    fields.cancel.hidden=!value;
+    fields.cancel.disabled=false;
+  }
+  toggle.onclick=()=>{
+    form.hidden=!form.hidden;
+    toggle.setAttribute("aria-expanded",String(!form.hidden));
+    if(form.hidden){
+      clear();
+      reset();
+    }else input.focus();
+  };
+  fields.clear.onclick=()=>{
+    clear();
+    reset();
+    input.focus();
+  };
+  form.oninput=clear;
+  fields.browse.onclick=async()=>{
+    clear();
+    fields.browse.disabled=fields.run.disabled=toggle.disabled=fields.clear.disabled=input.disabled=true;
+    try{
+      const native=window.webkit?.messageHandlers?.pick;
+      const path=native?await native.postMessage("memory"):(await post({mode:"memory"},"../../api/pick")).path;
+      if(path) input.value=path;
+    }catch{
+      status.textContent="File picker unavailable. Enter a full local path.";
+    }finally{
+      fields.browse.disabled=fields.run.disabled=toggle.disabled=fields.clear.disabled=input.disabled=false;
+      input.focus();
+    }
+  };
+  fields.cancel.onclick=()=>{
+    cancelled=true;
+    fields.cancel.disabled=true;
+    status.textContent="Cancelling verification…";
+    if(job) post({action:"cancel",job}).catch(()=>{});
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(busy || fields.run.disabled) return;
+    clear();
+    const request={action:"start",capture:input.value};
+    if(fields.hashRange?.checked){
+      try{
+        const start=memoryNumber(fields.startByte.value), count=memoryNumber(fields.bytes.value);
+        if(!count || count>67108864n || start+count>1n<<64n)
+          throw new RangeError("Choose 1 to 67,108,864 bytes within 64 bits.");
+        request.selection={[fields.axis.value]:fields.startByte.value,length:fields.bytes.value};
+        if(fields.wholeRange.checked) request.selection.whole_range=true;
+      }catch(error){
+        status.classList.add("warning");
+        status.textContent=error.message;
+        return;
+      }
+    }
+    working(true);
+    cancelled=false;
+    fields.cancel.focus();
+    status.textContent="Checking the saved source…";
+    try{
+      let state=await post(request);
+      job=state.job;
+      if(cancelled) await post({action:"cancel",job});
+      while(state.status==="running" || state.status==="cancelling"){
+        if(!cancelled) status.textContent=state.phase+(state.phase==="Hashing capture"?" · "+state.candidates+"%":"…");
+        await new Promise(resolve=>setTimeout(resolve,300));
+        state=await post({action:"status",job});
+      }
+      if(cancelled || state.status==="cancelled"){
+        clear();
+        status.textContent="Verification cancelled. No report saved.";
+      }else if(state.status==="complete"){
+        status.textContent=state.result.result==="Matched"?
+          (state.result.segments===null?"File size and SHA-256 matched.":"Capture and map matched."):state.result.result+".";
+        const coverage=state.result.range?.coverage;
+        if(coverage) status.textContent+=" Range coverage · "+coverage+".";
+        status.classList.toggle("warning",state.result.result!=="Matched" || !!coverage && coverage!=="Complete");
+        output.innerHTML=captureCheckResult(state.result,job);
+        output.hidden=false;
+      }else throw new Error("Incomplete");
+    }catch{
+      clear();
+      status.classList.add("warning");
+      status.textContent=cancelled?"Verification cancelled. No report saved.":
+        "Verification unavailable. Check the local file, saved source, range limits and any active verification.";
+    }finally{
+      working(false);
+      if(document.activeElement===fields.cancel || document.activeElement===document.body) fields.run.focus();
+    }
+  };
+  window.addEventListener("pagehide",()=>{
+    cancelled=true;
+    if(job) fetch("capture-check",{method:"POST",keepalive:true,
+      headers:{"X-STRATA":"1","Content-Type":"application/json"},body:JSON.stringify({action:"clear",job})}).catch(()=>{});
+    reset();
+    job=null;
+    output.hidden=true;
+    output.replaceChildren();
+    status.textContent="";
+  });
+}

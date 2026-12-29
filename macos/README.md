@@ -13,6 +13,9 @@ outside the app so they survive upgrades.
 The Mac window connects to a temporary loopback server in the app. Native
 file dialogs handle case and evidence selection. CSV, HTML and JSON exports use
 the system save panel. Choose a fresh filename to preserve existing files.
+Selected memory ranges and time comparisons go directly from the view to the
+native save panel. These two exports are limited to 16 MiB each. Review source
+citations before sharing. A cancelled or failed save leaves the selection open.
 
 This is an ad hoc signed build for local testing. It has no Developer ID
 signature or Apple notarization. Gatekeeper may block copies downloaded

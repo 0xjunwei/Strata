@@ -9,6 +9,11 @@
 #sourceScope{border-left:3px solid var(--green);padding-left:13px;margin:0 0 16px;line-height:1.6}
 #sourceScope>div{flex:1 1 300px;overflow-wrap:anywhere;font-size:13px}
 #sourceScope span{display:block;color:var(--muted)}
+#families .sourceReview{display:block;max-width:100%;margin:9px 0 3px;padding:8px 11px;min-height:36px;
+  font-size:13px;font-weight:600;line-height:1.5;white-space:normal;overflow-wrap:anywhere;
+  border:1px solid #cedce8;border-radius:6px;background:#f3f7fb;color:#194973;text-align:left}
+#families .sourceReview:hover{background:#e5eff8}
+#families .sourceReview:focus-visible,#backToInput:focus-visible{outline:2px solid #205a92;outline-offset:2px}
 #logExplorer #logBack{padding-left:0}
 #logExplorer #logTitle{font-size:19px;letter-spacing:-.3px;margin:12px 0 0;overflow-wrap:anywhere}
 #logSummary{color:#3b556d;font-variant-numeric:tabular-nums;margin:4px 0!important}

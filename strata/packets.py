@@ -4,8 +4,10 @@ import ipaddress
 import re
 import struct
 from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 
-from . import readers
+from . import instants
 
 KIND = "Packet capture"
 LIMIT = 4 * 1024**2
@@ -24,29 +26,88 @@ def _read(f, n):
     return data
 
 
-def _interface(body, endian):
-    link, _, snap = struct.unpack_from(endian+"HHI", body)
-    units, shift = 10**6, 0
+@dataclass(frozen=True, slots=True)
+class _Clock:
+    block: str
+    ticks: int | None = None
+    units: int | None = None
+    shift: int | None = None
+    interface_offset: int | None = None
+    resolution: int | None = None
+    seconds: int | None = None
+    fraction: int | None = None
+
+
+def _time(clock, data):
+    """Return a canonical UTC label and an exact integer key for flow boundaries."""
+    data["Capture block"] = clock.block
+    if clock.interface_offset is not None:
+        data["Interface block offset"] = clock.interface_offset
+    if clock.ticks is None:
+        data["Time basis"] = "No clock field"
+        data["Time status"] = "No timestamp in simple packet block"
+        return None, None
+    if clock.units is None:
+        data.update({"Recorded ticks": str(clock.ticks), "Time basis": "Unresolved interface clock",
+                     "Time status": "Invalid or ambiguous interface options"})
+        return None, None
+    if clock.seconds is not None:
+        data.update({"Recorded seconds": str(clock.seconds), "Recorded fraction": str(clock.fraction),
+                     "Resolution basis": "pcap magic"})
+    else:
+        data["Resolution basis"] = ("pcapng default" if clock.resolution is None
+                                    else f"if_tsresol 0x{clock.resolution:02x}")
+        data["Offset basis"] = "pcapng default" if clock.shift is None else "if_tsoffset"
+    shift = clock.shift or 0
+    data.update({"Ticks per second": str(clock.units), "Interface offset (s)": str(shift),
+                 "Time basis": "Capture timestamp · Unix UTC"})
+    if clock.fraction is not None and clock.fraction >= clock.units:
+        # Two stored fields, not a carry into the next second.
+        data["Time status"] = "Fraction outside recorded second"
+        return None, None
+    data["Recorded ticks"] = str(clock.ticks)
+    ns, remainder = divmod(clock.ticks * 1_000_000_000, clock.units)
+    if remainder:
+        data["Time status"] = "Not an exact nanosecond"
+        return None, None
+    ns += shift * 1_000_000_000
+    seconds, fraction = divmod(ns, 1_000_000_000)
+    try:
+        moment = datetime(1970, 1, 1) + timedelta(seconds=seconds)
+        if moment.year < 1601:
+            raise OverflowError
+    except OverflowError:
+        data["Time status"] = "Outside UTC range"
+        return None, None
+    stamp = moment.isoformat() + "." + instants.fraction(f"{fraction:09d}") + "Z"
+    return stamp, ns
+
+
+def _options(body, endian):
+    units, shift, resolution = 10**6, None, None
     at = 8
     options = set()
     while at < len(body):
         tag, length = struct.unpack_from(endian+"HH", body, at)
         at += 4
-        if tag == 0 and length == 0:
+        if tag == 0:
+            if length:
+                raise ValueError("Invalid interface option terminator")
             break
         if at + length > len(body) or (tag in (9, 14) and tag in options):
             raise ValueError("Ambiguous interface options")
         options.add(tag)
         if tag == 9:
-            if length != 1 or (body[at] & 127) > 63:
-                raise ValueError("Unsupported timestamp resolution")
-            units = (2 if body[at] & 128 else 10) ** (body[at] & 127)
+            if length != 1:
+                raise ValueError("Invalid timestamp resolution")
+            resolution = body[at]
+            units = (2 if resolution & 128 else 10) ** (resolution & 127)
         if tag == 14:
             if length != 8:
                 raise ValueError("Invalid interface timestamp offset")
             shift, = struct.unpack_from(endian+"q", body, at)
         at += (length+3) & ~3
-    return link, snap, units, shift
+    return units, shift, resolution
 
 
 def _frames(stream, warn, check):
@@ -63,9 +124,10 @@ def _frames(stream, warn, check):
             check()
             start = stream.tell()-len(block)
             sec, frac, size, wire = struct.unpack(endian+"IIII", block)
-            if frac >= units or not 0 < size <= min(wire, snap):
+            if not 0 < size <= min(wire, snap):
                 raise ValueError(f"Invalid frame at offset {start}")
-            yield start, "0:0", link, sec*units+frac, units, 0, wire, _read(stream, size)
+            clock = _Clock("pcap", sec*units+frac, units, seconds=sec, fraction=frac)
+            yield start, "0:0", link, wire, _read(stream, size), clock
         return
     if magic != SECTION:
         raise ValueError("Expected pcap or pcapng")
@@ -95,17 +157,45 @@ def _frames(stream, warn, check):
         elif kind == 1:
             if len(interfaces) >= 1024:
                 raise ValueError("Interface limit exceeded")
-            interfaces.append(_interface(body, endian))
-        elif kind == 6:
-            index, high, low, size, wire = struct.unpack_from(endian+"5I", body)
-            if index >= len(interfaces):
-                raise ValueError("Missing packet interface")
-            link, snap, units, shift = interfaces[index]
-            if not 0 < size <= min(snap or LIMIT, wire) or 20+((size+3) & ~3) > len(body):
-                raise ValueError(f"Invalid packet length at offset {start}")
-            yield start, f"{section}:{index}", link, high<<32 | low, units, shift, wire, body[20:20+size]
-        elif kind in (2, 3):
-            warn(f"Unsupported legacy or simple packet block at offset {start}")
+            if len(body) < 8:
+                interfaces.append(None)  # Never renumber subsequent interfaces.
+                warn(f"Short interface description at offset {start}")
+                continue
+            link, _, snap = struct.unpack_from(endian+"HHI", body)
+            try:
+                units, shift, resolution = _options(body, endian)
+            except (struct.error, ValueError):
+                warn(f"Invalid or ambiguous interface options at offset {start}")
+                units, shift, resolution = None, None, None
+            interfaces.append((link, snap, start, units, shift, resolution))
+        elif kind in (3, 6):
+            # Both block lengths were checked. Do not search for headers inside a bad block.
+            prefix = 4 if kind == 3 else 20
+            if len(body) < prefix:
+                warn(f"Short packet header at offset {start}")
+                continue
+            if kind == 3:
+                index = 0
+                wire, = struct.unpack_from(endian+"I", body)
+            else:
+                index, high, low, size, wire = struct.unpack_from(endian+"5I", body)
+            if index >= len(interfaces) or interfaces[index] is None:
+                warn(f"Missing packet interface {section}:{index} at offset {start}")
+                continue
+            link, snap, idb, units, shift, resolution = interfaces[index]
+            if kind == 3:
+                size = min(snap or wire, wire)
+                clock = _Clock("pcapng simple", interface_offset=idb)
+            else:
+                clock = _Clock("pcapng enhanced", high<<32 | low, units, shift, idb, resolution)
+            end = prefix + ((size+3) & ~3)
+            if (not 0 < size <= min(snap or LIMIT, wire) or end > len(body)
+                    or (kind == 3 and end != len(body))):
+                warn(f"Invalid packet length at offset {start}")
+                continue
+            yield start, f"{section}:{index}", link, wire, body[prefix:prefix+size], clock
+        elif kind == 2:
+            warn(f"Unsupported legacy packet block at offset {start}")
 
 
 def _question(data, tcp):
@@ -253,7 +343,7 @@ def read(stream, emit, warn, *, check=lambda: None):
     """Keep packets independently citable. Never infer successful transfer from traffic."""
     flow_ids = OrderedDict()
     next_flow = 0
-    for start, interface, link, raw, units, shift, wire, frame in _frames(stream, warn, check):
+    for start, interface, link, wire, frame, clock in _frames(stream, warn, check):
         locator = f"Packet offset {start} · interface {interface}"
         try:
             data = _packet(frame, link)
@@ -263,32 +353,22 @@ def read(stream, emit, warn, *, check=lambda: None):
         if not data:
             continue
         data.update({"Interface": interface, "Captured bytes": len(frame), "Wire bytes": wire,
-                     "Packet SHA-256": hashlib.sha256(frame).hexdigest(), "Recorded ticks": str(raw),
-                     "Ticks per second": str(units), "Interface offset (s)": str(shift),
-                     "Time basis": "Capture timestamp · Unix UTC"})
-        fraction, remainder = divmod(raw*10_000_000, units)
-        ticks = 116444736000000000 + fraction + shift*10_000_000
-        when = None
-        if not remainder and ticks > 0:
-            try:
-                when = readers.utc(ticks)
-            except OverflowError:
-                pass
-        if not when:
-            data["Time status"] = "Finer than 100 ns" if remainder else "Outside UTC range"
+                     "Packet SHA-256": hashlib.sha256(frame).hexdigest()})
+        when, ns = _time(clock, data)
+        if not when and clock.ticks is not None:
             warn(locator + " · " + data["Time status"])
         if "Decode warning" in data:
             warn(locator + " · " + data["Decode warning"])
         src, dst = [(data[k+"Ip"], data[k+"Port"]) for k in ("Source", "Destination")]
         key = interface, data.get("VLAN"), data["Protocol"], tuple(sorted((src, dst)))
         prev = flow_ids.pop(key, None)
-        if not prev or not when or not 0 <= ticks-prev[0] <= 600_000_000 or data.get("TCP flags") == "0x2":
+        if not prev or not when or not 0 <= ns-prev[0] <= 60_000_000_000 or data.get("TCP flags") == "0x2":
             next_flow += 1
             number, first = next_flow, src
         else:
             _, number, first = prev
         if when:
-            flow_ids[key] = (ticks, number, first)
+            flow_ids[key] = (ns, number, first)
         if len(flow_ids) > 65536:
             flow_ids.popitem(last=False)
         data.update({"Flow": number, "Direction": "A to B" if src == first else "B to A",

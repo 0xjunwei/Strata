@@ -10,14 +10,20 @@ function investigationPanel(cases){
     ["tcp","TCP endpoint","Address and port"],["task","Scheduled task","Full task name"],
     ["service","Service","Service name"],["registry","Registry","Registry key"],
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
-    ["linux","Linux · logins, services and cron","Exact user, UID 42, host, IP or name (optional)"],
+    ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
-    ["apfs","macOS · APFS inode times","Exact path or filename (optional)"],
-    ["macos","macOS · Safari, launchd and system records","Exact web host, label, agent or name (optional)"],
+    ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42"],
+    ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42"],
+    ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501"],
+    ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
+    ["macos","macOS · Safari, privacy and system records","Exact bundle ID, service, decision, web host or label (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
+    ["host-label","Recorded host label · logs and settings","Full host name, including any suffix"],
+    ["timezones","Timezone declarations · Windows and Linux","Exact key or zone name (optional)"],
     ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
+    ["network-profiles","Windows · network profiles","Exact profile name or GUID (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
     ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)"],
@@ -25,6 +31,7 @@ function investigationPanel(cases){
     ["memory-process","Memory · processes","PID (optional)"],["memory-region","Memory · flagged regions","PID (optional)"],
     ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
     ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
+    ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)"],
     ["memory","Memory · all observations","PID (optional)"]
   ];
   root.innerHTML='<details><summary>Investigation · files, systems, memory and network</summary>'+
@@ -40,7 +47,8 @@ function investigationPanel(cases){
     '<div id="traceReport" hidden><div class="exports"><a id="traceCSV" download>Export CSV</a>'+
     '<a id="traceJSON" download>Export JSON</a></div>'+
     '<p id="traceLimits"></p><div id="traceCoverage"></div>'+
-    '<details id="traceFlows" hidden><summary>Packet flows · transport payload bytes</summary><div></div></details>'+
+    '<details id="traceFlows" hidden><summary>Packet flows · transport payload bytes</summary>'+
+    '<div tabindex="0" role="region" aria-label="Matched packet flows"></div></details>'+
     '<div id="tracePager"><button type="button" id="tracePrev">← Previous</button>'+
     '<span id="traceRange"></span><button type="button" id="traceNext">Next →</button></div>'+
     '<div id="traceRows"></div></div></details>';
@@ -71,7 +79,7 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=!/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|hostnames)/.test(mode.value);
+    value.required=mode.value.endsWith("-owner") || !/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -82,10 +90,13 @@ function investigationPanel(cases){
   function coverage(c,i){
     const stages=result.stages.map(s=>'<span class="'+(c.stages[s]?"observed":"missing")+'">'+
       esc(s)+' · '+num(c.stages[s] || 0)+'</span>').join("");
+    const countLabel=c.inode_count!=null?(c.direct===1?" inode clock":" inode clocks"):(c.direct===1?" match":" matches");
     return '<section><strong>'+letter(i)+' '+literal(c.title)+'</strong>'+
       (c.shadow?'<p>Shadow copy · '+reviewTime(c.shadow.created)+'<br>'+literal(c.shadow.id)+'</p>':"")+
-      '<p>'+num(c.direct)+(c.direct===1?' match':' matches')+
-      (c.related?' · '+num(c.related)+' by NTFS reference':'')+' · '+num(c.undated)+' undated</p>'+
+      '<p>'+num(c.direct)+countLabel+
+      (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>'+
+      (c.inode_count!=null?'<p class="inodeTotals">'+num(c.inode_count)+(c.inode_count===1?" inode":" inodes")+" · "+
+        num(c.path_count)+(c.path_count===1?" path":" paths")+' within matches</p>':"")+
       (stages?'<div class="traceStages">'+stages+'</div>':"")+
       (c.warnings || c.ambiguous?'<p class="warning">'+[
         c.warnings && num(c.warnings)+(c.warnings===1?' import issue':' import issues'),
@@ -94,6 +105,11 @@ function investigationPanel(cases){
       '<details><summary>Hosts and inputs</summary><p>Hosts in matches · '+
       (Object.keys(c.hosts).map(literal).join(", ") || "Unrecorded")+'</p><p>'+
       Object.entries(c.inputs).map(([k,n])=>literal(k)+" × "+num(n)).join(" · ")+'</p></details></section>';
+  }
+  function flowTimes(f){
+    if(f.first===null) return '<p class="flowUnknown">Undated · isolated packet</p>';
+    const clock=(label,t)=>'<span>'+label+'</span><time>'+reviewTime(t)+'</time>';
+    return f.packets===1?clock("Observed UTC",f.first):clock("First UTC",f.first)+clock("Last UTC",f.last);
   }
   function item(r){
     const d=r.details, fields=Object.keys(r.matches).map(k=>esc(k)).join(" · ");
@@ -109,6 +125,11 @@ function investigationPanel(cases){
       [d.Platform,d["CSV method"],d.Offset && "Offset "+d.Offset,d["Module base"] && "Base "+d["Module base"],
        d["Code size"] && "Code size "+d["Code size"],d["Module size"] && "Size "+d["Module size"],
        d["Size (bytes)"] && d["Size (bytes)"]+" bytes"]:
+      r.action==="Memory descriptor observed"?
+      [d.Platform,"FD "+d.FD,"PID "+d.PID,d.TID && "TID "+d.TID,d["Task name"],d["Inode type"],
+       d.Device && "Device "+d.Device,d.Inode && "Inode "+d.Inode,"Open time unknown"]:
+      r.action==="Memory handle observed" && d["Object type"]==="File"?
+      ["Windows",d.Process,"PID "+d.PID,d.Handle && "Handle "+d.Handle,"Open time unknown"]:
       r.action==="Memory network endpoint"?
       [d.Platform,d["CSV method"],d["Task name"] || d.Owner,d.PID && "PID "+d.PID,d.TID && "TID "+d.TID,
        d.NetNS && "NetNS "+d.NetNS,d.FD && "FD "+d.FD,d.State,"Direction unrecorded"]:
@@ -116,8 +137,18 @@ function investigationPanel(cases){
       process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
+      timezoneKind(r.kind)?timezoneLabels(d).slice(1):
       d["Name role"]?[d["Name role"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
+      result.mode==="network-profiles" && r.kind==="Windows events"?
+      [...profileEventLabels(d),d["Registry lead"],d["Label comparison"]]:
+      r.kind==="Windows network profiles"?[...networkProfileLabels(d),d["Registry view"],d["Hive comparison"]]:
       release?versionLabels(r.kind,d):
+      r.kind==="Linux lastlog2"?lastlog2Labels(d):
+      r.kind==="Linux journal export"?
+      [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
+      r.kind==="macOS privacy settings"?privacyLabels(d):
+      r.kind==="macOS quarantine"?[...quarantineLabels(d),"Main database only"]:
+      r.kind==="macOS Safari downloads"?safariDownloadLabels(d):
       r.kind==="macOS Safari history"?
       ["Visit "+d["Visit ID"],d.Scheme,d["Host status"],
        d["Load successful flag"]==="0" && "Load flagged unsuccessful",
@@ -129,22 +160,29 @@ function investigationPanel(cases){
       r.kind==="macOS install history"?
       [d["Display version"] && "Version "+d["Display version"],d["Installer label"],d["Time status"],
        r.matches["Package identifier"]]:
+      r.kind==="Linux Audit authentication"?auditLabels(d,r.path):
+      r.kind==="Linux ext4 metadata" || apfsInodeClock(r)?
+      [d.Inode && "Inode "+d.Inode,d["Owner UID"] && "Owner UID "+d["Owner UID"],
+       d["Group GID"] && "Group GID "+d["Group GID"],d["Time status"]]:
       ["linux","macos","ext4","apfs"].includes(result.mode)?
-      [d.Inode && "Inode "+d.Inode,d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
+      [d.Inode && "Inode "+d.Inode,d["Clock field"]==="date_added" && "Parent inode "+d["Parent inode"],
+        d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
         d.Terminal,d["Remote host"],d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
-      [r.stages.join(" · "),fields,packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
+      [r.stages.join(" · "),fields,...(packet?packetLabels(d):[]),packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
         packet && d["Transport payload bytes"]+" payload bytes",endpoints && endpoints!==r.path && endpoints,
         d.ServiceName,d["Transfer state"],d["Decode warning"]];
-    const event={"Case record":r.id,"Time (UTC)":r.time,"NTFS reference":r.reference,
+    const event={"Case record":r.id,"Time (UTC)":r.time,"File grouping":r.reference,
       "Historical path":r.historical_path,"Path status":r.path_status,...r.matches,...d};
     return '<article><div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
       '<time>'+reviewTime(r.time)+'</time></div>'+
-      '<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":d["Name role"]?"Configuration only":r.host || "Source computer unrecorded")+'</p>'+
-      '<div class="traceTarget">'+literal(r.historical_path || r.path)+'</div>'+
-      (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(" · ")+'</p>':"")+
+      '<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":(d["Name role"] || timezoneKind(r.kind))?"Configuration only":
+        r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>'+
+      '<div class="traceTarget">'+literal(result.mode==="memory-file" && r.action==="Memory handle observed"?
+        d["Object name"] || "Object name unavailable":r.historical_path || r.path)+'</div>'+
+      (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
       (release || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
-      reviewSource({...r,observed:r.path,event})+'</article>';
+      reviewSource({...r,observed:r.kind==="Linux lastlog2"?null:r.path,event})+'</article>';
   }
   function renderPage(n,focus=false){
     offset=n;
@@ -163,6 +201,11 @@ function investigationPanel(cases){
     e.preventDefault();
     if(run.disabled || !cases.length) return;
     reset();
+    if(mode.value.endsWith("-owner") && !validOwner(value.value)){
+      status.textContent=ownerError;
+      value.focus();
+      return;
+    }
     const current=revision;
     run.disabled=true;
     stop.hidden=false;
@@ -190,9 +233,9 @@ function investigationPanel(cases){
       $("traceFlows").hidden=!result.flows.length;
       $("traceFlows").querySelector("div").innerHTML=result.flows.map(f=>'<article>'+
         letter(f.case_index)+' <strong>'+esc(f.protocol)+' · flow '+esc(f.flow)+'</strong> · '+num(f.packets)+
-        ' packets<p>'+literal(f.source)+'</p>A · '+literal(f.a)+'<br>B · '+literal(f.b)+
+        (f.packets===1?' packet<p>':' packets<p>')+literal(f.source)+'</p>A · '+literal(f.a)+'<br>B · '+literal(f.b)+
         '<p>A → B · '+num(f.ab)+' bytes &nbsp; B → A · '+num(f.ba)+' bytes</p>'+
-        reviewTime(f.first)+' to '+reviewTime(f.last)+'</article>').join("");
+        flowTimes(f)+'</article>').join("");
       for(const fmt of ["CSV","JSON"]) $("trace"+fmt).href="investigation."+fmt.toLowerCase()+"?job="+encodeURIComponent(job);
       renderPage(0);
       report.hidden=false;

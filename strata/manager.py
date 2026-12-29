@@ -70,7 +70,9 @@ def case_name(title):
 
 
 def readonly(path):
-    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    # CLI case arguments can be relative. Path.as_uri needs an absolute path
+    # and escapes filename characters that would change the SQLite URI.
+    db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
     db.execute("PRAGMA trusted_schema=OFF")
     db.execute("PRAGMA query_only=ON")
     return db

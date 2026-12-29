@@ -1,5 +1,7 @@
 """Optional browser checks. Run python -m tests.check_layout with Playwright and Chromium."""
 from contextlib import closing
+import csv
+import io
 import json
 from pathlib import Path
 from shutil import which
@@ -50,6 +52,273 @@ class WorkbenchLayout(unittest.TestCase):
         if not page.locator("#ftRail").is_visible():
             page.click("#ftToggle")
         page.click("#" + tab)
+
+    def enter_memory_path(self, page, source):
+        # The library appears after the initial state request. A hidden button
+        # can already match a key press selector without receiving focus.
+        page.locator("#libNew").wait_for(state="visible")
+        for button in ("libNew", "memory", "typePath"):
+            page.press("#"+button, "Enter")
+        page.fill("#sourcePath", str(source))
+
+    def test_ext4_clock_review(self):
+        from strata import sample_ext4
+
+        image = self.case_file.parent / "clock.raw"
+        image.write_bytes(sample_ext4.clock_image())
+        dest = image.with_suffix(".sqlite")
+        case.build(image, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                creation = rows.filter(has_text="Whole seconds")
+                creation.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for value in ("Inode clock", "On-disk clock words", "Seconds word", "i_extra_isize", "field +144",
+                              "2024-07-03T09:46:39Z", "Source SHA-256"):
+                    self.assertIn(value, record.inner_text())
+                self.assertNotIn("Extra word", record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                page.press("#eventFilters summary", "Enter")
+                page.press("#filters [name=time_scope]+.ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="time_scope=undated"]')
+                self.assertEqual(rows.count(), 3)
+                self.assertEqual(rows.filter(has_text="All-zero creation field").count(), 1)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.filter(has_text="Invalid nanoseconds").first.press("Enter")
+                record.wait_for()
+                self.assertIn("0xee6b2800", record.inner_text())
+                self.assertIn("extra +136", record.inner_text())
+                record.get_by_label("Filter record fields").fill("epoch bits")
+                self.assertIn("Epoch bits", record.inner_text())
+                self.assertNotIn("Extra word", record.inner_text())
+                record.get_by_label("Filter record fields").fill("")
+                page.keyboard.press("Escape")
+                record.wait_for(state="hidden")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.fill("#combinedForm input[name=q]", "/auth.log")
+                page.press("#combinedRun:enabled", "Enter")
+                results = page.locator("#combinedRows")
+                results.get_by_text("Invalid nanoseconds", exact=True).first.wait_for()
+                self.assertIn("Whole seconds", results.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_usn_v3_scoped_file_history(self):
+        from tests.test_usn_v3 import FILE, PARENT, OTHER, USN, rename
+
+        folder = self.case_file.parent / "journal"
+        folder.mkdir()
+        (folder / "$J").write_bytes(rename() + sample.usn3("other.txt", OTHER, FILE, USN+300))
+        dest = folder.with_suffix(".sqlite")
+        source, = case.build(folder, dest)["sources"]
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#eventFilters summary", "Enter")
+                field = page.locator("#filters [name=usn_file_id]")
+                field.fill(FILE.hex().upper())
+                field.press("Enter")
+                page.wait_for_selector('#json[href*="usn_file_id="]')
+                rows = page.locator("#results button.event")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("USN v3.0", rows.first.inner_text())
+                self.assertIn(PARENT.hex(), rows.first.inner_text())
+                self.assertTrue(rows.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for text in (str(USN), FILE.hex(), PARENT.hex(), "stored byte order", source["sha256"]):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                record.locator("#pivot").press("Enter")
+                page.wait_for_selector("#scopeFile")
+                self.assertIn(FILE.hex(), page.locator("#detail .subject").inner_text())
+                self.assertIn("one journal", page.locator("#detail .notice").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedMore summary", "Enter")
+                page.fill("#combinedForm [name=usn_file_id]", FILE.hex())
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details")
+                merged.nth(1).wait_for()
+                self.assertEqual(merged.count(), 2)
+                merged.first.locator("summary").first.press("Enter")
+                merged.first.locator(".mergeEvidence").wait_for()
+                for text in (FILE.hex(), PARENT.hex(), str(USN)):
+                    self.assertIn(text, merged.first.inner_text())
+                self.assertTrue(merged.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_disk_input_verification(self):
+        import zipfile
+        from hashlib import sha256
+        from tests.test_images import mbr, ntfs
+
+        root = self.case_file.parent
+        raw = mbr(ntfs())
+        archive = root / "archive.zip"
+        member = root / "copy.dd"
+        member.write_bytes(raw)
+        wrong = root / "changed.dd"
+        wrong.write_bytes(b"X"+raw[1:])
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("folder/disk.raw", raw)
+        dest = root / "disk-check.sqlite"
+        case.build(archive, dest)
+        url = self.base+self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#provenance summary").press("Enter")
+                button = page.get_by_role("button", name="Verify extracted member…")
+                button.press("Enter")
+                dialog = page.locator("#diskCheck[open]")
+                self.assertTrue(dialog.locator("#diskPath").evaluate("e=>document.activeElement===e"))
+                self.assertEqual(page.input_value("#diskPath"), "")
+                self.assertEqual(page.inner_text("#diskExpected"), sha256(raw).hexdigest())
+                page.fill("#diskPath", str(member))
+                page.press("#diskPath", "Enter")
+                page.wait_for_selector("#diskStatus.matched")
+                self.assertEqual(page.inner_text("#diskActual"), sha256(raw).hexdigest())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("JSON", "CSV"):
+                    with page.expect_download() as event:
+                        page.press("#disk"+fmt, "Enter")
+                    data = event.value.path().read_bytes()
+                    self.assertIn(b"Extracted ZIP member", data)
+                    self.assertNotIn(member.name.encode(), data)
+                page.fill("#diskPath", str(wrong))
+                self.assertTrue(page.locator("#diskResults").is_hidden())
+                self.assertIsNone(page.get_attribute("#diskJSON", "href"))
+                page.press("#diskRun", "Enter")
+                page.wait_for_selector("#diskStatus.warning")
+                self.assertIn("SHA-256 differs", page.inner_text("#diskStatus"))
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                page.get_by_role("button", name="Verify input 1…").press("Enter")
+                self.assertEqual(page.input_value("#diskPath"), "")
+                self.assertEqual(page.inner_text("#diskScope"), "Physical input 1 of 1")
+                page.fill("#diskPath", str(archive))
+                page.press("#diskRun", "Enter")
+                page.wait_for_selector("#diskStatus.matched")
+                self.assertEqual(page.inner_text("#diskActual"), sha256(archive.read_bytes()).hexdigest())
+                page.press("#diskClose", "Enter")
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_history_switch_hides_stale_record_and_export(self):
+        with closing(self.browser.new_page(viewport={"width": 1366, "height": 850})) as page:
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+            page.set_default_timeout(8000)
+            page.goto(self.url)
+            page.wait_for_selector("#scopeFile")
+            pending = []
+            page.route("**/history?*", lambda r: pending.append(r))
+            files = page.locator("#files button.file")
+            with page.expect_request("**/history?*"):
+                files.nth(1).press("Enter")
+            self.assertEqual(page.locator("#detail .subject, #detail [data-record], #scopeFile").count(), 0)
+            page.wait_for_selector("#detail [role=status]")
+            self.assertEqual(len(pending), 1)
+            with page.expect_request("**/history?*"):
+                files.nth(2).press("Enter")
+            page.wait_for_selector("#detail [role=status]")
+            self.assertEqual(len(pending), 2)
+            pending[1].continue_()
+            page.wait_for_selector("#scopeFile")
+            expected = page.inner_text("#detail .subject")
+            self.assertIn(files.nth(2).locator("strong").inner_text(), expected)
+            with page.expect_response("**/history?*"):
+                pending[0].continue_()
+            page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+            self.assertEqual(page.inner_text("#detail .subject"), expected)
+            with page.expect_request("**/history?*"):
+                files.first.press("Enter")
+            page.wait_for_selector("#detail [role=status]")
+            pending[2].abort()
+            page.wait_for_selector("#detail [role=alert]")
+            self.assertEqual(page.locator("#detail .subject, #detail [data-record], #scopeFile").count(), 0)
+
+    def test_review_one_indexed_source(self):
+        import csv
+        from io import StringIO
+
+        with closing(manager.readonly(self.case_file)) as db:
+            sid, = db.execute("SELECT source_id FROM events WHERE id=?", (self.record,)).fetchone()
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="USN Journal").first.press("Enter")
+                action = page.locator(f'button[data-review-source="{sid}"]')
+                action.focus()
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                action.press("Enter")
+                scope = page.locator("#sourceScope")
+                page.wait_for_selector(f'#json[href*="source_id={sid}"]')
+                self.assertIn(f"Source {sid} ·", scope.inner_text())
+                self.assertTrue(page.is_disabled("#kind"))
+                self.assertTrue(page.locator("#match").evaluate("e=>document.activeElement===e"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.fill("#match", "precision.txt")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector("#results button.event:only-of-type")
+                self.assertEqual(page.locator("#results button.event").count(), 1)
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        page.press("#"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    if fmt == "csv":
+                        row, = csv.DictReader(StringIO(data.decode("utf-8-sig")))
+                    else:
+                        export = json.loads(data)
+                        self.assertEqual(export["filters"]["source_id"], str(sid))
+                        row, = export["records"]
+                    self.assertEqual((str(row["id"]), row["source_id"]), (str(self.record), str(sid)))
+                page.press("#results button.event", "Enter")
+                self.assertIn("Case source ID", page.inner_text("#record[open]"))
+                page.keyboard.press("Escape")
+                page.press("#reviewPage", "Enter")
+                page.wait_for_selector("#aiRows button")
+                self.assertIn(f"Case source {sid}.", page.inner_text("#aiSummary"))
+                preview, = json.loads(page.text_content("#aiJSON"))["records"]
+                self.assertEqual(preview["id"], self.record)
+                self.assertNotIn("source_id", preview)
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.navigate(page, "timeline")
+                page.press("#backToInput", "Enter")
+                self.assertTrue(action.evaluate("e=>document.activeElement===e"))
+                action.press("Enter")
+                page.wait_for_selector(f'#json[href*="source_id={sid}"]')
+                page.press("#removeLogScope", "Enter")
+                page.wait_for_selector('#json:not([href*="source_id="])')
+                self.assertTrue(scope.is_hidden())
+                self.assertEqual(page.input_value("#kind"), "")
+                self.assertTrue(page.is_enabled("#kind"))
 
     def test_folder_scan_review(self):
         from tests.test_folder_coverage import mixed
@@ -140,6 +409,266 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("14 records", page.locator("#jobMessage").inner_text())
                 if width == 320:
                     page.click("#reset")
+                    # Let the manager finish dismissing the job before this page closes.
+                    page.locator("#job").wait_for(state="hidden")
+
+    def check_native_export(self, button, name, fmt, payload):
+        # Exercise the Mac handler contract and compare bytes with the real
+        # browser download from the same selection. No native file paths in JS.
+        button.page.evaluate("""() => {
+            window.webkit={messageHandlers:{saveSelection:{postMessage:async body=>{
+              window.sent=body;
+              return true;
+            }}}};
+        }""")
+        try:
+            button.press("Enter")
+            status = button.locator("..").locator("[role=status]")
+            status.filter(has_text="Selection saved").wait_for()
+            self.assertEqual(button.page.evaluate("window.sent"),
+                             dict(name=name, format=fmt, text=payload.decode("utf-8")))
+            button.page.evaluate("()=>{window.webkit.messageHandlers.saveSelection.postMessage=async()=>false}")
+            button.press("Enter")
+            status.filter(has_text="Save cancelled").wait_for()
+            button.page.evaluate("()=>{window.webkit.messageHandlers.saveSelection.postMessage=async()=>{throw Error()}}")
+            button.press("Enter")
+            status.filter(has_text="Could not save").wait_for()
+            self.assertTrue(button.page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+        finally:
+            button.page.evaluate("delete window.webkit; delete window.sent")
+
+    def test_combined_time_comparison(self):
+        from tests.test_transcript_zones import FILENAME, ZONE, transitions
+
+        root = self.case_file.parent
+        folder = root / "transcripts"
+        folder.mkdir()
+        (folder / FILENAME).write_bytes(transitions())
+        source = root / "zone.sqlite"
+        case.build(folder, source, transcript_zone=ZONE, title="Synthetic <clock>")
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 890})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(6500)
+                page.goto(self.base + self.app.register(source))
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.press("#combinedRun:enabled", "Enter")
+                page.wait_for_selector("#combinedReview")
+                panel = page.locator("#combinedTimes")
+                rows = page.locator("#combinedRows details[data-result]")
+
+                def select(row):
+                    row.locator("summary").first.press("Enter")
+                    row.locator("[data-compare-time]").press("Enter")
+
+                select(rows.first)
+                self.assertIn("Select another record", panel.inner_text())
+                page.press("#combinedNext", "Enter")
+                page.wait_for_selector("#combinedReview")
+                self.assertTrue(panel.is_visible())
+                select(rows.first)
+                self.assertIn("Difference unavailable", panel.inner_text())
+                self.assertTrue(panel.locator("h2").evaluate("e=>e===document.activeElement"))
+                panel.locator("[data-remove-time]").last.press("Enter")
+                page.press("#combinedPrev", "Enter")
+                page.wait_for_selector("#combinedReview")
+                select(rows.filter(has_text="Ambiguous").first)
+                panel.locator("summary").last.press("Enter")
+                for value in ("UTC candidate 1", "UTC candidate 2", ZONE, "20251102013000", "Source SHA-256"):
+                    self.assertIn(value, panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                panel.locator("[data-remove-time]").last.press("Enter")
+                self.assertEqual(rows.first.locator("summary").count(), 1)
+                select(rows.nth(1))
+                self.assertIn("+1.000000000 s", panel.inner_text())
+                panel.locator("[data-swap]").press("Enter")
+                self.assertIn("-1.000000000 s", panel.inner_text())
+                panel.locator("summary").first.press("Enter")
+                self.assertIn("Synthetic <clock>", panel.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("json", "csv"):
+                    with page.expect_download() as event:
+                        panel.get_by_role("button", name="Export time comparison as "+fmt.upper()).press("Enter")
+                    self.assertEqual(event.value.suggested_filename, "STRATA-time-comparison."+fmt)
+                    payload = event.value.path().read_bytes()
+                    self.check_native_export(panel.locator('[data-format="'+fmt+'"]'), "time-comparison", fmt, payload)
+                    for marker in (b"20250309015959", b"20250309030000", b"-1.000000000", ZONE.encode()):
+                        self.assertIn(marker, payload)
+                    self.assertNotIn(b"DO-NOT-RETAIN", payload)
+                    if fmt == "json":
+                        output = json.loads(payload)
+                        self.assertEqual([r["id"] for r in output["records"]], [3, 1])
+                        self.assertTrue(all("note" not in row and "path" not in row for row in output["records"]))
+                    else:
+                        records = list(csv.DictReader(io.StringIO(payload.decode("utf-8-sig"))))
+                        self.assertEqual([r["difference_seconds"] for r in records], ["-1.000000000"] * 2)
+                        self.assertEqual([json.loads(r["clock"])["UTC offset"] for r in records], ["-04:00", "-05:00"])
+                page.locator("#combinedControls > summary").press("Enter")
+                page.fill("#combinedForm input[name=q]", "precision.txt")
+                self.assertTrue(panel.is_hidden())
+                page.press("#combinedRun", "Enter")
+                page.wait_for_selector("#combinedReview")
+                self.assertEqual(rows.count(), 1)
+                self.assertTrue(panel.is_hidden())
+
+    def test_combined_compare_findings_with_same_local_id(self):
+        notebook.Notebook(self.case_file.parent).save(self.other, self.record, "OMIT second note")
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 890})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(6500)
+                page.goto(self.url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.fill("#combinedForm input[name=q]", "precision.txt")
+                page.press("#combinedForm [name=scope]+.ftChoice", "Enter")
+                page.keyboard.press("s")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#combinedForm [name=scope]"), "findings")
+                page.press("#combinedRun:enabled", "Enter")
+                page.wait_for_selector("#combinedReview")
+                panel = page.locator("#combinedTimes")
+                rows = page.locator("#combinedRows details[data-result]")
+                self.assertEqual(rows.count(), 2)
+                for row in rows.all():
+                    row.locator("summary").first.press("Enter")
+                    row.locator("[data-compare-time]").press("Enter")
+                self.assertEqual(rows.locator('[data-compare-time][aria-pressed="true"]').count(), 2)
+                for marker in ("0.000000000 s", "cannot establish event order", "Matching source hashes"):
+                    self.assertIn(marker, panel.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with page.expect_download() as event:
+                    panel.locator('[data-format="json"]').press("Enter")
+                payload = event.value.path().read_bytes()
+                for marker in (b"precision.txt", b"Check the locator", b"OMIT second note"):
+                    self.assertNotIn(marker, payload)
+                output = json.loads(payload)
+                self.assertEqual([(r["case"], r["id"]) for r in output["records"]],
+                                 [("A", self.record), ("B", self.record)])
+                panel.locator("[data-clear]").press("Enter")
+                self.assertTrue(panel.is_hidden())
+                self.assertEqual(page.evaluate("document.activeElement.id"), "combinedStatus")
+                self.assertEqual(rows.locator('[data-compare-time][aria-pressed="false"]').count(), 2)
+
+    def test_compare_disk_inventories(self):
+        import zipfile
+        from hashlib import sha256
+        from tests.test_images import mbr, ntfs
+
+        raw = mbr(ntfs(), ntfs(99))
+        root = self.case_file.parent
+        src, archive = root/"example.dd", root/"archive.zip"
+        src.write_bytes(raw)
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("image.raw", raw)
+        first, peer = root/"volume-one.sqlite", root/"volume-two.sqlite"
+        case.build(src, first, volume=1, title="First partition")
+        case.build(archive, peer, volume=2, title="Second partition")
+        url = self.base+self.app.register(first)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(peer))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#diskComparison>summary:visible").press("Enter")
+                page.press("#diskCompare", "Enter")
+                panel = page.locator("#diskPairs")
+                panel.locator("article").wait_for()
+                self.assertIn("No shared inputs", panel.inner_text())
+                self.assertIn("Disk hash · Matched", panel.inner_text())
+                b = panel.locator("details").last
+                b.locator("summary").press("Enter")
+                self.assertIn("NTFS volume 2", b.inner_text())
+                self.assertIn(sha256(raw).hexdigest(), b.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#diskCompare"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    self.assertIn(sha256(raw).hexdigest().encode(), data)
+                    self.assertNotIn(b"Second partition", data)
+                    self.assertNotIn(b"image.raw", data)
+                page.fill("#combinedForm input[name=q]", "no-matching-artifact")
+                page.press("#combinedRun", "Enter")
+                page.locator("#combinedStatus").filter(has_text="No records match").wait_for()
+                self.assertIn("Disk hash · Matched", panel.inner_text())
+                page.locator("#combinedCases button[data-remove]").press("Enter")
+                self.assertTrue(page.is_hidden("#diskComparison"))
+                self.assertIsNone(page.get_attribute("#diskCompareJSON", "href"))
+                self.assertEqual(panel.locator("article").count(), 0)
+
+    def test_narrow_ai_preview(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.press("#reviewPage:visible", "Enter")
+                page.press("#aiCoverage:enabled", "Space")
+                page.press("#aiCitations:enabled", "Space")
+                page.press("#aiPreview:enabled", "Enter")
+                page.wait_for_selector("#aiRaw[open] #aiJSON")
+                before = json.loads(page.text_content("#aiJSON"))
+                self.assertTrue(before["coverage"])
+                page.press("#aiConsent:enabled", "Space")
+                page.press("#aiChoose", "Enter")
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertTrue(page.is_disabled("#aiConsent"))
+                self.assertTrue(page.is_disabled("#aiKeep"))
+                self.assertTrue(page.is_hidden("#aiRaw"))
+                self.assertTrue(page.locator("#aiPickRows input").first.evaluate("e=>e===document.activeElement"))
+                page.keyboard.press("Space")
+                page.press("#aiCancel", "Enter")
+                self.assertEqual(before, json.loads(page.text_content("#aiJSON")))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                page.press("#aiChoose", "Enter")
+                page.keyboard.press("Tab")
+                page.keyboard.press("Space")
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#aiKeep:enabled", "Enter")
+                page.wait_for_selector("#aiRaw[open] #aiJSON")
+                kept = json.loads(page.text_content("#aiJSON"))
+                self.assertEqual(kept["records"], before["records"][1:2])
+                self.assertEqual(kept["coverage"], [])
+                self.assertFalse(page.is_checked("#aiCoverage"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertTrue(page.is_hidden("#aiChoose"))
+                self.assertTrue(page.locator("#aiSummary").evaluate("e=>e===document.activeElement"))
+                page.press("#aiConsent:enabled", "Space")
+                self.assertTrue(page.is_enabled("#aiSubmit"))
+                page.press("#aiPreview", "Enter")
+                page.wait_for_selector("#aiChoose:enabled")
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertEqual(json.loads(page.text_content("#aiJSON"))["records"], before["records"])
+
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.fill("#combinedForm input[name=q]", "precision.txt")
+                page.press("#combinedRun:enabled", "Enter")
+                page.press("#combinedReview:visible", "Enter")
+                page.press("#aiChoose:enabled", "Enter")
+                page.locator("#aiPickRows input").last.press("Space")
+                page.press("#aiKeep:enabled", "Enter")
+                page.wait_for_selector("#aiRows .aiCombinedRow:only-child")
+                kept = json.loads(page.text_content("#aiJSON"))
+                self.assertEqual(kept["combined"]["case_counts"], {"B": 1})
+                self.assertNotIn("source_group", kept["records"][0])
+                self.assertNotIn("NaN", page.inner_text("#aiSummary"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#aiRows button", "Enter")
+                opened = page.locator("#combinedRows details[open]")
+                opened.locator("button[data-open]").wait_for()
+                self.assertIn("Open record in case B", opened.inner_text())
+                self.assertTrue(opened.locator("summary").evaluate("e=>e===document.activeElement"))
 
     def test_combined_mcp_page(self):
         for width in (340, 1366):
@@ -166,6 +695,22 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual((a["case"], b["case"]), ("A", "B"))
                 self.assertEqual((a["id"], b["id"]), (self.record, self.record))
                 self.assertEqual((a["source_group"], b["source_group"]), ("S1", "S1"))
+                page.press("#aiNearby > summary", "Enter")
+                page.press("#aiAnchor + .ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#aiAnchor"), "1")
+                page.fill("#aiRadius", "0")
+                page.press("#aiRadius", "Enter")
+                hit = page.locator("#aiNearRows button")
+                self.assertIn("Case A · R"+str(self.record), hit.inner_text())
+                self.assertIn("0.000000000 s", hit.inner_text())
+                self.assertIn("S1", hit.inner_text())
+                self.assertIn("Case B · R", page.inner_text("#aiNearStatus"))
+                self.assertNotIn("precision.txt", page.inner_text("#aiNearby"))
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertEqual(page.locator("#aiJSON").text_content(), raw)
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 page.press("#aiConsent", "Space")
                 self.assertTrue(page.is_enabled("#aiSubmit"))
@@ -183,6 +728,8 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#combinedControls summary", "Enter")
                 page.fill("#combinedForm input[name=q]", "other")
                 self.assertEqual(page.locator("#aiJSON").text_content(), "")
+                self.assertEqual(page.locator("#aiNearRows").text_content(), "")
+                self.assertEqual(page.locator("#aiAnchor option").count(), 0)
                 self.assertFalse(page.is_checked("#aiConsent"))
                 self.assertTrue(page.is_disabled("#aiSubmit"))
                 self.assertTrue(page.is_hidden("#combinedReview"))
@@ -190,6 +737,154 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#endLink", "Enter")
                 page.wait_for_selector("#endLink", state="hidden")
                 self.assertEqual(page.input_value("#aiURL"), "")
+
+    def test_preview_clock_coverage(self):
+        from tests.test_combined_mcp import DATED, UNDATED
+
+        root = self.case_file.parent
+        paths = []
+        for name in ("west", "east"):
+            folder = root / name
+            folder.mkdir()
+            (folder / "auth.log").write_bytes(DATED + UNDATED)
+            paths.append(root / (name+".sqlite"))
+            case.build(folder, paths[-1], title=name)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                page.set_default_timeout(9000)
+                remote, errors, requests = [], [], []
+
+                def offline(route):
+                    if route.request.url.startswith(self.base):
+                        route.continue_()
+                    else:
+                        remote.append(route.request.resource_type)
+                        route.abort()
+
+                page.route("**/*", offline)
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.press("#combinedRecent+.ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                page.fill("#combinedPath", str(paths[1]))
+                page.press("#combinedAdd", "Enter")
+                page.press("#combinedRun:enabled", "Enter")
+                page.wait_for_selector("#combinedReview")
+                page.press("#combinedReview", "Enter")
+                page.wait_for_selector("#aiClocks > summary")
+                raw = page.locator("#aiJSON").text_content()
+                page.on("request", lambda r: requests.append(r) if r.method == "POST" else None)
+                page.press("#aiClocks > summary", "Enter")
+                report = page.locator("#aiClockStatus")
+                report.filter(has_text="2 dated · 2 unresolved").wait_for()
+                self.assertIn("1 distinct UTC time · 1 with ties · 1 across cases", report.inner_text())
+                self.assertTrue(report.evaluate("e=>document.activeElement===e"))
+                groups = page.locator("#aiClockRows article")
+                self.assertEqual(groups.count(), 2)
+                self.assertIn("Case B · R1", groups.last.inner_text())
+                self.assertIn("18:30:01.123456789Z", groups.first.inner_text())
+                self.assertIn("Unresolved example", groups.first.inner_text())
+                self.assertNotIn("auth.log", page.inner_text("#aiClocks"))
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertTrue(groups.last.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#aiTie", "Enter")
+                page.locator("#aiNearStatus").filter(has_text="1–1 of 1").wait_for()
+                self.assertIn("Case B · R1", page.inner_text("#aiNearRows"))
+                self.assertEqual(page.input_value("#aiRadius"), "0")
+                self.assertEqual(page.locator("#aiJSON").text_content(), raw)
+                self.assertTrue(page.is_hidden("#endLink"))
+                checks = [r for r in requests if r.url.endswith("/assistant/clocks")]
+                self.assertEqual(len(checks), 1)
+                self.assertEqual(set(checks[0].post_data_json), {"ticket", "offset"})
+                groups.last.get_by_role("button", name="Unresolved example", exact=False).press("Enter")
+                opened = page.locator("#combinedRows details[open]")
+                opened.locator("button[data-open]").wait_for()
+                self.assertIn("Open record in case B", opened.inner_text())
+                self.assertIn("R2", opened.locator("summary").inner_text())
+                page.press("#combinedControls > summary", "Enter")
+                page.fill("#combinedForm input[name=q]", "other")
+                self.assertEqual(groups.count(), 0)
+                self.assertEqual(page.locator("#aiTie").text_content(), "")
+                self.assertFalse(remote)
+                self.assertFalse(errors)
+
+    def test_local_nearby_preview_and_paging(self):
+        root = self.case_file.parent
+        collection = root / "nearby"
+        collection.mkdir()
+        (collection / "$J").write_bytes(b"".join(
+            sample.usn("test.txt", i+100, 256, f"08:00:{i:02d}", i+1) for i in range(13)))
+        path = root / "nearby.sqlite"
+        case.build(collection, path, title="Synthetic timeline")
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 890})) as page:
+                page.set_default_timeout(7000)
+                requests = []
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.wait_for_selector("#results button.event")
+                page.wait_for_selector("#reviewPage")
+                page.press("#reviewPage", "Enter")
+                # The controls are attached while the local preview is still
+                # loading. Only send keys once the reference list is visible.
+                page.wait_for_selector("#aiNearby > summary")
+                page.press("#aiClocks > summary", "Enter")
+                page.locator("#aiClockStatus").filter(has_text="13 distinct UTC times").wait_for()
+                self.assertTrue(page.is_hidden("#aiTie"))
+                bounds = page.locator("#aiClockRows button")
+                self.assertEqual(bounds.count(), 2)
+                self.assertIn("08:00:00.", bounds.first.inner_text())
+                bounds.last.press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("08:00:12.", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                page.press("#aiClocks > summary", "Enter")
+                page.press("#aiNearby > summary", "Enter")
+                page.wait_for_selector("#aiNearForm button[type=submit]")
+                page.on("request", lambda r: requests.append(r) if r.method == "POST" else None)
+                page.press("#aiNearForm button[type=submit]", "Enter")
+                status = page.locator("#aiNearStatus")
+                status.filter(has_text="1–10 of 12").wait_for()
+                self.assertTrue(status.evaluate("e=>document.activeElement===e"))
+                self.assertEqual(page.locator("#aiNearRows button").count(), 10)
+                self.assertIn("+1.000000000 s", page.locator("#aiNearRows button").first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                page.press("#aiNearNext", "Enter")
+                status.filter(has_text="11–12 of 12").wait_for()
+                self.assertTrue(page.is_disabled("#aiNearNext"))
+                self.assertEqual(page.locator("#aiNearRows button").count(), 2)
+                page.press("#aiNearPrev", "Enter")
+                status.filter(has_text="1–10 of 12").wait_for()
+                page.fill("#aiRadius", "0")
+                self.assertEqual(page.locator("#aiNearRows button").count(), 0)
+                page.press("#aiRadius", "Enter")
+                status.filter(has_text="No nearby records").wait_for()
+                self.assertTrue(page.is_hidden("#aiNearPager"))
+                page.fill("#aiRadius", "2")
+                page.press("#aiRadius", "Enter")
+                status.filter(has_text="1–2 of 2").wait_for()
+                self.assertTrue(page.is_hidden("#endLink"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertNotIn("test.txt", page.inner_text("#aiNearby"))
+                checks = [req for req in requests if not req.url.endswith("/assistant/status")]
+                self.assertEqual(len(checks), 5)
+                for req in checks:
+                    self.assertTrue(req.url.endswith("/assistant/nearby"))
+                    self.assertEqual(set(req.post_data_json), {"ticket", "index", "radius", "offset"})
+                page.locator("#aiNearRows button").last.press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("08:00:02.", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                page.press("#aiPaths", "Space")
+                self.assertTrue(page.is_hidden("#aiNearby"))
+                self.assertFalse(page.is_checked("#aiConsent"))
 
     def test_citations_only_preview(self):
         for width in (320, 1366):
@@ -202,6 +897,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.locator("label:has(#aiScope) .ftChoice").press("Enter")
                 page.get_by_role("option", name="Saved findings · records only", exact=True).click()
                 page.locator("#aiCount").filter(has_text="1 of 1 record").wait_for()
+                self.assertTrue(page.is_hidden("#aiNearby"))
                 page.press("#aiCitations:enabled", "Space")
                 page.press("#aiPreview:enabled", "Enter")
                 page.wait_for_selector("#aiRaw[open] #aiJSON")
@@ -224,27 +920,27 @@ class WorkbenchLayout(unittest.TestCase):
         from strata import sample_tasks
 
         source = self.case_file.parent / "synthetic.core"
-        source.write_bytes(sample_tasks.elf())
-        for width in (340, 1366):
+        for width, bits, base in ((340, 64, 0xffff800000001000), (1366, 64, 0xffff800000001000),
+                                  (320, 32, 0xfffff000), (1366, 32, 0xfffff000)):
+            source.write_bytes(sample_tasks.elf32() if bits == 32 else sample_tasks.elf())
+            title = f"ELF{bits} {width}"
             with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.set_default_timeout(10000)
                 urls = []
                 page.on("request", lambda request: urls.append(request.url))
                 page.goto(self.base)
-                for button in ("libNew", "memory", "typePath"):
-                    page.press("#"+button, "Enter")
-                page.fill("#sourcePath", str(source))
+                self.enter_memory_path(page, source)
                 page.press("#inspect", "Enter")
                 page.wait_for_selector("#capturePanel")
                 page.press('input[name="memoryOS"][value="windows"]', "ArrowRight")
-                self.assertIn("ELF64 core", page.inner_text("#captureHelp"))
+                self.assertIn(f"ELF{bits} core", page.inner_text("#captureHelp"))
                 self.assertTrue(page.is_disabled("#runVol"))
-                page.fill("#name", "ELF "+str(width))
+                page.fill("#name", title)
                 page.press("#create", "Enter")
                 page.wait_for_selector("#view")
                 page.press("#view", "Enter")
-                page.locator("#caseTitle").filter(has_text="ELF "+str(width)).wait_for()
+                page.locator("#caseTitle").filter(has_text=title).wait_for()
                 self.navigate(page, "coverage")
                 page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
                 panel = page.locator(".memoryMap")
@@ -253,33 +949,96 @@ class WorkbenchLayout(unittest.TestCase):
                 field = panel.locator("input[name=byte]")
                 field.wait_for()
                 self.assertTrue(field.evaluate("e=>e===document.activeElement"))
-                for value, expected in (("0x400000", "Unbacked"), ("0x401000", "Outside declared ranges"),
-                                        ("0xffff800000001003", "File offset 4099")):
+                omitted = 0x8000 if bits == 32 else 0x400000
+                if bits == 32:
+                    field.fill("0x100000000")
+                    field.press("Enter")
+                    panel.locator("output").filter(has_text="ELF32 virtual addresses").wait_for()
+                for value, expected in ((hex(omitted), "Unbacked"), (hex(omitted + 4096), "Outside declared ranges"),
+                                        (hex(base + 3), "File offset 4099")):
                     field.fill(value)
                     field.press("Enter")
                     panel.locator("output").filter(has_text=expected).wait_for()
                 self.assertIn("ELF flags r-x", panel.inner_text())
+                self.assertIn("Header index 2", panel.locator("output").inner_text())
+                self.assertIn("ELF header indices start at 0", panel.inner_text())
+                first = panel.locator("article").first.inner_text()
+                for label in ("Segment 1", "PT_LOAD · Header index 1", "Recorded p_offset 4096", "p_align 4096",
+                              "No bytes in file"):
+                    self.assertIn(label, first)
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
                 self.assertEqual(panel.locator("output").text_content(), "")
                 field.fill("4105")
                 field.press("Enter")
-                panel.locator("output").filter(has_text="0xffff800000001009").wait_for()
+                panel.locator("output").filter(has_text=hex(base + 9)).wait_for()
                 queries = [url.split("?", 1)[-1] for url in urls if "memory-map?" in url]
                 self.assertIn("all=1", queries)
-                self.assertFalse(any("ffff800000001003" in query or "4105" in query for query in queries))
+                self.assertFalse(any(hex(base + 3) in query or "4105" in query or "0x100000000" in query for query in queries))
                 toggle.press("Enter")
                 self.assertTrue(field.is_hidden())
                 self.assertEqual(field.input_value(), "")
+
+    def test_memory_gap_review(self):
+        from strata import memory_layout, sample_tasks
+
+        fixtures = [("linux", sample_tasks.lime([(4*i, b"x") for i in range(23)]), 320, "between"),
+                    ("macos", sample_tasks.core(), 1366, "unbacked")]
+        for system, raw, width, scope in fixtures:
+            src = self.case_file.parent / f"gaps-{system}.mem"
+            dest = src.with_suffix(".sqlite")
+            src.write_bytes(raw)
+            case.build(src, dest, fmt="memory", memory_os=system)
+            src.rename(src.with_suffix(".offline"))
+            with closing(manager.readonly(dest)) as db:
+                expected = {fmt: memory_layout.export_gaps(db, {"scope": scope}, fmt) for fmt in ("csv", "json")}
+            with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(self.base + self.app.register(dest))
+                self.navigate(page, "coverage")
+                panel = page.locator(".memoryMap")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                panel.get_by_role("button", name="Review address gaps").press("Enter")
+                controls = panel.get_by_role("group", name="Gap type")
+                controls.locator(f'[data-gaps="{scope}"]').press("Enter")
+                controls.locator(f'[data-gaps="{scope}"][aria-pressed=true]').wait_for()
+                status = panel.locator('[tabindex="-1"][role=status]')
+                if width == 320:
+                    panel.get_by_role("button", name="Next gaps").press("Enter")
+                    status.filter(has_text="11–20 of 22").wait_for()
+                    self.assertIn("After Segment 11", panel.inner_text())
+                else:
+                    self.assertIn("4160 bytes", status.inner_text())
+                    self.assertIn("0xffff80000000003f", panel.inner_text())
+                self.assertTrue(status.evaluate("e=>e===document.activeElement"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        panel.get_by_role("link", name="Export matching gaps as "+fmt.upper()).press("Enter")
+                    self.assertEqual(download.value.suggested_filename, "STRATA-memory-gaps."+fmt)
+                    self.assertEqual(download.value.path().read_bytes(), expected[fmt])
+                if width == 320:
+                    controls.get_by_role("button", name="Unbacked").press("Enter")
+                    status.filter(has_text="No matching intervals").wait_for()
+                panel.get_by_role("button", name="Back to segments").press("Enter")
+                panel.get_by_role("button", name="Review address gaps").wait_for()
 
     def test_memory_range_coverage(self):
         from strata import memory_layout, sample_tasks
 
         linux = sample_tasks.lime([(i, b"x") for i in range(26)])
+        late_gap = sample_tasks.lime([(i, b"x") for i in range(12)] + [(14, b"abcde")])
         fixtures = [("linux", linux, "0", "26", 320),
                     ("macos", sample_tasks.core(), "0xffff80000000003e", "0x5", 1366),
+                    ("macos", sample_tasks.core(0x01000007), "0x1fff", "0x3", 320),
                     ("linux", sample_tasks.elf(), "0xffff800000000ffe", "0x1100", 320),
-                    ("windows", sample_tasks.minidump(), "255", "0x15", 1366)]
+                    ("linux", sample_tasks.elf32(40), "0xffffeffe", "0x1002", 320),
+                    ("windows", sample_tasks.minidump(), "255", "0x15", 1366),
+                    ("linux", late_gap, "0", "19", 320),
+                    ("linux", sample_tasks.lime(), "1", "123", 1366)]
         for i, (system, raw, start, count, width) in enumerate(fixtures):
             src = self.case_file.parent / f"range{i}.mem"
             dest = src.with_suffix(".sqlite")
@@ -306,6 +1065,12 @@ class WorkbenchLayout(unittest.TestCase):
                 if axis == "file_offset":
                     panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
                 field.fill(start)
+                if system == "macos":
+                    self.assertIn("Initial · rw- · 0x00000003", panel.inner_text())
+                    self.assertIn("Maximum · rwx · 0x00000007", panel.inner_text())
+                    field.press("Enter")
+                    panel.locator("output").filter(has_text="Unbacked").wait_for()
+                    self.assertIn("Initial · ", panel.locator("output").inner_text())
                 length = panel.get_by_role("textbox", name="Byte count")
                 length.fill(count)
                 length.press("Enter")
@@ -313,17 +1078,46 @@ class WorkbenchLayout(unittest.TestCase):
                 result.wait_for()
                 self.assertIn(expected["selection"]["file_backed_bytes"]+" of "+str(int(count, 0)),
                               panel.locator("output").inner_text())
+                if system == "macos":
+                    self.assertIn("initprot and maxprot", result.inner_text())
+                    self.assertEqual(result.inner_text().count("Initial · "), 2)
+                    if width == 320:
+                        self.assertIn("Maximum · r-x · 0x00000005", result.inner_text())
+                        self.assertNotIn("Initial · ", result.locator("article").last.inner_text())
+                    for fmt in ("csv", "json"):
+                        with page.expect_download() as event:
+                            panel.get_by_role("link", name="Export all segments as "+fmt.upper()).press("Enter")
+                        with closing(manager.readonly(dest)) as db:
+                            self.assertEqual(event.value.path().read_bytes(), memory_layout.export(db, fmt))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                if raw.startswith(b"\x7fELF"):
+                    self.assertIn("PT_LOAD · Header index 2", result.inner_text())
+                    self.assertIn("Recorded p_offset 4096", result.inner_text())
+                    self.assertIn("p_align 4096", result.inner_text())
+                continuity = expected["continuity"]
+                self.assertIn(continuity["mapping"]+" mapping", result.inner_text())
                 if len(expected["parts"]) > 10:
                     result.get_by_role("button", name="Next parts").press("Enter")
-                    self.assertIn("Parts 11–20 of 26", result.inner_text())
+                    total = len(expected["parts"])
+                    self.assertIn(f"Parts 11–{min(20, total)} of {total}", result.inner_text())
                     self.assertTrue(result.locator("[tabindex]").evaluate("e=>e===document.activeElement"))
+                for key, label in (("first_unmapped_part", "First unmapped"),
+                                   ("first_jump_part", "First file offset jump" if axis == "address" else "First address jump"),
+                                   ("longest_start_part", "Longest run")):
+                    part = continuity[key]
+                    if not part or (label == "Longest run" and part == 1):
+                        continue
+                    result.get_by_role("button", name=f"{label} · Part {part}", exact=True).press("Enter")
+                    focused = result.locator("article:focus")
+                    self.assertIn(f"Part {part} · " + expected["parts"][part-1]["status"], focused.inner_text())
+                    self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 for fmt in ("csv", "json"):
                     with page.expect_download() as event:
                         result.get_by_role("button", name="Export selected range as "+fmt.upper()).press("Enter")
                     self.assertEqual(event.value.suggested_filename, "STRATA-memory-range."+fmt)
                     payload = event.value.path().read_bytes()
+                    self.check_native_export(result.locator('[data-format="'+fmt+'"]'), "memory-range", fmt, payload)
                     self.assertNotIn(b"OMIT_", payload)
                     if fmt == "json":
                         self.assertEqual(json.loads(payload), expected)
@@ -343,17 +1137,17 @@ class WorkbenchLayout(unittest.TestCase):
 
         for wide, width in ((False, 320), (True, 1366)):
             source = self.case_file.parent / "synthetic.dmp"
-            source.write_bytes(sample_tasks.minidump(wide=wide))
+            source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True))
             with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.set_default_timeout(10000)
                 page.goto(self.base)
-                for button in ("libNew", "memory", "typePath"):
-                    page.press("#"+button, "Enter")
-                page.fill("#sourcePath", str(source))
+                self.enter_memory_path(page, source)
                 page.press("#inspect", "Enter")
                 page.wait_for_selector("#capturePanel")
                 self.assertIn("No payload scan", page.inner_text("#captureHelp"))
+                arch = "x64" if wide else "ARM64"
+                self.assertIn("Reported "+arch+" · OS 10.0 build 22631", page.inner_text("#captureHelp"))
                 self.assertTrue(page.is_disabled("#firewallOffset"))
                 self.assertTrue(page.is_disabled("#runVol"))
                 page.fill("#name", "Minidump "+str(width))
@@ -371,6 +1165,12 @@ class WorkbenchLayout(unittest.TestCase):
                 summary = page.locator("#families details[open] summary")
                 self.assertIn("Mapped", summary.inner_text())
                 self.assertGreaterEqual(summary.bounding_box()["y"], 47)
+                info = page.locator(".dumpSystem")
+                self.assertIn("Reported system · "+arch+" · OS 10.0 build 22631", info.inner_text())
+                for label in ("Directory entry offset 44", "Stream offset 288", "56 bytes"):
+                    self.assertIn(label, info.inner_text())
+                self.assertTrue(info.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertNotIn("[object Object]", page.inner_text("#families"))
                 self.assertLess(panel.bounding_box()["y"], 800)
                 panel.get_by_role("button", name="Review segments").press("Enter")
                 field = panel.locator("input[name=byte]")
@@ -386,9 +1186,282 @@ class WorkbenchLayout(unittest.TestCase):
                     download = event.value
                     self.assertEqual(download.suggested_filename, "STRATA-memory-map."+fmt)
                     data = download.path().read_bytes()
+                    self.assertIn(arch.encode(), data)
+                    self.assertIn(b"SystemInfoStream", data)
                     self.assertIn(b"0xffff800000002000", data)
                     self.assertIn(b"0x4000", data)
                     self.assertNotIn(b"OMIT_", data)
+                length = panel.get_by_role("textbox", name="Byte count")
+                length.fill("6")
+                length.press("Enter")
+                with page.expect_download() as event:
+                    panel.get_by_role("button", name="Export selected range as CSV").press("Enter")
+                with event.value.path().open(encoding="utf-8-sig", newline="") as stream:
+                    mapped, outside = csv.DictReader(stream)
+                self.assertEqual(mapped["status"], "File-backed")
+                self.assertEqual(outside["status"], "Outside declared ranges")
+                self.assertEqual(mapped["system_info_json"], outside["system_info_json"])
+                self.assertEqual(json.loads(mapped["system_info_json"])["architecture"], arch)
+
+    def test_verify_flat_input(self):
+        from hashlib import sha256
+        from strata import sample_tasks
+        from tests.test_flat_verification import WINDOWS
+
+        for width, system in ((320, "windows"), (1366, "linux"), (350, "macos")):
+            raw = WINDOWS if system == "windows" else sample_tasks.flat(system)
+            source = self.case_file.parent / (system + ".raw")
+            source.write_bytes(raw)
+            dest = source.with_suffix(".sqlite")
+            case.build(source, dest, fmt="memory", memory_os=system)
+            original = dest.read_bytes()
+            copy = source.rename(source.with_suffix(".OMIT_PATH"))
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(self.base + self.app.register(dest))
+                self.navigate(page, "coverage")
+                family = "Firewall records" if system == "windows" else "Memory observations"
+                page.locator("#families summary").filter(has_text=family).press("Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                field = form.get_by_label("Local capture path")
+                self.assertTrue(field.evaluate("e=>e===document.activeElement"))
+                self.assertEqual(form.get_by_role("checkbox").count(), 0)
+                self.assertEqual(field.input_value(), "")
+                field.fill(str(copy))
+                field.press("Enter")
+                status = form.get_by_role("status")
+                status.filter(has_text="File size and SHA-256 matched").wait_for()
+                result = form.locator(".captureResult")
+                self.assertIn("No indexed map", result.inner_text())
+                self.assertTrue(form.evaluate("e=>{const s=e.closest('.sources');return s.scrollHeight<=s.clientHeight+1}"))
+                self.assertNotIn("OMIT_", result.inner_text())
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt.upper()).press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertIn(sha256(raw).hexdigest().encode(), data)
+                    self.assertIn(b"Not applicable", data)
+                    self.assertNotIn(b"OMIT_", data)
+                form.get_by_role("button", name="Clear").press("Enter")
+                self.assertEqual(field.input_value(), "")
+                self.assertTrue(result.is_hidden())
+                copy.write_bytes(b"!" + raw[1:])
+                field.fill(str(copy))
+                field.press("Enter")
+                status.filter(has_text="SHA-256 differs").wait_for()
+                self.assertNotIn(sha256(copy.read_bytes()).hexdigest(), result.inner_text())
+                self.assertEqual(dest.read_bytes(), original)
+
+    def test_verify_memory_capture(self):
+        from hashlib import sha256
+        from threading import Event
+        from strata import jobs, sample_tasks
+
+        def slow_check(*args, progress, stopped):
+            progress(1, "Hashing capture", 25)
+            timer = Event()
+            for _ in range(200):
+                if stopped():
+                    raise jobs.Cancelled
+                timer.wait(0.05)
+            raise ValueError("Expected a cancellation.")
+
+        root = self.case_file.parent
+        source = root / "selected.OMIT_PATH"
+        raw = sample_tasks.minidump()
+        source.write_bytes(raw)
+        dest = root / "capture.sqlite"
+        case.build(source, dest, fmt="memory", memory_os="windows")
+        original = dest.read_bytes()
+        copy = source.rename(root / "relocated.OMIT_PATH")
+        different = root / "different.OMIT_PATH"
+        different.write_bytes(raw[:-1]+b"!")
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                errors, requests = [], []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("request", lambda request: requests.append(request.url))
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                toggle = page.get_by_role("button", name="Verify capture…")
+                toggle.press("Enter")
+                form = page.locator("#captureForm")
+                field = form.get_by_label("Local capture path")
+                status = form.get_by_role("status")
+                self.assertTrue(field.evaluate("e=>e===document.activeElement"))
+                self.assertEqual(field.input_value(), "")
+                self.assertFalse(any("capture-check?" in req or req.endswith("/capture-check") for req in requests))
+                with patch("strata.manager.picker", return_value=str(copy)) as pick:
+                    form.get_by_role("button", name="Browse…").press("Enter")
+                    form.locator("input[name=capture]:enabled:not(:placeholder-shown)").wait_for()
+                    pick.assert_called_once_with("memory")
+                self.assertEqual(field.input_value(), str(copy))
+                field.press("Enter")
+                status.filter(has_text="Capture and map matched").wait_for()
+                result = form.locator(".captureResult")
+                self.assertIn("Segment headers · Matched", result.inner_text())
+                self.assertNotIn("OMIT_", result.inner_text())
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("csv", "json"):
+                    link = form.get_by_role("link", name="Export capture check as "+fmt.upper())
+                    with page.expect_download() as download:
+                        link.press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertNotIn(b"OMIT_", data)
+                    self.assertIn(b"Matched", data)
+                    self.assertIn(b"map_sha256", data)
+                    self.assertEqual(download.value.suggested_filename, "STRATA-capture-check."+fmt)
+                opt = form.get_by_role("checkbox", name="Hash a memory range")
+                opt.press("Space")
+                self.assertTrue(result.is_hidden())
+                start = form.get_by_label("Range start")
+                self.assertTrue(start.evaluate("e=>e===document.activeElement"))
+                start.fill("0x3fff")
+                count = form.get_by_label("Byte count")
+                count.fill("0")
+                count.press("Enter")
+                status.filter(has_text="67,108,864").wait_for()
+                count.fill("8")
+                whole = form.get_by_role("checkbox", name="Also hash the whole range")
+                self.assertFalse(whole.is_checked())
+                whole.press("Space")
+                count.press("Enter")
+                status.filter(has_text="Range coverage · Partial").wait_for()
+                self.assertIn("Whole range SHA-256 withheld", result.inner_text())
+                self.assertEqual(result.locator(".wholeHash").count(), 0)
+                parts = result.locator(".rangeHashes article")
+                self.assertEqual(parts.count(), 3)
+                self.assertIn("6 of 8 bytes hashed", result.inner_text())
+                self.assertIn("No hash", parts.first.inner_text())
+                self.assertIn("0x4000 – 0x4005", parts.nth(1).inner_text())
+                self.assertIn("Part SHA-256", parts.nth(1).inner_text())
+                self.assertIn("Descriptor offset 128", parts.nth(1).inner_text())
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt.upper()).press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertIn(b"part_sha256", data)
+                    self.assertIn(b"Partial", data)
+                    self.assertNotIn(b"OMIT_", data)
+                form.get_by_label("File offset").press("Space")
+                self.assertTrue(result.is_hidden())
+                start.fill("267")
+                count.fill("8")
+                count.press("Enter")
+                status.filter(has_text="Range coverage · Complete").wait_for()
+                self.assertIn("0x4000 – 0x4005", result.inner_text())
+                self.assertEqual(parts.count(), 2)
+                expected = sha256(raw[267:275]).hexdigest()
+                summary = result.locator(".wholeHash")
+                self.assertIn("Increasing file offset", summary.inner_text())
+                self.assertEqual(summary.locator("code").text_content(), expected)
+                self.assertTrue(summary.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt.upper()).press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertIn(expected.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                whole.press("Space")
+                self.assertTrue(result.is_hidden())
+                self.assertEqual(summary.count(), 0)
+                whole.press("Space")
+                field.fill(str(different))
+                self.assertTrue(result.is_hidden())
+                form.get_by_role("button", name="Start verification").press("Enter")
+                status.filter(has_text="SHA-256 differs").wait_for()
+                self.assertIn("Segment headers · Not checked", result.inner_text())
+                self.assertIn("Range hashes withheld", result.inner_text())
+                self.assertNotIn("Part SHA-256", result.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with patch("strata.capture_check.verify", slow_check):
+                    field.fill(str(copy))
+                    field.press("Enter")
+                    status.filter(has_text="Hashing capture · 25%").wait_for()
+                    form.get_by_role("button", name="Cancel").press("Enter")
+                    status.filter(has_text="Verification cancelled").wait_for()
+                    self.assertTrue(result.is_hidden())
+                    self.assertEqual(form.get_by_role("link").count(), 0)
+                self.assertFalse(any("OMIT_" in req for req in requests))
+                form.get_by_role("button", name="Clear").press("Enter")
+                self.assertEqual(field.input_value(), "")
+                self.assertFalse(opt.is_checked())
+                self.assertFalse(form.locator("input[name=wholeRange]").is_checked())
+                self.assertEqual(start.input_value(), "")
+                self.assertTrue(result.is_hidden())
+                toggle.press("Enter")
+                self.assertTrue(form.is_hidden())
+                self.assertFalse(errors)
+        self.assertEqual(dest.read_bytes(), original)
+        self.assertEqual(copy.read_bytes(), raw)
+
+    def test_map_check_and_failure(self):
+        import sqlite3
+        from strata import sample_tasks
+        from tests.test_map_validation import change, legacy
+
+        root = self.case_file.parent
+        for state in ("checked", "legacy", "damaged"):
+            source = root / (state + ".dmp")
+            source.write_bytes(sample_tasks.minidump())
+            dest = source.with_suffix(".sqlite")
+            case.build(source, dest, fmt="memory", memory_os="windows")
+            source.rename(source.with_suffix(".offline"))
+            with closing(sqlite3.connect(dest)) as db, db:
+                if state == "legacy":
+                    legacy(db)
+                if state == "damaged":
+                    change(db, 2, file_offset="220")
+            before = dest.read_bytes()
+            url = self.base + self.app.register(dest)
+            for width in (320, 1366):
+                with closing(self.browser.new_page(viewport={"width": width, "height": 820})) as page:
+                    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                    page.set_default_timeout(8000)
+                    page.goto(url)
+                    family = page.locator("details.mappedFamily[open]")
+                    family.wait_for()
+                    capture_hash = family.locator(".coverageHash").first.text_content()
+                    self.assertRegex(capture_hash, "^[0-9a-f]{64}$")
+                    if state == "damaged":
+                        warning = family.get_by_role("alert")
+                        self.assertIn("Memory map unavailable", warning.inner_text())
+                        self.assertIn("Check map", family.locator("summary").first.inner_text())
+                        self.assertEqual(family.locator(".memoryMap").count(), 0)
+                        self.assertNotIn("Checksum matched", family.inner_text())
+                        self.assertNotIn("Map only", family.inner_text())
+                        self.assertIn("SHA-256", family.inner_text())
+                        for route in ("memory-map?all=1", "memory-map.csv", "memory-map.json"):
+                            response = page.request.get(url+route)
+                            self.assertEqual(response.status, 400)
+                            self.assertNotIn(b"file_offset", response.body())
+                    else:
+                        review = family.get_by_role("button", name="Review segments")
+                        review.press("Enter")
+                        field = family.get_by_role("textbox", name="Start")
+                        field.wait_for()
+                        self.assertTrue(field.evaluate("e=>e===document.activeElement"))
+                        label = "Map checksum matched" if state == "checked" else "Structure only"
+                        self.assertIn(label, family.locator(".memoryMap").inner_text())
+                        self.assertEqual("Map SHA-256" in family.inner_text(), state == "checked")
+                        field.fill("0x4001")
+                        field.press("Enter")
+                        family.locator("output").filter(has_text="File offset 270").wait_for()
+                        review.press("Enter")
+                        self.assertTrue(field.is_hidden())
+                    self.assertTrue(family.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+            self.assertEqual(dest.read_bytes(), before)
 
     def test_segmented_capture_coverage(self):
         from strata import sample_tasks
@@ -401,9 +1474,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.set_default_timeout(10000)
                 page.goto(self.base)
-                for button in ("libNew", "memory", "typePath"):
-                    page.press("#"+button, "Enter")
-                page.fill("#sourcePath", str(source))
+                self.enter_memory_path(page, source)
                 page.press("#inspect", "Enter")
                 page.wait_for_selector("#capturePanel")
                 self.assertIn("file-backed bytes", page.inner_text("#captureHelp"))
@@ -446,9 +1517,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.set_default_timeout(8000)
                 page.goto(self.base)
-                for button in ("libNew", "memory", "typePath"):
-                    page.press("#"+button, "Enter")
-                page.fill("#sourcePath", str(source))
+                self.enter_memory_path(page, source)
                 page.press("#inspect", "Enter")
                 page.fill("#firewallOffset", "+05:45")
                 page.press("#runVol", "Space")
@@ -482,6 +1551,194 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("Banner SHA-256", panel.inner_text())
                 self.assertNotIn("OMIT_", panel.inner_text())
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_packet_clock_coverage(self):
+        folder = self.case_file.parent / "packets"
+        folder.mkdir()
+        (folder / "sample.pcapng").write_bytes(sample.capture())
+        dest = folder.with_suffix(".sqlite")
+        source, = case.build(folder, dest)["sources"]
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Packet capture").press("Enter")
+                card = page.locator(".clockSource").filter(has_text=source["sha256"])
+                self.assertIn("3 dated · 1 undated", card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                rows.nth(3).wait_for()
+                self.assertIn("No timestamp in simple packet block", rows.last.inner_text())
+                self.assertIn("Nanosecond clock", rows.first.inner_text())
+                self.assertTrue(rows.last.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.nth(1).press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for text in ("1700000002000000101", "if_tsresol 0x09", "if_tsoffset", "Packet offset 152",
+                             source["sha256"]):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                page.press("#eventFilters summary", "Enter")
+                page.press("#filters [name=time_scope]+.ftChoice", "Enter")
+                page.keyboard.press("u")
+                page.keyboard.press("Enter")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="time_scope=undated"]')
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("pcapng simple", rows.first.inner_text())
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("n")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "network")
+                page.press("#traceRun", "Enter")
+                panel = page.locator("#traceRows")
+                panel.locator("article").nth(3).wait_for()
+                self.assertIn("No timestamp in simple packet block", panel.inner_text())
+                page.press("#traceFlows summary", "Enter")
+                page.keyboard.press("Tab")
+                self.assertTrue(page.locator("#traceFlows [role=region]").evaluate("e=>e===document.activeElement"))
+                page.keyboard.press("End")
+                page.wait_for_function("""() => {
+                    const region = document.querySelector('#traceFlows [role=region]');
+                    return region.scrollTop + region.clientHeight >= region.scrollHeight - 1;
+                }""")
+                flows = page.locator("#traceFlows")
+                self.assertIn("Undated · isolated packet", flows.inner_text())
+                self.assertIn("2023-11-14T22:13:20.000000101Z", flows.text_content())
+                self.assertTrue(flows.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedMore summary", "Enter")
+                page.fill("#combinedForm [name=ip]", "192.0.2.1")
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details").filter(has_text="Packet capture")
+                merged.nth(3).wait_for()
+                self.assertIn("pcapng simple", merged.last.inner_text())
+                merged.last.locator("summary").first.press("Enter")
+                merged.last.locator(".mergeEvidence").wait_for()
+                self.assertIn("Packet offset 232", merged.last.inner_text())
+                self.assertNotIn("OMIT_SYNTHETIC_BODY", page.locator("body").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_memory_csv_boundaries(self):
+        from strata import sample_tasks
+
+        folder = self.case_file.parent / "csv-coverage"
+        folder.mkdir()
+        raw = sample_tasks.large_csv()
+        (folder / "first-pslist.csv").write_bytes(raw)
+        (folder / "other-pslist.csv").write_bytes(b"PID,PPID,ImageFileName\r\n43,1,other.exe\r\n")
+        (folder / "broken-pslist.csv").write_bytes(b'PID,PPID,ImageFileName\r\n44,1,"OMIT_UNCLOSED\r\n')
+        path = folder.with_suffix(".sqlite")
+        sources = {s["path"]: s for s in case.build(folder, path)["sources"]}
+        source = sources["first-pslist.csv"]
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                cards = page.locator(".clockSource")
+                card = cards.filter(has_text=source["sha256"])
+                for text in ("Reached end of CSV", "Oversized 1", "through line 6", "1 dated · 1 undated"):
+                    self.assertIn(text, card.inner_text())
+                failed = cards.filter(has_text="broken-pslist.csv")
+                self.assertIn("stopped at line 2", failed.inner_text())
+                self.assertEqual(failed.locator("button[data-memory-source]").count(), 0)
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                card.locator("button[data-memory-source]").press("Enter")
+                page.wait_for_selector('#json[href*="memory_source="]')
+                self.assertIn("first-pslist.csv", page.inner_text("#sourceScope"))
+                rows = page.locator("#results button.event")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("after.exe", rows.last.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.last.press("Enter")
+                record = page.locator("#record[open]")
+                for text in ("CSV row 7", "CSV location", "CSV row bytes", str(raw.index(b"43,1,after")), source["sha256"]):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                page.press("#eventFilters summary", "Enter")
+                page.fill("#filters [name=pid]", "43")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="memory_source="][href*="pid=43"]')
+                self.assertEqual(rows.count(), 1)
+                page.press("#removeLogScope", "Enter")
+                page.wait_for_selector('#json[href*="pid=43"]:not([href*="memory_source="])')
+                self.assertEqual(rows.count(), 2)
+                self.assertNotIn("OMIT_", page.locator("body").inner_text())
+
+    def choose_trace_mode(self, page, mode):
+        # Exercise the keyboard path without assuming a fixed menu order.
+        modes = page.locator("#traceMode option").evaluate_all("opts=>opts.map(o=>o.value)")
+        page.locator("#investigation .ftChoice").first.press("Enter")
+        page.keyboard.press("End")
+        for _ in range(modes[::-1].index(mode)):
+            page.keyboard.press("ArrowUp")
+        page.keyboard.press("Enter")
+        self.assertEqual(page.input_value("#traceMode"), mode)
+
+    def test_memory_descriptor_reviewer(self):
+        from strata import sample_tasks
+
+        folder = self.case_file.parent / "descriptors"
+        folder.mkdir()
+        for name, data in sample_tasks.DESCRIPTORS.items():
+            (folder / name).write_bytes(data)
+        path = folder.with_suffix(".sqlite")
+        sources = case.build(folder, path)["sources"]
+        digest = next(s["sha256"] for s in sources if "linux.lsof" in s["path"])
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "memory-file")
+                page.fill("#traceValue", "73")
+                page.press("#traceRun", "Enter")
+                panel = page.locator("#traceRows")
+                rows = panel.locator("article")
+                rows.nth(3).wait_for()
+                self.assertEqual(rows.count(), 4)
+                self.assertNotIn("ExampleKey", panel.inner_text())
+                self.assertIn(r"\Device\Example\Report", panel.inner_text())
+                self.assertIn("/Volumes/Example/Report", panel.inner_text())
+                entry = rows.filter(has_text="Team, Report")
+                self.assertIn("FD 0", entry.inner_text())
+                entry.locator("summary").press("Enter")
+                for text in ("Open time unknown", digest, "CSV row 2", "18446744073709551615",
+                             "2025-04-01T19:17:03.123456789Z", "Zone unspecified"):
+                    self.assertIn(text, entry.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#traceValue", "socket:[713]")
+                page.press("#traceRun", "Enter")
+                rows.first.wait_for()
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("FD 5", rows.first.inner_text())
+                self.navigate(page, "timeline")
+                page.fill("#match", "Team, Report")
+                page.press("#filters [type=submit]", "Enter")
+                page.locator("#results button.event").filter(has_text="Team, Report").press("Enter")
+                dialog = page.locator("#record[open]")
+                self.assertIn("Descriptor snapshot", dialog.inner_text())
+                self.assertIn("Inode times", dialog.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
 
     def test_memory_socket_reviewer(self):
         from strata import sample_tasks
@@ -560,10 +1817,7 @@ class WorkbenchLayout(unittest.TestCase):
                                                "<=e.getBoundingClientRect().right+1"))
                 self.navigate(page, "combined")
                 page.locator("#investigation summary").first.press("Enter")
-                page.locator("#investigation .ftChoice").first.press("Enter")
-                for key in ("End", "ArrowUp", "Enter"):
-                    page.keyboard.press(key)
-                self.assertEqual(page.locator("#traceMode").input_value(), "memory-kernel")
+                self.choose_trace_mode(page, "memory-kernel")
                 page.fill("#traceValue", "example_lkm")
                 page.press("#traceRun", "Enter")
                 page.locator("#traceRows summary").first.press("Enter")
@@ -592,6 +1846,68 @@ class WorkbenchLayout(unittest.TestCase):
                 notice.wait_for()
                 self.assertIn("Hard links", notice.inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+
+    def test_apfs_directory_review(self):
+        from strata import sample_apfs
+
+        image = self.case_file.parent / "directory.raw"
+        raw = 1720000000123456789
+        image.write_bytes(sample_apfs.image(added=raw, other_link=0))
+        dest = image.with_suffix(".sqlite")
+        case.build(image, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+
+                def select_entries(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    page.keyboard.type("apfs")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "apfs-entry")
+
+                select_entries("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=apfs-entry"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 3)
+                self.assertEqual(rows.filter(has_text="Zero directory clock").count(), 1)
+                self.assertEqual(rows.filter(has_text="Parent inode 2").count(), 2)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.filter(has_text="Parent inode 16").first.press("Enter")
+                dialog = page.locator("#record[open]")
+                dialog.wait_for()
+                for term in ("Directory entry clock", "Directory record", "date_added +8", str(raw),
+                             "2024-07-03T09:46:40.123456789Z", "Clock byte offset", "cannot prove file creation"):
+                    self.assertIn(term, dialog.inner_text())
+                clock = dialog.locator(".recordGroup").filter(has_text="Directory entry clock")
+                self.assertEqual(clock.locator("dd:has(wbr)").first.text_content(), "2024-07-03T09:46:40.123456789Z")
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                select_entries("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                matches = page.locator("#combinedRows details")
+                matches.first.wait_for()
+                self.assertEqual(matches.count(), 3)
+                unresolved = matches.filter(has_text="Zero directory clock")
+                unresolved.locator("summary").press("Enter")
+                evidence = unresolved.locator(".mergeEvidence")
+                evidence.wait_for()
+                self.assertIn("Parent inode", evidence.inner_text())
+                self.assertIn("date_added +8", evidence.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with page.expect_download() as download:
+                    page.press("#combinedJson", "Enter")
+                result = json.loads(download.value.path().read_bytes())
+                self.assertEqual(len(result["records"]), 3)
+                self.assertEqual(result["filters"]["activity"], "apfs-entry")
+                self.assertIsNone(result["records"][-1]["time"])
 
     def test_apfs_sibling_selection(self):
         from strata import sample_apfs
@@ -624,6 +1940,8 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("4 records", page.locator("#jobMessage").inner_text())
                 if width == 320:
                     page.click("#reset")
+                    # Let the manager finish dismissing the job before this page closes.
+                    page.locator("#job").wait_for(state="hidden")
 
     def test_windows_configured_name_replay(self):
         for width in (320, 1366):
@@ -662,6 +1980,65 @@ class WorkbenchLayout(unittest.TestCase):
                 for field in ("ControlSet001", "Replayed", "Main hive SHA-256", "SYSTEM.LOG1", "Log SHA-256"):
                     self.assertIn(field, hit.inner_text())
                 self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_linux_audit_review(self):
+        from strata.sample_unix import AUDIT, put
+
+        root = self.case_file.parent
+        paths = []
+        for host in ("lab-a", "lab-b"):
+            put(root / host, "audit.log.1", AUDIT.replace(b"lab-a", host.encode()).replace(b"Brook", b"Example.exe"))
+            path = root / (host + ".sqlite")
+            case.build(root / host, path, title=host)
+            paths.append(path)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#kind+.ftChoice", "Enter")
+                page.get_by_role("option", name="Linux Audit authentication", exact=True).click()
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="kind=Linux"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("Account ID 1002", rows.last.inner_text())
+                self.assertIn("Serial 72", rows.first.inner_text())
+                rows.first.scroll_into_view_if_needed()
+                rows.first.press("Enter")
+                panel = page.locator("#record[open]")
+                panel.wait_for()
+                for field in ("Record clock", "1735689600.017", "Login UID", "Unset (4294967295)", "byte offset"):
+                    self.assertIn(field, panel.inner_text())
+                for button in ("pivot", "programPivot", "pidPivot", "sessionPivot"):
+                    self.assertTrue(page.is_hidden("#"+button))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(paths[1]))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("l")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "linux")
+                page.fill("#traceValue", "Example.exe")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows")
+                hits.locator("article").nth(1).wait_for()
+                hits.locator("article").first.scroll_into_view_if_needed()
+                self.assertEqual(hits.locator("article").count(), 2)
+                for marker in ("Node lab-a", "Node lab-b", "Address 192.0.2.41"):
+                    self.assertIn(marker, hits.inner_text())
+                hits.locator("summary").first.press("Enter")
+                self.assertIn("Source SHA-256", hits.inner_text())
+                self.assertNotIn("OMIT_TOKEN", hits.inner_text())
+                self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
     def test_configured_names_keyboard_and_cross_case(self):
         from strata.sample_unix import fixtures
@@ -723,6 +2100,341 @@ class WorkbenchLayout(unittest.TestCase):
                 for marker in ("Static host name", "Host name", "Configuration only", "etc/hostname"):
                     self.assertIn(marker, hits.inner_text())
                 self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_macos_privacy(self):
+        from strata.sample_unix import tcc
+
+        folder = self.case_file.parent / "privacy-input"
+        tcc(folder / "Library/Application Support/com.apple.TCC/TCC.db")
+        dest = folder.with_suffix(".sqlite")
+        source, = case.build(folder, dest)["sources"]
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="macOS privacy settings").press("Enter")
+                card = page.locator(".clockSource").filter(has_text=source["sha256"])
+                card.wait_for()
+                self.assertIn("1 dated · 1 undated", card.inner_text())
+                self.assertIn("unresolved modification time", card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("m")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "privacy")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=privacy"]')
+                rows = page.locator("#results button.event")
+                rows.nth(1).wait_for()
+                self.assertIn("Stored · Allowed", rows.first.inner_text())
+                self.assertIn("Path omitted", rows.last.inner_text())
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for field in ("access · rowid 1", "org.example.viewer", "WAL excluded", "1735689600",
+                              "does not establish effective permission", "auth_value", source["sha256"]):
+                    self.assertIn(field, record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("m")
+                active = page.locator("#ftChoiceList .ftActive")
+                for _ in range(page.locator("#traceMode option").count()):
+                    label = active.inner_text()
+                    self.assertTrue(label.startswith("macOS"), label)
+                    if "privacy" in label:
+                        break
+                    page.keyboard.press("ArrowDown")
+                else:
+                    self.fail("macOS privacy review was unreachable by keyboard")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "macos")
+                page.fill("#traceValue", "org.example.viewer")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                self.assertIn("kTCCServiceCamera", hit.inner_text())
+                self.assertIn("Stored · Allowed", hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedForm [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("m")
+                page.keyboard.press("Enter")
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details")
+                merged.nth(1).wait_for()
+                self.assertEqual(merged.count(), 2)
+                self.assertIn("Stored · Denied", merged.last.inner_text())
+                self.assertIn("Row modified", merged.first.inner_text())
+                self.assertNotIn("OMIT_TOKEN", page.locator("body").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_network_profile_events(self):
+        from strata import sample_evtx, sample_registry
+
+        folder = self.case_file.parent / "profile-events"
+        folder.mkdir()
+        (folder / "SOFTWARE").write_bytes(sample_registry.network_profiles())
+        (folder / "profiles.evtx").write_bytes(sample_evtx.network_profile_events())
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest, title="Profile review")
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+
+                def select_events(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    for key in ("w", "ArrowDown", "Enter"):
+                        page.keyboard.press(key)
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "profile-events")
+
+                select_events("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=profile-events"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 2)
+                for value in ("Example / <Guest>", "Category code 0", "Host demo.invalid", "GUID", "Event 10000"):
+                    self.assertIn(value, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.press("Enter")
+                dialog = page.locator("#record[open]")
+                dialog.wait_for()
+                for value in ("Recorded network profile", "Profile GUID", "State code", "Internet access", "EVTX record 301"):
+                    self.assertIn(value, dialog.inner_text())
+                self.assertNotIn("OMIT_TOKEN", dialog.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(dialog.locator("#programPivot").is_hidden())
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                for key in ("n", "ArrowDown", "Enter"):
+                    page.keyboard.press(key)
+                self.assertEqual(page.input_value("#traceMode"), "network-profiles")
+                page.fill("#traceValue", sample_registry.NETWORK_KEY.split("{")[-1][:-1])
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.first.wait_for()
+                self.assertEqual(hits.count(), 3)
+                self.assertIn("Same GUID in this case · R", hits.first.inner_text())
+                self.assertIn("Recorded names differ", hits.first.inner_text())
+                hits.first.locator("summary").press("Enter")
+                self.assertIn("EVTX record 301", hits.first.inner_text())
+                self.assertTrue(hits.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                select_events("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                matches = page.locator("#combinedRows details")
+                matches.first.wait_for()
+                self.assertEqual(matches.count(), 2)
+                self.assertIn("Category code 0", matches.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with page.expect_download() as download:
+                    page.press("#combinedJson", "Enter")
+                report = json.loads(download.value.path().read_bytes())
+                self.assertEqual([r["details"]["Event ID"] for r in report["records"]], [10000, 10001])
+
+    def test_network_profile_review(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+
+                def select_profiles(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    page.keyboard.press("w")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "network-profiles")
+
+                select_profiles("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=network-profiles"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 1)
+                for value in ("Example / Guest", "Created", "02:30:00.000 local", "Last connected", "01:30:00.123 local"):
+                    self.assertIn(value, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.press("Enter")
+                dialog = page.locator("#record[open]")
+                dialog.wait_for()
+                for value in ("Recorded profile clocks", "DateLastConnected SYSTEMTIME", "Main hive SHA-256",
+                              "Undated snapshot", "Profile GUID", "Key last write FILETIME", "offset unknown"):
+                    self.assertIn(value, dialog.inner_text())
+                self.assertNotIn("OMIT_TOKEN", dialog.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(dialog.locator("#programPivot").is_hidden())
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                for key in ("n", "ArrowDown", "Enter"):
+                    page.keyboard.press(key)
+                self.assertEqual(page.input_value("#traceMode"), "network-profiles")
+                page.fill("#traceValue", "Example / Guest")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                for value in ("DateCreated SYSTEMTIME", "Main hive SHA-256", "Last connected", "No replay recorded"):
+                    self.assertIn(value, hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                select_profiles("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                matches = page.locator("#combinedRows details")
+                matches.first.wait_for()
+                self.assertIn("01:30:00.123 local", matches.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with page.expect_download() as download:
+                    page.press("#combinedJson", "Enter")
+                report = json.loads(download.value.path().read_bytes())
+                self.assertTrue(all(r["time"] is None and r["kind"] == "Windows network profiles"
+                                    for r in report["records"]))
+
+    def test_host_label_review(self):
+        from tests.test_host_labels import fixtures
+
+        data = fixtures()
+        paths = []
+        for name in ("linux", "macos"):
+            folder = self.case_file.parent / name
+            for label, raw in data[name].items():
+                source = folder / label
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(raw)
+            path = folder.with_suffix(".sqlite")
+            case.build(folder, path, title=name.title()+" labels")
+            paths.append(path)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#eventFilters summary", "Enter")
+                field = page.locator("#filters [name=host_label]")
+                field.fill("localhost")
+                field.press("Enter")
+                page.locator("#filterWarning").filter(has_text="ASCII host").wait_for()
+                self.assertTrue(page.is_hidden("#exports"))
+                field.fill("DEMO.invalid.")
+                field.press("Enter")
+                page.wait_for_selector('#json[href*="host_label=DEMO.invalid."]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 3)
+                self.assertIn("Authentication log · Demo.Invalid", rows.first.inner_text())
+                self.assertTrue(page.locator("#filters").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                config = rows.filter(has_text="Configuration · Static host name")
+                config.press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("Source SHA-256", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(paths[1]))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.type("rec")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "host-label")
+                page.fill("#traceValue", "demo.invalid")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.nth(3).wait_for()
+                self.assertEqual(hits.count(), 4)
+                self.assertIn("reused", page.inner_text("#traceLimits"))
+                self.assertTrue(page.locator("#traceRows").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.locator("#investigation summary").first.press("Enter")
+                page.press("#combinedMore > summary", "Enter")
+                page.fill("#combinedForm [name=host_label]", "demo.invalid")
+                page.press("#combinedRun", "Enter")
+                entries = page.locator("#combinedRows details")
+                entries.nth(3).wait_for()
+                self.assertEqual(entries.count(), 4)
+                self.assertIn("Configuration · Host name", page.inner_text("#combinedRows"))
+                self.assertTrue(page.locator("#combinedRows").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_timezone_declarations(self):
+        from strata.sample_unix import fixtures
+
+        linux, _ = fixtures(self.case_file.parent)
+        peer = linux.with_suffix(".sqlite")
+        case.build(linux, peer, title="Timezone file")
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8500)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.type("timez")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "timezone-setting")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=timezone-setting"]')
+                row = page.locator("#results button.event")
+                self.assertIn("Eastern Standard Time", row.inner_text())
+                self.assertIn("Base bias 300 min", row.inner_text())
+                row.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for text in ("Main hive SHA-256", "Key last write FILETIME", "TimeZoneKeyName",
+                             "DaylightBias (minutes)", "-60", "No timestamps were converted"):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(peer))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.type("timez")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "timezones")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.nth(1).wait_for()
+                self.assertEqual(hits.count(), 2)
+                self.assertIn("Asia/Kathmandu", hits.last.inner_text())
+                self.assertIn("Clear UTC bounds", page.inner_text("#traceLimits"))
+                hits.first.locator("summary").press("Enter")
+                for text in ("Main hive SHA-256", "Key last write FILETIME", "ControlSet001", "Replayed"):
+                    self.assertIn(text, hits.first.inner_text())
+                self.assertTrue(hits.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.locator("#investigation summary").first.press("Enter")
+                page.press("#combinedForm [name=activity]+.ftChoice", "Enter")
+                page.keyboard.type("timez")
+                page.keyboard.press("Enter")
+                page.press("#combinedRun", "Enter")
+                page.wait_for_selector("#combinedJson[href]")
+                merged = page.locator("#combinedRows details")
+                merged.nth(1).wait_for()
+                self.assertEqual(merged.count(), 2)
+                self.assertIn("Configuration only", merged.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
     def test_windows_version_review(self):
         for width in (320, 1366):
@@ -855,6 +2567,133 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth+1"))
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
+    def test_quarantine_roles_and_host_search(self):
+        from tests.test_quarantine import NAME, fixture
+
+        folder = self.case_file.parent / "quarantine-input"
+        fixture(folder / NAME)
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                remote, errors = [], []
+
+                def offline(route):
+                    if route.request.url.startswith(self.base):
+                        route.continue_()
+                    else:
+                        remote.append(route.request.resource_type)
+                        route.abort()
+
+                page.route("**/*", offline)
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                rows.first.wait_for()
+                self.assertIn("Origin host · Review.Example", rows.first.inner_text())
+                self.assertIn("Data host · 2001:db8::42", rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for label in ("Quarantine URL fields", "Origin URL host", "Data URL host", "WAL excluded",
+                              "Quarantine clock", "Date bits", "rowid 9007199254740993"):
+                    self.assertIn(label, record.inner_text())
+                self.assertNotIn("OMIT_", record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("h")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "domain")
+                page.fill("#traceValue", "review.example")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                for label in ("Review.Example", "Origin URL host", "Data URL host", "Source SHA-256",
+                              "Source computer unrecorded", "Main database only"):
+                    self.assertIn(label, hit.inner_text())
+                self.assertNotIn("OMIT_", hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertFalse(errors)
+                self.assertEqual(remote, [])
+
+    def test_safari_downloads_keyboard_and_citations(self):
+        from strata.sample_unix import SAFARI_DOWNLOADS, put
+
+        folder = self.case_file.parent / "safari-downloads"
+        put(folder, "Library/Safari/Downloads.plist", SAFARI_DOWNLOADS)
+        path = folder.with_suffix(".sqlite")
+        case.build(folder, path, title="Synthetic Safari")
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                remote = []
+
+                def offline(route):
+                    if route.request.url.startswith(self.base):
+                        route.continue_()
+                    else:
+                        remote.append(route.request.resource_type)
+                        route.abort()
+
+                page.route("**/*", offline)
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("b")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "download")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=download"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 3)
+                self.assertIn("No date keys recorded", rows.last.inner_text())
+                self.assertIn("Review.zip", rows.first.inner_text())
+                page.fill("#match", "review.zip")
+                page.press("#match", "Enter")
+                page.wait_for_selector('#json[href*="q=review.zip"]')
+                self.assertEqual(rows.count(), 2)
+                rows.first.evaluate("e=>e.scrollIntoView({block:'center'})")
+                rows.first.press("Enter")
+                panel = page.locator("#record[open]")
+                panel.wait_for()
+                for marker in ("Entry clock", "DownloadEntryDateAddedKey", "Date bits", "DownloadHistory[0]",
+                               "Review.zip", "Progress bytes", "files.example"):
+                    self.assertIn(marker, panel.inner_text())
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertNotIn("OMIT_TOKEN", panel.inner_text())
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("h")
+                page.keyboard.press("Enter")
+                page.fill("#traceValue", "files.example")
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.nth(1).wait_for()
+                self.assertEqual(hits.count(), 2)
+                hits.last.locator("summary").press("Enter")
+                hits.last.evaluate("e=>e.scrollIntoView({block:'start'})")
+                for marker in ("DownloadEntryDateFinishedKey", "Source SHA-256", "Review.zip"):
+                    self.assertIn(marker, hits.last.inner_text())
+                self.assertTrue(hits.last.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertEqual(remote, [])
+
     def test_safari_history_keyboard_and_host(self):
         from strata.sample_unix import safari
 
@@ -914,11 +2753,170 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 self.assertEqual(remote, [])
 
+    def test_lastlog2_account_and_remote_host(self):
+        from strata.sample_unix import lastlog2
+
+        folder = self.case_file.parent / "login-input"
+        lastlog2(folder / "var/lib/lastlog/lastlog2.db")
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest, title="Synthetic Linux")
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 890})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#eventFilters > summary", "Enter")
+                page.fill("#filters [name=principal]", "Vale")
+                page.fill("#filters [name=ip]", "2001:db8::27")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="principal=Vale"]')
+                row = page.locator("#results button.event")
+                for marker in ("Vale", "sshd", "pts/9", "2001:db8::27", "Main database only"):
+                    self.assertIn(marker, row.inner_text())
+                row.press("Enter")
+                record = page.locator("#record[open]")
+                for marker in ("Lastlog2 · rowid 23", "WAL excluded", "2147483648", "PAM service", "Source SHA-256"):
+                    self.assertIn(marker, record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("l")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "linux")
+                page.fill("#traceValue", "Vale")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                for marker in ("Source computer unrecorded", "Remote · 2001:db8::27", "WAL excluded",
+                               "Lastlog2 · rowid 23", "Source SHA-256"):
+                    self.assertIn(marker, hit.inner_text())
+                self.assertEqual(hit.locator("dd").filter(has_text="Vale").count(), 1)
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_journal_clocks_and_unit_trace(self):
+        from strata import sample_unix
+
+        src = self.case_file.parent / "logs"
+        sample_unix.put(src, "journal.export", sample_unix.JOURNAL)
+        dest = src.with_suffix(".sqlite")
+        source, = case.build(src, dest)["sources"]
+        other = self.case_file.parent / "earlier"
+        sample_unix.put(other, "node.journal-export",
+                        sample_unix.JOURNAL.replace(b"1735689600123456", b"1735689600123455"))
+        second = other.with_suffix(".sqlite")
+        case.build(other, second)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Linux journal export").press("Enter")
+                card = page.locator(".clockSource").filter(has_text=source["sha256"])
+                card.wait_for()
+                for label in ("1 dated · 1 undated", "Recorded UTC 1", "Missing 1", "Entry 2", "reception"):
+                    self.assertIn(label, card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "timeline")
+                row = page.locator("#results button.event").filter(has_text="example.service").first
+                row.wait_for()
+                self.assertIn("Reception UTC", row.inner_text())
+                self.assertIn("Missing reception time", page.inner_text("#results"))
+                self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                row.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for label in ("1735689600123456", "Source Unix microseconds", "Boot ID", "Entry 1"):
+                    self.assertIn(label, record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("l")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "linux")
+                page.fill("#traceValue", "example.service")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows")
+                rows.locator("article").nth(1).wait_for()
+                rows.locator("summary").first.press("Enter")
+                for label in ("Monotonic 123456 µs", "Missing", source["sha256"], "Entry 1"):
+                    self.assertIn(label, rows.inner_text())
+                self.assertNotIn("OMIT_TOKEN", page.inner_text("body"))
+                self.assertTrue(rows.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.locator("#investigation summary").first.press("Enter")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                page.press("#combinedRun:enabled", "Enter")
+                merged = page.locator("#combinedRows")
+                merged.locator("details").nth(3).wait_for()
+                self.assertEqual(merged.inner_text().count("Reception UTC"), 2)
+                self.assertEqual(merged.inner_text().count("Missing reception time"), 2)
+                self.assertTrue(merged.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
+    def test_unix_uid_scope(self):
+        from tests.test_unix_uid import build
+
+        first, second = build(self.case_file.parent / "uid")
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(6500)
+                page.goto(url)
+                for tab, form, more, rows, link, expected in (
+                        ("timeline", "#filters", "#eventFilters", "#results", "#json", 4),
+                        ("combined", "#combinedForm", "#combinedMore", "#combinedRows", "#combinedJson", 5)):
+                    self.navigate(page, tab)
+                    if tab == "combined":
+                        page.fill("#combinedPath", str(second))
+                        page.press("#combinedPath", "Enter")
+                        page.wait_for_selector("#combinedRun:enabled")
+                    page.press(more + " > summary", "Enter")
+                    field = page.locator(form).get_by_label("Unix UID", exact=True)
+                    field.fill("4294967295")
+                    field.press("Enter")
+                    page.get_by_text("Enter a decimal Unix UID", exact=False).first.wait_for()
+                    self.assertTrue(field.evaluate("e=>document.activeElement===e"))
+                    self.assertTrue(page.locator(link).is_hidden())
+                    field.fill("00042")
+                    self.assertTrue(page.locator(form).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    field.press("Enter")
+                    page.locator(link + '[href*="uid=00042"]').wait_for()
+                    result = page.locator(rows)
+                    for label in ("Slot 42 · byte offset 12264", "PAM session UID 00042", "Host example",
+                                  "Task UID 42", "EUID 0"):
+                        self.assertIn(label, result.inner_text())
+                    if tab == "combined":
+                        self.assertIn("Process UID 42", result.inner_text())
+                    self.assertIn("UID 42 can be reused", page.locator(
+                        "#combinedNotice" if tab == "combined" else "#filterWarning").inner_text())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                    with page.expect_download() as event:
+                        page.press(link, "Enter")
+                    data = json.loads(event.value.path().read_bytes())
+                    self.assertEqual(data["filters"]["uid"], "42")
+                    self.assertEqual(len(data["records"]), expected)
+                    self.assertTrue(all(r["locator"] and r["sha256"] for r in data["records"]))
+
     def test_linux_and_mac_trace(self):
         from strata.sample_unix import fixtures
 
         for folder, option, target, expected in zip(fixtures(self.case_file.parent),
-                ("Linux · logins, services and cron", "macOS · Safari, launchd and system records"), ("River", "org.example.demo"),
+                ("Linux · journal, logins, Audit, services and cron", "macOS · Safari, privacy and system records"), ("River", "org.example.demo"),
                 ("SSH authentication accepted", "launchd job configured")):
             path = folder.with_suffix(".sqlite")
             case.build(folder, path)
@@ -945,6 +2943,120 @@ class WorkbenchLayout(unittest.TestCase):
                             dt.nextElementSibling.getBoundingClientRect().top) <= 3)"""))
                     self.assertTrue(rows.evaluate("e => e.scrollWidth <= e.clientWidth"))
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+    def test_ext4_ownership_filters(self):
+        from tests.test_ext4_ownership import build, image, UID, GID
+
+        path, _ = build(self.case_file.parent, "volume", image())
+        other, _ = build(self.case_file.parent, "swapped", image(GID, UID))
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(url)
+                for tab, form, more, rows, link in (
+                        ("timeline", "#filters", "#eventFilters", "#results", "#json"),
+                        ("combined", "#combinedForm", "#combinedMore", "#combinedRows", "#combinedJson")):
+                    self.navigate(page, tab)
+                    if tab == "combined":
+                        page.fill("#combinedPath", str(other))
+                        page.press("#combinedPath", "Enter")
+                        page.wait_for_selector("#combinedRun:enabled")
+                    page.press(more+" > summary", "Enter")
+                    field = page.locator(form).get_by_label("Inode ownership", exact=True)
+                    field.fill("UID 4294967295")
+                    field.press("Enter")
+                    page.get_by_text("Enter UID or GID followed", exact=False).first.wait_for()
+                    self.assertTrue(field.evaluate("e=>document.activeElement===e"))
+                    self.assertTrue(page.locator(link).is_hidden())
+                    if width == 320:
+                        self.assertGreater(field.evaluate("e=>e.clientWidth"), 200)
+                    field.fill(f"uid {UID}")
+                    self.assertTrue(page.locator(form).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    field.press("Enter")
+                    page.locator(link+'[href*="inode_owner="]').wait_for()
+                    result = page.locator(rows)
+                    for text in (f"Owner UID {UID}", f"Group GID {GID}", "/linked.log", "/auth.log"):
+                        self.assertIn(text, result.inner_text())
+                    notice = page.locator("#combinedNotice" if tab == "combined" else "#filterWarning")
+                    self.assertIn("Stored inode ownership only", notice.inner_text())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                    with page.expect_download() as event:
+                        page.press(link, "Enter")
+                    data = json.loads(event.value.path().read_bytes())
+                    self.assertEqual(data["filters"]["inode_owner"], f"UID {UID}")
+                    self.assertEqual(len(data["records"]), 8)
+                    self.assertTrue(all(r["details"]["UID high (+120)"] == 32769 for r in data["records"]))
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.press("#investigation summary >> nth=0", "Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.get_by_role("option", name="Linux · ext4 ownership", exact=True).click()
+                page.fill("#traceValue", f"GID {GID}")
+                page.press("#traceRun", "Enter")
+                page.locator("#traceRows summary").first.press("Enter")
+                trace = page.locator("#traceRows")
+                self.assertIn("UID high (+120)", trace.inner_text())
+                self.assertIn("Inode 11", trace.inner_text())
+                self.assertIn("Hard links", page.inner_text("#traceLimits"))
+                self.assertTrue(trace.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_cross_volume_inode_ownership(self):
+        from tests.test_inode_owners import build, UID, GID
+
+        paths, pos = build(self.case_file.parent)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#eventFilters > summary", "Enter")
+                owner = page.locator("#filters").get_by_label("Inode ownership", exact=True)
+                owner.fill(f"GID {GID}")
+                owner.press("Enter")
+                page.locator('#json[href*="inode_owner"]').wait_for()
+                self.assertEqual(page.locator("#results button.event").count(), 4)
+                self.assertIn(f"Owner UID {UID}", page.inner_text("#results"))
+                page.locator("#results button.event").first.press("Enter")
+                details = page.locator("#record[open]")
+                for item in ("2a000180", "UID bytes (+72)", "Group GID", "Volume XID", str(pos)):
+                    self.assertIn(item, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(paths[2]))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedMore > summary", "Enter")
+                field = page.locator("#combinedForm").get_by_label("Inode ownership", exact=True)
+                field.fill(f"UID {UID}")
+                field.press("Enter")
+                page.locator('#combinedJson[href*="inode_owner"]').wait_for()
+                results = page.locator("#combinedRows")
+                self.assertEqual(results.locator("details").count(), 12)
+                self.assertEqual(results.inner_text().count(f"Owner UID {UID}"), 12)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.get_by_role("option", name="Disk · ext4 and APFS ownership", exact=True).click()
+                page.fill("#traceValue", f"UID {UID}")
+                page.press("#traceRun", "Enter")
+                coverage = page.locator("#traceCoverage")
+                coverage.get_by_text("1 inode · 2 paths", exact=False).wait_for()
+                self.assertIn("1 inode · 1 path", coverage.inner_text())
+                self.assertTrue(coverage.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                with page.expect_download() as event:
+                    page.press("#traceJSON", "Enter")
+                data = json.loads(event.value.path().read_bytes())
+                self.assertEqual([c["path_count"] for c in data["cases"]], [1, 2])
+                self.assertEqual({r["kind"] for r in data["records"]}, {"Linux ext4 metadata", "macOS APFS metadata"})
 
     def test_investigation_trace_and_offline_choice(self):
         for width, zoom in ((320, 1), (390, 1), (1220, 1.5), (1440, 1)):
@@ -1191,6 +3303,133 @@ class WorkbenchLayout(unittest.TestCase):
                 field = row.locator("dt").get_by_text("USN", exact=True).locator("../..")
                 self.assertEqual(field.locator("dd").inner_text(), str(self.usn))
 
+    def test_combined_transcript_interpretations(self):
+        from tests.test_transcript_zones import FILENAME, ZONE, transitions
+
+        folder = self.case_file.parent / "transcripts"
+        folder.mkdir()
+        (folder / FILENAME).write_bytes(transitions())
+        zoned, fixed = [folder.with_suffix(s) for s in (".zoned.sqlite", ".fixed.sqlite")]
+        case.build(folder, zoned, title="Regional clock", transcript_zone=ZONE)
+        case.build(folder, fixed, title="Fixed clock", transcript_offset="-05:00")
+        url = self.base + self.app.register(zoned)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                errors, remote = [], []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+
+                def offline(route):
+                    if route.request.url.startswith(self.base):
+                        route.continue_()
+                    else:
+                        remote.append(route.request.resource_type)
+                        route.abort()
+
+                page.route("**/*", offline)
+                page.set_default_timeout(9500)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.press("#combinedRecent+.ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                page.fill("#combinedPath", str(fixed))
+                page.press("#combinedAdd", "Enter")
+                page.press("#combinedMore summary", "Enter")
+                choice = page.locator("#combinedMore [name=source_match]+.ftChoice")
+                choice.press("Enter")
+                page.keyboard.press("t")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("[name=source_match]"), "clocks")
+                page.press("#combinedRun:enabled", "Enter")
+                box = page.locator("#sourceMatchSummary")
+                box.wait_for()
+                self.assertIn("6 of 6 shared markers", box.inner_text())
+                rows = page.locator("#combinedRows details")
+                self.assertEqual(rows.count(), 12)
+                self.assertIn("Same UTC, different basis", rows.first.inner_text())
+                self.assertIn("Case B · R1", rows.first.inner_text())
+                self.assertIn("UTC differs", page.locator("#combinedRows").inner_text())
+                self.assertIn("Dated and undated", rows.last.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.last.locator("summary").press("Enter")
+                rows.last.locator(".mergeEvidence").wait_for()
+                for value in ("UTC candidates", "05:30:00", "06:30:00", "Session offset", "SHA-256"):
+                    self.assertIn(value, rows.last.inner_text())
+                self.assertTrue(rows.last.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("Json", "Csv"):
+                    with page.expect_download() as event:
+                        page.press("#combined"+fmt, "Enter")
+                    data = event.value.path().read_bytes()
+                    self.assertIn(b"clock_peers", data)
+                    self.assertNotIn(b"DO-NOT-RETAIN", data)
+                page.press("#combinedControls > summary", "Enter")
+                page.press("#combinedClear", "Enter")
+                self.assertTrue(box.is_hidden())
+                self.assertEqual(rows.count(), 0)
+                self.assertFalse(errors)
+                self.assertFalse(remote)
+
+    def test_combined_hash_review(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.fill("#combinedForm input[name=q]", "precision.txt")
+                page.press("#combinedMore summary", "Enter")
+                choice = page.locator("#combinedMore [name=source_match]+.ftChoice")
+                choice.press("Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("[name=source_match]"), "shared")
+                page.press("#combinedRun:enabled", "Enter")
+                summary = page.locator("#sourceMatchSummary")
+                summary.wait_for()
+                self.assertIn("1 shared source hash", summary.inner_text())
+                self.assertIn("2 checked", summary.inner_text())
+                self.assertIn("independent corroboration", summary.inner_text())
+                rows = page.locator("#combinedRows details")
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("also in case B", rows.first.inner_text())
+                self.assertIn("also in case A", rows.last.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.locator("summary").press("Enter")
+                rows.first.locator(".mergeEvidence").wait_for()
+                self.assertIn("SHA-256", rows.first.inner_text())
+                for fmt in ("Json","Csv"):
+                    with page.expect_download() as event:
+                        page.press("#combined"+fmt, "Enter")
+                    raw = event.value.path().read_bytes()
+                    self.assertIn(b"source_hash_peer_indexes", raw)
+                    if fmt == "Json":
+                        self.assertEqual(json.loads(raw)["records"][0]["source_hash_peer_indexes"], [1])
+                page.press("#combinedControls > summary", "Enter")
+                page.press("#combinedForm [name=scope]+.ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                self.assertTrue(summary.is_hidden())
+                self.assertTrue(page.is_hidden("#combinedExports"))
+                page.press("#combinedRun", "Enter")
+                summary.wait_for()
+                self.assertIn("1 checked", summary.inner_text())
+                self.assertIn("No shared source hashes", page.inner_text("#combinedStatus"))
+                self.assertEqual(rows.count(), 0)
+                choice.press("Enter")
+                for key in ("Home","ArrowDown","Enter"):
+                    page.keyboard.press(key)
+                page.press("#combinedRun", "Enter")
+                rows.first.wait_for()
+                self.assertIn("No other case matches", rows.first.inner_text())
+                self.assertIn("Check the locator", rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                page.press("#combinedControls > summary", "Enter")
+                page.press("#combinedClear", "Enter")
+                self.assertTrue(summary.is_hidden())
+                self.assertEqual(page.input_value("[name=source_match]"), "")
+
     def test_combined_fields_preserve_hash_scope_and_filter_one_row(self):
         with closing(self.browser.new_page(viewport={"width": 320, "height": 610})) as page:
             page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
@@ -1218,6 +3457,108 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn("Local clock and frame", first.inner_text())
                     self.assertIn("Time basis", first.inner_text())
                 self.assertTrue(first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
+    def test_coverage_clock_citations(self):
+        from tests.test_report import clock_case
+
+        root = self.case_file.parent
+        path = clock_case(root)
+        with closing(manager.readonly(path)) as db:
+            record = db.execute("SELECT id FROM events ORDER BY id LIMIT 1").fetchone()[0]
+        notebook.Notebook(root).save(path, record, "Review source order")
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                summary = page.locator("#families summary").filter(has_text="Linux authentication")
+                summary.press("Enter")
+                refs = page.locator("#families details[open] .coverageRefs")
+                refs.scroll_into_view_if_needed()
+                first, last = refs.locator("dd").all_text_contents()
+                self.assertIn("2 inputs tied", first)
+                self.assertIn("alpha", last)
+                self.assertEqual(summary.locator("time").all_text_contents(),
+                                 ["2025-01-01T12:00:00.0000000Z", "2025-01-01T12:00:00.000000001Z"])
+                self.assertTrue(refs.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "findings")
+                with page.expect_download() as saved:
+                    page.get_by_role("button", name="HTML report").press("Enter")
+                # The download belongs to the first context. Read it before releasing that renderer.
+                html = saved.value.path().read_text(encoding="utf-8")
+                page.close()
+                with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as preview:
+                    preview.route("**/*", lambda r: r.abort())
+                    preview.set_content(html)
+                    row = preview.locator(".reportCoverage tbody tr").filter(has_text="Linux authentication")
+                    row.evaluate("e=>e.scrollIntoView({block:'center'})")
+                    self.assertIn("2 inputs tied", row.inner_text())
+                    self.assertTrue(preview.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                    self.assertTrue(row.locator("th,td").evaluate_all(
+                        "cells=>cells.every(e=>e.scrollWidth<=e.clientWidth+1)"))
+                    preview.emulate_media(media="print")
+                    self.assertEqual(row.evaluate("e=>getComputedStyle(e).display"), "table-row")
+
+    def test_scoped_finding_downloads(self):
+        from csv import DictReader
+        from io import StringIO
+
+        notes = notebook.Notebook(self.case_file.parent)
+        with closing(manager.readonly(self.case_file)) as db:
+            other, = db.execute("SELECT id FROM events WHERE id<>? ORDER BY id LIMIT 1", (self.record,)).fetchone()
+        for width in (320, 1366):
+            notes.save(self.case_file, other, "Exclude this synthetic note")
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.url)
+                self.navigate(page, "findings")
+                page.wait_for_selector("#findingExports")
+                self.assertIn("2 of 2", page.inner_text("#pickedCount"))
+                self.assertIn("full evidence coverage", page.inner_text("#findingDisclosure"))
+                self.assertTrue(page.locator("[data-pick]").first.is_hidden())
+                page.press("#pickFindings", "Space")
+                self.assertTrue(page.locator("[data-fmt=csv]").is_disabled())
+                page.press("#pickAll", "Enter")
+                self.assertEqual(page.locator("[data-pick]:checked").count(), 2)
+                page.press("#pickNone", "Enter")
+                checkbox = page.get_by_role("checkbox", name=f"Include record {self.record}", exact=True)
+                checkbox.press("Space")
+                self.assertIn("1 of 2", page.inner_text("#pickedCount"))
+                self.assertIn("inventory omitted", page.inner_text("#findingDisclosure"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertTrue(page.locator("#findingExports").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("html", "csv", "json"):
+                    button = page.locator(f"[data-fmt={fmt}]")
+                    with page.expect_download() as event:
+                        button.press("Enter")
+                    saved = event.value
+                    body = saved.path().read_bytes()
+                    self.assertEqual(saved.suggested_filename, "STRATA-findings."+fmt)
+                    self.assertIn(b"Check the locator", body)
+                    self.assertNotIn(b"Exclude this synthetic note", body)
+                    self.assertNotIn(b"LongCaseName", body)
+                    if fmt == "csv":
+                        row, = DictReader(StringIO(body.decode("utf-8-sig")))
+                        self.assertEqual(row["time"], self.record_time)
+                    if fmt == "json":
+                        self.assertEqual(json.loads(body)["scope"], "selected")
+                    self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                notes.save(self.case_file, other, "Changed in another window")
+                page.press("[data-fmt=csv]", "Enter")
+                page.wait_for_selector("#reloadFindings:focus")
+                self.assertIn("changed", page.inner_text("#exportNotice"))
+                self.assertTrue(page.locator("[data-fmt=json]").is_disabled())
+                page.press("#reloadFindings", "Enter")
+                page.get_by_text("Changed in another window").wait_for()
+                page.wait_for_selector("#findingCount:focus")
+                self.assertEqual(page.locator("[data-pick]:checked").count(), 0)
+                self.assertTrue(page.locator("[data-fmt=csv]").is_disabled())
+                self.assertTrue(page.locator("#pickFindings").is_checked())
 
     def test_finding_clock_and_keyboard(self):
         with closing(self.browser.new_page(viewport={"width": 320, "height": 680})) as page:
@@ -1481,6 +3822,44 @@ class WorkbenchLayout(unittest.TestCase):
                 page.select_option("#transcriptMode", "")
                 self.assertTrue(page.is_enabled("#create"))
 
+    def test_recentdocs_order_and_undated_citations(self):
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.press("#kind+.ftChoice", "Enter")
+                page.keyboard.type("recent")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#kind"), "RecentDocs")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="kind=RecentDocs"]')
+                row = page.locator("#results button.event").filter(has_text="MRU 1 of 1")
+                row.wait_for()
+                self.assertIn("Value 0", row.inner_text())
+                self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                row.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for text in ("RecentDocs order", "MRU position", "MRUListEx byte offset", "Undated",
+                             "Key last write (shared)", "SHA-256", "cannot date a reference", "RecentDocs / 0"):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.assertTrue(row.evaluate("e=>e===document.activeElement"))
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.select_option("#combinedForm select[name=kind]", "RecentDocs", force=True)
+                page.press("#combinedRun", "Enter")
+                entries = page.locator("#combinedRows details").filter(has_text="MRU 1 of 1")
+                entries.nth(1).locator("summary").press("Enter")
+                entries.nth(1).locator(".mergeEvidence").wait_for()
+                self.assertIn("RecentDocs order", entries.nth(1).inner_text())
+                self.assertTrue(entries.nth(1).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_registry_paging_and_key_clock(self):
         from strata import timeline
 
@@ -1525,6 +3904,169 @@ class WorkbenchLayout(unittest.TestCase):
             page.wait_for_selector("#taskRows [data-record]")
             page.press("#taskBack", "Enter")
             page.wait_for_selector("#taskRows [data-group]:focus")
+
+    def test_journal_source_clocks(self):
+        from strata.sample_unix import JOURNAL_BOOT, journal_reading, put
+
+        folder = self.case_file.parent / "source-clocks"
+        raw = (b"_SOURCE_REALTIME_TIMESTAMP=1735689602000001\n" + journal_reading(1735689600000000, 5)
+               + b"_SOURCE_REALTIME_TIMESTAMP=1735689601000000\n" + journal_reading(1735689601000001, None)
+               + b"_SOURCE_REALTIME_TIMESTAMP=1735689600123456\n" + journal_reading(None, 7)
+               + b"_SOURCE_REALTIME_TIMESTAMP=1\n_SOURCE_REALTIME_TIMESTAMP=2\n" + journal_reading(5, 8))
+        put(folder, "journal.export", raw)
+        path = folder.with_suffix(".sqlite")
+        source, = case.build(folder, path)["sources"]
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(url)
+                self.navigate(page, "clock")
+                page.wait_for_selector('#clockJournal[aria-pressed="true"]')
+                page.press("#clockOrigin", "Enter")
+                page.wait_for_selector('#clockJSON[href*="scope=journal-source"]')
+                self.assertEqual(page.get_attribute("#clockOrigin", "aria-pressed"), "true")
+                rows = page.locator("#clockRows")
+                self.assertIn("2 comparable", page.inner_text("#clockCounts"))
+                self.assertEqual(rows.locator("[data-clock-interval]").count(), 2)
+                self.assertEqual(rows.locator("[data-clock-record]").count(), 4)
+                for text in ("-2.000001", "+0.000001", "Missing", "Repeated"):
+                    self.assertIn(text, rows.inner_text())
+                page.fill("#clockHost", "JOURNAL")
+                page.fill("#clockBoot", JOURNAL_BOOT)
+                page.fill("#clockMinimum", "2.000001")
+                page.press("#clockDirection+.ftChoice", "Enter")
+                page.keyboard.press("n")
+                page.keyboard.press("Enter")
+                page.wait_for_selector('#clockCSV[href*="direction=negative"][href*="scope=journal-source"]')
+                self.assertEqual(rows.locator(".clockEntry").count(), 1)
+                rows.locator("summary").press("Enter")
+                for text in (source["sha256"], JOURNAL_BOOT, "Entry 1", "1735689602000001",
+                             "_SOURCE_REALTIME_TIMESTAMP", "__REALTIME_TIMESTAMP"):
+                    self.assertIn(text, rows.inner_text())
+                self.assertNotIn("OMIT_TOKEN", page.inner_text("body"))
+                self.assertTrue(page.locator("#clockView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        page.press("#clock"+fmt, "Enter")
+                    payload = event.value.path().read_bytes()
+                    self.assertIn(b"-2.000001", payload)
+                    self.assertIn(source["sha256"].encode(), payload)
+                    self.assertNotIn(b"OMIT_TOKEN", payload)
+                    self.assertNotIn(b"+0.000001", payload)
+                rows.locator("[data-clock-record]").press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("Entry 1", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                rows.locator("[data-clock-interval]").press("Enter")
+                page.wait_for_selector("#chronology")
+                start, end = [page.input_value("#filters [name="+key+"]") for key in ("start", "end")]
+                self.assertEqual(start[:16], "2025-01-01T00:00")
+                self.assertEqual(end, "2025-01-01T00:00:02")
+                self.navigate(page, "clock")
+                page.press("#clockJournal", "Enter")
+                page.wait_for_selector('#clockJournal[aria-pressed="true"]')
+                self.assertTrue(page.is_hidden("#clockOriginIntro"))
+                self.assertEqual(page.input_value("#clockBoot"), "")
+
+    def test_journal_elapsed_clocks(self):
+        from strata.sample_unix import JOURNAL_BOOT, JOURNAL_CLOCKS, put
+
+        folder = self.case_file.parent / "journal-clocks"
+        put(folder, "journal.export", JOURNAL_CLOCKS)
+        path = folder.with_suffix(".sqlite")
+        source, = case.build(folder, path)["sources"]
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "clock")
+                rows = page.locator("#clockRows")
+                rows.locator(".clockEntry").nth(2).wait_for()
+                self.assertEqual(page.get_attribute("#clockJournal", "aria-pressed"), "true")
+                self.assertIn("Suspend", page.inner_text("#clockJournalIntro"))
+                for text in ("+3.000001", "-2.000002", "Unresolved reception time", "Monotonic 1.000001 s"):
+                    self.assertIn(text, rows.inner_text())
+                page.fill("#clockBoot", "0"*32)
+                page.press("#clockBoot", "Enter")
+                page.wait_for_selector('#clockBoot[aria-invalid="true"]')
+                self.assertTrue(page.locator("#clockExports").is_hidden())
+                page.fill("#clockBoot", JOURNAL_BOOT)
+                page.fill("#clockMinimum", "2.000002")
+                page.press("#clockDirection+.ftChoice", "Enter")
+                page.keyboard.press("n")
+                page.keyboard.press("Enter")
+                page.wait_for_selector('#clockCSV[href*="direction=negative"][href*="scope=journal"]')
+                self.assertEqual(rows.locator(".clockEntry").count(), 1)
+                rows.locator("summary").press("Enter")
+                for text in (source["sha256"], JOURNAL_BOOT, "Entry 2", "Entry 3", "1735689603123456"):
+                    self.assertIn(text, rows.inner_text())
+                self.assertTrue(page.locator("#clockView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        page.press("#clock"+fmt, "Enter")
+                    payload = event.value.path().read_bytes()
+                    self.assertIn(b"-2.000002", payload)
+                    self.assertIn(source["sha256"].encode(), payload)
+                    self.assertNotIn(b"OMIT_TOKEN", payload)
+                    self.assertNotIn(b"+3.000001", payload)
+                rows.locator('[data-clock-marker="current"]').press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("Entry 3", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                page.press("#clockLinux", "Enter")
+                page.wait_for_selector('#clockJSON[href*="scope=wtmp"]')
+                self.assertTrue(page.locator("#clockBoot").is_hidden())
+                self.assertNotIn("boot=", page.get_attribute("#clockJSON", "href"))
+                page.press("#clockJournal", "Enter")
+                rows.locator("[data-clock-interval]").nth(1).press("Enter")
+                page.wait_for_selector("#chronology")
+                start, end = [page.input_value("#filters [name="+key+"]") for key in ("start", "end")]
+                self.assertTrue(start and start < end)
+
+    def test_gzip_log_coordinates(self):
+        from tests.test_gzip_logs import packed
+        from strata.sample_unix import CLOCK_PAIR, put
+
+        folder = self.case_file.parent / "rotations"
+        put(folder, "var/log/wtmp.2.gz", packed(CLOCK_PAIR))
+        put(folder, "var/log/wtmp.3.gz", packed(CLOCK_PAIR)[:-4])
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                family = page.locator("#families details").filter(has_text="wtmp.3.gz")
+                family.locator("summary").press("Enter")
+                family.get_by_text("Incomplete gzip member", exact=False).wait_for()
+                self.assertIn("Byte offsets refer to the decoded log", family.inner_text())
+                self.assertIn("No records indexed", family.inner_text())
+                self.assertTrue(family.locator(".sources").evaluate("e=>e.scrollHeight<=e.clientHeight+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.navigate(page, "clock")
+                rows = page.locator("#clockRows")
+                rows.locator(".clockEntry summary").press("Enter")
+                self.assertIn("Gzip · decoded log · Record 2 · byte offset 384", rows.inner_text())
+                self.assertTrue(rows.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.locator('[data-clock-marker="current"]').press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                self.assertIn("Decoded SHA-256", record.inner_text())
+                self.assertIn("Original gzip file", record.inner_text())
+                self.assertNotIn("OMIT_", record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertFalse(errors)
 
     def test_linux_clock_markers_and_interval(self):
         from strata.sample_unix import CLOCK_PAIR, put, wtmp
@@ -1588,6 +4130,49 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn(event[key], source.inner_text())
             self.assertTrue(page.locator("#clockView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
             self.assertTrue(source.locator("code").evaluate_all("xs=>xs.every(e=>e.scrollWidth<=e.clientWidth+1)"))
+
+    def test_shutdown_clock_timeline_pivot(self):
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.select_option("#timeScope", "undated", force=True)
+                self.navigate(page, "boots")
+                page.fill("#bootComputer", "other")
+                page.wait_for_selector('#bootJSON[href*="computer=other"]')
+                panel = page.locator("#shutdownClocks")
+                self.assertIn("Registry ShutdownTime · 1 value", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#shutdownReview", "Enter")
+                page.wait_for_selector("#kind+.ftChoice:focus")
+                self.assertEqual(page.input_value("#timeScope"), "")
+                self.assertEqual(page.input_value("#kind"), "Windows shutdown clock")
+                rows = page.locator("#results button.event")
+                rows.first.wait_for()
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("ControlSet001", rows.first.inner_text())
+                self.assertEqual(rows.first.inner_text().count("Replayed"), 1)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for marker in ("11:30:02.2345678Z", "11:30:03.0000000Z", "Key last write FILETIME",
+                               "Data offset in hive view", "Main hive SHA-256", "Recovered hive SHA-256"):
+                    self.assertIn(marker, record.inner_text())
+                self.assertTrue(page.is_hidden("#bootPivot"))
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#context", "Enter")
+                page.wait_for_selector('#csv[href*="start="]')
+                self.assertEqual(page.input_value("#kind"), "")
+                self.assertIn("ShutdownTime", page.inner_text("#results"))
+                self.assertGreater(rows.count(), 1)
+                self.assertFalse(errors)
 
     def test_boot_source_and_filter_keyboard(self):
         from strata import boots
@@ -1990,6 +4575,71 @@ class WorkbenchLayout(unittest.TestCase):
             page.wait_for_selector("#processComparison [data-candidate]:focus")
             self.assertTrue(candidate.evaluate("e => e === document.activeElement"))
 
+    def test_prefetch_slot_review(self):
+        from tests.test_prefetch import compressed, sample as prefetch
+
+        folder = self.case_file.parent / "slots"
+        folder.mkdir()
+        (folder / "Trial.exe-01020304.pf").write_bytes(compressed(prefetch(runs=(2**64-1, 0, 116444736001234567))))
+        dest = folder.with_suffix(".sqlite")
+        source, = case.build(folder, dest)["sources"]
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Prefetch").press("Enter")
+                card = page.locator(".clockSource").filter(has_text=source["sha256"])
+                card.wait_for()
+                self.assertIn("1 dated · 1 undated", card.inner_text())
+                self.assertIn("decoded offset 128", card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                rows.nth(1).wait_for()
+                self.assertIn("Slot 3", rows.first.inner_text())
+                self.assertIn("Slot 1", rows.last.inner_text())
+                self.assertIn("Outside supported UTC range", rows.last.inner_text())
+                self.navigate(page, "programs")
+                page.locator("#programRows button[data-item]").filter(has_text="Trial.exe").press("Enter")
+                page.locator(".programObservation").nth(1).wait_for()
+                page.press("#programClass + .ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#programClass"), "Metadata")
+                page.wait_for_selector('#programJson[href*="category=Metadata"]', state="attached")
+                hit = page.locator(".programObservation")
+                hit.locator("summary").press("Enter")
+                for text in ("No UTC", "18446744073709551615", "decoded offset 128", "Decoded run count offset",
+                             "MAM XPRESS Huffman", source["sha256"]):
+                    self.assertIn(text, hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(hit.locator(".reviewSource dl").evaluate("""(dl, narrow) =>
+                    [...dl.querySelectorAll('dt')].every(dt => {
+                      const label=dt.getBoundingClientRect(), value=dt.nextElementSibling.getBoundingClientRect();
+                      return narrow ? value.top >= label.bottom : Math.abs(label.top-value.top) <= 3;
+                    })""", width == 320))
+                hit.locator("button[data-observation]").press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                self.assertIn("18446744073709551615", record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.fill("#combinedForm [name=q]", "Trial.exe")
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details")
+                merged.nth(1).wait_for()
+                self.assertEqual(merged.count(), 2)
+                self.assertIn("Slot 3", merged.first.inner_text())
+                self.assertIn("Outside supported UTC range", merged.last.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_program_observations_and_counts(self):
         with closing(manager.readonly(self.case_file)) as db:
             name, when, locator, digest = db.execute(
@@ -2013,6 +4663,64 @@ class WorkbenchLayout(unittest.TestCase):
             self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
             page.press("#programBack", "Enter")
             page.wait_for_selector("button[data-item]:focus")
+
+    def test_library_preview_limit_and_exact_spans(self):
+        from strata import library
+
+        root = self.case_file.parent
+        folder = root / "clocks"
+        folder.mkdir()
+        (folder / "auth.log").write_bytes(
+            b"2025-01-01T12:00:00Z lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2\n"
+            b"2025-01-01T12:00:00.000000001Z lab sshd[12]: Failed password for River from 192.0.2.9 port 2134 ssh2\n")
+        (folder / "etc").mkdir()
+        (folder / "etc" / "hostname").write_bytes(b"lab.example\n")
+        path = root / "clock.sqlite"
+        case.build(folder, path, title="Linux clock review")
+        before = path.read_bytes()
+        recents = [{"path": str(path), "title": "Linux clock review"},
+                   {"path": str(self.other), "title": "Second case"}]
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page, \
+                    patch.object(self.app, "recent", return_value=recents):
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                with patch.object(library, "_metadata", side_effect=library._PreviewLimit):
+                    page.goto(self.base)
+                    message = page.locator("#caseInspector .libPreviewLimit")
+                    message.wait_for()
+                    self.assertIn("Refresh cases", message.inner_text())
+                    self.assertIn("Preview limit", page.inner_text("#caseGrid"))
+                    self.assertEqual(page.locator("#caseInspector table").count(), 0)
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                page.fill("#libSearch", "Linux clock")
+                page.press("#libRefresh", "Enter")
+                table = page.get_by_role("table", name="Indexed artifact ranges")
+                table.wait_for()
+                self.assertTrue(message.is_hidden())
+                self.assertEqual(page.input_value("#libSearch"), "Linux clock")
+                self.assertEqual(page.locator("#caseGrid [data-inspect]").count(), 1)
+                row = table.locator("tbody tr").filter(has_text="Linux authentication")
+                self.assertEqual(row.locator(".libTime").all_text_contents(),
+                                 ["2025-01-01T12:00:00.0000000Z", "2025-01-01T12:00:00.000000001Z"])
+                self.assertEqual(row.locator(".rangeLine").count(), 1)
+                self.assertNotIn("unverified", row.inner_text())
+                self.assertTrue(page.locator(".libScroll").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                if width == 1366:
+                    self.assertTrue(table.locator("thead th").nth(1).evaluate(
+                        "e=>getComputedStyle(e).whiteSpace==='nowrap'"))
+                if width == 320:
+                    self.assertTrue(row.locator(".libTime").evaluate_all(
+                        "els=>els.every(e=>e.scrollWidth<=e.clientWidth+1 && e.clientHeight<24)"))
+                page.fill("#libSearch", "")
+                page.locator("#caseGrid [data-inspect]").first.press("ArrowDown")
+                self.assertEqual(page.inner_text("#caseInspector h3"), "Second case")
+                page.keyboard.press("ArrowUp")
+                self.assertEqual(page.inner_text("#caseInspector h3"), "Linux clock review")
+                page.press("#inspectOpen", "Enter")
+                page.wait_for_selector("#timeline", state="attached")
+        self.assertEqual(path.read_bytes(), before)
 
     def test_library_counts_and_toolbar_fit_beside_sidebar(self):
         from strata import library

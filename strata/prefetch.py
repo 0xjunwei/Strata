@@ -6,7 +6,7 @@ import struct
 
 from dissect.util.compression import lzxpress_huffman as xpress
 
-from .readers import utc
+from .readers import _filetime, utc
 
 
 LIMIT = 16 * 1024 * 1024
@@ -102,6 +102,39 @@ def _candidate(raw, executable, warn, check):
     return candidate
 
 
+def citation(kind, details):
+    """Select bounded SCCA coordinates for program, indicator and relationship review."""
+    if kind != "Prefetch" or not isinstance(details, dict):
+        return {}
+    version, count = details.get("Version"), details.get("Run count")
+    if type(version) is not int or version not in LAYOUTS or type(count) is not int or not 0 <= count < 1 << 32:
+        return {}
+    start, slots, count_offset = LAYOUTS[version]
+    fields = {"Version": version, "Run count": count}
+    if details.get("Format") in ("SCCA", "MAM XPRESS Huffman"):
+        fields["Format"] = details["Format"]
+    # v30 has two layouts. Older cases may not record which one was used.
+    offset = details.get("Decoded run count offset")
+    if type(offset) is int and (offset == count_offset or version == 30 and offset == 200):
+        fields["Decoded run count offset"] = offset
+    slot, ticks = details.get("Run slot"), details.get("FILETIME")
+    if slot is None and ticks is None:
+        if details.get("FILETIME status") == "No populated run slots":
+            fields["FILETIME status"] = "No populated run slots"
+        return fields
+    if (type(slot) is not int or not 1 <= slot <= slots or not isinstance(ticks, str)
+            or not re.fullmatch(r"[1-9][0-9]{0,19}", ticks) or int(ticks) >= 1 << 64):
+        return {}
+    try:
+        utc(int(ticks))
+        status = "Recorded UTC"
+    except OverflowError:
+        status = "Outside supported UTC range"
+    fields.update({"Run slot": slot, "Decoded slot offset": start + (slot - 1) * 8,
+                   "FILETIME": ticks, "FILETIME status": status})
+    return fields
+
+
 def read(stream, emit, warn, *, check=lambda: None, filename=None):
     """Each slot records an observation. A referenced path alone cannot identify a run."""
     check()
@@ -143,7 +176,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None):
     count, = struct.unpack_from("<I", raw, count_offset)
     identifier = f"{struct.unpack_from('<I', raw, 76)[0]:08X}"
     meta = {"Executable": executable, "Version": version, "Format": encoding,
-            "Run count": count, "Prefetch hash": identifier}
+            "Run count": count, "Decoded run count offset": count_offset, "Prefetch hash": identifier}
     if filename:
         suffix = re.search(r"-([0-9a-f]{8})\.pf$", str(filename), re.I)
         if suffix:
@@ -153,20 +186,21 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None):
     candidate = _candidate(raw, executable, warn, check)
     if candidate:
         meta["Candidate executable path"] = candidate
-    dated = 0
+    populated = False
     for slot in range(slots):
         check()
         offset = start + slot * 8
         ticks, = struct.unpack_from("<Q", raw, offset)
         if not ticks:
             continue
-        try:
-            when = utc(ticks)
-        except OverflowError:
-            warn(f"Invalid Prefetch FILETIME in slot {slot + 1}")
-            continue
-        dated += 1
-        emit(executable, "Prefetch run", f"SCCA run {slot + 1} · decoded offset {offset}",
-             {**meta, "Run slot": slot + 1, "FILETIME": str(ticks)}, time=when)
-    if not dated:
-        emit(executable, "Prefetch record", f"SCCA run count · decoded offset {count_offset}", meta)
+        populated = True
+        locator = f"SCCA run {slot + 1} · decoded offset {offset}"
+        fields = {**meta, "Run slot": slot + 1, "Decoded slot offset": offset,
+                  "Time basis": "Windows FILETIME · 100 ns ticks since 1601-01-01 UTC"}
+        when = _filetime(ticks, fields, warn, locator)
+        if when is not None:
+            fields["FILETIME status"] = "Recorded UTC"
+        emit(executable, "Prefetch run" if when is not None else "Prefetch record", locator, fields, time=when)
+    if not populated:
+        emit(executable, "Prefetch record", f"SCCA run count · decoded offset {count_offset}",
+             {**meta, "FILETIME status": "No populated run slots"})

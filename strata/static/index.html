@@ -16,6 +16,8 @@
 <link rel="stylesheet" href="assistant.css">
 <script src="app.js" defer></script>
 <script src="memory-map.js" defer></script>
+<script src="capture-check.js" defer></script>
+<script src="disk-check.js" defer></script>
 <script src="timeline.js" defer></script>
 <script src="lineage.js" defer></script>
 <script src="connections.js" defer></script>
@@ -52,6 +54,7 @@
 <script src="activity.js" defer></script>
 <link rel="stylesheet" href="combined.css">
 <script src="investigation.js" defer></script>
+<script src="time-comparison.js" defer></script>
 <script src="combined.js" defer></script>
 </head>
 <body data-look="bench" class="ftShell ftCase">
@@ -139,6 +142,7 @@
   <div class="panel filters">
     <div id="scope" hidden><strong id="scopeName"></strong> <button id="removeScope">Show all files ×</button></div>
     <div id="sourceScope" hidden><div><strong id="sourceScopeName"></strong><span id="sourceScopeProvider"></span></div>
+      <button id="backToInput" type="button" hidden>Back to source</button>
       <button id="zoneSource" type="button" hidden>Source record</button>
       <button id="backToCoverage">Back to coverage</button><button id="removeLogScope">All logs ×</button></div>
     <div id="historyCompare" hidden>
@@ -160,8 +164,11 @@
         <option value="delete">Deleted</option><option value="references">References</option>
         <option value="download">Browser downloads</option>
         <option value="visit">Browser visits</option>
+        <option value="privacy">macOS privacy settings</option>
         <option value="os-version">OS versions</option>
+        <option value="timezone-setting">Timezone declarations</option>
         <option value="configured-name">Configured computer names</option>
+        <option value="apfs-entry">APFS directory entries</option>
         <option value="zone">Zone identifiers</option>
         <option value="transcript">PowerShell transcript markers</option>
         <option value="firewall">Firewall records</option>
@@ -169,6 +176,8 @@
         <option value="shortcut">Shortcuts &amp; Jump Lists</option>
         <option value="launch">Program activity</option>
         <option value="network">Network activity</option>
+        <option value="network-profiles">Windows network profiles</option>
+        <option value="profile-events">Profile connection events</option>
         <option value="snapshot">MFT snapshots</option>
         <option value="tasks">Scheduled tasks</option>
         <option value="registry">Registry configuration</option>
@@ -193,7 +202,7 @@
       </div>
       <p id="linkHint" hidden>Keep the UTC range empty to include undated links. Dated entries use the DestList modification time. Open a Shell Link to compare tracker IDs, machines, volumes or shares.</p>
       <details id="eventFilters">
-        <summary>Time coverage, Windows events, PID, account, IP address and record details</summary>
+        <summary>Time coverage, host labels, Windows events, PID, Unix UID, account, IP address and record details</summary>
         <div>
           <label>Time coverage<select name="time_scope" id="timeScope">
             <option value="">Dated and undated</option><option value="dated">Dated only</option>
@@ -205,6 +214,7 @@
             <option value="WinRM">Windows Remote Management</option><option value="Process">Process start and exit</option>
             <option value="Sysmon">Other Sysmon events</option><option value="Defender">Microsoft Defender</option>
             <option value="Task">Scheduled tasks</option><option value="Service">Service activity</option>
+            <option value="Network profile">Network profiles</option>
             <option value="Boot">Boot activity</option>
             <option value="Clock">Clock changes</option>
             <option value="Host">Computer name changes</option>
@@ -214,11 +224,17 @@
           <label>Event IDs<input name="event_id" placeholder="4624, 4648, 1149" maxlength="110"></label>
           <label>EVTX record ID<input name="record_id" placeholder="Number within a log" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
           <label>Computer<input type="text" name="computer" id="computer" placeholder="Exact recorded name" spellcheck="false" autocapitalize="none" autocomplete="off"></label>
+          <label>Host label<input name="host_label" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="Full name across sources" aria-describedby="hostHint"></label>
           <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
+          <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="uidScope"></label>
           <label>Account or SID<input name="principal" placeholder="Exact name or SID" spellcheck="false"></label>
           <label>IP address<input name="ip" placeholder="IPv4 or IPv6" spellcheck="false"></label>
+          <label id="inodeFilter" hidden>Inode ownership<input name="inode_owner" placeholder="UID 42 or GID 20" spellcheck="false" autocapitalize="off"></label>
           <label>Details contain<input name="detail" placeholder="Hash, URL or logon ID" spellcheck="false"></label>
+          <label class="journalFileID">USN v3 file ID<input name="usn_file_id" title="32 hexadecimal digits in stored order" placeholder="32 hex digits in stored order" pattern="[0-9a-fA-F]{32}" spellcheck="false" autocomplete="off"></label>
         </div>
+        <p id="hostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
+        <p id="uidScope">Unix UID matches PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
         <p id="familyHint">Family, event IDs and Computer apply to Windows logs. PID also checks memory, firewall lines and transcript headers. Compare the host, time and field role before linking matches.</p>
       </details>
     </form>
@@ -257,6 +273,31 @@
 </section>
 </main>
 <dialog id="record"><div class="modalhead"><h2>Record details</h2><button id="close" aria-label="Close">✕</button></div><div class="recordTools"><button id="context">View ±5 minutes</button><button id="pivot">Open file history</button><button id="sessionPivot" hidden>Check logon sessions</button><button id="bootPivot" hidden>Check boot activity</button><button id="taskPivot" hidden>Compare task evidence</button><button id="programPivot" hidden>Compare program evidence</button><button id="timelinePid" hidden>Find PID in case</button><button id="sourceProcessPid" hidden>Find source PID</button><button id="targetProcessPid" hidden>Find target PID</button><button id="pidPivot" hidden>Compare PID history</button><button id="processPivot" hidden>Show process tree</button><button id="relationshipPivot" hidden>Explore links</button><button id="reviewRecord" hidden>Review with AI</button></div><div id="noteTools" hidden></div><div id="content"></div></dialog>
+<dialog id="diskCheck" aria-labelledby="diskHeading">
+  <div class="modalhead"><h2 id="diskHeading">Verify disk input</h2><button id="diskClose" aria-label="Close">✕</button></div>
+  <form id="diskForm">
+    <strong id="diskScope"></strong>
+    <bdi id="diskLabel"></bdi>
+    <p id="diskHint"></p>
+    <div class="diskHash"><strong>Saved SHA-256</strong><code id="diskExpected"></code></div>
+    <label for="diskPath">Local file to compare</label>
+    <div class="diskButtons">
+      <input id="diskPath" type="text" autocomplete="off" spellcheck="false" required autofocus placeholder="Full file path">
+      <button type="button" id="diskBrowse">Browse…</button>
+    </div>
+    <div class="diskButtons">
+      <button id="diskRun" type="submit">Compare SHA-256</button>
+      <button type="button" id="diskCancel" hidden>Cancel check</button>
+    </div>
+    <p id="diskStatus" role="status" tabindex="-1"></p>
+    <section id="diskResults" hidden>
+      <p id="diskSize"></p>
+      <div class="diskHash"><strong>Selected file SHA-256</strong><code id="diskActual"></code></div>
+      <p id="diskLimits"></p>
+      <div class="diskButtons"><a id="diskCSV" download>Export CSV</a><a id="diskJSON" download>Export JSON</a></div>
+    </section>
+  </form>
+</dialog>
 <dialog id="caseName" aria-labelledby="caseNameHeading">
   <div class="modalhead"><h2 id="caseNameHeading">Current case</h2>
     <form method="dialog"><button aria-label="Close case name">✕</button></form>

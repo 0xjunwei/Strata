@@ -8,7 +8,7 @@ import re
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from . import case, defender, directory, evtx, observables, paths, srum, task_xml, transcripts
+from . import case, defender, directory, evtx, observables, paths, quarantine, srum, task_xml, transcripts
 from .observables import DRIVE, HASH, VARIABLE
 from .registry_common import program
 
@@ -487,8 +487,34 @@ def _event(kinds, d, action):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None):
     """Read only fields with known semantics in each source's parser."""
-    if source_kind in (*case.configured_names.KINDS, *case.unix_artifacts.RELEASES):
-        # Names and version labels cannot establish a file or network observation.
+    if source_kind in (*case.configured_names.KINDS, *case.unix_artifacts.RELEASES, case.unix_artifacts.PRIVACY):
+        # Bundle identifiers, names and version labels cannot establish a file or network observation.
+        return
+    if source_kind == case.unix_artifacts.LASTLOG2:
+        # Only RemoteHost is a host mention. The user, terminal and PAM
+        # service may resemble indicators but have different meanings.
+        if action == case.unix_artifacts.LASTLOG2_ACTION and path == details.get("User"):
+            yield from _host(kinds, _text(details, "Remote host"), "Remote host")
+        return
+    if source_kind == quarantine.KIND:
+        if action == quarantine.ACTION and ("ip" in kinds or "domain" in kinds):
+            for kind, host, label, _ in quarantine.hosts(details):
+                if kind in kinds:
+                    yield kind, host, label
+        return
+    if source_kind == case.unix_artifacts.AUDIT:
+        # A literal address in an authentication record is a lead. The target is not a filename.
+        expected = case.unix_artifacts.linux_audit.action(details.get("Record type"), details.get("Audit result"))
+        if expected and action == expected:
+            yield from _addresses(kinds, details, (("SourceIp", None),))
+        return
+    if source_kind == case.unix_artifacts.DOWNLOADS:
+        downloads = case.unix_artifacts.safari_downloads
+        host = _text(details, "Web host")
+        key = details.get("Clock key")
+        if ((key is None or isinstance(key, str)) and action and downloads.ACTIONS.get(key) == action
+                and details.get("Scheme") in ("http", "https") and host and downloads.target(details) == path):
+            yield from _host(kinds, host, "Web host")
         return
     if source_kind == case.unix_artifacts.SAFARI:
         host = _text(details, "Web host")

@@ -28,9 +28,9 @@ class PackageHistory(unittest.TestCase):
         return rows, warnings
 
     def test_dpkg_record_roles_and_locations(self):
-        for name in ("dpkg.log", "dpkg.log.0", "dpkg.log.180"):
+        for name in ("dpkg.log", "dpkg.log.0", "dpkg.log.180", "dpkg.log.gz", "dpkg.log.1.gz"):
             self.assertEqual(ua.identify((name,)), ua.DPKG)
-        for name in ("dpkg.log.gz", "dpkg.log.1.gz", "dpkg.log.any", "otherdpkg.log"):
+        for name in ("dpkg.log.1.gz.gz", "dpkg.log.any", "otherdpkg.log"):
             self.assertIsNone(ua.identify((name,)))
         rows, errors = self.parse(sample.DPKG, ua.dpkg)
         self.assertFalse(errors)

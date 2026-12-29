@@ -8,13 +8,22 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
-from . import artifact_databases, configured_names, downloads, install_history, instants, os_release, registry_version
+from . import journal_export
+from . import tcc
+from . import quarantine as quarantine_events
+from . import linux_audit
+from . import safari_downloads
+from . import artifact_databases, clock_settings, configured_names, downloads, install_history, instants, os_release, registry_version
 
+JOURNAL = journal_export.KIND
 AUTH = "Linux authentication"
+AUDIT = linux_audit.KIND
 SESSIONS = "Linux login accounting"
 CLOCK_READING = "Linux clock reading recorded"
 CLOCK_TYPES = {4: "OLD_TIME", 3: "NEW_TIME"}
 LASTLOG = "Linux lastlog"
+LASTLOG2 = "Linux lastlog2"
+LASTLOG2_ACTION = "Last login entry recorded"
 SERVICE = "Linux systemd services"
 CRON = "Linux cron"
 DPKG = "Linux dpkg history"
@@ -22,32 +31,37 @@ INSTALL = "macOS install history"
 RELEASE = "Linux OS release"
 SYSTEM_VERSION = "macOS system version"
 LAUNCH = "macOS launchd"
-QUARANTINE = "macOS quarantine"
+QUARANTINE = quarantine_events.KIND
+PRIVACY = tcc.KIND
 SAFARI = "macOS Safari history"
+DOWNLOADS = safari_downloads.KIND
 SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
-MACOS = (LAUNCH, QUARANTINE, INSTALL, SYSTEM_VERSION, SAFARI, configured_names.MACOS)
+LINUX = (AUTH, AUDIT, JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
+MACOS = (LAUNCH, QUARANTINE, PRIVACY, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,),
-             "releases": RELEASES, "hostnames": configured_names.KINDS}
+             "releases": RELEASES, "hostnames": configured_names.KINDS, "timezones": clock_settings.KINDS}
 CONFIGS = (SERVICE, CRON, LAUNCH)
 FIELDS = frozenset((
-    *os_release.FIELDS, *configured_names.FIELDS,
+    *linux_audit.FIELDS,
+    *os_release.FIELDS, *configured_names.FIELDS, *journal_export.FIELDS,
     "Computer", "User", "Program", "SourceIp", "SourcePort", "Method", "Invalid user reported",
     "Log PID", "Session ID", "UID", "Time status", "Time basis", "Recorded timestamp", "UTC offset",
     "Record type", "Layout", "Terminal", "Remote host", "Unix seconds", "Microseconds", "Context",
-    "Clock marker", "Record number", "Byte offset",
+    "Clock marker", "Record number", "Byte offset", "PAM service",
     "ExecStart present", "Type", "Group", "Restart", "Schedule", "Label", "Encoding", "RunAtLoad",
     "Disabled", "KeepAlive", "StartInterval present", "StartCalendarInterval present", "Program present",
     "ProgramArguments present", "Database view", "Agent", "Agent bundle ID", "Quarantine type", "Event identifier",
+    *safari_downloads.FIELDS,
     "Visit ID", "History item ID", "Web host", "Host status", "Scheme", "Load successful flag", "Synthesized flag",
     "Filesystem UUID", "Inode", "Inode generation", "Inode byte offset", "Size", "Mode", "Links",
     "Directory", "Parent inode", "Directory entry offset", "Nanoseconds", "Precision",
+    "i_extra_isize", "Seconds word", "Seconds offset in inode", "Extra word", "Extra offset in inode", "Epoch bits",
     "Container UUID", "Checkpoint XID", "Volume XID",
     "Package", "Architecture", "Installed version", "Available version", "Package state",
     "Display name", "Display version", "Package identifiers", "Installer label", "Date bits",
@@ -60,6 +74,10 @@ _ACCOUNT = r"[A-Za-z0-9_.][A-Za-z0-9_.$@+-]{0,254}"
 def identify(parts):
     """Use collection-relative components, never a directory above the chosen root."""
     name = parts[-1]
+    if name == "journal.export" or name.endswith(".journal-export"):
+        return JOURNAL
+    if tuple(parts[-2:]) == ("etc", "timezone"):
+        return clock_settings.LINUX
     if tuple(parts[-2:]) == ("etc", "hostname"):
         return configured_names.LINUX
     if tuple(parts[-4:]) == ("Library", "Preferences", "SystemConfiguration", "preferences.plist"):
@@ -70,11 +88,16 @@ def identify(parts):
         return SYSTEM_VERSION
     if tuple(parts[-3:]) == ("var", "log", "lastlog"):
         return LASTLOG
-    if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", name):
+    if tuple(parts[-4:]) == ("var", "lib", "lastlog", "lastlog2.db"):
+        return LASTLOG2
+    log = name.removesuffix(".gz")
+    if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", log):
         return AUTH
-    if re.fullmatch(r"dpkg\.log(?:\.[0-9]+)?", name):
+    if re.fullmatch(r"audit\.log(?:\.[0-9]+)?", name):
+        return AUDIT
+    if re.fullmatch(r"dpkg\.log(?:\.[0-9]+)?", log):
         return DPKG
-    if re.fullmatch(r"[wb]tmp(?:\.[0-9]+|-[0-9]{8})?", name):
+    if re.fullmatch(r"[wb]tmp(?:\.[0-9]+|-[0-9]{8})?", log):
         return SESSIONS
     if name.endswith(".service") and tuple(parts[-3:-1]) in (("systemd", "system"), ("systemd", "user")):
         return SERVICE
@@ -85,8 +108,12 @@ def identify(parts):
         return LAUNCH
     if name == "InstallHistory.plist":
         return INSTALL
+    if tuple(parts[-4:]) == ("Library", "Application Support", "com.apple.TCC", "TCC.db"):
+        return PRIVACY
     if name == "com.apple.LaunchServices.QuarantineEventsV2":
         return QUARANTINE
+    if tuple(parts[-2:]) == ("Safari", "Downloads.plist"):
+        return DOWNLOADS
     if name == "History.db" and (tuple(parts[-2:-1]) == ("Safari",) or (
             tuple(parts[-4:-2]) == ("Safari", "Profiles")
             and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", parts[-2]))):
@@ -310,6 +337,56 @@ def lastlog(stream, emit, warn, *, check):
         warn("Lastlog slot limit reached. Higher UID slots omitted.")
 
 
+def _lastlog2_rows(db, warn, check):
+    """util-linux liblastlog2, one replaceable entry keyed by account name."""
+    columns = downloads._columns(db, "Lastlog2")
+    required = {"name": "TEXT", "time": "INTEGER", "tty": "TEXT", "remotehost": "TEXT", "service": "TEXT"}
+    schema = {name.lower(): (kind.upper(), pk) for _, name, kind, _, _, pk, _ in
+              db.execute("PRAGMA main.table_xinfo(Lastlog2)") if isinstance(kind, str)}
+    if columns != required.keys() or any(schema.get(k) != (t, int(k == "name")) for k, t in required.items()):
+        raise ValueError("Unsupported Lastlog2 schema or ambiguous primary key")
+    # Limit each field before returning it to Python. Keep NULL and empty
+    # optional values distinct from invalid storage classes or oversized data.
+    text = ", ".join(f"CASE WHEN {col} IS NULL THEN NULL "
+                     f"WHEN typeof({col})='text' AND length(CAST({col} AS BLOB))<=1024 THEN {col} ELSE 0 END"
+                     for col in ("Name", "TTY", "RemoteHost", "Service"))
+    query = f"""SELECT rowid, CASE WHEN typeof(Time)='integer' THEN Time END, {text}
+                FROM main.Lastlog2 NOT INDEXED ORDER BY rowid LIMIT ?"""
+    for index, (rid, seconds, user, *optional) in enumerate(db.execute(query, (_MAX+1,))):
+        check()
+        if index == _MAX:
+            warn("Lastlog2 row limit reached. Remaining rows omitted.")
+            break
+        loc = f"Lastlog2 · rowid {rid}"
+        if not _text(user) or user.strip() != user:
+            warn(loc + " · missing or invalid account name. Row omitted.")
+            continue
+        meta = {"User": user, "Time basis": "Lastlog2.Time · Unix UTC", "Precision": "seconds",
+                "Database view": "Main database only · WAL excluded",
+                "Context": "Account snapshot only. Entries can be imported or edited. "
+                           "Verify the account, session and remote host separately."}
+        for label, value in zip(("Terminal", "Remote host", "PAM service"), optional):
+            if value is None or value == "":
+                continue
+            if _text(value, 256):
+                meta[label] = value
+            else:
+                warn(loc + " · invalid or oversized " + label.lower() + " omitted")
+        when = None
+        if seconds is not None:
+            meta["Unix seconds"] = seconds
+            if 0 < seconds < 253402300800:
+                when = _utc(datetime(1970, 1, 1) + timedelta(seconds=seconds))
+        if when is None:
+            meta["Time status"] = "Missing or non-integer time" if seconds is None else "Nonpositive or out of range"
+            warn(loc + " · unresolved lastlog2 time")
+        yield user, LASTLOG2_ACTION, loc, meta, when
+
+
+def lastlog2(stream, emit, warn, *, check):
+    artifact_databases._database(stream, emit, warn, check, _lastlog2_rows)
+
+
 _CONFIG = {"Time basis": "Undated configuration snapshot",
            "Context": "A configuration does not establish enablement, execution or persistence."}
 
@@ -463,32 +540,7 @@ def _apple_time(raw, meta):
 
 
 def _events(db, warn, check):
-    columns = downloads._columns(db, "LSQuarantineEvent")
-    names = ("LSQuarantineTimeStamp", "LSQuarantineEventIdentifier", "LSQuarantineAgentName",
-             "LSQuarantineAgentBundleIdentifier", "LSQuarantineTypeNumber")
-    if names[0].lower() not in columns or any(k in columns for k in ("rowid", "_rowid_", "oid")):
-        raise ValueError("Unsupported LSQuarantineEvent table")
-    projection = ", ".join(k if k.lower() in columns else "NULL" for k in names)
-    for i, row in enumerate(db.execute(f"SELECT rowid, {projection} FROM LSQuarantineEvent")):
-        check()
-        if i == _MAX:
-            warn("Quarantine event limit reached.")
-            break
-        rid, raw, identifier, agent, bundle, category = row
-        loc = f"LSQuarantineEvent · rowid {rid}"
-        meta = {"Time basis": "LSQuarantineTimeStamp · seconds since 2001-01-01 UTC",
-                "Database view": "Main database only · WAL excluded",
-                "Context": "A quarantine record does not establish file receipt, opening or execution."}
-        for key, value in (("Event identifier", identifier), ("Agent", agent), ("Agent bundle ID", bundle)):
-            if _text(value):
-                meta[key] = value
-        if type(category) is int:
-            meta["Quarantine type"] = category
-        when = _apple_time(raw, meta)
-        if not when:
-            meta["Time status"] = "Missing, outside range, invalid or finer than 1 ns"
-            warn(loc + " · unresolved quarantine timestamp")
-        yield meta.get("Agent bundle ID") or meta.get("Agent") or "Quarantine", "Quarantine event recorded", loc, meta, when
+    yield from quarantine_events.events(db, warn, check, limit=_MAX, convert_time=_apple_time)
 
 
 def quarantine(stream, emit, warn, *, check):
@@ -569,8 +621,10 @@ def safari(stream, emit, warn, *, check):
     artifact_databases._database(stream, emit, warn, check, _safari_rows)
 
 
-READERS = {AUTH: auth, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+READERS = {AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+           clock_settings.LINUX: clock_settings.linux,
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
-           SAFARI: safari,
+           SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
+           PRIVACY: tcc.read,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

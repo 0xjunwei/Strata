@@ -1,4 +1,4 @@
-"""Reconstruct volume-relative paths from one MFT and one USN v2 stream.
+"""Reconstruct volume-relative paths from one MFT and one change journal.
 
 A journal record supplies its own name and immediate parent. Directory names
 are evidence about that directory reference (segment *and* sequence) only.
@@ -182,6 +182,12 @@ def _journal(db):
             seeds[eid] = observations
             observations = {}
         previous = number, length
+        if entity.startswith("usn3:"):
+            # Never project v2 parent names through an opaque directory change.
+            if observations:
+                seeds[eid] = observations
+                observations = {}
+            continue
         if number in duplicates or number < 0:
             continue
         if _number(meta.get("Attributes")) & DIRECTORY:
@@ -210,8 +216,13 @@ def _rewind(db, tree, roots):
     """):
         ref = entity.removeprefix("ntfs:")
         meta = json.loads(data)
-        parent = meta["Parent reference"]
-        if number in duplicates:
+        parent = meta.get("Parent reference")
+        if entity.startswith("usn3:"):
+            yield eid, None, "unresolved", "USN v3 records opaque IDs. Only the recorded name is available."
+            cache.clear()
+            tree = {}
+            gap = True
+        elif number in duplicates:
             yield eid, None, "unresolved", "Duplicate USN. Journal order is ambiguous."
         elif number < 0:
             yield eid, None, "unresolved", "Missing or invalid journal sequence number."

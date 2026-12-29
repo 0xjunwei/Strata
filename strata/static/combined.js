@@ -22,6 +22,18 @@
       </div>
       <p id="combinedPickMessage" role="status"></p>
       <div id="investigation"></div>
+      <details id="diskComparison" hidden>
+        <summary>Compare disk inputs</summary>
+        <p>Compare saved hashes across selected cases. Timeline filters and notes stay separate.</p>
+        <div class="diskActions">
+          <button type="button" id="diskCompare">Compare saved hashes</button>
+          <div class="exports" id="diskCompareExports" hidden>
+            <a download id="diskCompareCSV">Export CSV</a><a download id="diskCompareJSON">Export JSON</a>
+          </div>
+        </div>
+        <p id="diskCompareStatus" role="status" tabindex="-1"></p>
+        <div id="diskPairs"></div>
+      </details>
       <form id="combinedForm" autocomplete="off">
         <div class="mergeFields">
           <label>Scope<select name="scope"><option value="events">All records</option><option value="findings">Saved findings</option></select></label>
@@ -39,13 +51,26 @@
             <label>Event IDs<input name="event_id" placeholder="4624, 4648, 1149" maxlength="110"></label>
             <label>EVTX record ID<input name="record_id" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
             <label>Computer<input name="computer" spellcheck="false" placeholder="Exact recorded name"></label>
+            <label>Host label<input name="host_label" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="Full name across sources" aria-describedby="combinedHostHint"></label>
             <label>Provider<input name="provider" spellcheck="false" placeholder="Exact provider"></label>
             <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
+            <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="combinedUidScope"></label>
             <label>Account or SID<input name="principal" spellcheck="false" placeholder="Exact name or SID"></label>
             <label>IP address<input name="ip" spellcheck="false" placeholder="IPv4 or IPv6"></label>
+            <label>Inode ownership<input name="inode_owner" placeholder="UID 42 or GID 20" spellcheck="false" autocapitalize="off"></label>
+            <label class="sourceMatchChoice">Source SHA-256<select name="source_match" aria-describedby="sourceMatchHelp">
+              <option value="">No comparison</option>
+              <option value="mark">Mark shared hashes</option>
+              <option value="clocks">Transcript clock differences</option>
+              <option value="shared">Shared hashes only</option>
+            </select></label>
             <label>Details contain<input name="detail" spellcheck="false" placeholder="Hash, URL or logon ID"></label>
+            <label class="journalFileID">USN v3 file ID<input name="usn_file_id" title="32 hexadecimal digits in stored order" placeholder="32 hex digits in stored order" pattern="[0-9a-fA-F]{32}" spellcheck="false" autocomplete="off"></label>
           </div>
-          <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. Search details to compare a value across sources.</p>
+          <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept. For clock differences, compare up to 25,000 PowerShell transcript rows.</p>
+          <p id="combinedHostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
+          <p id="combinedUidScope">Unix UID matches PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
+          <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. USN v3 file IDs are local to a journal. Verify the source before linking matches.</p>
         </details>
         <div class="mergeRun">
           <button id="combinedRun" type="submit">Build timeline</button>
@@ -62,11 +87,14 @@
         <button id="combinedNext" type="button">Next →</button>
       </div>
     </div>
+    <aside id="sourceMatchSummary" aria-label="Source hash comparison" hidden></aside>
     <p id="combinedNotice" hidden></p>
+    <section id="combinedTimes" aria-label="UTC comparison" hidden></section>
     <div id="combinedRows"></div>`;
   const form=$("combinedForm"), recent=$("combinedRecent"), path=$("combinedPath");
   const status=$("combinedStatus"), controls=$("combinedControls"), pick=$("combinedPickMessage");
   const cases=[], titles=new Map(), limit=8;
+  const comparison=timeComparisonPanel($("combinedTimes"),$("combinedRows"));
   let reviewed=null, revision=0, picking=false, loaded=false, discardPreview;
   for(const key of ["activity","family","time_scope"]){
     const options=$("filters").elements[key].options;
@@ -84,6 +112,57 @@
     return '<span class="mergeKey">'+String.fromCharCode(65+i)+'</span>';
   }
   const resetInvestigation=investigationPanel(cases);
+  const diskPanel=$("diskComparison"), diskRun=$("diskCompare"), diskStatus=$("diskCompareStatus");
+  let diskRevision=0;
+  function clearDisks(){
+    diskRevision++;
+    diskStatus.textContent="";
+    $("diskPairs").replaceChildren();
+    $("diskCompareExports").hidden=true;
+    for(const id of ["diskCompareCSV","diskCompareJSON"]) $(id).removeAttribute("href");
+    diskRun.disabled=false;
+  }
+  function diskInventory(entry){
+    const v=entry.volume;
+    const volume=v?esc(v.filesystem)+" volume "+esc(v.volume)+" · "+esc(v.view)+" · Offset "+esc(v.offset)+" bytes"+
+      " · "+esc(v.volume_bytes)+" bytes":"Volume details unavailable";
+    const digest=(item,label)=>'<div><strong>'+esc(label)+'</strong> · '+esc(item.bytes)+
+      ' bytes<code>SHA-256 '+esc(item.sha256)+'</code></div>';
+    const disk=entry.disk?digest(entry.disk,"Disk · "+entry.disk.basis):"";
+    const inputs=entry.inputs.map(p=>digest(p,"Input "+p.input_number+
+      (p.peer_cases.length?" · Also in "+p.peer_cases.join(", "):""))).join("");
+    return '<details><summary>Case '+esc(entry.case)+' · '+esc(entry.format || entry.status)+
+      (inputs?' · '+num(entry.inputs.length)+(entry.inputs.length===1?' input':' inputs'):'')+
+      '</summary><p>'+volume+'</p><p>'+esc(entry.status)+'</p>'+disk+inputs+'</details>';
+  }
+  diskRun.onclick=async()=>{
+    if(picking || cases.length<2) return;
+    clearDisks();
+    const request=diskRevision, query=new URLSearchParams();
+    for(const c of cases.slice(1)) query.append("peer",c.token);
+    diskRun.disabled=true;
+    diskStatus.textContent="Comparing saved inputs…";
+    try{
+      const response=await fetch("disk-comparison?"+query);
+      const data=await response.json();
+      if(request!==diskRevision) return;
+      if(!response.ok) throw new Error(data.error || "Comparison unavailable.");
+      diskStatus.textContent=data.cases.length+" cases · "+data.comparisons.length+
+        (data.comparisons.length===1?" pair":" pairs")+" · Exports use case letters and omit paths.";
+      $("diskPairs").innerHTML=data.comparisons.map(p=>
+        '<article><strong>'+esc(p.left)+' and '+esc(p.right)+'</strong><div>Physical inputs · '+esc(p.physical)+
+        (!p.shared_inputs?"":" ("+num(p.shared_inputs)+" shared)")+'</div><div>Disk hash · '+esc(p.disk)+'</div></article>'
+      ).join("")+'<p>'+esc(data.limits)+'</p>'+data.cases.map(diskInventory).join("");
+      query.set("reviewed",data.fingerprint);
+      for(const fmt of ["csv","json"]) $("diskCompare"+fmt.toUpperCase()).href="disk-comparison."+fmt+"?"+query;
+      $("diskCompareExports").hidden=false;
+    }catch(error){
+      if(request!==diskRevision) return;
+      diskStatus.textContent=error.message;
+    }
+    diskRun.disabled=false;
+    if(document.activeElement===document.body && diskPanel.open && !panel.hidden) diskStatus.focus();
+  };
   function selection(){
     $("combinedCases").innerHTML=cases.map((item,i)=>
       '<div role="listitem">'+key(i)+'<bdi title="'+esc(item.path || item.title)+'">'+esc(item.title)+'</bdi>'+
@@ -93,6 +172,10 @@
     for(const o of recent.options) o.disabled=!!o.value && cases.some(c=>c.path===o.value);
     if(recent.selectedOptions[0]?.disabled) recent.selectedIndex=Array.from(recent.options).findIndex(o=>!o.disabled);
     path.hidden=!!recent.value;
+    diskPanel.hidden=cases.length<2;
+    if(picking || diskPanel.hidden) clearDisks();
+    if(picking) diskRun.disabled=true;
+    else if(!diskStatus.textContent) diskRun.disabled=false;
     const full=cases.length>=limit;
     for(const el of [recent,path,$("combinedAdd"),$("combinedBrowse")]) el.disabled=full || picking;
     $("combinedRun").disabled=cases.length<2 || picking;
@@ -111,6 +194,9 @@
     $("combinedCsv").removeAttribute("href");
     $("combinedJson").removeAttribute("href");
     $("combinedRows").replaceChildren();
+    comparison.restore();
+    $("sourceMatchSummary").hidden=true;
+    $("sourceMatchSummary").replaceChildren();
     $("combinedSummary").textContent="";
     status.textContent=message;
     const n=Array.from($("combinedMore").querySelectorAll("input,select")).filter(c=>c.value).length;
@@ -143,6 +229,7 @@
     const item=event.target.closest("[data-remove]");
     if(!item || picking) return;
     resetInvestigation();
+    clearDisks();
     cases.splice(Number(item.dataset.remove),1);
     controls.open=true;
     selection();
@@ -218,38 +305,124 @@
     return esc(value);
   }
   function eventLabel(r){
-    if(r.kind==="Memory observations" || r.kind==="Cloud transfers" || r.kind==="Firewall records"){
+    if(r.kind==="Packet capture"){
       try{
-        const format=r.kind==="Firewall records"?firewallContext:
+        const fields=packetLabels(JSON.parse(r.details));
+        return fields.length?'<span class="mergeContext">'+fields.map(esc).join(" · ")+'</span>':"";
+      }catch{return "";}
+    }
+    if(r.kind==="USN Journal" && r.entity?.startsWith("usn3:"))
+      return '<span class="mergeContext">'+esc(ident(r.entity))+'</span>';
+    if(apfsInodeClock(r)){
+      try{
+        return '<span class="mergeContext">'+apfsOwnerContext(JSON.parse(r.details)).join(" · ")+'</span>';
+      }catch{return "";}
+    }
+    if(r.kind==="Linux authentication" || r.kind==="Linux lastlog"){
+      const labels=uidContext(r);
+      return labels.length?'<span class="mergeContext">'+labels.join(" · ")+'</span>':"";
+    }
+    if(r.kind==="RecentDocs"){
+      try{
+        const labels=recentDocsLabels(JSON.parse(r.details));
+        return labels.length?'<span class="mergeContext">'+labels.join(" · ")+'</span>':"";
+      }catch{return "";}
+    }
+    if(r.kind==="Linux lastlog2"){
+      try{return '<span class="mergeContext">'+lastlog2Labels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
+      catch{return "";}
+    }
+    if(["Linux ext4 metadata","Linux journal export","Memory observations","Cloud transfers","Firewall records"].includes(r.kind)){
+      try{
+        const format=r.kind==="Linux ext4 metadata"?ext4ClockContext:
+          r.kind==="Linux journal export"?journalContext:r.kind==="Firewall records"?firewallContext:
           r.kind==="Cloud transfers"?transferClockContext:memoryClockContext;
         const data=JSON.parse(r.details);
         const clock=format(data);
+        if(r.kind==="Linux ext4 metadata"){
+          const line=labels=>'<span class="mergeContext">'+labels.join(" · ")+'</span>';
+          return (clock.length?line(clock):"")+line(ext4OwnerContext(data));
+        }
         if(r.kind==="Memory observations"){
-          if(data.PID!=null) clock.unshift("PID "+esc(data.PID));
+          clock.push(...uidContext(r,data));
+          if(data.PID!=null && !pidInTaskLabel(r,data)) clock.unshift("PID "+esc(data.PID));
           if(data.Owner) clock.push("Owner "+esc(data.Owner));
           if(data.State) clock.push(esc(data.State));
         }
         return clock.length?'<span class="mergeContext">'+clock.join(" · ")+'</span>':"";
       }catch{return "";}
     }
-    const browser=browserKind(r.kind) || r.kind==="macOS Safari history";
-    if(browser || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
+    if(timezoneKind(r.kind)){
+      return '<span class="mergeContext">'+timezoneLabels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';
+    }
+    if(r.kind==="macOS APFS metadata" && r.action==="APFS directory entry added"){
+      try{return '<span class="mergeContext">'+apfsEntryContext(JSON.parse(r.details)).join(" · ")+'</span>';}
+      catch{return "";}
+    }
+    const browser=browserKind(r.kind) || r.kind==="macOS Safari history" || r.kind==="macOS Safari downloads";
+    if(browser || r.kind==="Prefetch" || r.kind==="macOS privacy settings" || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
       try{
         const context=versionKind(r.kind)?versionLabels(r.kind,JSON.parse(r.details)).map(esc):
+          r.kind==="macOS privacy settings"?privacyLabels(JSON.parse(r.details)).map(esc):
+          r.kind==="Prefetch"?prefetchLabels(JSON.parse(r.details)):
           browser?browserLabels(r.kind,JSON.parse(r.details)):
           r.kind==="SRUM network usage"?srumContext(r.details,r.action):transcriptContext(JSON.parse(r.details));
         return context.length?'<span class="mergeContext">'+context.join(" · ")+'</span>':"";
       }
       catch{return "";}
     }
+    if(r.kind==="Windows network profiles"){
+      try{return '<span class="mergeContext">'+networkProfileLabels(JSON.parse(r.details)).map(esc).join("<br>")+'</span>';}
+      catch{return "";}
+    }
     if(r.kind!=="Windows events") return "";
     try{
       const fields=JSON.parse(r.details);
       return '<span class="mergeContext">'+[fields.Computer,"Event "+fields["Event ID"],
-        "Record "+exactRecordId(fields,r.locator),...networkLabels(fields),...processRoleLabels(fields,r.path),
+        "Record "+exactRecordId(fields,r.locator),...networkLabels(fields),...profileEventLabels(fields),...processRoleLabels(fields,r.path),
         ...serviceLabels(fields),...defenderLabels(fields),logonLabel(fields),...logonContext(fields),
         ...schedulerLabels(fields),...rdpLabels(fields,r.path)].filter(Boolean).map(brief).join(" · ")+'</span>';
     }catch{return "";}
+  }
+  function overlapSummary(match){
+    const box=$("sourceMatchSummary");
+    if(!match) return;
+    if(match.clocks){
+      const c=match.clocks;
+      box.innerHTML='<strong>Transcript clock differences · '+num(c.differing_markers)+' of '+num(c.shared_markers)+
+        ' shared markers</strong><span>'+num(match.checked)+' filtered rows · '+num(c.differing_rows)+' with differences · '+
+        num(match.unavailable)+' without a usable hash · '+num(c.skipped_rows)+' with unverified marker fields</span>'+
+        '<p>Both readings must pass the filters. Clear UTC bounds to include undated markers. '+
+        'Same UTC with a different basis is included. A difference cannot establish the correct clock or host.</p>';
+      box.hidden=false;
+      return;
+    }
+    const count=match.shared_hashes;
+    box.innerHTML='<strong>'+num(count)+(count===1?" shared source hash":" shared source hashes")+'</strong>'+
+      '<span>'+num(match.checked)+' checked · '+num(match.shared_records)+' with a shared source hash · '+
+      num(match.unavailable)+' without a usable hash</span>'+
+      '<p>Matches cover all filtered pages. They cannot establish host identity or independent corroboration. '+
+      'Check database sidecars, hive replay and clock settings separately.</p>';
+    box.hidden=false;
+  }
+  function sourceLabel(row){
+    if(!row.source_hash_status) return "";
+    if(row.clock_peers){
+      return row.clock_peers.map(peer=>{
+        const letter=String.fromCharCode(65+peer.case_index);
+        const label="Case "+letter+" · R"+peer.id+(peer.count>1?" (first of "+peer.count+")":"");
+        const value=[peer.utc || "Undated",peer.status,peer.zone,peer.offset,peer.database].filter(Boolean);
+        return '<span class="mergeClock"><strong>'+esc(peer.difference)+'</strong>'+esc(label)+
+          '<span>'+value.map(esc).join(" · ")+'</span></span>';
+      }).join("");
+    }
+    const peers=row.source_hash_peer_indexes;
+    if(peers.length){
+      const letters=peers.map(i=>String.fromCharCode(65+i)).join(", ");
+      return '<span class="mergeShared">Source SHA-256 also in '+(peers.length===1?"case ":"cases ")+esc(letters)+'</span>';
+    }
+    return '<span class="mergeContext">'+(row.source_hash_status==="Unavailable"?
+      "Source SHA-256 unavailable":"No other case matches this source SHA-256")+'</span>';
   }
   function rows(data){
     let day="", html="";
@@ -262,7 +435,8 @@
       html+='<details data-result="'+i+'"><summary>'+eventTime(r.time)+
         '<span class="mergeCase">'+key(r.case_index)+'<bdi>'+brief(r.case_title)+'</bdi></span>'+
         '<span class="mergeAction"><strong>'+esc(r.action)+'</strong><bdi>'+brief(r.historical_path || r.path)+'</bdi>'+
-        eventLabel(r)+(r.note?'<span class="mergeComment">Note · '+brief(r.note)+'</span>':'')+'</span>'+
+        (data.filters.host_label?'<span class="mergeContext">'+hostLabelCaption(r)+'</span>':"")+
+        eventLabel(r)+sourceLabel(r)+(r.note?'<span class="mergeComment">Note · '+brief(r.note)+'</span>':'')+'</span>'+
         '<span class="mergeCitation">'+esc(r.kind)+'<small>R'+esc(r.id)+'</small></span></summary></details>';
     });
     $("combinedRows").innerHTML=html;
@@ -285,7 +459,10 @@
     open.type="button";
     open.dataset.open=element.dataset.result;
     open.textContent="Open record in case "+String.fromCharCode(65+r.case_index);
-    body.prepend(open);
+    const actions=document.createElement("div");
+    actions.className="mergeActions";
+    actions.append(open,comparison.control(r,reviewed.clocks[element.dataset.result]));
+    body.prepend(actions);
     element.append(body);
   }
   $("combinedRows").addEventListener("toggle",event=>{
@@ -323,6 +500,27 @@
   }
   async function build(offset=0){
     if(cases.length<2 || picking) return;
+    if(form.elements.inode_owner.value && !validOwner(form.elements.inode_owner.value)){
+      clear(ownerError);
+      controls.open=true;
+      $("combinedMore").open=true;
+      form.elements.inode_owner.focus();
+      return;
+    }
+    if(form.elements.host_label.value && !validHostLabel(form.elements.host_label.value)){
+      clear("Enter a complete ASCII host name with a letter. Omit placeholders, IP addresses and spaces.");
+      controls.open=true;
+      $("combinedMore").open=true;
+      form.elements.host_label.focus();
+      return;
+    }
+    if(form.elements.uid.value && !validUnixUid(form.elements.uid.value)){
+      clear(uidError);
+      controls.open=true;
+      $("combinedMore").open=true;
+      form.elements.uid.focus();
+      return;
+    }
     if(form.elements.time_scope.value==="undated" && (form.elements.start.value || form.elements.end.value)){
       clear("Clear both UTC bounds to review undated records.");
       controls.open=true;
@@ -332,6 +530,7 @@
       return;
     }
     const prior=reviewed;
+    const priorTimes=comparison.selected();
     clear("Reading selected cases…");
     status.focus({preventScroll:true});
     revealStatus();
@@ -353,13 +552,17 @@
       selection();
       reviewed=data;
       const count=data.records.length;
+      overlapSummary(data.source_match);
       if(!count){
-        status.textContent=data.scope==="findings"?
+        status.textContent=data.source_match?.clocks?
+          "No differing interpretations of shared transcript markers in this selection.":data.source_match?.mode==="shared"?
+          "No shared source hashes in the filtered selection.":data.scope==="findings"?
           "No findings match. Save records in each case or broaden the filters.":"No records match. Try a wider period or fewer filters.";
         controls.open=true;
         return;
       }
       rows(data);
+      if(prior) comparison.restore(priorTimes);
       $("combinedReview").hidden=false;
       $("combinedReview").onclick=()=>{
         if(reviewed!==data) return;
@@ -383,9 +586,10 @@
       // Keep a filter visible if the reviewer moved there during the request.
       if(!controls.contains(document.activeElement)) controls.open=false;
       status.textContent="Records "+num(offset+1)+"–"+num(offset+count)+" · "+cases.length+" cases";
-      $("combinedNotice").textContent=(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"UTC order includes converted clocks. Check each time basis. Ties follow case order. "+
+      $("combinedNotice").textContent=(data.filters.host_label?"Names can be reused. Confirm host identity separately. ":"")+
+        (data.filters.uid?uidNotice(data.filters.uid):"")+(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"Expand two records to compare times. Check converted clocks and time bases. Ties follow case order. "+
         "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.")+
-        browserExportWarning(data.filters);
+        browserExportWarning(data.filters)+(data.filters.inode_owner?" "+ownerHint:"");
       $("combinedNotice").hidden=false;
       $("combinedPager").hidden=!offset && !data.more;
       $("combinedPrev").disabled=!offset;

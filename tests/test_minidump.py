@@ -55,6 +55,7 @@ class Minidumps(unittest.TestCase):
                 self.assertEqual(coverage["Address role"], "Virtual address")
                 self.assertEqual(coverage["TimeDateStamp / Reserved (raw)"], "1700000000")
                 self.assertEqual(coverage["Directory entry offset"], "56")
+                self.assertEqual(coverage["SystemInfoStream"], {"count": 0, "status": "Absent"})
                 self.assertEqual(coverage["List offset"], "96")
                 for i, (address, start, size) in enumerate(((0xffff800000002000, 256, 13), (0x4000, file, 6))):
                     segment = data["segments"][i]
@@ -118,7 +119,7 @@ class Minidumps(unittest.TestCase):
             layout.inspect(BytesIO(data), check=Mock(side_effect=case.ImportCancelled))
 
     def test_independent_process_export_and_findings(self):
-        self.src.write_bytes(sample_tasks.minidump())
+        self.src.write_bytes(sample_tasks.minidump(system_info=True))
         folder = self.root / "exports"
         folder.mkdir()
         csv_file = folder / "sample-pslist.csv"
@@ -131,6 +132,7 @@ class Minidumps(unittest.TestCase):
             record, = timeline.page(db, {"pid": "1044"})["records"]
             self.assertEqual(record["sha256"], process_hash)
             self.assertNotIn("Segment", record["details"])
+            self.assertNotIn("SystemInfoStream", str(record))
             self.assertNotIn(process_hash.encode(), layout.export(db, "json"))
         notes = notebook.Notebook(self.root / "library")
         notes.save(self.dest, record["id"], "Verify address space independently")
@@ -142,6 +144,7 @@ class Minidumps(unittest.TestCase):
             data = b"".join(combined.export(paths, filters, lambda _: notes, fmt, found["fingerprint"]))
             self.assertIn(b"Verify address space independently", data)
             self.assertIn(process_hash.encode(), data)
+            self.assertNotIn(b"SystemInfoStream", data)
             self.assertNotIn(b"OMIT_", data)
 
     def test_inspection_and_incompatible_options(self):
@@ -193,3 +196,92 @@ class Minidumps(unittest.TestCase):
                 if name == "elf":
                     self.assertEqual(rows[-1]["permissions"], "r-x")
                     self.assertEqual(rows[-1]["p_paddr"], "0x0")
+
+    def test_system_info_reads_only_the_prefix_and_never_a_nested_string(self):
+        class Headers(BytesIO):
+            def read(self, length=-1):
+                start = self.tell()
+                if length < 0 or not (start+length <= 144 or 288 <= start and start+length <= 312):
+                    raise AssertionError("Read outside declared header fields")
+                return super().read(length)
+
+        for wide, code, name in ((True, 9, "x64"), (False, 12, "ARM64")):
+            raw = sample_tasks.minidump(wide=wide, system_info=True)
+            raw = changed(raw, 312, "I", 0xffffffff)  # Opaque CSDVersionRva is never followed.
+            values = layout.inspect(Headers(raw)).summary()["SystemInfoStream"]
+            self.assertEqual(values, dict(status="Recorded", count=1, directory_offset="44",
+                                          stream_offset="288", stream_bytes="56", architecture=name,
+                                          architecture_code=code, processors=8, product_type=1, major=10,
+                                          minor=0, build=22631, platform_id=2))
+            self.src.write_bytes(raw)
+            dest = self.root / (name + ".sqlite")
+            summary = case.build(self.src, dest, fmt="memory")
+            self.assertEqual(summary["sources"][0]["memory_run"]["SystemInfoStream"], values)
+            self.assertEqual(self.src.read_bytes(), raw)
+            self.src.rename(self.root / (name + ".offline"))
+            self.assertNotIn(b"OMIT_", dest.read_bytes())
+            with closing(readonly(dest)) as db:
+                self.assertEqual(timeline.page(db, {})["total"], 0)
+                report = json.loads(layout.export(db, "json"))
+                self.assertEqual(report["coverage"]["SystemInfoStream"], values)
+                self.assertEqual(report["sha256"], sha256(raw).hexdigest())
+                self.assertEqual(report["coverage"]["File-backed bytes"], "19")
+                self.assertEqual(layout.lookup(db, file_offset="288")["lookup"]["status"],
+                                 "Outside file-backed segments")
+                for row in csv_rows(layout.export(db, "csv")):
+                    self.assertEqual(json.loads(row["coverage_json"]), report["coverage"])
+
+    def test_unknown_system_codes_and_ambiguous_streams(self):
+        raw = sample_tasks.minidump(system_info=True)
+        for code, label in ((0, "x86"), (5, "ARM"), (6, "IA64"), (0xffff, "Unknown"), (0xf123, "Unknown")):
+            data = changed(changed(raw, 288, "H", code), 304, "I", 0xffffffff)
+            values = layout.inspect(BytesIO(data)).summary()["SystemInfoStream"]
+            self.assertEqual((values["architecture_code"], values["architecture"]), (code, label))
+            self.assertEqual(values["build"], 0xffffffff)
+        for width in (0, 23, 24, 55, 56, 72):
+            data = changed(raw, 48, "I", width)
+            info = layout.inspect(BytesIO(data)).summary()["SystemInfoStream"]
+            self.assertEqual(info["status"], "Short stream" if width < 56 else "Recorded")
+            self.assertEqual(info["stream_bytes"], str(width))
+            self.assertEqual("architecture" in info, width >= 56)
+        duplicate = changed(raw, 32, "I", 7)
+        self.src.write_bytes(duplicate)
+        case.build(self.src, self.dest, fmt="memory")
+        with closing(readonly(self.dest)) as db:
+            result = layout.lookup(db, address="0x4000")
+            self.assertEqual(result["coverage"]["SystemInfoStream"], {"status": "Multiple streams", "count": 2})
+            self.assertEqual(result["lookup"]["file_offset"], "269")
+        # Optional metadata cannot relax the map's overlap and truncation checks.
+        for offset in (0, 44, 96, 255, len(raw)-55):
+            with self.assertRaises(ValueError):
+                layout.inspect(BytesIO(changed(raw, 52, "I", offset)))
+
+    def test_legacy_and_inconsistent_system_citations(self):
+        self.src.write_bytes(sample_tasks.minidump(system_info=True))
+        case.build(self.src, self.dest, fmt="memory")
+        with closing(sqlite3.connect(self.dest)) as db:
+            from tests.test_map_validation import legacy
+            legacy(db)
+            report = json.loads(db.execute("SELECT report FROM memory_runs").fetchone()[0])
+            info = report.pop("SystemInfoStream")
+            for key, bad in (("directory_offset", "56"), ("directory_offset", "43"), ("directory_offset", "68"),
+                             ("stream_offset", "256"), ("stream_offset", "32"),
+                             ("stream_bytes", "55"), ("stream_bytes", "800"), ("count", 3), ("build", 1 << 32),
+                             ("processors", True), ("architecture", "x86"), ("status", "Absent")):
+                altered = dict(report, SystemInfoStream={**info, key: bad})
+                db.execute("UPDATE memory_runs SET report=?", (json.dumps(altered),))
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    layout.export(db, "json")
+            db.execute("UPDATE memory_runs SET report=?", (json.dumps(report),))
+            with self.assertRaises(ValueError):
+                layout.page(db)
+            del report["Directory start"]
+            db.execute("UPDATE memory_runs SET report=?", (json.dumps(report),))
+            db.commit()
+        before = self.dest.read_bytes()
+        with closing(readonly(self.dest)) as db:
+            result = layout.lookup(db, file_offset="256", length="13")
+            self.assertEqual(result["selection"]["file_backed_bytes"], "13")
+            self.assertNotIn("SystemInfoStream", result["coverage"])
+            self.assertNotIn(b"system_info_json", layout.export_range(result, "csv"))
+        self.assertEqual(self.dest.read_bytes(), before)

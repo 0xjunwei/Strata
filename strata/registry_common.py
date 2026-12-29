@@ -2,7 +2,7 @@
 import re
 import struct
 
-from dissect.regf.regf import KEY, VALUE, REG_SZ, Error, RegistryHive
+from dissect.regf.regf import KEY, VALUE, REG_DWORD, REG_SZ, Error, RegistryHive
 
 from .readers import _filetime
 
@@ -83,6 +83,23 @@ def selected_entries(key, wanted, check, *, children=False):
     if n != count:
         raise ValueError
     return selected
+
+
+def current_control_set(hive, check):
+    """Require one literal SYSTEM selection. Never substitute another control set."""
+    root = hive.root()
+    select = selected_entries(root, ("Select",), check, children=True)["select"]
+    value = selected_entries(select, ("Current",), check)["current"]
+    if value.type != REG_DWORD or value.size != 4:
+        raise ValueError
+    current, = struct.unpack("<I", value.data)
+    if not 1 <= current <= 999:
+        raise ValueError
+    control = f"ControlSet{current:03d}"
+    base = selected_entries(root, (control,), check, children=True)[control.lower()]
+    if base is None:
+        raise ValueError
+    return base, current
 
 
 def literal_sz(value, limit):

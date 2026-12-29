@@ -1,0 +1,263 @@
+"""Read-only checks of an explicit input against its saved hash and any indexed segment map."""
+from collections import deque
+from contextlib import closing
+import csv
+from datetime import datetime, timezone
+from hashlib import sha256
+from io import StringIO
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import __version__, case, jobs, memory_layout
+from .manager import readonly
+
+CHUNK = 1 << 20
+MAX_RANGE = 64 << 20
+MAX_PARTS = 256
+
+
+def validate_selection(selection):
+    if (not isinstance(selection, dict) or type(selection.get("whole_range", False)) is not bool
+            or set(selection) - {"whole_range"} not in ({"address", "length"}, {"file_offset", "length"})):
+        raise ValueError("Choose one address or file offset and a byte count.")
+    start = memory_layout._number(selection.get("address", selection.get("file_offset")))
+    count = memory_layout._number(selection["length"])
+    if not 1 <= count <= MAX_RANGE or start + count > 1 << 64:
+        raise ValueError("Select 1 to 67,108,864 bytes within 64 bits.")
+
+
+class _RangeHashes:
+    """Consume the exact bytes of the whole-file pass, even for out-of-order mappings."""
+
+    def __init__(self, data, selection):
+        validate_selection(selection)
+        span = memory_layout.select(data, **{k: v for k, v in selection.items() if k != "whole_range"})
+        parts = span["parts"]
+        if len(parts) > MAX_PARTS:
+            raise ValueError("Select a smaller range covering at most 256 parts.")
+        stats = span["selection"]
+        coverage = ("Complete" if stats["file_backed_bytes"] == stats["requested_bytes"] else
+                    "Partial" if int(stats["file_backed_bytes"]) else "No mapped bytes")
+        offset_kind = "Descriptor offset" if "Directory entry offset" in data["coverage"] else "Header offset"
+        self.report = dict(**stats, address_role=data["coverage"]["Address role"], offset_kind=offset_kind,
+                           coverage=coverage, parts=parts)
+        self.whole = None
+        self.reorder = False
+        if selection.get("whole_range"):
+            axis = self.report["address_role"].lower() if stats["axis"] == "address" else "file offset"
+            self.report.update(range_order="Increasing "+axis, range_sha256=None, range_read="Not computed")
+            if coverage == "Complete":
+                self.whole = sha256()
+                offsets = [int(p["file_offset"]) for p in parts]
+                self.reorder = offsets != sorted(offsets)
+        for part in parts:
+            part["part_sha256"] = None
+        self.pending = deque(sorted((p for p in parts if p["status"] == "File-backed"),
+                                    key=lambda p: int(p["file_offset"])))
+        self.digest = sha256()
+        self.hashed = 0
+
+    def update(self, offset, block):
+        end = offset + len(block)
+        while self.pending:
+            part = self.pending[0]
+            start = int(part["file_offset"])
+            if start >= end:
+                break
+            stop = start + int(part["bytes"])
+            lo, hi = max(offset, start), min(stop, end)
+            if lo != start + self.hashed or hi <= lo:
+                raise ValueError("Non-contiguous capture read.")
+            selected = memoryview(block)[lo-offset:hi-offset]
+            self.digest.update(selected)
+            if self.whole is not None and not self.reorder:
+                self.whole.update(selected)
+            self.hashed += hi - lo
+            if hi < stop:
+                break
+            part["part_sha256"] = self.digest.hexdigest()
+            self.pending.popleft()
+            self.digest = sha256()
+            self.hashed = 0
+
+    def finish(self, stream, progress, check):
+        """Only a complete selection has a digest in the requested order."""
+        if self.whole is None:
+            return
+        if self.reorder:
+            # Virtual neighbors may be stored in reverse order. Use the same checked
+            # handle and validate every reread against its first-pass digest.
+            progress(1, "Checking range in address order", 100)
+            for part in self.report["parts"]:
+                check()
+                stream.seek(int(part["file_offset"]))
+                left = int(part["bytes"])
+                digest = sha256()
+                while left:
+                    check()
+                    block = stream.read(min(CHUNK, left))
+                    if not block:
+                        raise ValueError("Short range read.")
+                    digest.update(block)
+                    self.whole.update(block)
+                    left -= len(block)
+                if digest.hexdigest() != part["part_sha256"]:
+                    raise ValueError("Range changed during verification.")
+        self.report.update(range_sha256=self.whole.hexdigest(),
+                           range_read="Verified reread" if self.reorder else "Capture pass")
+
+
+def _capture_path(value):
+    # Reject network and device path syntax before querying the filesystem.
+    if not isinstance(value, (str, Path)):
+        raise ValueError("Select a local memory capture.")
+    raw = str(value)
+    if (not raw.strip() or "\0" in raw or raw.replace("\\", "/").startswith("//")
+            or "://" in raw):
+        raise ValueError("Select a local memory capture.")
+    path = Path(raw)
+    if os.name == "nt" and (path.drive and not path.is_absolute() or any(
+            ":" in p or p.split(".")[0].upper() in ("CON", "AUX", "NUL", "PRN")
+            for p in path.parts if p != path.anchor)):
+        raise ValueError("Select a regular local file.")
+    path = path.absolute()
+    for parent in reversed(path.parents):
+        if case._link(parent):
+            # macOS uses these system aliases for local temporary folders.
+            if (sys.platform == "darwin" and str(parent) in ("/var", "/tmp")
+                    and os.readlink(parent) in ("private/"+parent.name, "/private/"+parent.name)):
+                continue
+            raise ValueError("Select a local capture outside linked directories.")
+    return path
+
+
+def _same_map(data, fresh):
+    """Compare the indexed fields. A newer decoder may also expose previously unrecorded fields."""
+    if fresh is None or len(fresh.ranges) != data["total"]:
+        return False
+    saved = data["coverage"]
+    if any(saved[k] != value for k, value in fresh.summary().items() if k in saved):
+        return False
+    for old, region in zip(data["segments"], fresh.ranges, strict=True):
+        row = region.row()
+        if any(k not in row or row[k] != v for k, v in old.items()):
+            return False
+    return True
+
+
+def _compare(data, value, progress, check, ranges):
+    check()
+    path = _capture_path(value)
+    stat = path.lstat()
+    if not case._regular(stat) or case._link(path):
+        raise ValueError("Select a regular local capture file.")
+    size = int(data["file_size"])
+    if stat.st_size != size:
+        return "Size differs", "Not checked", "Not checked"
+    with case._verified_memory(path, case._memory_stamp(stat)) as stream:
+        progress(1, "Hashing capture", 0)
+        digest = sha256()
+        done = last = 0
+        while done < size:
+            check()
+            block = stream.read(min(CHUNK, size - done))
+            if not block:
+                raise ValueError("Short read.")
+            digest.update(block)
+            if ranges:
+                ranges.update(done, block)
+            done += len(block)
+            percent = 100 * done // size
+            if percent != last:
+                progress(1, "Hashing capture", percent)
+                last = percent
+        check()
+        if ranges and ranges.pending:
+            raise ValueError("Incomplete range read.")
+        if stream.read(1):
+            raise ValueError("Capture grew during verification.")
+        if digest.hexdigest() != data["sha256"].lower():
+            return "SHA-256 differs", "Different", "Not checked"
+        if "mode" in data:
+            return "Matched", "Matched", "Not applicable"
+        progress(1, "Comparing segment headers", 100)
+        # Reuse the same checked handle. Never extract strings or run external plugins.
+        try:
+            fresh = memory_layout.inspect(stream, check)
+        except ValueError:
+            return "Layout unreadable", "Matched", "Unreadable"
+        if not _same_map(data, fresh):
+            return "Map differs", "Matched", "Different"
+        if ranges:
+            ranges.finish(stream, progress, check)
+        return "Matched", "Matched", "Matched"
+
+
+def verify(path, capture, selection=None, *, progress=lambda *args: None, stopped=lambda: False):
+    """Neither a path from the case nor a path from the analyst belongs in the result."""
+    def check():
+        if stopped():
+            raise jobs.Cancelled
+
+    check()
+    path = Path(path).absolute()
+    try:
+        before = jobs.identity(path)
+        with closing(readonly(path)) as db:
+            data = memory_layout.flat_input(db)
+            if data is None:
+                data = memory_layout.page(db, limit=memory_layout.LIMIT)
+            elif selection is not None:
+                raise ValueError("Range hashes require an indexed segment map. Verify the whole file instead.")
+    except OSError:
+        raise ValueError("Could not open the saved case.") from None
+    ranges = _RangeHashes(data, selection) if selection is not None else None
+    try:
+        result, hashed, decoded = _compare(data, capture, progress, check, ranges)
+    except (ValueError, OSError, RuntimeError):
+        raise ValueError("Cannot verify this file. Choose an unchanged local capture without links.") from None
+    check()
+    try:
+        if jobs.identity(path) != before:
+            raise ValueError("The case changed during verification. Reopen it and try again.")
+    except OSError:
+        raise ValueError("The case became unavailable during verification.") from None
+    report = dict(version=__version__, checked_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  result=result, capture_sha256_check=hashed, segment_check=decoded,
+                  case_sha256=data["sha256"], case_bytes=data["file_size"])
+    if "mode" in data:
+        report.update(layout=data["mode"], parser_platform=data["platform"], source_id=data["source_id"],
+                      segment_check="Not applicable",
+                      segments=None, map_check="Not applicable", map_sha256=None)
+    else:
+        coverage = data["coverage"]
+        report.update(layout=coverage["Layout"], segments=data["total"], map_check=coverage["Map check"],
+                      map_sha256=coverage.get("Map SHA-256"))
+    if ranges:
+        report["range"] = ranges.report if result == "Matched" else None
+    return report
+
+
+def export(result, fmt):
+    if fmt == "json":
+        return json.dumps(result, indent=2).encode() + b"\n"
+    if fmt != "csv":
+        raise ValueError("Choose CSV or JSON.")
+    out = StringIO(newline="")
+    writer = csv.writer(out)
+    if result.get("range"):
+        from .timeline import _spreadsheet
+
+        common = {k: v for k, v in result.items() if k != "range"}
+        common.update({k: v for k, v in result["range"].items() if k != "parts"})
+        parts = result["range"]["parts"]
+        writer.writerow([*common, *parts[0]])
+        for part in parts:
+            writer.writerow(_spreadsheet(str(v).lower() if isinstance(v, bool) else v)
+                            for v in (*common.values(), *part.values()))
+    else:
+        writer.writerow(result)
+        writer.writerow(result.values())
+    return out.getvalue().encode("utf-8-sig")

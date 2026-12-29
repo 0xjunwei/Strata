@@ -6,13 +6,13 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, evtx, indicator_fields, instants, review, srum, zone
+from . import __version__, case, evtx, indicator_fields, inode_owners, instants, review, srum, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
-                                 "link_anchor", "link_key"}
+SOURCE_FILTERS = EVENT_FILTERS | {"source_id", "memory_source", "usn_file_id", "host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+                                 "link_anchor", "link_key", "ext4_owner", "inode_owner"}
 
 PAGE_SIZE = 75
 ACTIONS = {
@@ -22,10 +22,13 @@ ACTIONS = {
     "rename": ("Rename · old name", "Rename · new name"),
     "delete": ("File deleted",),
     "bin": ("Sent to Recycle Bin",),
-    "download": ("Browser download",),
+    "download": ("Browser download", *case.unix_artifacts.safari_downloads.ACTIONS.values()),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
+    "privacy": (case.unix_artifacts.tcc.ACTION,),
     "os-version": ("Linux release declared", "macOS version declared", case.registry_version.ACTION),
+    "timezone-setting": (case.clock_settings.ACTION,),
     "configured-name": (case.configured_names.ACTION,),
+    "apfs-entry": (case.apfs.ENTRY,),
     "zone": (zone.ACTION,),
     "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
                "BAM activity", "DAM activity"),
@@ -39,12 +42,16 @@ ACTIONS = {
     "references": ("Shortcut reference", "Jump List reference", "DestList reference",
                    "Shortcut icon reference", "RecentDocs reference"),
     "snapshot": ("File record snapshot",),
+    "network-profiles": (case.network_profiles.ACTION,),
+    "profile-events": tuple(case.network_profiles.EVENTS.values()),
     "registry": ("Run entry", "RunOnce entry", "Profile mapping", "Service configuration snapshot"),
     "tasks": ("Scheduled task definition", "TaskCache tree entry", "TaskCache task entry",
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
-_ACTIVITY_SOURCES = {"firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
-                     "uploaded": case.transfers.KIND, "transcript": case.TRANSCRIPTS}
+_ACTIVITY_SOURCES = {"apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
+                     "privacy": case.unix_artifacts.PRIVACY,
+                     "uploaded": case.transfers.KIND, "transcript": case.TRANSCRIPTS,
+                     "network-profiles": case.network_profiles.KIND, "profile-events": case.EVENTS}
 STATUSES = ("snapshot", "reconstructed", "partial", "unresolved")
 USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "UserName", "ParentUser",
                "MemberName", "ServiceAccount", "TargetAccount", "SubjectUserSid", "TargetUserSid",
@@ -53,7 +60,7 @@ USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "User
 ADDRESS_FIELDS = ("IpAddress", "SourceIp", "DestinationIp", "ClientAddress", "Address",
                   "Local address", "Foreign address")
 FIELDS = ("id", "time", "kind", "action", "name", "path", "entity", "historical_path",
-          "path_status", "path_explanation", "source", "locator", "sha256", "details")
+          "path_status", "path_explanation", "source", "locator", "sha256", "details", "source_id")
 
 
 def _second(value):
@@ -71,12 +78,19 @@ def _address(value):
 
 
 def _log_source(db, value):
+    return _source_id(db, value, case.EVENTS, "Windows log")
+
+
+def _source_id(db, value, kind=None, label="case"):
     if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value):
         value = int(value)
     if type(value) is not int or not 0 < value < 2**63:
-        raise ValueError("Use a positive Windows log source ID.")
-    if not db.execute("SELECT 1 FROM sources WHERE id=? AND kind=?", (value, case.EVENTS)).fetchone():
-        raise ValueError("Choose a Windows log in this case.")
+        raise ValueError(f"Use a positive {label} source ID.")
+    source = db.execute("SELECT kind FROM sources WHERE id=?", (value,)).fetchone()
+    if not source or (kind is not None and source[0] != kind):
+        if kind is None:
+            raise ValueError("Choose a source in this case.")
+        raise ValueError(f"Choose a {label} in this case.")
     return value
 
 
@@ -106,7 +120,8 @@ def _log_match(raw, source, key, needle, path, action):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
-    if source in indicator_fields.LINK_SOURCES or source in (case.packets.KIND, case.unix_artifacts.SAFARI):
+    if (source in indicator_fields.LINK_SOURCES or source in (case.packets.KIND, case.unix_artifacts.SAFARI, case.unix_artifacts.DOWNLOADS, case.unix_artifacts.QUARANTINE)
+            or (source == case.unix_artifacts.LASTLOG2 and key == "ip")):
         # Keep literal IP mentions consistent with the indicator sweep.
         # Arguments, working directories and display text aren't endpoints.
         if key != "ip":
@@ -157,6 +172,31 @@ def _log_match(raw, source, key, needle, path, action):
                 except ValueError:
                     pass
     return 0
+
+
+def _uid_match(source, action, raw, uid):
+    """Match only the recorded UID role. Do not infer owners from names or other numeric IDs."""
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+    fields = review.unique_metadata(raw)
+    if not fields:
+        return False
+    value = fields.get("UID")
+    if source == case.unix_artifacts.AUTH:
+        return (action in ("PAM session opened", "PAM session closed")
+                and isinstance(value, str) and bool(re.fullmatch(r"[0-9]{1,10}", value))
+                and int(value) == uid)
+    if type(value) is not int or value != uid:
+        return False
+    if source == case.unix_artifacts.LASTLOG:
+        return action == "Last login slot recorded"
+    if source == case.MEMORY:
+        return ((action == case.memory.UNIX_ACTIONS["linux"] and fields.get("Platform") == "Linux")
+                or (action == case.memory.UNIX_ACTIONS["mac"] and fields.get("Platform") == "macOS"))
+    return False
 
 
 def _registry(db, args, clauses, params, conditions):
@@ -217,6 +257,8 @@ def _filter(db, args, *, times_only=False):
         # candidates in the details cannot put the record into UTC order.
         clauses.append("(e.time IS NULL)=1" if scope == "undated" else "e.time IS NOT NULL")
         conditions["time_scope"] = scope
+    if "inode_owner" in args or "ext4_owner" in args:
+        inode_owners.filter_rows(db, args, clauses, params, conditions)
     reg_order = _registry(db, args, clauses, params, conditions)
     activity_source = _ACTIVITY_SOURCES.get(args.get("activity"))
     network = args.get("activity") == "network"
@@ -226,6 +268,27 @@ def _filter(db, args, *, times_only=False):
     if activity_source:
         clauses.append("s.kind=?")
         params.append(activity_source)
+    if "host_label" in args:
+        from . import host_labels
+        needle = host_labels.key(args["host_label"])
+        db.create_function("matches_host_label", 7, host_labels.matches, deterministic=True)
+        clauses.append("s.kind IN (" + ",".join("?" for _ in host_labels.KINDS) + ")")
+        params.extend(host_labels.KINDS)
+        clauses.append("matches_host_label(s.kind,e.action,e.time,e.locator,e.path,"
+                       + host_labels.METADATA_SQL + ",?)")
+        params.extend((host_labels.MAX_METADATA, needle))
+        conditions["host_label"] = args["host_label"]
+    if "uid" in args:
+        value = args["uid"]
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}", value) or int(value) >= 2**32 - 1:
+            raise ValueError("Enter a decimal Unix UID from 0 to 4294967294.")
+        db.create_function("matches_uid", 4, _uid_match, deterministic=True)
+        # Bound untrusted case metadata before passing it to the Python callback.
+        clauses.append("s.kind IN (?,?,?)")
+        clauses.append("""CASE WHEN typeof(e.details)='text' AND length(CAST(e.details AS BLOB))<=?
+                          THEN matches_uid(s.kind,e.action,CAST(e.details AS BLOB),?) END""")
+        params.extend((case.unix_artifacts.AUTH, case.unix_artifacts.LASTLOG, case.MEMORY, 256 * 1024, int(value)))
+        conditions["uid"] = str(int(value))
     if "pid" in args:
         from . import timeline_pid
         pid = timeline_pid.number(args["pid"])
@@ -277,6 +340,12 @@ def _filter(db, args, *, times_only=False):
             raise ValueError("Choose a numeric ZoneId or other.")
         clauses.append(_event_test(predicate))
         conditions["zone_id"] = value
+    if "source_id" in args:
+        # Paths and hashes can be shared even within a single artifact family.
+        sid = _source_id(db, args["source_id"])
+        clauses.append("s.id=?")
+        params.append(sid)
+        conditions["source_id"] = str(sid)
     if "history_source" in args:
         from .navigation import profile_sources
         profile = profile_sources(db, args["history_source"])
@@ -292,6 +361,10 @@ def _filter(db, args, *, times_only=False):
         conditions["history_change"] = value
         clauses.append(_event_test("""json_extract(e.details,'$."History comparison"')=?"""))
         params.append(CHANGES[value])
+    if "memory_source" in args:
+        conditions["memory_source"] = _source_id(db, args["memory_source"], case.MEMORY, "memory export")
+        clauses.append("s.id=?")
+        params.append(conditions["memory_source"])
     if "log_source" in args:
         # Paths and event record numbers can recur in multiple collected logs.
         conditions["log_source"] = _log_source(db, args["log_source"])
@@ -317,7 +390,7 @@ def _filter(db, args, *, times_only=False):
                                    "AND fold_provider(e.details -> '$.Provider')=?"))
         params.append(provider.casefold())
         conditions["provider"] = provider
-    for key in ("kind", "activity", "status", "start", "end", "q", "file", "reference",
+    for key in ("kind", "activity", "status", "start", "end", "q", "file", "reference", "usn_file_id",
                 "family", "event_id", "record_id", "principal", "ip", "detail"):
         value = args.get(key)
         if key in SOURCE_FILTERS and key in args and (not isinstance(value, str) or not value.strip()):
@@ -387,6 +460,12 @@ def _filter(db, args, *, times_only=False):
             value = int(value)
             clauses.append("e.entity=(SELECT entity FROM files WHERE id=?)")
             params.append(value)
+        elif key == "usn_file_id":
+            value = value.lower()
+            if not re.fullmatch(r"[0-9a-f]{32}", value) or value in case.readers.UNUSABLE_IDS:
+                raise ValueError("Enter 32 hexadecimal digits from a USN v3 file ID, excluding all zeros or all Fs.")
+            clauses.append("""s.kind='USN Journal' AND e.entity='usn3:'||s.id||':'||?""")
+            params.append(value)
         elif key == "reference":
             if not re.fullmatch(r"[0-9]{1,15}:[0-9]{1,5}", value):
                 raise ValueError("Use an NTFS record and sequence number, for example 8:3.")
@@ -431,7 +510,7 @@ def _filter(db, args, *, times_only=False):
     if times_only:
         return "SELECT e.time" + sql, sql, params, conditions
     select = f"""SELECT e.id, e.time, s.kind, e.action, e.name, e.path, e.entity,
-                 {columns}, s.path AS source, e.locator, s.sha256, e.details"""
+                 {columns}, s.path AS source, e.locator, s.sha256, e.details, CAST(s.id AS TEXT) AS source_id"""
     # With either bound present SQLite can use the partial index on dated records.
     tick = instants.order(db, "e.time")
     order = (f" ORDER BY {tick}, e.id" if "start" in conditions or "end" in conditions

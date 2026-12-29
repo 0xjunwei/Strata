@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import closing
 
-from . import case, combined, notebook, providers, report, review, timeline
+from . import bridge, case, combined, host_labels, notebook, providers, report, review, timeline
 from .manager import readonly
 
 TTL = 900
@@ -15,8 +15,8 @@ PLAN_FIELDS = {"q", "kind", "activity", "status", "reference", "start", "end",
                "event_id", "record_id", "family", "pid", "ip", "principal", "detail", "zone_id"}
 # Preserve the analyst's exact timeline selection without letting a model choose
 # a local source, provider, recorded computer, file group or page.
-PREVIEW_FIELDS = PLAN_FIELDS | {"file", "offset", "log_source", "history_source", "history_change", "provider", "computer",
-                                "zone_key", "zone_anchor", "link_key", "link_anchor"}
+PREVIEW_FIELDS = PLAN_FIELDS | {"source_id", "memory_source", "usn_file_id", "uid", "file", "offset", "log_source", "history_source", "history_change", "provider", "computer", "host_label",
+                                "zone_key", "zone_anchor", "link_key", "link_anchor", "ext4_owner", "inode_owner", "time_scope"}
 PLAN = f"""Convert the investigator's question to a single case timeline filter.
 Return one JSON object only. All keys are optional. Do not use SQL, markdown or invented values.
 q is a literal filename or path substring. reference is a record:sequence NTFS ID, e.g. 8:3.
@@ -80,12 +80,22 @@ def _plan(config, args):
 
 def _record(row, args):
     result = {key: row[key] for key in ("id", "time", "kind", "action", "path_status")}
+    if bridge._reading(result["time"]) is None:
+        result["time"] = None
     if args.get("citations") is True:
         result.update({k: row[k] for k in ("sha256", "locator")})
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
+    if row["kind"] == "USN Journal" and row["entity"].startswith("usn3:"):
+        result["entity"] = "Journal-local USN v3 observation"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
+    if row["kind"] == case.network_profiles.KIND or (
+            row["kind"] == case.EVENTS and row["action"] in case.network_profiles.EVENTS.values()):
+        # A profile label can contain a personal or location name. A paths
+        # toggle must not reveal it. Citations remain separately opt-in.
+        result.update(path="[network profile]", entity="source observation")
+        return result
     if (row["kind"] in case.unix_artifacts.READERS or row["kind"] in case.unix_artifacts.DISKS
-            or row["kind"] in (case.configured_names.WINDOWS, case.registry_version.KIND)):
+            or row["kind"] in (case.configured_names.WINDOWS, case.registry_version.KIND, case.clock_settings.WINDOWS)):
         # Login rows use an account name in the local target column. Never
         # disclose it through a filename or path toggle.
         result.update(path="[" + row["kind"] + "]", entity="source observation")
@@ -93,17 +103,28 @@ def _record(row, args):
             result.update({k: row[k] for k in ("locator", "sha256")})
             data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
             if isinstance(data, dict):
-                if row["kind"] == case.registry_version.KIND:
+                if row["kind"] in case.clock_settings.KINDS:
+                    if case.clock_settings.verified(row["kind"], row["action"], row["time"], row["locator"],
+                                                    row["path"], data):
+                        result["details"] = case.clock_settings.citation(row["kind"], data)
+                elif row["kind"] == case.registry_version.KIND:
                     fields = case.registry_version.verified_fields(row["action"], row["time"], row["locator"],
                                                                    row["path"], data)
                     if fields:
                         result["details"] = {**fields, "Value names": data["Value names"],
                                              **report.hive_fields(data, "SOFTWARE")}
+                elif row["kind"] == case.unix_artifacts.PRIVACY:
+                    result["details"] = case.unix_artifacts.tcc.verified_fields(
+                        row["action"], row["time"], row["locator"], row["path"], data)
                 else:
                     result["details"] = {key: val for key, val in data.items()
                                          if key in case.unix_artifacts.FIELDS and type(val) in (str, int, bool)}
                     if row["kind"] == case.configured_names.WINDOWS:
                         result["details"].update(report.hive_fields(data, "SYSTEM"))
+        return result
+    if row["kind"] == case.registry_shutdown.KIND:
+        # Keep the case-local clock and opt-in citation. Do not project Registry data.
+        result.update(path="[Windows shutdown clock]", entity="source observation")
         return result
     if row["kind"] == case.MEMORY and row["action"] == case.raw_memory.ACTION:
         result.update(path="[kernel banner]", entity="source observation")
@@ -112,6 +133,15 @@ def _record(row, args):
             data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
             if isinstance(data, dict):
                 result["details"] = case.raw_memory.citation(data)
+        return result
+    if row["kind"] == case.MEMORY and row["action"] in (case.memory.DESCRIPTOR, "Memory handle observed"):
+        # Object labels and paths can contain sensitive text even in basename form.
+        result.update(path="[memory descriptor]", entity="source observation")
+        if args.get("details") is True:
+            data = json.loads(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                result["details"] = {k: v for k, v in data.items()
+                                     if k in ("PID", "TID", "FD") and type(v) is int and 0 <= v < 2**32}
         return result
     if row["kind"] == case.MEMORY and row["action"] == case.memory.NETWORK:
         result.update(path="[memory endpoint]", entity="source observation")
@@ -133,6 +163,19 @@ def _record(row, args):
                 allowed = case.memory.KERNEL_FIELDS if kernel else (
                     *case.memory.UNIX_FIELDS, "Offset (V)", "Offset", "Time basis", "Created (UTC)", "Creation time status")
                 result["details"] = {k: v for k, v in case.memory.citation(data).items() if k in allowed}
+        return result
+    if row["kind"] == "RecentDocs":
+        # A basename alone can disclose document content. Replay comparisons
+        # can also contain a previous target, even when paths are disabled.
+        if args.get("paths") is not True:
+            result["path"] = "[RecentDocs]"
+        if args.get("details") is True:
+            result.update({k: row[k] for k in ("locator", "sha256")})
+            data = review.unique_metadata(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                result["details"] = {key: value for key, value in data.items()
+                                     if key in ("MRU position", "MRU slots", "MRUListEx byte offset",
+                                                "MRU missing values") and type(value) is int and 0 <= value <= 4096}
         return result
     if row["kind"] == case.TRANSCRIPTS:
         # Usernames can appear in both source paths and the transcript header.
@@ -174,7 +217,7 @@ def preview(path, book, args):
             if not isinstance(filters, dict) or set(filters) - PREVIEW_FIELDS:
                 raise ValueError("Invalid timeline filters.")
             for key, value in filters.items():
-                if key in ("log_source", "history_source", "provider", "computer", "zone_key", "zone_anchor", "link_key", "link_anchor"):
+                if key in ("source_id", "memory_source", "log_source", "history_source", "provider", "computer", "zone_key", "zone_anchor", "link_key", "link_anchor"):
                     # The same source and exact-name checks apply as in the
                     # timeline. In particular, an empty scope must be rejected.
                     continue
@@ -233,8 +276,7 @@ def _host(row):
              case.unix_artifacts.AUTH: "Computer"}.get(row["kind"])
     if field:
         value = (review.unique_metadata(row["details"]) or {}).get(field)
-        if (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,254}", value)
-                and value.casefold() not in {"unknown", "localhost", "none", "null"}):
+        if host_labels.label_key(value):
             return value
 
 
@@ -291,6 +333,32 @@ def combined_preview(paths, book, args):
     return snapshot
 
 
+def _subset(snapshot, indexes):
+    """Project only positions from the frozen preview, without reopening any case."""
+    rows = snapshot["records"]
+    if (not isinstance(indexes, list) or not 1 <= len(indexes) <= min(len(rows), timeline.PAGE_SIZE)
+            or any(type(i) is not int or not 0 <= i < len(rows) for i in indexes)
+            or indexes != sorted(set(indexes))):
+        raise ValueError("Choose records in preview order.")
+    records = [dict(rows[i]) for i in indexes]
+    result = {"scope": "Selected preview records", "matched": len(records),
+              "records": records, "coverage": []}
+    if "combined" in snapshot:
+        # Reallocate page-local labels so excluded peers leave no group or count behind.
+        counts = {}
+        for row in records:
+            letter = row["case"]
+            counts[letter] = counts.get(letter, 0) + 1
+        for field, prefix in (("source_group", "S"), ("host_group", "H")):
+            values = [row.pop(field, None) for row in records]
+            _groups(records, values, field, prefix)
+        result["scope"] = "Masked combined selection"
+        result["combined"] = {"case_counts": counts, "limits": snapshot["combined"]["limits"]}
+    if len(json.dumps(result).encode()) > MAX_BYTES:
+        raise ValueError("Selection exceeds 96 KiB. Choose fewer records.")
+    return result
+
+
 class Assistant:
     """One active MCP capability per running app, independent of its manager token."""
 
@@ -328,6 +396,22 @@ class Assistant:
     def action(self, view, path, book, action, args):
         if action == "preview":
             return self.remember(view, preview(path, book, args))
+        if action == "subset":
+            if set(args) != {"ticket", "indexes"} or not isinstance(args["ticket"], str):
+                raise ValueError("Choose records from the current preview.")
+            with self.lock:
+                self._expire()
+                if self.active:
+                    raise ValueError("Disconnect the active agent link first.")
+                item = self.selections.get(args["ticket"])
+                if not item or item[1] != view:
+                    raise ValueError("Evidence preview expired. Review the selection again.")
+                snapshot = _subset(item[2], args["indexes"])
+                # Retire the wider ticket atomically and keep its original expiry.
+                ticket = secrets.token_urlsafe(24)
+                del self.selections[args["ticket"]]
+                self.selections[ticket] = (item[0], view, snapshot)
+                return {"ticket": ticket, "snapshot": snapshot}
         if action in ("disconnect", "status"):
             with self.lock:
                 self._expire()
@@ -341,6 +425,19 @@ class Assistant:
                         **({"combined": True} if "combined" in link["snapshot"] else {}),
                         "seconds": max(0, int(link["deadline"] - time.monotonic())),
                         "calls": link["calls"], "records": len(link["snapshot"]["records"])}
+        if action in ("nearby", "clocks"):
+            # Local inspection only. No client, provider, link creation or lifetime extension.
+            expected = {"ticket", "offset"} if action == "clocks" else {"ticket", "index", "radius", "offset"}
+            if set(args) != expected or not isinstance(args["ticket"], str):
+                raise ValueError("Check the preview controls.")
+            with self.lock:
+                self._expire()
+                item = self.selections.get(args["ticket"])
+                if not item or item[1] != view:
+                    raise ValueError("Evidence preview expired. Review the selection again.")
+                if action == "clocks":
+                    return bridge.preview_clocks(item[2], args["offset"])
+                return bridge.preview_nearby(item[2], args["index"], args["radius"], args["offset"])
         if args.get("acknowledged") is not True:
             raise ValueError("Review the data retention warning and confirm permission to share.")
         config = args.get("config")

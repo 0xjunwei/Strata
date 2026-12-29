@@ -14,6 +14,126 @@ const page = {
 };
 runInNewContext(readFileSync(join(__dirname, "../strata/static/app.js"), "utf8"), page);
 runInNewContext(readFileSync(join(__dirname, "../strata/static/memory-map.js"), "utf8"), page);
+runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.js"), "utf8"), page);
+
+test("Minidump coverage distinguishes absent, conflicting and unindexed systems", () => {
+  const render=SystemInfoStream=>page.minidumpSystem({Layout:"Minidump · MemoryListStream",SystemInfoStream});
+  assert.match(render(),/not indexed/);
+  assert.match(render({status:"Absent"}),/No SystemInfoStream/);
+  assert.match(render({status:"Multiple streams",count:2}),/2 system streams/);
+  assert.match(render({status:"Short stream",stream_bytes:"24"}),/24 bytes/);
+  assert.equal(page.minidumpSystem({Layout:"LiME v1"}),"");
+  const html=render({status:"Recorded",architecture:"<unsafe>",build:1234});
+  assert.match(html,/&lt;unsafe&gt;/);
+  assert.doesNotMatch(html,/<unsafe>/);
+});
+
+test("Journal labels keep reception distinct from transport and boot-relative time", () => {
+  const render=status=>page.journalContext({"Time status":status,"Monotonic microseconds":"9911",
+    Transport:"<test>"}).join(" ");
+  assert.match(render("Recorded UTC"),/Reception UTC Transport &lt;test&gt;/);
+  assert.match(render("Repeated"),/Repeated reception time/);
+  assert.match(render("Missing"),/Missing reception time/);
+  assert.match(render("Outside UTC range"),/Reception outside UTC range/);
+  assert.doesNotMatch(render("<invalid>"),/9911|<test>|<invalid>/);
+});
+
+test("ext4 clocks show whole seconds and unresolved status without interpreting case markup", () => {
+  assert.equal(page.ext4ClockContext({Precision:"seconds"}).join(""),"Whole seconds");
+  assert.equal(page.ext4ClockContext({Precision:"nanoseconds"}).length,0);
+  assert.equal(page.ext4ClockContext({Precision:"seconds","Time status":"All-zero creation field"}).join(""),
+               "All-zero creation field");
+  assert.equal(page.ext4ClockContext({"Time status":"<synthetic>"}).join(""),"&lt;synthetic&gt;");
+});
+runInNewContext(readFileSync(join(__dirname, "../strata/static/capture-check.js"), "utf8"), page);
+
+test("Gzip coverage labels decoded offsets and escapes paths and warnings", () => {
+  const s={kind:"Linux authentication",path:"<test>/auth.log.3.gz",n:0,issues:1,warnings:'["<invalid>"]'};
+  const html=page.coverageSource(s);
+  assert.match(html,/SHA-256 cover the gzip file/);
+  assert.match(html,/offsets refer to the decoded log/);
+  assert.match(html,/&lt;test&gt;/);
+  assert.match(html,/&lt;invalid&gt;/);
+  assert.equal(page.gzipSource({...s,kind:"Linux cron"}),false);
+  assert.equal(page.gzipSource({...s,path:"auth.log.2"}),false);
+});
+
+test("Quarantine labels escape both host roles and distinguish legacy records", () => {
+  const row=details=>page.eventLabel({kind:"macOS quarantine",action:"Quarantine event recorded",
+    path:"Example",details:JSON.stringify(details)});
+  const html=row({"Quarantine rowid":"3","Origin URL host":"<bad>","Data URL host":"a&b"});
+  assert.match(html,/Origin host · &lt;bad&gt;/);
+  assert.match(html,/Data host · a&amp;b/);
+  assert.doesNotMatch(html,/<bad>|not indexed/);
+  assert.match(row({}),/URL roles not indexed/);
+  assert.match(page.browserExportWarning({kind:"macOS quarantine"}),/sensitive/);
+});
+
+test("Audit labels escape node text, preserve serial digits and avoid PID attribution", () => {
+  const details=JSON.stringify({"Record type":"USER_AUTH","Audit serial":"9007199254740993",
+    "Audit node":"<lab>","Log PID":"1234",SourceIp:"2001:db8::41",Command:"OMIT_TOKEN"});
+  const html=page.eventLabel({kind:"Linux Audit authentication",action:"Audit authentication failed",path:"Brook",details},false);
+  for(const label of ["Serial 9007199254740993","Node &lt;lab&gt;","Address 2001:db8::41","Brook","USER_AUTH"])
+    assert.ok(html.includes(label));
+  assert.doesNotMatch(html,/<lab>|1234|OMIT_TOKEN/);
+});
+
+test("Safari download labels identify the entry and escape names without exposing URLs", () => {
+  const data={"Download index":"0","Destination name":"<file>.zip","Entry clocks":"Finish precedes addition",
+    "DownloadEntryURL":"https://example.org/OMIT_TOKEN","Progress bytes":"9007199254740993"};
+  const label=page.eventLabel({kind:"macOS Safari downloads",path:"example.org · <file>.zip",
+    action:"Safari download added",details:JSON.stringify(data)},false);
+  assert.match(label,/&lt;file&gt;.zip/);
+  assert.match(label,/Entry 0 · Finish precedes addition/);
+  assert.doesNotMatch(label,/<file>|OMIT_TOKEN|9007199/);
+  assert.match(page.browserExportWarning({kind:"macOS Safari downloads"}),/destination names/);
+});
+
+test("Descriptor context preserves FD zero and treats platform labels as text", () => {
+  const label = page.memoryClockContext({"CSV method":"lsof",FD:0,Platform:"<em>X</em>"}).join(" ");
+  assert.match(label,/FD 0/);
+  assert.match(label,/Open time unknown/);
+  assert.doesNotMatch(label,/<em>/);
+  assert.deepEqual([...page.memoryClockContext({"CSV method":"sockstat",FD:0})],[]);
+});
+
+test("Closing a disk check forgets the selection and cancels a late start", async () => {
+  const elements = new Map(), requests = [];
+  const get = id => {
+    if(!elements.has(id)) elements.set(id, {
+      addEventListener(type, fn){ this["on"+type]=fn; },
+      removeAttribute(key){ delete this[key]; },
+      showModal(){ this.open=true; },
+      close(){ this.open=false; this.onclose(); },
+      focus(){}
+    });
+    return elements.get(id);
+  };
+  let resolveStart;
+  const fetch = async (url, options) => {
+    assert.equal(url,"disk-check");
+    const data=JSON.parse(options.body);
+    requests.push(data);
+    if(data.action==="start") await new Promise(resolve=>{ resolveStart=resolve; });
+    return {ok:true,json:async()=>({job:"temporary",status:"running"})};
+  };
+  const info={image:{parts:[{name:"untrusted label",sha256:"a".repeat(64)}]}};
+  runInNewContext(readFileSync(join(__dirname,"../strata/static/disk-check.js"),"utf8"),
+    {$:get,info,fetch});
+  get("provenance").onclick({target:{closest:()=>({dataset:{diskInput:"1"}})}});
+  assert.equal(get("diskPath").value,"");
+  get("diskPath").value="chosen-copy.raw";
+  const pending=get("diskForm").onsubmit({preventDefault(){}});
+  get("diskClose").onclick();
+  resolveStart();
+  await pending;
+  assert.equal(get("diskPath").value,"");
+  assert.equal(get("diskResults").hidden,true);
+  assert.equal(get("diskJSON").href,undefined);
+  assert.equal(requests[0].file,"chosen-copy.raw");
+  assert.deepEqual(requests[1],{action:"clear",job:"temporary"});
+  assert.equal(requests.length,2);
+});
 
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
@@ -31,6 +151,22 @@ test("SRUM context keeps exact integer digits and the recorded SID", () => {
     assert.match(text,/0 B received/);
     assert.doesNotMatch(text,/B sent/);
   }
+});
+
+test("APFS directory clocks distinguish parents and keep case text inert", () => {
+  const items=page.apfsEntryContext({"Parent inode":"1152921504606846975","Time status":"<synthetic>"});
+  assert.equal(items.join(" · "),"Parent inode 1152921504606846975 · &lt;synthetic&gt;");
+  assert.equal(page.apfsEntryContext({}).length,0);
+  assert.equal(page.evidenceText("macOS APFS metadata","Recorded timestamp","2024-07-03T09:46:40Z<test>"),
+               "2024-07-03<wbr>T09:46:40Z&lt;test&gt;");
+});
+
+test("profile clocks label local time and keep missing and inconsistent readings distinct", () => {
+  const labels=page.networkProfileLabels({DateCreated:"2025-11-02T01:30:00.123",
+    "DateCreated status":"Local · weekday mismatch","DateLastConnected status":"Missing"});
+  assert.equal(labels[0],"Created · 2025-11-02 01:30:00.123 local · weekday mismatch");
+  assert.equal(labels[1],"Last connected · Missing");
+  assert.doesNotMatch(labels.join(" "),/UTC|2025.*Z/);
 });
 
 test("older JSON revivers retain the integer spelling of SRUM counters", () => {
@@ -67,6 +203,16 @@ test("timeline clocks keep each tick, including trailing zeroes", () => {
   }
   assert.match(page.eventTime(null),/Undated/);
   assert.doesNotMatch(page.eventTime('"><img>'),/<img>/);
+});
+
+test("Lastlog2 labels keep the remote host separate and escape stored text", () => {
+  const details={"PAM service":"<test>",Terminal:"pts&2","Remote host":"node.example",
+    "Time status":"Nonpositive or out of range","Other":"OMIT_TOKEN"};
+  const html=page.eventLabel({kind:"Linux lastlog2",action:"Last login entry recorded",path:"Vale",
+    name:"Vale",details:JSON.stringify(details)});
+  for(const literal of ["PAM · &lt;test&gt;","pts&amp;2","Remote · node.example",
+                        "Nonpositive or out of range","Main database only"]) assert.ok(html.includes(literal));
+  assert.doesNotMatch(html,/<test>|OMIT_TOKEN/);
 });
 
 function logon(fields = {}, action = "Logon succeeded") {
@@ -288,6 +434,27 @@ test("Defender labels distinguish reported actions, blocked settings and result 
   assert.deepEqual([...blocked], ["Blocked exclusion · example"]);
 });
 
+test("Mach-O protections preserve separate raw words and warn on unknown flags", () => {
+  const fields={initprot:"0x00000005",initial_rwx:"r-x",maxprot:"0x80000007",maximum_rwx:null,
+    protection_warning:"Check <raw> bits"};
+  const html=page.segmentProtection(fields);
+  assert.match(html,/Initial · r-x · 0x00000005/);
+  assert.match(html,/Maximum · Unresolved · 0x80000007/);
+  assert.match(html,/Check &lt;raw&gt; bits/);
+  assert.doesNotMatch(html,/ELF|rwx|<raw>/);
+  assert.equal(page.segmentProtection({}),"");
+  assert.match(page.machProtectionNote({Layout:"Mach-O core · arm64"}),/not indexed/);
+  assert.equal(page.machProtectionNote({Layout:"LiME v1"}),"");
+  const map={file_size:"12",coverage:{"Address role":"Virtual address","Mach-O protections":"LC_SEGMENT_64"},
+    segments:[{...fields,segment:1,address_start:"0x1000",address_end:"0x1003",mapped_start:"0x1000",
+      header_offset:"32",file_offset:"8",file_bytes:"4"}]};
+  const result=page.memoryRange(map,"address","0xfff","2");
+  assert.equal(result.parts[0].maxprot,null);
+  assert.equal(result.parts[1].maxprot,fields.maxprot);
+  assert.equal(result.parts[1].initial_rwx,"r-x");
+  assert.match(page.memoryByte(map,"offset","8"),/0x1000.*Initial · r-x.*Maximum · Unresolved/);
+});
+
 test("Map lookup handles exact physical and virtual addresses without rounding", () => {
   const map={file_size:"9007199254741000",coverage:{"Address role":"Virtual address"},segments:[
     {segment:1,address_start:"0xffff800000000000",address_end:"0xffff800000000043",
@@ -308,6 +475,15 @@ test("Map lookup handles exact physical and virtual addresses without rounding",
   assert.match(lookup("offset","9007199254740995"),/Ambiguous/);
 });
 
+test("Shutdown time labels escape settings and show replay information once", () => {
+  const details={"Control set":"<untrusted>", "Time status":"Unset","Registry view":"Replayed"};
+  const label=page.eventLabel({kind:"Windows shutdown clock",entity:"registry:1:0",
+    path:"ShutdownTime",action:"ShutdownTime value recorded",details:JSON.stringify(details)});
+  assert.match(label,/&lt;untrusted&gt; · Unset · Replayed/);
+  assert.equal(label.split("Replayed").length,2);
+  assert.doesNotMatch(label,/<untrusted>/);
+});
+
 test("OS version labels preserve conflicts, zero revisions and untrusted text", () => {
   const row=(kind,fields)=>page.eventLabel({kind,path:"Demo",action:"Declared",details:JSON.stringify(fields)});
   const windows=row("Windows OS version",{DisplayVersion:"<b>demo</b>",CurrentBuild:"01234",
@@ -317,6 +493,18 @@ test("OS version labels preserve conflicts, zero revisions and untrusted text", 
   assert.ok(!windows.includes("<b>") && !windows.includes("1235.0"));
   assert.match(row("macOS system version",{"Product version":"14.2","Build version":"23X001"}),/Version 14\.2 · Build 23X001/);
   assert.match(row("Linux OS release",{"Distribution ID":"example","Version ID":"02.5"}),/ID example · Version 02\.5/);
+});
+
+test("Source review buttons require a safe indexed ID and escape untrusted paths", () => {
+  for(const id of [null, 0, -1, true, 1.5, "1", 2**53])
+    assert.equal(page.sourceReview({id,n:2,path:"file"}),"");
+  assert.equal(page.sourceReview({id:3,n:0,path:"empty"}),"");
+  assert.match(page.sourceReview({id:"9007199254740993",n:2}),/data-review-source="9007199254740993"/);
+  assert.equal(page.sourceReview({id:"9223372036854775808",n:2}),"");
+  const html=page.sourceReview({id:42,n:2,path:'"><script>bad</script>'});
+  assert.match(html,/data-review-source="42"/);
+  assert.match(html,/Review source 42/);
+  assert.doesNotMatch(html,/<script>/);
 });
 
 test("Memory ranges keep unmapped bytes separate and exact above 2^53", () => {
@@ -336,4 +524,381 @@ test("Memory ranges keep unmapped bytes separate and exact above 2^53", () => {
   assert.throws(()=>page.memoryRange(map,"address",result.selection.end,"2"),/64 bits/);
   for(const n of ["0","0x0","", "1.5"," 9","123\n","0x10000000000000000"])
     assert.throws(()=>page.memoryRange(map,"address","0",n));
+});
+
+test("UTC comparison keeps the signed nanosecond at second and epoch boundaries", () => {
+  const a={time:"2024-12-31T23:59:59.999999999Z",unix_ns:"1735689599999999999",sha256:"a".repeat(64),locator:"1"};
+  const b={time:"2025-01-01T00:00:00.0000000Z",unix_ns:"1735689600000000000",sha256:"b".repeat(64),locator:"2"};
+  const compare=page.compareReadings;
+  assert.equal(compare(a,b).difference_seconds,"+0.000000001");
+  assert.equal(compare(b,a).difference_seconds,"-0.000000001");
+  const tie=compare(a,{...a,sha256:a.sha256.toUpperCase()});
+  assert.equal(tie.difference_seconds,"0.000000000");
+  assert.match(tie.warnings.join(" "),/cannot establish event order.*Matching source hashes/);
+  assert.equal(compare({...a,unix_ns:"-1"},{...b,unix_ns:"0"}).difference_seconds,"+0.000000001");
+  for(const invalid of [{time:null},{unix_ns:null},{unix_ns:0},{unix_ns:"1.5"},{unix_ns:"1".repeat(22)}]){
+    const unresolved=compare(a,{...b,...invalid});
+    assert.equal(unresolved.difference_seconds,null);
+    assert.match(unresolved.warnings.join(" "),/Unresolved/);
+  }
+});
+
+test("UTC pair downloads keep citations, omit targets and notes, and guard spreadsheet cells", () => {
+  const row={case_index:0,case_title:" @title",id:1,time:"1969-12-31T23:59:59.999999999Z",
+    kind:"test",action:"-formula",source:'=src,"test"',locator:"offset 2",sha256:"invalid",
+    path:"PRIVATE",note:"PRIVATE",details:"PRIVATE",historical_path:"PRIVATE"};
+  const clock={unix_ns:"-1",hash_scope:"Source SHA-256",fields:{"Time basis":"Unix UTC"}};
+  const a=page.readingForComparison(row,clock);
+  const b=page.readingForComparison({...row,case_index:1,time:"1970-01-01T00:00:00.0000000Z",locator:null},
+    {...clock,unix_ns:"0"});
+  const result=page.compareReadings(a,b);
+  assert.equal(a.case,"A");
+  assert.equal(b.case,"B");
+  assert.equal(a.sha256,null);
+  assert.match(result.warnings.join(" "),/hash is missing.*locator is missing/);
+  const csv=page.timeComparisonCSV(result);
+  assert.doesNotMatch(csv+JSON.stringify(result),/PRIVATE/);
+  for(const literal of ["' @title","'-formula",'"\'=src,""test"""',",-1,",",+0.000000001,","Source SHA-256","Unix UTC"]){
+    assert.ok(csv.includes(literal),literal);
+  }
+  assert.ok(page.timeComparisonCSV(page.compareReadings(b,a)).includes(",-0.000000001,"));
+});
+
+test("Mac save forwards one bounded selection and never retries failures as downloads", async () => {
+  const messages=[],status={};
+  let busy=false,finish;
+  const controls={
+    querySelector(){return status;},
+    getAttribute(){return String(busy);},
+    setAttribute(){busy=true;},
+    removeAttribute(){busy=false;}
+  };
+  page.Blob=Blob;
+  page.window.webkit={messageHandlers:{saveSelection:{postMessage(body){
+    messages.push(body);
+    return new Promise(resolve=>{finish=resolve;});
+  }}}};
+  try{
+    const send=text=>page.downloadLocal("time-comparison","json",text,controls);
+    await send("Ω".repeat(8*1024*1024+1));
+    assert.match(status.textContent,/exceeds 16 MiB/);
+    assert.equal(messages.length,0);
+    const first=send("one");
+    await send("two");
+    assert.equal(messages.length,1);
+    assert.equal(messages[0].text,"one");
+    finish(true);
+    await first;
+    assert.equal(status.textContent,"Selection saved.");
+    assert.equal(busy,false);
+    page.window.webkit.messageHandlers.saveSelection.postMessage=()=>{throw Error("OMIT");};
+    await send("three");
+    assert.match(status.textContent,/Could not save/);
+    assert.doesNotMatch(status.textContent,/OMIT/);
+    assert.equal(busy,false);
+  }finally{
+    delete page.window.webkit;
+    delete page.Blob;
+  }
+});
+
+test("Privacy settings separate the stored decision from a modification and escape service labels", () => {
+  const row = {kind:"macOS privacy settings", action:"Privacy setting recorded", path:"org.example.viewer"};
+  const label = page.eventLabel({...row, details:JSON.stringify({"TCC service":"<service>","Client bundle ID":row.path,
+    "Stored decision":"Allowed","Client form":"Bundle identifier","Time status":"Row modified"})});
+  assert.match(label,/Stored · Allowed/);
+  assert.match(label,/Row modified/);
+  assert.match(label,/&lt;service&gt;/);
+  assert.doesNotMatch(label,/<service>/);
+});
+
+test("ELF32 lookup bounds apply to virtual addresses and preserve the final byte", () => {
+  const map={coverage:{Layout:"ELF32 core · ARM"}, file_size:"8192", segments:[
+    {segment:1, address_start:"0xfffff000", address_end:"0xffffffff", file_offset:"4096",
+      file_bytes:"4096", mapped_start:"0xfffff000", p_paddr:"0x0", permissions:"r--"}
+  ]};
+  const at=(start,count)=>page.memoryRange(map,"address",start,count);
+  assert.equal(at("0xfffff000","4096").parts[0].file_end,"8191");
+  assert.equal(at("4294967295","1").parts[0].file_offset,"8191");
+  assert.throws(()=>at("0xffffffff","2"),/ELF32 virtual addresses/);
+  assert.match(page.memoryByte(map,"address","4294967296"),/0xffffffff/);
+  assert.equal(page.memoryRange(map,"offset","4294967296","1").parts[0].status,"Outside capture");
+  map.coverage.Layout="ELF64 core · x86_64";
+  assert.equal(at("0xffffffff","2").parts[1].status,"Outside declared ranges");
+});
+
+test("Prefetch separates retained slots from recorded counts and keeps untrusted labels inert", () => {
+  const labels=page.prefetchLabels({"Run slot":8, "Run count":0, "FILETIME status":"<untrusted>"}).join(" ");
+  assert.match(labels,/Slot 8/);
+  assert.match(labels,/Recorded count 0/);
+  assert.match(labels,/&lt;untrusted&gt;/);
+  assert.doesNotMatch(labels,/<untrusted>/);
+});
+
+test("profile event labels escape stored text and retain code zero and exact record IDs", () => {
+  const details={"Event ID":10000, "Record ID":Number("9007199254740993"), Computer:"<host>", Category:"Network profile",
+    "Profile GUID":"<bad>", "Category code":0, "Profile fields omitted":"Name"};
+  const html=page.eventLabel({kind:"Windows events", action:"Network profile connected", path:"Example",
+    locator:"EVTX record 9007199254740993 · event 10000", details:JSON.stringify(details)});
+  for(const value of ["Host &lt;host&gt;","GUID &lt;bad&gt;","Category code 0","Omitted · Name","Record 9007199254740993"])
+    assert.ok(html.includes(value),value);
+  assert.doesNotMatch(html,/<host>|<bad>/);
+  assert.equal(page.profileEventLabels({...details, Category:"Service"}).length,0);
+});
+
+test("ELF load citations keep slot zero, exact alignment and an unmapped p_offset separate", () => {
+  const map={file_size:"8192",coverage:{Layout:"ELF64 core · x86_64","ELF table offset":"64"},segments:[
+    {segment:1,program_header_index:0,header_offset:"64",address_start:"0x1000",address_end:"0x1fff",
+     file_bytes:"0",mapped_start:null,file_offset:null,p_offset:"4096",p_align:"9223372036854775808"},
+    {segment:2,program_header_index:2,header_offset:"176",address_start:"0x3000",address_end:"0x3fff",
+     file_bytes:"4096",mapped_start:"0x3000",file_offset:"4096",p_offset:"4096",p_align:"1"}
+  ]};
+  const result=page.memoryRange(map,"address","0xfff","0x3001");
+  const [gap,empty,,backed]=result.parts;
+  assert.equal(gap.program_header_index,null);
+  assert.equal(empty.file_offset,null);
+  assert.equal(empty.p_offset,"4096");
+  assert.equal(backed.program_header_index,2);
+  assert.match(page.elfLoadLines(empty),/Header index 0/);
+  assert.match(page.elfLoadLines(empty),/9223372036854775808/);
+  assert.match(page.memoryRangeCSV(result),/program_header_index,p_offset,p_align/);
+  assert.match(page.memoryByte(map,"address","4096"),/Header index 0 · Unbacked/);
+  assert.match(page.memoryByte(map,"offset","4096"),/Header index 2/);
+  assert.match(page.elfLoadNote({Layout:map.coverage.Layout}),/not indexed/);
+  assert.equal(page.elfLoadLines({}),"");
+  assert.doesNotMatch(page.elfLoadLines({...empty,p_offset:"<untrusted>"}),/<untrusted>/);
+});
+
+test("Map checks distinguish older cases and never render untrusted status text", () => {
+  assert.match(page.memoryMapCheck({"Map check":"Checksum matched"}),/Map checksum matched/);
+  assert.match(page.memoryMapCheck({"Map check":"Structure only"}),/Structure only/);
+  assert.doesNotMatch(page.memoryMapCheck({"Map check":"<tag>"}),/<tag>/);
+  const html=page.coverageSource({kind:"Memory observations",memory_map_error:true,
+    path:"<synthetic>.dmp",sha256:"0123",n:0,issues:0,bytes:1024});
+  assert.match(html,/Memory map unavailable/);
+  assert.match(html,/&lt;synthetic&gt;/);
+  assert.doesNotMatch(html,/Review segments|Map only|Checksum matched/);
+});
+
+test("Capture checks need a managed view and keep verdicts, hashes and downloads scoped", () => {
+  assert.equal(page.captureCheckControls(),"");
+  page.location.pathname="/token/view/case-id/";
+  assert.match(page.captureCheckControls(),/Start verification/);
+  page.location.pathname="/";
+  const html=page.captureCheckResult({result:"Map differs",case_sha256:"<bad>",segments:2,
+    layout:"<script>",checked_utc:"<date>",case_bytes:"275",capture_sha256_check:"Matched",
+    segment_check:"Different"},"job&unsafe");
+  assert.match(html,/saved map disagrees/);
+  assert.match(html,/job=job%26unsafe/);
+  assert.match(html,/Segment headers · Different/);
+  assert.doesNotMatch(html,/<bad>|<date>|<script>/);
+});
+
+test("Flat verification offers whole-file checks without mapped range claims", () => {
+  assert.equal(page.captureCheckControls(null),"");
+  page.location.pathname="/token/view/case-id/";
+  const controls=page.captureCheckControls(null);
+  page.location.pathname="/";
+  assert.match(controls,/Only file size and SHA-256/);
+  assert.doesNotMatch(controls,/hashRange|hashSelection|Range start/);
+  const html=page.captureCheckResult({result:"Matched",segments:null,layout:"Unmapped input",
+    source_id:1,case_sha256:"<bad>",case_bytes:"500",parser_platform:"<tag>",checked_utc:"time",
+    capture_sha256_check:"Matched",segment_check:"Not applicable"},"local");
+  assert.match(html,/No indexed map/);
+  assert.match(html,/Source 1 · &lt;tag&gt; reader/);
+  assert.doesNotMatch(html,/0 segments|Segment headers|<tag>|<bad>|undefined/);
+});
+
+test("Whole range digests require complete coverage and show escaped ordering metadata", () => {
+  const span={axis:"file_offset",coverage:"Complete",file_backed_bytes:"3",requested_bytes:"3",
+    start:"12",end:"14",range_order:"Increasing file offset",range_read:"<script>",range_sha256:"<digest>",parts:[]};
+  const html=page.captureRangeResult(span);
+  assert.match(html,/Whole range SHA-256/);
+  assert.match(html,/Increasing file offset/);
+  assert.match(html,/&lt;digest&gt;/);
+  assert.doesNotMatch(html,/<script>|<digest>/);
+  for(const coverage of ["Partial","No mapped bytes"]){
+    const blocked=page.captureRangeResult({...span,coverage});
+    assert.match(blocked,/Whole range SHA-256 withheld/);
+    assert.doesNotMatch(blocked,/digest|wholeHash/);
+  }
+  assert.doesNotMatch(page.captureRangeResult({...span,range_sha256:undefined}),/Whole range/);
+});
+
+test("Verified memory parts keep wide coordinates, mark gaps and escape all fields", () => {
+  const html=page.captureRangeResult({axis:"address",coverage:"Partial",file_backed_bytes:"2",requested_bytes:"3",
+    start:"0xfffffffffffffffD",end:"0xffffffffffffffff",address_role:"<address>",offset_kind:"Descriptor offset",
+    parts:[{segment:1,status:"File-backed",header_offset:"<script>",bytes:"2",part_sha256:"<payload>"},
+      {status:"Unbacked",bytes:"1",part_sha256:null}]});
+  assert.match(html,/0xffffffffffffffff/);
+  assert.match(html,/2 of 3 bytes hashed/);
+  assert.match(html,/No hash/);
+  assert.match(html,/Descriptor offset &lt;script&gt;/);
+  assert.doesNotMatch(html,/<script>|<payload>|<address>/);
+  assert.equal(page.captureRangeResult(undefined),"");
+  assert.match(page.captureRangeResult(null),/withheld/);
+});
+
+test("RecentDocs order stays key-local, safely escaped and absent for old cases", () => {
+  const labels=data=>page.recentDocsLabels(data).join(" · ");
+  const ranked={"RecentDocs list":"RecentDocs\\<item>", "MRU order":"Listed", "MRU position":2,
+                "MRU slots":3, "MRUListEx byte offset":4, "MRU missing values":1};
+  assert.equal(labels({}),"");
+  assert.equal(labels(ranked),"RecentDocs\\&lt;item&gt; · MRU 2 of 3 · Missing references");
+  assert.match(labels({"MRU order":"Not listed"}),/Outside MRU list/);
+  for(const invalid of [{"MRU position":0},{"MRU slots":1},{"MRUListEx byte offset":8},
+                        {"MRU order":"<bad>"},{"MRU position":"2"}]){
+    assert.match(labels({...ranked,...invalid}),/Order unavailable/);
+  }
+});
+
+test("Memory gaps preserve large counts, original offsets and escaped citations", () => {
+  const data={scope:"all",offset:0,total:2,total_bytes:"18446744073709551612",offset_kind:"descriptor",
+    coverage:{"Address role":"Virtual <address>"},
+    intervals:[{kind:"between",bytes:"18446744073709551611",address_start:"0x3",address_end:"0xfffffffffffffffd",
+      previous_segment:2,previous_header_offset:"18446744073709551610",next_segment:1,next_header_offset:"<bad>"},
+      {kind:"unbacked",bytes:"1",segment:3,address_start:"0xffffffffffffffff",address_end:"0xffffffffffffffff",header_offset:"144"}]};
+  const html=page.memoryGapHTML(data);
+  assert.match(html,/18446744073709551612 bytes/);
+  assert.match(html,/After Segment 2 · descriptor offset 18446744073709551610/);
+  assert.match(html,/Before Segment 1 · descriptor offset &lt;bad&gt;/);
+  assert.match(html,/Segment 3 · descriptor offset 144/);
+  assert.doesNotMatch(html,/<address>|<bad>|Next gaps|Previous gaps/);
+  assert.match(page.memoryGapHTML({...data,total:0,intervals:[]}),/No matching intervals/);
+});
+
+test("Host labels preserve role, suffix, spelling and escaped source text", () => {
+  for(const value of ["DEMO.invalid.", "Lab_Node", "desk-21", "a".repeat(63)])
+    assert.equal(page.validHostLabel(value),true);
+  for(const bad of ["", ".","desk..", "x.y..", "Name ", "ø", "10.0.0.1", "localhost.", "none", "unknown.example",
+                    "127", "a".repeat(64),"-a", "a-", "<desk>", "a?.example"])
+    assert.equal(page.validHostLabel(bad),false);
+  const label=(kind,data)=>page.hostLabelCaption({kind,details:JSON.stringify(data)});
+  assert.equal(label("Windows events",{Computer:"Desk.Example",ClientName:"peer"}),"Event computer · Desk.Example");
+  assert.equal(label("PowerShell transcripts",{Machine:"DESK"}),"Transcript machine · DESK");
+  assert.equal(label("Linux authentication",{Computer:"<host>"}),"Authentication log · &lt;host&gt;");
+  assert.equal(label("Linux hostname",{"Name role":"Static host name"}),"Configuration · Static host name");
+});
+
+test("timezone declarations distinguish signed bias from offsets and missing fields", () => {
+  assert.equal(page.timezoneKind("Windows timezone settings"),true);
+  assert.equal(page.timezoneKind("Linux timezone declaration"),true);
+  assert.equal(page.timezoneKind("PowerShell transcripts"),false);
+  assert.deepEqual([...page.timezoneLabels({"Control set":"ControlSet002","Bias (minutes)":-345,
+    DynamicDaylightTimeDisabled:1})],["Configuration only","ControlSet002","Base bias -345 min",
+    "Dynamic daylight time disabled"]);
+  assert.deepEqual([...page.timezoneLabels({"Bias (minutes)":0})],["Configuration only","Base bias 0 min"]);
+  assert.deepEqual([...page.timezoneLabels({Setting:"etc/timezone"})],["Configuration only","etc/timezone"]);
+});
+
+test("Range continuity requires consecutive addresses and offsets even across segment boundaries", () => {
+  const segment=(i,base,offset,n)=>({segment:i,address_start:"0x"+base.toString(16),
+    address_end:"0x"+(base+n-1n).toString(16),mapped_start:"0x"+base.toString(16),
+    file_offset:String(offset),file_bytes:String(n)});
+  const a=2n**53n+1n, f=a+12n;
+  const map={file_size:String(f+17n),coverage:{"Address role":"Virtual address"},
+    segments:[segment(1,a,f,2n),segment(2,a+2n,f+2n,3n),segment(3,a+5n,f+11n,5n)]};
+  const lookup=(by,start,length)=>page.memoryRange(map,by,String(start),String(length));
+  const full=lookup("address",a,5);
+  assert.equal(full.continuity.mapping,"Contiguous");
+  assert.equal(full.continuity.longest_end_part,2);
+  assert.equal(full.continuity.longest_run_bytes,"5");
+  const split=lookup("address",a,10);
+  assert.equal(split.continuity.mapping,"Split");
+  assert.equal(split.continuity.mapped_runs,2);
+  assert.equal(split.continuity.first_jump_part,3);
+  assert.equal(split.continuity.longest_start_part,1);
+  assert.match(page.memoryContinuityHTML(split),/First file offset jump · Part 3/);
+  const offset=lookup("offset",f,18);
+  assert.equal(offset.continuity.mapping,"Partial");
+  assert.equal(offset.continuity.outside_capture_bytes,"1");
+  assert.equal(offset.continuity.outside_segments_bytes,"7");
+  assert.equal(offset.continuity.first_unmapped_part,3);
+  assert.equal(offset.continuity.first_jump_part,null);
+  const missing=lookup("address",0,a);
+  assert.equal(missing.continuity.mapping,"Unmapped");
+  assert.equal(missing.continuity.outside_declared_bytes,String(a));
+  assert.equal(missing.continuity.longest_start_part,null);
+  assert.doesNotMatch(page.memoryContinuityHTML(missing),/Longest run/);
+  assert.match(page.memoryRangeCSV(missing),/outside_capture_bytes,/);
+  assert.match(page.memoryRangeCSV(missing),/part_number,status/);
+});
+
+test("Unix UID labels distinguish the recorded role and preserve PAM digits", () => {
+  const labels=(kind,action,data)=>page.uidContext({kind,action},data).join(" / ");
+  const pam=data=>labels("Linux authentication","PAM session opened",data);
+  assert.equal(pam({UID:"00042"}),"PAM session UID 00042");
+  assert.equal(pam({UID:"0"}),"PAM session UID 0");
+  for(const uid of ["4294967295","-1","٠","1.2",false,"<i>",["23"]])
+    assert.equal(pam({UID:uid}),"");
+  assert.equal(page.uidContext({kind:"Linux lastlog",action:"Last login slot recorded",
+    locator:"Slot 42 · byte offset 12264"},{UID:42})[0],"Slot 42 · byte offset 12264");
+  assert.equal(pam({UID:"42",Computer:"<example>"}),"PAM session UID 42 / Host &lt;example&gt;");
+  assert.equal(page.uidContext({kind:"Linux authentication",details:"{"}).length,0);
+  const task=data=>labels("Memory observations","Linux memory task observed",data);
+  assert.equal(task({Platform:"Linux",UID:42,EUID:0}),"Task UID 42 / EUID 0");
+  assert.equal(task({Platform:"Linux",EUID:42}),"");
+  assert.equal(task({Platform:"macOS",UID:42}),"");
+  assert.equal(task({Platform:"Linux",UID:42,EUID:"<script>"}),"Task UID 42");
+});
+
+test("ext4 ownership labels require the stored high and low ID words", () => {
+  const data={"Creator OS code":0,"Owner UID":2147549226,"UID low (+2)":42,"UID high (+120)":32769,
+    "Group GID":0,"GID low (+24)":0,"GID high (+122)":0};
+  assert.equal(page.ext4OwnerContext(data).join(" / "),"Snapshot / Owner UID 2147549226 / Group GID 0");
+  assert.equal(page.ext4OwnerContext({...data,"Creator OS code":1})[0],"Ownership unavailable");
+  assert.equal(page.ext4OwnerContext({})[0],"Ownership unavailable");
+  for(const value of [42,"2147549226","<script>",false,null])
+    assert.doesNotMatch(page.ext4OwnerContext({...data,"Owner UID":value}).join(),/UID|script/);
+  for(const text of ["UID 0","gid 42","UID 4294967294"]) assert.ok(page.validOwner(text));
+  for(const text of ["42","uid 4294967295","UID -1","uid ４２","GID 3.5"]) assert.ok(!page.validOwner(text));
+});
+
+test("APFS inode labels use little-endian bytes and keep directory clocks separate", () => {
+  const data={"Owner UID":2147549226,"UID bytes (+72)":"2a000180","Group GID":0,"GID bytes (+76)":"00000000"};
+  assert.equal(page.apfsOwnerContext(data).join(" / "),"Stored inode / Owner UID 2147549226 / Group GID 0");
+  assert.equal(page.apfsOwnerContext({})[0],"Ownership unavailable");
+  for(const value of [42,"2147549226",false,null,"<script>"])
+    assert.doesNotMatch(page.apfsOwnerContext({...data,"Owner UID":value}).join(),/UID|script/);
+  assert.doesNotMatch(page.apfsOwnerContext({...data,"UID bytes (+72)":"8001002a"}).join(),/UID/);
+  const row={kind:"macOS APFS metadata",action:"APFS metadata change time"};
+  assert.ok(page.apfsInodeClock(row));
+  assert.ok(!page.apfsInodeClock({...row,action:"APFS directory entry added"}));
+  assert.ok(!page.apfsInodeClock({...row,kind:"Linux ext4 metadata"}));
+});
+
+test("Journal v3 labels preserve stored bytes, separate sentinel IDs and escape source fields", () => {
+  const id="0800000000000300abcdef0123456789", parent="05000000000001000000000000000000";
+  const row={kind:"USN Journal",entity:"usn3:1:"+id,action:"Rename · old name",path:"a.txt",
+    details:JSON.stringify({"USN version":"3.0","File ID bytes":id,"Parent ID bytes":parent})};
+  const text=page.eventLabel(row,true);
+  for(const field of ["USN v3.0",id,"Parent "+parent]) assert.ok(text.includes(field));
+  assert.doesNotMatch(text,/NTFS/);
+  const invalid=page.eventLabel({...row,entity:"usn3:1:row-0",
+    details:JSON.stringify({"USN version":"3.<x>","Parent ID bytes":"<img>","ID status":"unusable"})},true);
+  assert.match(invalid,/Ungrouped/);
+  assert.doesNotMatch(invalid,/<img>|<x>/);
+});
+
+test("Packet labels distinguish clockless captures, exact nanoseconds and older unresolved clocks", () => {
+  const label=fields=>page.eventLabel({kind:"Packet capture",path:"example.invalid",action:"DNS request",
+    details:JSON.stringify(fields)},false);
+  const row=label({"Capture block":"pcapng simple",Interface:"0:0","Time status":"No timestamp"});
+  assert.match(row,/pcapng simple · Interface 0:0 · No timestamp/);
+  assert.match(label({"Ticks per second":"1000000000"}),/Nanosecond clock/);
+  assert.doesNotMatch(label({"Time status":"Finer than 100 ns","Ticks per second":"1000000000"}),/Nanosecond clock/);
+  assert.doesNotMatch(label({"Capture block":"<img>","Time status":"<script>"}),/<img>|<script>/);
+});
+
+test("CSV coverage separates skipped and unexamined data and escapes source names", () => {
+  const r={status:"End of file",next_line:8,next_byte:"100",indexed:2,invalid:0,excluded:0,oversized:1};
+  const source={kind:"Memory observations",id:7,n:2,path:'<img src=x> "x"',bytes:100,memory_csv:r};
+  const render=changes=>page.memoryCSVReport({...source,memory_csv:{...r,...changes}});
+  assert.match(render({}),/data-memory-source="7"/);
+  assert.match(render({}),/Oversized <strong>1/);
+  assert.doesNotMatch(render({status:"<script>"}),/<img|<script>/);
+  assert.match(render({next_byte:"99"}),/inconsistent/);
+  for(const bad of [{indexed:3},{next_byte:"1e3"},{invalid:-1},{next_line:0},{excluded:false}])
+    assert.doesNotMatch(render(bad),/data-memory-source/);
+  assert.equal(page.memoryCSVReport({...source,memory_csv:undefined}),"");
 });

@@ -31,6 +31,34 @@ def usn(name, file, mask, clock, number=1, seq=3, parent=5, directory=False):
                  number, stamp(clock), mask, 0, 0, 16 if directory else 32, len(text), 60) + text).ljust(size, b"\0")
 
 
+def usn3(name, file_id, parent_id, number=1, mask=0x100, ticks=None):
+    text = wide(name)
+    size = align(76 + len(text))
+    return (pack("<IHH16s16sqQIIIIHH", size, 3, 0, file_id, parent_id, number,
+                 stamp("12:00") if ticks is None else ticks, mask, 0, 0, 32, len(text), 76) + text).ljust(size, b"\0")
+
+
+def capture():
+    """Exact nanoseconds around an undated pcapng simple packet, no live capture."""
+    def block(kind, body):
+        body += bytes(-len(body) % 4)
+        return pack("<II", kind, len(body)+12) + body + pack("<I", len(body)+12)
+
+    section = block(0x0a0d0d0a, pack("<IHHq", 0x1a2b3c4d, 1, 0, -1))
+    options = pack("<HHB3xHHqHH", 9, 1, 9, 14, 8, -2, 0, 0)
+    interface = block(1, pack("<HHI", 101, 0, 0)+options)
+    body = b"OMIT_SYNTHETIC_BODY"
+    udp = pack(">HHHH", 40000, 40001, 8+len(body), 0) + body
+    frame = pack(">BBHHHBBHII", 69, 0, 20+len(udp), 1, 0, 64, 17, 0, 0xc0000201, 0xc0000202) + udp
+    size = len(frame)
+
+    def enhanced(ns):
+        high, low = divmod(1_700_000_002_000_000_000 + ns, 1 << 32)
+        return block(6, pack("<5I", 0, high, low, size, size) + frame)
+
+    return section + interface + enhanced(100) + enhanced(101) + block(3, pack("<I", size)+frame) + enhanced(102)
+
+
 def _resident(code, value, instance, name=""):
     label = wide(name)
     start = align(24 + len(label))
@@ -335,10 +363,10 @@ def generate(root):
     (profile / "NTUSER.DAT").write_bytes(hive(new))
     config = root / "Windows" / "System32" / "config"
     config.mkdir(parents=True)
-    system, log = sample_registry.pending_service()
+    system, log = sample_registry.pending_service(shutdown=True)
     (config / "SYSTEM").write_bytes(system)
     (config / "SYSTEM.LOG1").write_bytes(log)
-    (config / "SOFTWARE").write_bytes(sample_registry.software(tasks=True, version=True))
+    (config / "SOFTWARE").write_bytes(sample_registry.software(tasks=True, version=True, profiles=True))
     inventory = root / "Windows" / "appcompat" / "Programs"
     inventory.mkdir(parents=True)
     (inventory / "Amcache.hve").write_bytes(sample_registry.amcache())

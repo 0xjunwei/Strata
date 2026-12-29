@@ -16,7 +16,7 @@ This is an early investigative aid. Validate important findings against the orig
 | --- | --- | --- | --- |
 | Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron and dpkg history | Safari visits, launch agents, daemons, quarantine and install history |
 | Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
-| Memory | Minidump range maps, selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1 and ELF64 core banners, optional Linux pslist and lsmod, sockstat CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod, netstat CSVs |
+| Memory | Minidump range maps, selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1, ELF32 and ELF64 core banners, optional Linux pslist and lsmod, sockstat CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod, netstat CSVs |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
 
 Tests use generated fixtures. The platform columns describe evidence formats. Running the workbench on a given operating system does not establish support for all its artifacts.
@@ -29,14 +29,20 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
-| Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
+| Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
+| Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
+| Linux `audit.log` and uncompressed numeric rotations | [Audit authentication and login results](#review-linux-audit-authentication) with serial, reported IDs, node and literal address | Selected text records only. Authentication alone cannot establish a session. |
+| Linux `etc/timezone` | [Timezone declaration](#review-timezone-declarations), line and byte offset | One text setting. No automatic conversion. |
 | Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
+| `var/lib/lastlog/lastlog2.db` | [lastlog2 account entries](#review-linux-lastlog2-entries), Unix seconds, terminal, remote host and PAM service | Current main database only. No WAL replay, account mapping or session inference. |
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | macOS `Library/Preferences/SystemConfiguration/preferences.plist` | [Configured names](#compare-configured-names) and their individual plist keys | Binary or XML plist up to 2 MiB. Network service settings are excluded. |
-| `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid and timestamp from LSQuarantineEvent | Immutable main database only. No WAL recovery, URLs or inferred execution. The clock counts seconds from 2001-01-01 UTC. |
+| `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid, timestamp and separate origin and data hosts from LSQuarantineEvent | Main database only. No WAL recovery, full URLs or inferred execution. |
+| `Library/Application Support/com.apple.TCC/TCC.db` | [Privacy settings](#review-macos-privacy-settings), service, bundle ID where available, stored decision and row modification time |
+| `Safari/Downloads.plist` | [Safari download entries](#review-safari-downloads), reported added and finished dates, host, filename and progress | A list entry can produce two observations. Full URLs, containing directories and bookmarks are excluded. |
 | `Safari/History.db` or `Safari/Profiles/<UUID>/History.db` | [Safari visits](#review-safari-visits), web hosts, visit and item IDs, optional load and synthesis flags | Main database only. Missing items and unsupported URLs keep the visit without a host. |
 
 The text and database readers stop at 250,000 lines or rows per file. The accounting readers stop at 250,000 records or slots, including empty lastlog slots. Empty slots are skipped. Nonempty slots with an unset clock stay undated. Partial lastlog layouts are rejected. Search for an exact label such as `UID 42`. Text lines over 64 KiB and unsupported record types can be omitted. UTC ranges exclude undated rows. Search the exact account spelling for these sources. AI preview hides login names and configuration filenames by default. Explicit parser details can disclose accounts, hosts, identifiers and addresses.
@@ -48,6 +54,59 @@ python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
 
+### Review compressed Linux logs
+
+Use **New case → Folder** or import a supported ext4 volume. Leave gzip files intact. STRATA recognizes `auth.log`, `secure`, `wtmp`, `btmp` and their numeric or date rotations, plus `dpkg.log` and its numeric rotations, with an optional lowercase `.gz` suffix. Examples include `auth.log.2.gz`, `secure-20250131.gz`, `wtmp.1.gz` and `dpkg.log.4.gz`.
+
+Check **Evidence coverage** for warnings. Source size and SHA-256 describe the original compressed file. Each decoded observation includes the decoded length and SHA-256 in its details. A **Gzip · decoded log** locator counts lines or records from one and byte offsets from zero in the decompressed bytes. On ext4, check the inode fields separately. The gzip filename, modification time and rotation suffix never supply a host, event date or timezone. Only adjacent markers within one decoded wtmp file can form a clock comparison.
+
+STRATA validates one [gzip member](https://www.rfc-editor.org/rfc/rfc1952) in memory before indexing records. It checks CRC32 and decoded length. Truncation, multiple members, trailing bytes and failed validation leave a warning and no records for that source. Limits are 64 MiB compressed and 96 MiB decoded per log, with 512 MiB of decoded bytes across the import, including work on rejected streams. The existing record and line limits still apply. STRATA writes no decompressed log to disk.
+
+### Review Linux lastlog2 entries
+
+Choose **New case → Artifact folder** with the relative path above, or select a supported ext4 volume. In **Case timeline**, select **Artifact → Linux lastlog2**. Use **Account or SID** with the exact account spelling. An **IP address** filter checks the recorded remote host. Open a record to verify the main database SHA-256, table rowid and raw Unix seconds. Clear UTC bounds to include missing, non-integer, nonpositive or out-of-range times.
+
+**Combined timeline → Investigation → Linux** searches exact account and remote host text. **Host or domain** and **IP address** look for host mentions. A remote host does not identify the computer that recorded the row. Check authentication logs, login accounting and account reuse independently. Treat these names and addresses as sensitive in exports and explicit AI details.
+
+The reader supports the [util-linux lastlog2](https://man7.org/linux/man-pages/man3/lastlog2.3.html) five-column table with a text account key. Entries can be replaced or [updated](https://man7.org/linux/man-pages/man3/ll2_update_login_time.3.html). A single entry cannot establish login history, session duration or who used the account. The main database can lag recent WAL changes. STRATA reads up to 250,000 rows and 1 GiB per database, subject to the smaller ext4 file limit. Check **Evidence coverage** for rejected schemas, omitted accounts and invalid fields.
+
+### Review macOS privacy settings
+
+Import an extracted folder containing the Library tree above or a supported APFS image. In **Case timeline → Activity → macOS privacy settings**, open a record to check the source SHA-256, access table rowid, raw decision code and clock. Clear UTC bounds to see undated rows. In **Combined timeline → Investigation → macOS**, enter an exact bundle ID, service or stored decision. For example, run `python -m strata trace ./mac.sqlite --mode macos --value kTCCServiceCamera`.
+
+* Compare [TCC databases](https://www.macforensics.app/en/artifacts/tcc-db) separately. Check system versus per-user scope and target restrictions independently. A stored setting alone cannot establish effective permission, actual access, execution or who made a change.
+* The [access schema](https://www.tccparser.com/en/blog/tcc-access-table-schema-versions) matters. Code 1 means Unknown in `auth_value` and Allowed in legacy `allowed`. STRATA rejects tables with both decision fields. Only positive, in-range integer `last_modified` Unix seconds date a row modification. Missing, zero or unusable times remain undated.
+* Only the main database is read. Check WAL coverage separately. Review warnings for unsupported services and the 100,000-row scan limit. Client paths, signing data and indirect identifiers are omitted. Bundle IDs can still be sensitive in exports and opt-in details.
+
+### Review Linux Audit authentication
+
+Import a folder with `var/log/audit/audit.log`, a file named `audit.log.1` or similar, or a supported ext4 image. In **Case timeline → Artifact**, choose **Linux Audit authentication**. Use **Account or SID** for the exact case-sensitive account and **IP address** for a literal IPv4 or IPv6 address. For example, with synthetic data, use `python -m strata trace ./linux.sqlite --mode linux --value Brook`.
+
+* STRATA reads [Linux Audit](https://github.com/linux-audit/audit-userspace) text records with a numeric `msg=audit(seconds.milliseconds:serial)` header, a single quoted message and a `success` or `failed` result. It keeps `USER_AUTH` and `USER_LOGIN` separate, including records sharing a serial. A successful authentication alone cannot establish a completed login or command execution.
+* **Record clock** preserves the recorded Unix time and precision. Unsupported numeric precision and out-of-range times remain undated. Check **Evidence coverage** for malformed, duplicate or unsupported fields. The source digest, line number and zero-based byte offset identify the record. A serial can recur across hosts and boots.
+* Compare the reported account (`acct`, a simple quoted name or ASCII name encoded in hexadecimal) and account ID (`id`) separately from the emitting process UID (`uid`), login UID (`auid`) and audit session (`ses`). Unset identifiers remain labelled. STRATA performs no account or hostname lookup. It excludes command text, arguments, executable paths, enrichment data and unrelated records such as `EXECVE`.
+* In **Combined timeline → Investigation**, use **Linux** for exact account, node or address text. Use **IP address** for normalized address matches. A reported node is a label. Verify the host independently. Matching addresses are leads and cannot identify a person. PID searches do not treat an Audit writer PID as a process identity.
+
+### Review Safari downloads
+
+Import an artifact folder containing `Library/Safari/Downloads.plist` or select a supported APFS volume. Choose **Case timeline → Activity → Browser downloads**. Use **Artifact → macOS Safari downloads** to isolate these observations. Search by HTTP(S) host or destination filename. For exact spelling across cases, choose **Combined timeline → Investigation → macOS** or run `python -m strata trace ./mac.sqlite --mode macos --value Review.zip`.
+
+* Check the source SHA-256, zero-based `DownloadHistory` index and clock key. The [Plaso Safari downloads parser](https://github.com/log2timeline/plaso/blob/main/plaso/parsers/plist_plugins/safari_downloads.py) documents the added and finished fields. Each present key produces a row. Two clock observations can refer to one entry, including in counts and indicator results. STRATA warns when the finish precedes addition. It preserves each clock as recorded.
+* The binary reader preserves the CFDate bits and the shortest round-trip decimal seconds since 2001-01-01 UTC. XML dates must specify UTC and can have up to nine fractional digits. Unsupported or invalid clocks remain undated. Entries without date keys appear once in undated coverage. A UTC window excludes undated rows.
+* The [mac_apt Safari reader](https://github.com/ydkhatri/mac_apt/blob/master/plugins/safari.py) identifies the entry URL and destination path. STRATA stores the validated HTTP(S) scheme and literal host plus a supported POSIX destination basename. It excludes credentials, ports, URL paths, queries, fragments, local directories and bookmark blobs. It never resolves a bookmark or opens the target. Hosts and filenames may still be sensitive in exports and opt-in AI details.
+* **IP address** and **Host or domain** use the host field only. Verify a transfer against other artifacts. The list cannot establish request origin, successful transfer, file contents, execution or user intent. Progress and expected byte counts are separate recorded values. A value of `-1` is shown as unknown.
+* Limits are 8 MiB per plist, 20,000 entries, 64 fields per dictionary and 250,000 plist objects or XML elements. Binary reference traversal has a 16 MiB budget. Review source warnings for partial coverage.
+
+### Compare recorded Unix user IDs
+
+In **Case timeline**, expand **Time coverage** and enter a decimal **Unix UID**. In **Combined timeline**, use **More filters** to compare cases or saved findings. Enter 0 through 4294967294. Leading zeros match numerically. The reserved all-ones value is excluded. Rows with unreadable or duplicate metadata fields or more than 256 KiB of parser details are skipped by this filter.
+
+- Linux PAM session messages match the UID recorded beside the session user. The caller's UID and numeric account names are separate.
+- Linux lastlog matches the numeric slot. An unset clock stays undated. A slot can be overwritten or reused.
+- Linux and macOS memory process observations match the recorded UID. A Linux effective UID (EUID) can differ and is displayed separately. PIDs, group IDs and other ID roles do not match.
+
+A shared number is a lead. Confirm the host, user namespace, account history and clock independently. Combining **Account or SID** with **Unix UID** requires both fields on the same observation. STRATA performs no account lookup or automatic join. Timeline exports retain original field values and source citations. JSON also records the normalized filter. Existing cases need no reimport.
+
 ### Review Safari visits
 
 Import a folder that contains the Safari directory, or a supported APFS image. In **Case timeline**, select **Activity → Browser visits** to review Safari, Chromium and Firefox visits together. Firefox download transitions remain separate. Select **Artifact → macOS Safari history** to isolate Safari. Open a record to check its source SHA-256, visit ID and matching history item ID. Clear UTC bounds to include unresolved clocks.
@@ -57,6 +116,14 @@ Use **Combined timeline → Investigation → Host or domain** or **IP address**
 * STRATA reads [Safari history tables](https://github.com/ydkhatri/mac_apt/blob/master/plugins/safari.py) with integer primary keys. It joins `history_visits.history_item` to `history_items.id`. The limit is 250,000 visits per main database of up to 1 GiB. Changes in the write-ahead log (WAL) are excluded.
 * The reader interprets `visit_time` as [seconds since 2001-01-01 UTC](https://developer.apple.com/documentation/CoreFoundation/CFAbsoluteTime). Check **Recorded timestamp** for the numeric value and **Date bits** for a floating-point value in big-endian hexadecimal. Missing, invalid, out-of-range or sub-nanosecond times stay undated.
 * Safari indexes only the scheme and host from supported HTTP and HTTPS URLs up to 64 KiB. It omits titles, user information, ports, paths, queries and fragments. Hosts can still be sensitive. AI previews mask them unless parser details are included. Other browser readers can retain full URLs and titles.
+
+### Review macOS quarantine events
+
+Import an artifact folder or supported APFS image. Select **Case timeline → Artifact → macOS quarantine** and open a record. Compare **Origin URL host** and **Data URL host** with Safari visits using **Combined timeline → Investigation → Host or domain** or **IP address**. A shared host is a lead. Verify file receipt, network activity, opening and execution independently.
+
+* The reader treats `LSQuarantineOriginURLString` and `LSQuarantineDataURLString` separately. Both roles remain visible when one event matches the same indicator twice. It counts once. Only the scheme and host of supported HTTP and HTTPS values up to 64 KiB are indexed from those columns. STRATA makes no network lookups. Check each status for missing columns, empty fields, unsupported schemes or invalid values.
+* The rowid identifies a row in the hashed main database. Write-ahead log changes are excluded. Check **Recorded timestamp** for seconds since 2001-01-01 UTC and **Date bits** for the SQLite floating-point value in big-endian hexadecimal. Missing, invalid, out-of-range or finer-than-nanosecond clocks stay undated. Clear UTC bounds to see these rows.
+* Treat hosts in findings and exports as sensitive. AI previews omit the two quarantine host fields. Existing cases stay unchanged. Import the source into a new case to index these fields.
 
 ### Compare declared operating system versions
 
@@ -84,7 +151,7 @@ Choose **New case → Artifact folder** for a collection or **Disk image** for a
 
 | Input | Observations | Time and scope |
 | --- | --- | --- |
-| [Debian dpkg log](https://manpages.debian.org/bookworm/dpkg/dpkg.1.en.html) · `dpkg.log` or uncompressed numbered rotations such as `dpkg.log.1` | Install, upgrade, configure, trigger processing, disappear, remove, purge and package status records. The line and byte offset identify the record. Startup commands and configuration file decisions are excluded. | Local wall time to seconds. The log supplies no UTC offset. Clear UTC bounds to see these rows. Review the reported state separately from each action. An available version may never have been installed. |
+| [Debian dpkg log](https://manpages.debian.org/bookworm/dpkg/dpkg.1.en.html) · `dpkg.log` or numbered rotations such as `dpkg.log.1` and `dpkg.log.2.gz` | Install, upgrade, configure, trigger processing, disappear, remove, purge and package status records. The line and byte offset identify the record. Startup commands and configuration file decisions are excluded. | Local wall time to seconds. The log supplies no UTC offset. Clear UTC bounds to see these rows. Review the reported state separately from each action. An available version may never have been installed. |
 | macOS `Library/Receipts/InstallHistory.plist` | One observation per supported entry, with display name, version, installer label and package identifiers when present. The locator is the zero-based index in the root array. | UTF-8 XML dates ending in Z retain up to nine fractional digits. [Binary plist](https://github.com/apple-oss-distributions/CF/blob/main/CFBinaryPList.c) dates retain the original eight bytes in hex. Conversion uses the shortest round-trip decimal value in seconds since 2001-01-01 UTC. Missing, invalid, out-of-range and finer-than-nanosecond dates stay undated. |
 
 Verify the collection path independently. An extracted file can be identified by basename alone. Package history cannot establish who initiated an installation, whether software is still present or whether it ran. Similar names across hosts are leads. The default AI preview masks software labels. Explicit details may disclose names, versions, identifiers and clocks.
@@ -98,6 +165,26 @@ python -m strata trace ./mac.sqlite --mode packages --value org.example.helper
 python -m unittest tests.test_package_history
 ```
 
+### Review Linux journal exports
+
+Use **New case → Artifact folder** with an existing binary-safe [Journal Export Format](https://systemd.io/JOURNAL_EXPORT_FORMATS/) file named `journal.export` or ending in `.journal-export`. Preserve its original bytes, including LF separators and binary lengths. Supported ext4 images can contain these exports too. Native `.journal` files, JSON output and console text require a separate export. STRATA never invokes journalctl or consults the running system.
+
+Open **Evidence coverage → Linux journal export** to compare dated and undated counts and inspect warnings. Cite the export SHA-256, entry number, zero-based byte offset and entry length. These identify a location in the export. Keep the original journal and export procedure separately. In the combined timeline, use the Linux investigation search for an exact system unit or 32-digit hexadecimal boot ID. Verify the source and boot independently before comparing entries.
+
+| [Journal field](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) | Interpretation |
+| --- | --- |
+| `__REALTIME_TIMESTAMP` | Journal reception in Unix microseconds. Only a single valid text value enters UTC order. Missing, repeated, invalid and out-of-range values stay undated. For duplicates, the record gives the count and valid decimal samples from the first two fields. |
+| `_SOURCE_REALTIME_TIMESTAMP` | Source Unix microseconds, retained separately even when reception time is missing. New imports record the field count and status. For repeated fields, the record keeps valid decimal samples from the first two fields without choosing a time. |
+| `__MONOTONIC_TIMESTAMP` and `_BOOT_ID` | Boot-relative microseconds and a boot identifier. Compare monotonic readings only within an independently verified boot. |
+| `_SYSTEMD_UNIT` and `_TRANSPORT` | Selected plain unit names and transport labels. A unit label alone cannot prove execution, process identity or host identity. |
+
+The reader skips binary values by declared length. It excludes messages, command lines, cursor strings, host names, machine IDs and PIDs. Explicit AI detail sharing can expose boot IDs and unit names. Unsupported or repeated unit, transport, boot and monotonic fields are omitted with a warning. An entry needs at least one selected field and a terminating blank line. Broken framing stops parsing before the damaged entry. Earlier complete entries remain available. Limits per export are 250,000 entries and 256 MiB of parsing, with 1,024 fields, 8 MiB per entry and 64 KiB per text line. The full export is hashed. The ext4 reader additionally limits individual files to 64 MiB.
+
+```sh
+python -m strata trace ./linux.sqlite --mode linux --value example.service
+python -m unittest tests.test_journal_export
+```
+
 ### Inspect an ext4 volume
 
 In **New case → Disk image**, inspect the image and choose the partition by number, offset, size and UUID. Import a new case for each volume. In **Investigation** choose ext4 for inode clocks or Linux for parsed logs and service settings. The volume source records a SHA-256 for the selected byte range. Parsed files also have their own hashes. Check the image parts, inode number, generation, volume-relative inode offset and parent directory entry offset before citing a path. Hard links can share the same inode and clocks.
@@ -108,9 +195,33 @@ python -m strata ingest ./disk.raw ./volume.sqlite --volume 2
 python -m strata trace ./volume.sqlite --mode ext4 --value /var/log/auth.log
 ```
 
-The reader handles allocated names and extent-backed data on supported unencrypted 1, 2 and 4 KiB block layouts. It reads modification, inode change, access and available creation times as Unix UTC. Valid inode clocks retain nanosecond precision in the UTC sequence. Check coverage for invalid names, unclean volumes and omissions. There is no journal replay, checksum validation, deleted-file recovery, symlink traversal, inline or encrypted content extraction. Review important results independently.
+The reader handles allocated names and extent-backed data on supported unencrypted 1, 2 and 4 KiB block layouts. It reads modification, inode change, access and available creation times as Unix UTC. Valid inode clocks retain the available precision through nanoseconds in the UTC sequence. Check coverage for invalid names, unclean volumes and omissions. There is no journal replay, checksum validation, deleted-file recovery, symlink traversal, inline or encrypted content extraction. Review important results independently.
+
+In **Case timeline**, select **Linux ext4 metadata**. Open an observation and check **Inode clock** and **On-disk clock words**. The [ext4 inode layout](https://docs.kernel.org/filesystems/ext4/inodes.html) bounds extended fields by `i_extra_isize`. With 20 extra bytes, creation seconds at inode +144 fit but the word at +148 does not. STRATA uses signed whole seconds in that case. With at least 24 extra bytes it adds the low two epoch bits times 2³² seconds and reads the high 30 bits as nanoseconds. Hex words show little-endian values decoded as unsigned integers. Add field offsets to the volume-relative inode offset, then add the volume start for an offset in the logical disk image.
+
+Choose **Undated only** to check invalid nanoseconds and all-zero creation fields. A missing creation field produces no row. The all-zero value cannot distinguish an unset field from the Unix epoch. Invalid nanoseconds and partial trailing words trigger coverage warnings. Hard links can repeat a reading. Reimport into a new case to obtain the new fields.
 
 Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of directory and selected file data. Each directory is limited to 16 MiB and each selected file to 64 MiB. Synthetic tests cover raw volumes, MBR, GPT and a single raw ZIP member. The 0.24.0 candidate packages do not include these development readers.
+
+### Compare ext4 and APFS ownership
+
+Open **Case timeline → Time coverage** and enter `UID 501` or `GID 20` under **Inode ownership**. Use **Combined timeline → More filters** to compare cases or saved findings. Limit the artifact type to one filesystem if needed.
+
+For counts by case, choose **Investigation → Disk · ext4 and APFS ownership**. Each case shows the number of matching inode clocks, distinct inodes and paths within the selected rows. To review one filesystem, choose **Linux · ext4 ownership** or **macOS · APFS ownership**. JSON includes the per-case counts. CSV retains each matching clock row.
+
+```sh
+python -m strata trace ./linux.sqlite ./mac.sqlite --mode inode-owner --value "UID 501"
+python -m strata trace ./mac.sqlite --mode apfs-owner --value "GID 20" --format csv
+python -m strata trace ./linux.sqlite --mode ext4-owner --value "UID 42"
+```
+
+Each match is a clock row for an allocated directory entry. A single inode can have several clocks and names. Compare the volume hash, filesystem UUID, inode number, generation, directory offsets and locator before counting files. Date bounds select inode clocks. They cannot date ownership, identify who changed a file or prove a login. Treat a matching account number in another source as a lead and check host, user namespace and reuse. An embedded log's session user is separate from its inode owner.
+
+On Linux-created ext4 volumes, STRATA combines the two little-endian 16-bit words for each ID. Check the [superblock](https://docs.kernel.org/filesystems/ext4/super.html) creator code at volume byte 1096 and the [inode](https://docs.kernel.org/filesystems/ext4/inodes.html) words at offsets +2 and +120 for UID and +24 and +122 for GID. Add these offsets to the **Inode byte offset** within the volume. A partition's image offset is separate.
+
+On APFS, STRATA reads the unsigned little-endian owner and group at +72 and +76 of the inode value. See `j_inode_val_t` in Apple's [File System Reference](https://developer.apple.com/support/downloads/Apple-File-System-Reference.pdf). The four original bytes for each role appear in hex in storage order. Add each offset to **Inode byte offset** within the container. Check the volume UUID and checkpoint and volume transaction IDs. Two APFS volumes can share a container hash. Directory-entry dates and observations parsed from file contents are outside this search.
+
+Search accepts decimal IDs from 0 through 4294967294. The all-ones value retains raw words with a warning. Other ext4 creator codes retain clocks and a coverage warning. Missing, inconsistent or duplicate fields and parser details over 256 KiB are excluded from ownership searches. Older cases remain unchanged. To recover missing fields, import the source into a separate new case.
 
 ### Inspect an APFS container
 
@@ -123,7 +234,13 @@ python -m strata trace ./selected.sqlite --mode apfs --value /LaunchAgents/revie
 python -m strata trace ./selected.sqlite --mode macos
 ```
 
-This experimental reader checks metadata block checksums and reads current directory entries from the highest supported checkpoint on a 4 KiB layout with a contiguous descriptor area. The four inode clocks retain Unix nanoseconds. Use the undated filter for unresolved clocks. Exact investigation matches use recorded spelling, even on a case-insensitive volume.
+This experimental reader checks metadata block checksums and reads current directory entries from the highest supported checkpoint on a 4 KiB layout with a contiguous descriptor area. The four inode clocks retain Unix nanoseconds. Each reachable non-root directory entry with a readable target inode also has its own name-specific clock. Reimport into a new case to index these readings. Exact investigation matches use recorded spelling, even on a case-insensitive volume.
+
+**Review when a name was added.** In **Case timeline** or **Combined timeline**, choose **Activity → APFS directory entries**. Open a row and compare the path, parent inode and target inode. Two hard links can have different directory clocks. The entry alone cannot establish file creation, a rename, a move or execution.
+
+- The [Apple File System Reference](https://developer.apple.com/support/downloads/Apple-File-System-Reference.pdf) defines `j_drec_val_t.date_added` at byte +8 of the directory record value. **Directory time (raw)** preserves all 64 bits as decimal text in nanoseconds since the Unix epoch. **Clock byte offset** is relative to the APFS container. Add the partition start for the location in the logical disk image.
+- STRATA sequences positive readings through 2⁶³−1 nanoseconds. Zero may be unset or the epoch. A high bit can give conflicting signed and unsigned readings. STRATA retains both categories under **Undated only** with coverage warnings. Check the raw value before drawing conclusions.
+- CSV and JSON retain the source hash, volume and container UUIDs, transaction IDs and locator. The same fields appear in **Investigation → macOS · APFS inode and directory times** and the CLI trace above.
 
 The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmlink merging, symlink targets, compressed and sparse file contents, and deleted files. It does not validate the complete container or replay transactions. Check import warnings for skipped volumes and files. Large or unsupported trees can stop import. Limits include 100,000 names and inodes each, 64 directory levels, 500,000 records per tree, 65,536 metadata block reads per pass, 64 MiB per selected file and 1 GiB of selected file contents. Tests use synthetic structures, including sibling volumes and GPT and MBR partitions. Independent validation on a populated production macOS filesystem is still needed.
 
@@ -148,6 +265,23 @@ To review sockets, import original Volatility 3 CSVs in an **Artifact folder**. 
 | [mac.netstat.Netstat](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/netstat.py) · `mac.netstat.csv` or `mac.netstat.Netstat.csv` | Offset, Proto, Local IP, Local Port, Remote IP, Remote Port, State, Process | Remote is the foreign end. The last slash in Process separates the reported label from the PID. Unix socket paths are excluded. |
 
 Open **Combined timeline → Investigation → Network · connections and DNS**. Clear both UTC bounds and leave the search empty or enter an IP address. **TCP endpoint** matches an address and port, for example `[2001:db8::2]:443`. Use **Memory · all observations** for a PID. Check **Source and verification** for the CSV row, hash and socket offset. These TCP and UDP rows stay undated. Check Evidence coverage for skipped rows. A socket and a task label alone cannot establish traffic, initiation, ownership or process identity. The default AI preview masks endpoint labels. Enabling details may expose addresses, names and numeric IDs.
+
+### Review descriptors and Windows File handles
+
+Import CSVs in a separate **Artifact folder** for each host and capture. For Linux and macOS, use these Volatility 3 exports with the listed columns. TreeDepth and the class suffix `.Lsof` before `.csv` are optional. A host prefix is allowed. Each lsof export is limited to 128 MiB and 250,000 rows. See **Evidence coverage → Memory observations** for skipped rows and import limits.
+
+| Export | Columns |
+| --- | --- |
+| [linux.lsof.csv](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/linux/lsof.py) | PID, TID, Process, FD, Path, Device, Inode, Type, Mode, Changed, Modified, Accessed, Size |
+| [mac.lsof.csv](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/lsof.py) | PID, File Descriptor, File Path |
+
+Open **Combined timeline → Investigation → Memory · descriptors and File handles**. Clear both UTC bounds. Leave the search blank for all descriptors or enter a decimal PID. Other text matches the complete recorded name exactly, including case, renderer escapes and any deleted suffix. Windows `handles.csv` rows appear here only for object type `File`. Other handles remain available in **Memory · all observations**. The CLI supports the same filter.
+
+```sh
+python -m strata trace capture.sqlite --mode memory-file --value 73 --format json
+```
+
+Check **Source and verification** for the CSV locator and hash. A descriptor can refer to a socket, pipe or device. A shared number or name across snapshots cannot establish identity. Compare the host, capture and filesystem independently. Linux changed, modified and accessed clocks describe the inode. Only explicit clock offsets permit UTC conversion. The descriptor stays undated, even when all inode times resolve. Neither those times nor granted rights can prove an open, read, write or deletion by that process. CSV and JSON exports can include sensitive names. AI previews omit descriptor paths, task names and handle labels.
 
 For **Memory · kernel modules**, import one of the following Volatility 3 CSV layouts. The renderer's TreeDepth column is optional. Use the listed filename or include the class suffix before `.csv` (for example `windows.modules.Modules.csv`). An optional host prefix with a separator is allowed. Keep the original header. Extra columns or a platform mismatch reject the layout.
 
@@ -217,6 +351,10 @@ These are test builds. The Windows executable is unsigned. The Mac app has an ad
 
 In **Case library**, select a case name to review artifact counts and recorded date ranges, then select **Open case**. The date ranges show the earliest and latest observations. Span charts use the full recorded UTC precision. If either timestamp lacks a verified UTC interpretation, the library keeps the recorded text and omits the span. Gaps in collection can occur anywhere in between. Cases outside the library directory must be opened before inspection.
 
+A **Preview limit** label means STRATA stopped before checking all cached totals. The library withholds partial counts. Select **Refresh cases** to retry, or **Open case** to review the inventory. Each preview has a 400 ms SQLite progress deadline and a one-million-instruction budget. Older indexes can also reach the limit of 65,536 rows per source table. These checks never scan the event timeline or update the case. **Unavailable** is reserved for files that cannot be safely read or validated.
+
+The library compares seven-digit and nine-digit UTC fractions at nanosecond precision before scaling the span chart. Two readings may share a pixel. Use the original timestamp text to check short intervals.
+
 The Workbench layout keeps case navigation beside the records. On narrow screens, use **Toggle sidebar** to open the case tools.
 
 On the timeline, select a bar in **Activity · UTC** to filter to that time interval. Both endpoints are inclusive. Use the arrow keys, Home or End to move between populated intervals. Press Enter to zoom. Select **Previous range** to return to the bar you chose. Undated records are counted separately and are excluded while a time range is applied.
@@ -249,7 +387,7 @@ The `gui` command opens the same case manager in a browser. Stop its server with
 
 ## Try the demo
 
-Select **Explore demo case** in the case manager. A fresh demo contains 84 synthetic timeline records, including 26 Windows events. The command-line demo also remains available through `python -m strata demo` in the activated environment.
+Select **Explore demo case** in the case manager. A fresh demo contains 86 synthetic timeline records, including 26 Windows events and one Windows network profile. The command-line demo also remains available through `python -m strata demo` in the activated environment.
 
 1. Search for `Planning\Budget`. The result shows the more recent name, `Budget Q1.xlsx`. Follow both sides of the file rename under reference `8:3`. The same file later appears under `\Finance` because its parent directory changed names. Search for `Planning` and select `Finance` to examine the directory's rename records.
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
@@ -258,6 +396,14 @@ Select **Explore demo case** in the case manager. A fresh demo contains 84 synth
 5. In **Case timeline**, choose **Renamed or moved** and apply the filter. The four records show both sides of two renames. Enter `8:3` in **NTFS reference** and apply again to isolate the two spreadsheet records.
 
 File history, Case timeline and Combined timeline show the full fractional second stored in the index. The digits after the decimal point may wrap below the whole seconds. Compare the source clock and time basis in the record details. Trailing zeroes in a normalized UTC timestamp do not establish the precision of the original clock.
+
+### Follow a Windows USN v3 file ID
+
+Import a raw, page-aligned `$J` as an extracted artifact. Open a change in **Case timeline**. Copy **File ID bytes** from the record, expand **Time coverage** and paste the 32 hexadecimal digits into **USN v3 file ID**. Keep the UTC range empty to include undated changes. **Open file history** follows that ID through different recorded names in the same journal. A filename investigation also checks these references within each case.
+
+STRATA reads [Microsoft’s USN_RECORD_V3](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-usn_record_v3) using the stored filename offset and length. The two 16-byte identifiers are shown in stored byte order. The filter matches the file ID only. A parent ID, an NTFS record and sequence, or the first eight bytes alone cannot establish a match. All-zero and all-ones file IDs remain separate observations with warnings. The recorded name stays visible with unresolved path status. An opaque record interrupts reconstruction of older v2 parent chains.
+
+**Combined timeline → More filters** compares the same bytes across cases and findings. Check the source hash, journal offset and volume independently. Matching IDs across cases are leads. A security ID does not identify the actor. This reader supports v2 and v3 entries in 4 KiB journal pages. It does not parse v4 extents or mount ReFS volumes. Reimport into a new case to examine previously skipped records.
 
 ## Build a timeline across cases
 
@@ -272,11 +418,33 @@ In the case manager, open the first case. Choose **Combined timeline → Case to
 
 When investigating remote access, start with a process and its network record on the client. Compare the destination address with server-side authentication, reconnect and disconnect events. A process start on its own cannot prove a successful logon. Keep identifiers scoped to their host, source and boot interval. Connections and process leads require usable event computer names for links. The timeline retains direct observations when a computer name is missing, malformed or recorded as unknown. Competing PID starts or exits tied at creation prevent attribution of later Sysmon traffic to that start.
 
+**Compare source hashes across cases.** Under **Combined timeline → More filters → Source SHA-256**, choose **Mark shared hashes** to annotate every result or **Shared hashes only** to show observations whose recorded source hash also occurs in another selected case. Build the timeline again. Expand a marked row to check the full hash and locator. Comparison is off by default.
+
+- STRATA compares valid 64-digit hexadecimal SHA-256 values across all matching pages after applying the other filters. With **Saved findings**, only saved matching rows count. Repeated rows in one case cannot establish a match. Undated rows participate unless excluded by time filters. If more than 250,000 records qualify before restricting to shared hashes, narrow the selection. No partial comparison is shown.
+- The hash is read from the case index. STRATA does not reopen the original or deduplicate records. Two imports can share a main database or hive but differ in WAL contents, replay, time basis or parser settings. Common files can occur on unrelated hosts. A match alone cannot prove a common event, host or independent corroboration.
+- Compared CSV and JSON rows include `source_hash_status` and `source_hash_peer_indexes`. The list gives other case indexes in selection order (A = 0, B = 1), encoded as JSON in CSV. JSON also includes totals for the filtered selection. Masked MCP source groups remain limited to the reviewed page.
+
+**Compare transcript clock interpretations.** If the same PowerShell transcript was imported into two or more cases, select **Combined timeline → More filters → Source SHA-256 → Transcript clock differences**. Clear UTC bounds and include undated rows to see skipped or repeated local times alongside fixed-offset readings. Expand each record to check its clock, both candidates where available, and the source locator.
+
+- STRATA compares up to 25,000 filtered transcript rows across all pages. Each side must pass the filters, including **Saved findings** when selected. It requires the same source SHA-256, marker type, encoding, session offset, line, byte offset and recorded wall second. The filename, PID and computer name do not participate.
+- A match shows differences in UTC, resolution, or the saved basis such as different zones or timezone database versions even when UTC agrees. STRATA checks the arithmetic of recorded offsets without loading timezone rules. Missing hashes and incomplete or inconsistent marker metadata are counted separately. Conflicting readings within one case exclude that marker from comparison. No stored times change.
+- Each displayed row cites the other cases with differing interpretations. For repeated copies in one case, the citation gives the lowest matching record ID and count. All matching copies remain in the timeline. CSV and JSON include `clock_peers` with zero-based case indexes and case-local record IDs. Masked MCP previews omit these citations. Check the original transcript and independent clock evidence before deciding which interpretation to use.
+
 For **SRUM network usage**, filter **Account or SID** by the complete recorded user SID. The application and account identify an accounting interval. SRUM does not supply a remote address or establish which files were transferred. If the case index contains invalid or duplicate metadata fields, STRATA shows a warning and preserves the original indexed text for review. Check the source row before using those fields. Account searches and staging comparisons exclude ambiguous metadata.
 
 New imports use the same conservative Unicode comparison when grouping paths for **File history**. This keeps distinct paths out of each other’s filtered timelines and exports. Older cases keep their original grouping. For a fresh comparison, import the sources into a separate case.
 
 For **Recycle Bin** metadata, check **Paired $R in folder**. STRATA compares the suffixes after `$I` and `$R` within one folder. A unique name match gives a candidate for review. Multiple matching entries leave the pair unresolved and add a source warning. Verify contents independently.
+
+### Compare two recorded times
+
+In **Combined timeline**, build a timeline of **All records** or **Saved findings**. Expand a row and choose **Compare time**. Expand another row and choose **Compare with first time**. You can turn pages or compare different cases. Changing filters or the case selection clears the pair.
+
+STRATA subtracts the first indexed UTC reading from the second. **Swap order** reverses the sign. Nine decimal places preserve differences down to a nanosecond. The original clock may have much coarser precision. Expand **Clock and source** to check available raw readings, time basis, host labels, source hash and locator. If either row is undated, the difference stays unavailable. A repeated transcript time keeps both candidates. A Sysmon payload time stays separate from event creation.
+
+Check for repeated evidence, clock changes and differences in timestamp meaning. Equal times cannot establish order. The difference alone cannot establish elapsed time, clock skew or causation. No case or timestamp is changed.
+
+**Export these readings** saves a local CSV or JSON with just the two citations, clock fields, warnings and signed difference. Treat case titles, source names, locators and computer names as sensitive. The pair omits finding notes and target fields. JSON keeps Unix nanoseconds and the difference as decimal strings. Import CSV columns as text to avoid spreadsheet rounding. The timeline's main export still covers all matching rows.
 
 ## Review an investigation
 
@@ -316,22 +484,116 @@ The flat reader expects contiguous RAM. The development checkout also recognizes
 
 ### Segmented memory in the development checkout
 
-Select **New case → Memory capture** and inspect the file. Choose Windows for a minidump, Linux for LiME v1 or ELF64 cores, or macOS for a Mach-O core. Open **Evidence coverage → Memory observations → Review segments** to see ranges in header order, 25 per page. A case with only a map opens in Evidence coverage. Compare the whole capture SHA-256 and decimal file offset against the original bytes. Hex address ends are inclusive. The count of gaps excludes space before and after the declared ranges.
+Select **New case → Memory capture** and inspect the file. Choose Windows for a minidump, Linux for LiME v1, ELF32 or ELF64 cores, or macOS for a Mach-O core. Open **Evidence coverage → Memory observations → Review segments** to see ranges in header order, 25 per page. A case with only a map opens in Evidence coverage. Compare the whole capture SHA-256 and decimal file offset against the original bytes. Hex address ends are inclusive. The count of gaps excludes space before and after the declared ranges.
 
 | Input | Address meaning and coverage |
 | --- | --- |
-| Windows [minidump](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_header) | Little-endian MDMP, format version 42899. Maps virtual ranges from exactly one [MemoryListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_list) or [Memory64ListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory64_list). Range metadata only. |
+| Windows [minidump](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_header) | Little-endian MDMP, format version 42899. Maps virtual ranges from exactly one [MemoryListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_list) or [Memory64ListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory64_list). Optional reported system details. No payload scan. |
 | [Linux LiME v1](https://github.com/504ensicsLabs/LiME/blob/master/src/lime.h) | Little-endian, 32-byte headers with zero reserved bytes. The recorded range includes the final physical byte. Ranges must be ordered and disjoint. Gaps are left unknown. |
-| [ELF64 ET_CORE](https://gabi.xinuos.com/elf/07-pheader.html) | Little-endian x86_64 or AArch64 with System V or Linux OS ABI, standard headers and no section table or extended numbering. Accepts up to 4,096 PT_LOAD, PT_NOTE or PT_NULL headers. Load ranges must be ordered by virtual address and disjoint. Only the first p_filesz bytes of each range are backed. Remaining bytes up to p_memsz are unknown. |
+| [ELF32 and ELF64 ET_CORE](https://gabi.xinuos.com/elf/07-pheader.html) | Little-endian i386 or ARM (ELF32), x86_64 or AArch64 (ELF64) with System V or Linux OS ABI, standard headers and no section table or extended numbering. Accepts up to 4,096 PT_LOAD, PT_NOTE or PT_NULL headers. Load ranges must be ordered by virtual address and disjoint. Only the first p_filesz bytes of each range are backed. Remaining bytes up to p_memsz are unknown. |
 | [Mach-O MH_CORE](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h) | Little-endian x86_64 or arm64, with sectionless LC_SEGMENT_64 commands. Addresses are declared virtual addresses in this core. SG_HIGHVM places stored bytes at the high end of the range. Unbacked bytes have no file offset. A process core need not include kernel memory. |
 
-**Windows minidumps.** Check the directory entry, list and descriptor offsets. MemoryListStream supplies each file offset directly. Memory64ListStream starts at BaseRva and advances by each stored byte count in descriptor order. STRATA accepts up to 4,096 directory entries and 4,096 nonempty ranges. It rejects conflicting lists, overlapping ranges, overlap with the directory or top-level streams, malformed counts and truncation. The list may omit memory. Other streams and nested references are outside scope.
+**Windows minidumps.** Check the directory entry, list and descriptor offsets. MemoryListStream supplies each file offset directly. Memory64ListStream starts at BaseRva and advances by each stored byte count in descriptor order. STRATA accepts up to 4,096 directory entries and 4,096 nonempty ranges. It rejects conflicting lists, overlapping ranges, overlap with the directory or top-level streams, malformed counts and truncation. The list may omit memory.
+
+If exactly one [SystemInfoStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_system_info) spans at least 56 bytes, STRATA reads its first 24 bytes for the reported [processor architecture](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-system_info), processor count, product type, OS version, build and platform ID. Check **Evidence coverage → Memory observations** for the architecture code and decimal offsets of the directory entry and stream. Unknown architectures retain the numeric code. A matching build alone cannot identify a host, Windows edition or process architecture.
+
+An absent, short or duplicate system stream leaves the reported system unresolved. A structurally valid memory map remains usable. Older indexes show that system information was not indexed. Import the original into a new case to inspect it. The JSON coverage and full CSV map’s `coverage_json` preserve the stream status and available fields. Selected range CSVs include `system_info_json` for new minidump indexes. The reader skips CPU details, service pack strings, other streams and nested references.
 
 The reader hashes the entire file and indexes the map without scanning minidump contents for firewall rows, strings or process data. The header field shared by TimeDateStamp and Reserved stays raw. The map contributes no timeline records or findings. Verify the originating system, capture clock and process independently. Windows kernel crash dumps are outside this reader's scope.
 
 **Linux and macOS.** Only file-backed bytes are scanned. Header bytes, notes, padding outside segments and thread state are excluded. The scan never joins a banner across segments or fills gaps. Segment metadata describes declared coverage, even if the banner scan hits its limit. Unsupported flags, overlapping mappings, malformed tables and short data reject the import. Mach-O support allows ordinary, SG_HIGHVM and SG_NORELOC segments plus bounded opaque thread and note commands. Limits are 4,096 LiME ranges or Mach-O commands and a 16 MiB command table. Validate architecture, address role and acquisition scope separately.
 
+For ELF32, virtual addresses run from 0x0 through 0xffffffff. A range may end at the last byte. Crossing the limit is rejected, including in a lookup. The reader supports program tables and stored segments within the first 4 GiB of the file. File offset queries remain independent of address width. Segment numbers count loads only. Use **Header offset** to find the original program header, including when a note comes first.
+
+For an ELF core, compare the **segment** number with the **program header index**. Segments count only PT_LOAD entries starting at 1. The index starts at 0 and counts every entry, including PT_NOTE and PT_NULL. To check the cited header in the original capture, add the ELF table offset to the index multiplied by the entry size. STRATA preserves the recorded p_offset and p_align as decimal strings. Alignment values of 0 or 1 impose no alignment requirement. A larger alignment must be a power of two and the virtual address and p_offset must have the same remainder.
+
+An omitted load can share its p_offset with a stored segment. Use **File offset** for translated bytes. It stays empty for unbacked addresses, even when the header lists a p_offset. New imports include these citations in the segment map, range exports and banner details. Existing cases keep their original fields. Reimport separately if you need the additional header values.
+
 For ELF, verify Linux provenance separately. STRATA uses p_vaddr for virtual addresses and preserves p_paddr as recorded. The [Linux process core writer](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c) sets p_paddr to zero. Permission flags alone cannot establish execution. STRATA skips note contents, including registers and process arguments. A user process core may have no matching Linux kernel banner. Support for these layouts does not establish support for arbitrary kernel crash dumps.
+
+**Mach-O segment protections.** For new macOS core imports, **Review segments** shows the initial (`initprot`) and maximum (`maxprot`) protections declared in each [LC_SEGMENT_64 header](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h). Compare the raw hexadecimal words with the [XNU read, write and execute flags](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_prot.h). For example, `rw-` initially and `rwx` at maximum do not establish that code ran or that any page was accessed.
+
+STRATA marks a word with additional bits as unresolved and warns when basic initial permissions exceed the declared maximum. Coverage counts affected segments. Segment and range exports retain both words, including for unbacked addresses within a segment. Gaps have no protection values. For a matching banner, check the cited segment, header offset, file offset and capture hash. Older indexes remain readable and unchanged. To recover protections missing from an older index, import the original capture into a new case.
+
+### Check a saved memory map
+
+Open **Evidence coverage → Memory observations → Review segments**. STRATA checks every indexed segment before showing a page, translating an address or exporting the map. It checks file and address bounds, overlaps and coverage totals. It also checks LiME header order, ELF load header positions, Mach-O segment command bounds and minidump descriptor positions. Memory64ListStream bytes must follow one another in descriptor order. MemoryListStream offsets can be disjoint.
+
+- **Map checksum matched** means the saved map agrees with the checksum recorded at import. The separate map SHA-256 covers the source reference, recorded capture hash and size, import report and ordered segment fields. Inspect the coverage metadata in full exports or the map check and checksum in range exports.
+- **Structure only** means the case predates map checksums. STRATA checks the available fields without adding any to the saved case. Older maps can lack coordinates for skipped headers and auxiliary streams.
+- **Check map** means the index or its report failed validation. Lookup and map exports are unavailable. Verify the original capture and the case, then reimport separately if necessary. Other observations remain available. Independently check any saved addresses in them.
+
+These checks detect internal inconsistencies. The checksum is stored in the same case and cannot authenticate it or detect coordinated changes to both the data and checksum. Reviewing the saved map never reopens the capture.
+
+### Compare a memory capture with the saved map
+
+In the desktop workbench, open **Evidence coverage → Memory observations → Verify capture…**. Use **Browse…** or enter the full path to a local file, then choose **Start verification**. Select the original or a relocated copy on trusted local storage without symbolic links. STRATA never selects a path from case metadata. The standalone viewer and AI tools cannot start this check.
+
+STRATA checks the size first. If it matches, STRATA reads the entire file in chunks to compare SHA-256. This can take time on large captures. After a hash match, it decodes the headers again and compares the saved segment fields, including offsets. A hash match with **Map differs** warrants independent review of the saved coordinates and decoder version. A match cannot establish acquisition completeness or case authenticity.
+
+**Cancel** discards an unfinished check. Export a completed check as CSV or JSON before clearing it, choosing another file or leaving the page. The report includes the check time in UTC, STRATA version, case-recorded hashes, size and comparison results. It omits paths, payload bytes and the hash of any mismatched file. Keep the report private.
+
+The CLI prints JSON by default and exits successfully only for a match.
+
+```sh
+python -m strata verify-memory ./dump.sqlite ./dump.dmp
+python -m strata verify-memory ./dump.sqlite ./dump.dmp --format csv
+```
+
+Use a closed case. Older maps are compared using the fields they recorded. The case and capture are read only.
+
+#### Verify a flat memory input
+
+In **Evidence coverage**, expand **Memory observations** for Linux or macOS, or **Firewall records** for the Windows reader. Choose **Verify capture…** on the original input, select a local copy and start verification. You can also run `python -m strata verify-memory ./flat.sqlite ./copy.raw --format json`. Each reader supports CSV and JSON reports.
+
+The check compares the saved byte count and SHA-256 of the entire input. It never reads a path from the case, runs a plugin or checks a memory address. A different size skips hashing. A mismatch report omits the other file’s hash. Both exports identify the source ID, input mode and parser platform. The fields `case_bytes` and `case_sha256` describe the original input as indexed, separate from the case database itself. Segment checks are inapplicable and the segment count is unknown. Range options require an indexed segment map.
+
+This works with the existing Linux and macOS flat RAM scan reports and newly indexed Windows memory inputs. The Windows reader also accepts standalone firewall logs. Its selection cannot establish that the input contains RAM, identify an operating system or authenticate the case. Earlier Windows indexes lack an explicit input declaration. Import the original separately to use this check. Plugin CSV hashes and damaged segment maps cannot substitute for a flat input.
+
+### Hash selected memory intervals
+
+In **Verify capture…**, choose a local capture and enable **Hash a memory range**. Select the declared address type or **File offset**, enter **Range start** and **Byte count**, then start verification. Both values accept decimal or hexadecimal with a `0x` prefix. Limit each request to 64 MiB and 256 parts, including gaps.
+
+```sh
+python -m strata verify-memory ./dump.sqlite ./dump.dmp --address 0x4000 --length 4096
+python -m strata verify-memory ./dump.sqlite ./dump.dmp --file-offset 256 --length 32 --format csv
+```
+
+STRATA hashes the entire capture even for a short range. During the same pass it computes a separate SHA-256 for each file-backed part in the selection. It releases these hashes only after the whole-file hash and segment checks match. Check the segment, header or descriptor offset, inclusive address bounds and file offsets before comparing hashes. Adjacent segments remain separate. Gaps, omitted pages and offsets outside mapped bytes have no part hash. No missing bytes are filled.
+
+**Complete** means all requested bytes have file backing. **Partial** means only some do. **No mapped bytes** means none do. The CLI returns 0 for a match with complete coverage, 1 for a mismatch and 2 for an incomplete range after a match. Check the report before interpreting an exit code. Invalid command arguments can also produce an error exit.
+
+JSON keeps the parts in request order under `range.parts`. CSV repeats the verification context on each part row. The `header_offset` field identifies a minidump descriptor or a segment header as indicated by `offset_kind`. Reports exclude paths and raw bytes. Protect addresses and hashes as sensitive information. A hash of a short or predictable interval can reveal its contents by comparison.
+
+#### Compare a range across different segment layouts
+
+Enable **Also hash the whole range** or add `--whole-range` to compare the selected bytes even if two captures split them into different segments. Keep the address type, starting position and byte count consistent.
+
+```sh
+python -m strata verify-memory ./dump.sqlite ./dump.dmp --address 0x4000 --length 4096 --whole-range
+```
+
+The digest covers the original selected bytes in increasing virtual address, physical address or file offset order. Adjacent file offsets may represent unrelated virtual addresses. For an address query, STRATA skips intervening file headers. If file storage order differs from address order, STRATA rereads only the selected parts on the same handle after matching the capture and map. It checks each reread against the part digest from the first pass. A short or changed reread stops verification.
+
+The optional fields `range_order`, `range_read` and `range_sha256` appear under `range` in JSON and repeat on each CSV row. With incomplete coverage, the whole digest stays null in JSON and blank in CSV. A matching digest supports byte equality in the specified order. Check the acquisition context separately before linking hosts, processes or time periods.
+
+### Review address gaps
+
+Open **Evidence coverage → Memory observations → Review segments → Review address gaps** for a segmented capture. This review reads the saved map with the original capture offline. It leaves existing cases unchanged. The list follows increasing address order. Segment numbers still follow the original headers or descriptors.
+
+- **Between segments** shows the addresses after one declared segment and before the next. Check both cited headers. This space can be unused, particularly in a process core. Its size cannot establish how much memory was lost.
+- **Unbacked** shows addresses inside a declared segment with no stored bytes there. This includes wholly omitted segments, ELF load tails and the low end of Mach-O high-VM segments. Check the owning header. The contents remain unknown.
+- **All gaps** combines these categories within the first and last declared addresses. It excludes any space outside those limits. A zero count cannot establish a complete capture.
+
+Addresses are hexadecimal and include the last byte. Header and minidump descriptor offsets are decimal byte positions in the capture. They locate the metadata describing the interval. There is no matching payload offset. Use the address and byte count in **Locate a byte or range** to check the result.
+
+**Export matching gaps** includes all pages under the selected filter, with source SHA-256, address role and numeric citations. Treat filenames and coordinates as sensitive. JSON preserves exact addresses and byte counts as strings. Import CSV as text to avoid spreadsheet rounding. With no matches, JSON records the empty result and CSV contains only the column names.
+
+```sh
+python -m strata memory-map ./dump.sqlite --gaps all
+python -m strata memory-map ./dump.sqlite --gaps between --format csv
+python -m strata memory-map ./elf.sqlite --gaps unbacked
+```
 
 ### Check a memory range
 
@@ -346,6 +608,19 @@ STRATA checks the indexed segment map without reopening the capture. In the GUI,
 | Outside declared ranges | The requested addresses are absent from this map. |
 | Outside file-backed segments | File offsets lie inside the capture but outside the mapped bytes, for example in a header, note or padding. |
 | Outside capture | The requested offsets reach or exceed the file size. |
+
+**Check continuity before using a file offset.** A full count of file-backed bytes can still span separate file locations. In **Evidence coverage → Memory observations → Review segments**, enter a start and byte count. The result summarizes the complete selection. Use the jump buttons to focus a numbered part, including parts on another page.
+
+| Mapping | Meaning |
+| --- | --- |
+| Contiguous | Every byte is mapped. Both the address and file offset advance together, even across segment boundaries. |
+| Split | Every byte is mapped, but the translated address or file offset jumps. Use each part's own coordinates. |
+| Partial | Some bytes have no translation. Review the byte totals for each reason. |
+| Unmapped | No selected byte maps to both an address and a file offset. |
+
+A mapped run ends at any unmapped byte or jump on either axis. For example, two adjacent physical addresses in separate LiME regions can have a header between their file bytes. A minidump can place disjoint virtual regions consecutively in the file. The longest run is measured in bytes, with ties going to the earliest run in query order. Continuity describes the indexed layout only. It cannot establish capture integrity, memory contents or process ownership.
+
+Range JSON adds `continuity`. CSV repeats the summary and includes `part_number`. Positions start at 1 in query order. `first_jump_part` identifies the second of two neighboring mapped parts whose translation jumps. `first_unmapped_part` marks the first missing translation. Missing positions are null in JSON and blank in CSV. The four omitted byte counts distinguish unbacked addresses, addresses outside declared ranges, file bytes outside mapped segments and offsets beyond the capture.
 
 **Export selected range** saves all parts of the current query, including gaps, across pages. **Export all segments** always saves the full inventory. CSV and JSON include the source name, SHA-256, address role and segment references. JSON also retains the complete coverage summary. The exports contain no capture payload. Treat names and addresses as sensitive. Prefer JSON or import CSV columns as text to preserve long numbers.
 
@@ -394,9 +669,15 @@ The optional engine needs a supported translation layer and matching kernel buil
 
 ## Packet captures and transfer review
 
-Use **New case → Folder** with a dedicated folder containing `.pcap`, `.pcapng` or `.cap` files, or ingest that folder from the CLI. STRATA reads classic pcap 2.4 and pcapng 1.0 enhanced packet blocks. It supports Ethernet with up to two VLAN tags, raw IP and Linux cooked headers, unfragmented IPv4 or IPv6 TCP and UDP without extension chains. Records over 4 MiB, legacy packet blocks, invalid lengths and unsupported fragments have limited coverage. Other protocols are outside this view.
+Use **New case → Folder** with a dedicated folder containing `.pcap`, `.pcapng` or `.cap` files, or ingest that folder from the CLI. STRATA reads classic pcap 2.4 and pcapng 1.0 enhanced and simple packet blocks. It supports Ethernet with up to two VLAN tags, raw IP and Linux cooked headers, unfragmented IPv4 or IPv6 TCP and UDP without extension chains. Records over 4 MiB, legacy packet blocks, invalid lengths and unsupported fragments have limited coverage. Other protocols are outside this view.
 
-Check interface, raw ticks, resolution, timestamp offset, source and packet SHA-256 and the capture offset. A timestamp finer than 100 ns remains undated. The parser keeps selected single-question DNS headers, direct compressed A or AAAA answers and individual SMB2 headers including supported tree-connect share requests. It discards packet bodies. There is no TCP reassembly, checksum validation, encrypted traffic decoding or inferred process ownership.
+Open **Evidence coverage → Packet capture** to check dated and undated counts and clock issues per input. In **Case timeline**, select **Packet capture** and **Time coverage → Undated only** to inspect packets without a usable clock. Clear both UTC bounds first. An older case retains its original timestamps and omissions. Import into a new case to review newly supported clocks and blocks.
+
+- Compare the source and packet SHA-256, packet offset, section and interface. Classic pcap stores seconds and a fraction in the units selected by the file magic. For [pcapng enhanced packets](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.3), inspect the interface block offset, raw ticks, ticks per second and signed offset. The defaults are microseconds and zero seconds. The parser uses integer arithmetic for binary and decimal resolutions. It preserves exact nanoseconds without rounding. Resolution does not establish accuracy.
+- A fraction outside the recorded second, ambiguous clock options, an out-of-range date or a value between nanoseconds leaves the packet undated. [Simple packet blocks](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.4) have no clock. STRATA uses the first interface of their section and excludes alignment padding from the packet hash. These packets remain separate observations. Adjacent packets supply no time.
+- If a pcapng block has consistent outer lengths, an invalid inner packet length can be skipped with a warning. A broken block boundary stops parsing. Check warnings and source coverage before drawing conclusions.
+
+The parser keeps selected single-question DNS headers, direct compressed A or AAAA answers and individual SMB2 headers including supported tree-connect share requests. It discards packet bodies. There is no TCP reassembly, checksum validation, encrypted traffic decoding or inferred process ownership.
 
 **Packet flows** groups matching packets within a capture interface, VLAN and endpoint pair. An initial TCP SYN, an unresolved or reversed clock, over 60 seconds of inactivity or eviction from the 65,536-entry working set starts a new group. The first observed side is A. Compare transport payload totals in both directions. Retransmissions and duplicate evidence count again. Compare Sysmon direction and process GUID separately before associating a flow with an application.
 
@@ -553,6 +834,10 @@ Case indexes created before 0.21 can use stream grouping if they already contain
 5. Open **Source and verification** below an observation to see its case row, exact target, locator and source SHA-256. For process events, compare the recorded event clock with Sysmon UtcTime when present. The timeline uses the logged time. CSV and JSON include all filtered observations across pages.
 6. Open **Coverage** before interpreting missing results. Check artifact warnings, partial replay and omitted records. An explicit channel conflict for a process event excludes it from Programs. Review the original record in Case timeline. A UTC range includes both boundary seconds and hides undated observations.
 
+**Prefetch clock review.** Choose **Programs → Source → Prefetch** and open a program name. **Evidence class → Launch trace** shows dated slots for this source. **Metadata** shows out-of-range slots or a single count record when all slots are empty. Clear UTC bounds to include metadata. Compare **Source and verification** with **Case timeline → Artifact → Prefetch** and check **Evidence coverage** for warnings. The **Program activity** timeline filter excludes undated Prefetch records.
+
+New imports keep each nonzero FILETIME as an exact decimal string, including values outside the supported UTC range. Offsets refer to the decoded [SCCA structure](https://github.com/libyal/libscca/tree/main/documentation). For MAM files, SHA-256 identifies the original compressed source. The recorded count is repeated for context. Do not add counts across slots or infer a launch time from an undated value. Zero slots carry no timestamp. Older cases retain their original observations and require a separate new import to recover previously omitted slots.
+
 Programs compares names without expanding one Unicode character into several. The comparison cannot establish file identity or reproduce a particular volume’s case mapping. Older case files stay unchanged. STRATA rebuilds an incompatible program index in memory for each review or export, which can take longer on large cases.
 
 For an independent check on Windows, work from copies with [Eric Zimmerman's tools](https://ericzimmerman.github.io/). Compare event record IDs in EvtxECmd, Prefetch slots in PECmd, file inventory in AmcacheParser and SID-specific values in Registry Explorer. Match the hive replay setting and UTC display before comparing outputs in Timeline Explorer.
@@ -649,6 +934,29 @@ Open **Registry** in the demo. For a real investigation, import a disk or an ext
 
 A zero key timestamp means the clock is unavailable. If the key FILETIME falls outside the supported UTC range, STRATA preserves its unsigned decimal value in record details and exports, warns in coverage and withholds comparison for that reader. Check any separate activity time on its own merits.
 
+### Review Windows network profiles
+
+Open a fresh demo or import a supported NTFS image or an extracted `SOFTWARE` hive. Keep its matching transaction logs together. Under **Case timeline → Activity → Windows network profiles**, clear UTC bounds. Open a row to inspect the key, profile GUID, recorded label, category code and both clock fields. **Combined timeline → Investigation → Windows · network profiles** compares exact, case-sensitive names or dashed GUIDs with or without braces. Leave the search blank for all profiles. Use a new case for older imports.
+
+```sh
+python -m strata trace ./host-a.sqlite ./host-b.sqlite --mode network-profiles --value "Example / Guest"
+```
+
+- Import the NetworkProfile Operational EVTX log alongside the hive. Select **Activity → Profile connection events** to see [10000 connected](https://wetnav.patelhari.com/events/network-profile/10000) and [10001 disconnected](https://wetnav.patelhari.com/events/network-profile/10001). Event times use the logged SystemTime. Missing or unusable clocks stay undated. Open an event to check the computer, provider, channel, record ID, source hash, profile GUID, name and reported codes. Descriptions, commands and arbitrary payload fields stay excluded.
+- In the investigation view, a logged event cites a Registry row only for a unique, usable GUID match in the **same case and selection**. Clear UTC bounds to include undated snapshots. Search by GUID to compare changed labels. A case may contain multiple computers. Verify source provenance independently before connecting the observations. A GUID match cannot prove Internet access, a user identity or the duration of a session.
+- Each Registry row is one [NetworkList profile key](https://learn.microsoft.com/en-us/troubleshoot/windows-client/networking/domain-joined-machines-cannot-detect-domain-profile) under `Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles`. A label can change or repeat. It cannot establish the same network, host, Wi-Fi access point or user. These settings do not describe a live connection or its duration.
+- `DateCreated` and `DateLastConnected` are interpreted as local [SYSTEMTIME](https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-systemtime) values through milliseconds. Neither carries a UTC offset. Both stay outside the UTC sequence. Key last write is separate and can reflect changes to other values. Check original logs and host clock rules independently.
+- STRATA retains the 16 bytes of each supported binary clock as hex. It flags missing, all-zero, malformed and inconsistent readings. A weekday mismatch leaves the calendar fields visible. Review the main hive hash, replayed view and log hashes before comparing cases. The reader checks up to 4,096 profiles and 65,536 values in total, with up to 4,096 values per profile. Corruption, duplicates or limits can leave coverage incomplete.
+- Profile names can expose sensitive locations in findings and exports. AI previews mask the profile label even when paths are selected. Explicit citations may include a GUID in the Registry locator.
+
+### Review RecentDocs order
+
+Import a folder or NTFS volume containing `NTUSER.DAT`. In **Case timeline**, clear UTC bounds and choose **Artifact → RecentDocs**. **Activity → References** also includes shortcuts and Jump Lists. Open a reference to compare its value name with its **MRU position**. For example, if a list contains 7 then 2, value 2 is second, at byte offset 4 inside the order value. Position 1 is most recent within that key. Treat the root list and each subkey as independent, even for the same filename. Never compare ranks across hives or infer a file open, execution, user identity or event time from a reference.
+
+* Verify the source SHA-256, key and value locator, and any transaction replay. The shared key FILETIME stays separate from the undated observation. Findings and CSV/JSON retain the order fields. Existing cases stay unchanged. Import into a new case to recover order.
+* STRATA reads [MRUListEx](https://github.com/log2timeline/plaso/blob/main/plaso/parsers/winreg_plugins/mrulistex.py) as little-endian 32-bit value numbers followed by a single final `0xffffffff`. Positions are one-based and offsets are zero-based within that value's data. A missing number leaves a gap. Other readable values stay visible even when unlisted or when the order is absent, ambiguous or malformed. Check **Evidence coverage** for warnings. An order lookup stops at 1,024 slots, 2,048 values or 65,536 value-name characters per key.
+* AI previews hide RecentDocs filenames unless paths are enabled. Parser details can include numeric order fields, the locator and source hash. Inspect the preview before sharing it. A provider or connected client can retain the data.
+
 ### Compare the main hive and transaction logs
 
 Try **Registry → Services & drivers → ExampleService** in a fresh demo. Open the record and find **Main hive and replay**. The main hive shows Manual, while the copy rebuilt from the adjacent log shows Automatic. Both observations describe configuration. Look for separate evidence to establish whether the service started.
@@ -710,6 +1018,37 @@ Verify a proposed identity link with acquisition records and independent host ar
 
 Import the original sources into a new case for these views. Each Windows log retains up to 1,024 distinct computer names, with missing and excess names counted separately from the displayed rows. Each view scans up to 50,000 rows or 32 MiB before filtering. Check any warnings before interpreting empty or partial results.
 
+### Compare one recorded host label across sources
+
+In **Case timeline**, expand the filters for host labels and enter `demo.invalid` in **Host label**. In **Combined timeline**, open **Cases and filters → More filters** to apply the same selection to records or findings. Leave the UTC bounds clear to include undated observations. The **Computer** filter still applies only to Windows event logs.
+
+For a list of matching field roles and source citations, choose **Combined timeline → Investigation → Recorded host label**. The equivalent offline command accepts one to eight cases. Add `--format csv` for CSV instead of JSON.
+
+```sh
+python -m strata trace ./windows.sqlite ./linux.sqlite ./mac.sqlite --mode host-label --value demo.invalid
+```
+
+The comparison uses Windows event `Computer`, PowerShell transcript header `Machine`, supported Linux authentication log host fields and verified name settings from Windows SYSTEM, Linux hostname and macOS HostName or LocalHostName. It skips display names, templates, remote clients, web domains, duplicate metadata keys and records with more than 256 KiB of metadata. It reads existing cases without changing them. Only fields retained during import are available.
+
+Use a complete ASCII name containing a letter. The comparison ignores case and one final DNS dot, preserves the recorded spelling and performs no lookups. `DEMO` and `demo.invalid` remain separate. Addresses and placeholders such as `localhost` are excluded. Masked MCP host groups still require identical spelling in eligible log fields from different cases.
+
+Names can be reused, relayed or spoofed. Check the source hash, locator, clock and independent host evidence before connecting records. A configured name can differ from the running system.
+
+### Review timezone declarations
+
+Import a Windows `SYSTEM` hive with its matching logs or a Linux folder containing `etc/timezone`. In **Case timeline → Activity → Timezone declarations**, leave UTC bounds empty. Open a row to inspect the original setting, locator, SHA-256 and caveats. The demo includes a replayed Windows example. In **Combined timeline**, use the same activity for findings and exports or choose **Investigation → Timezone declarations** for a comparison with explicit source fields.
+
+```sh
+python -m strata trace ./windows.sqlite ./linux.sqlite --mode timezones
+python -m strata trace ./windows.sqlite --mode timezones --value "Eastern Standard Time" --format csv
+```
+
+The optional value matches the complete, case-sensitive name. Every declaration stays undated. Check the system, user, acquisition and relevant date independently before selecting a transcript zone. These settings never supply conversion rules, choose a transcript offset or modify a case. Import a new case to index them.
+
+- **Windows.** STRATA follows a unique `Select\Current` to `ControlSetNNN\Control\TimeZoneInformation`. It reads a literal `TimeZoneKeyName` REG_SZ up to 256 bytes, including trailing NUL padding, with a printable ASCII key of up to 127 characters. Missing, malformed or ambiguous selections have no fallback. The shared key last write and raw FILETIME cannot date a timezone change. Verify the main hive, replayed view and transaction logs separately.
+- **Bias values.** Optional `Bias`, `StandardBias`, `DaylightBias` and `ActiveTimeBias` DWORDs are shown as signed minutes. Windows adds the applicable bias to local time to obtain UTC. The base bias can require seasonal adjustments. A stored active bias or `DynamicDaylightTimeDisabled` flag cannot establish the rules for an earlier event. STRATA does not map Windows keys to IANA zones. See [Microsoft’s dynamic timezone information](https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/ns-timezoneapi-dynamic_time_zone_information).
+- **Linux.** The regular text file is limited to 64 KiB. The parser accepts one ASCII name of up to 128 characters in slash-separated components made of letters, digits, underscores, plus signs or hyphens. Blank lines and full-line comments are ignored. The line and byte offset point to the name. STRATA checks syntax only, performs no lookup and never follows a localtime symlink. The file may be stale, overridden or absent. Compare the active system configuration separately.
+
 ### Compare configured names
 
 1. Open a fresh demo or import a folder or a supported NTFS, ext4 or APFS volume. Select **Computer names → Configured names**. Search for part of a name, expand **Source** to verify the file and SHA-256, then open **Case record** to inspect the setting or add a note. CSV and JSON include every matching row across pages.
@@ -733,6 +1072,16 @@ The [Linux hostname reader](https://man7.org/linux/man-pages/man5/hostname.5.htm
 For [macOS SystemConfiguration](https://github.com/apple-oss-distributions/configd/blob/main/SystemConfiguration.fproj/SCDHostName.c), compare `System/System/ComputerName` (display), `System/System/HostName` (host) and `System/Network/HostNames/LocalHostName` (local host) separately. STRATA keeps each supported value as recorded without appending a domain or deriving missing names.
 
 Treat a matching name as a lead. Names can be reused, overridden or specific to containers and alternate volumes. These settings never assign a computer to other records. AI previews mask the values by default. Parser details and exports can disclose names.
+
+## Review the Windows shutdown clock
+
+Import a SYSTEM hive from a folder or supported Windows volume. Under **Boot activity**, choose **Review in case timeline** beside **Registry ShutdownTime**. This opens **Windows shutdown clock** across the case and clears prior timeline filters. Boot event counts, computer filters and boot exports remain specific to Windows event logs. Use the case or combined timeline to filter and export the Registry values.
+
+STRATA follows only a unique `Select\Current` DWORD to `ControlSetNNN\Control\Windows\ShutdownTime`. It reads one eight-byte REG_BINARY as a little-endian [FILETIME](https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-filetime). Record details retain the ticks, raw hex bytes, value name, control set and byte offset of the data in the parsed hive view. Check the main hash and any replayed hive and transaction log hashes before locating the bytes. An offset in a replayed view may reference different bytes in the main hive.
+
+Zero and out-of-range values remain undated with a warning. Missing values yield no observation. Invalid selections, ambiguous entries and unsupported types or lengths produce warnings. An older case stays unchanged. For this additional reader, import the original into a separate case.
+
+In the demo, compare the Registry value at 11:30:02.2345678 UTC with the key last write at 11:30:03 UTC. Choose **View ±5 minutes** and inspect System event 213 independently. The key timestamp covers other changes too. Proximity alone cannot identify the computer, establish a clean shutdown or assign a boot session.
 
 ## Check boot activity
 
@@ -782,11 +1131,41 @@ If your case predates 0.16, reimport the original logs into a new case. If the i
 
 ## Check clock changes
 
-When two records appear out of order, open **Clock changes** before drawing conclusions about their sequence. Choose **Windows events** or **Linux wtmp**. Neither view adjusts timeline timestamps.
+When two records appear out of order, open **Clock changes** before drawing conclusions about their sequence. Choose **Windows events**, **Linux wtmp** or **Linux journal**. All three views leave timeline timestamps unchanged.
+
+### Linux journal clock comparisons
+
+After [importing a journal export](#review-linux-journal-exports), select **Linux journal**. STRATA compares neighboring entries in export order, even when reception timestamps run backward. Each pair must have consecutive entry numbers, contiguous byte ranges in one source and the same recorded boot ID. A skipped entry breaks the sequence. A middle entry can contribute to both neighboring pairs.
+
+The signed difference is the time elapsed on the [journal reception clock](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) minus the elapsed monotonic time. If reception advances four seconds while the monotonic clock advances one second, the difference is +3 seconds. Linux [CLOCK_MONOTONIC](https://man7.org/linux/man-pages/man3/clock_gettime.3.html) excludes time spent suspended. Verify suspend history, clock adjustments, host, boot and export completeness separately. A nonzero difference alone cannot establish a clock change or its cause.
+
+Select **Unresolved** to see single entries, missing clocks and pairs whose monotonic readings did not increase. Leave **Minimum size** blank to include these rows. You can filter by part of a source path and by exact boot ID. Expand **Raw clocks and locations** to verify the source hash, both entry offsets and original microseconds. Open either row to save a finding, or review the interval in the case timeline.
+
+The review scans up to 50,000 journal records or 32 MiB of indexed fields before filtering. Warnings flag partial results and inconsistent citations. CSV and JSON cover every matching row within the scan. The CLI uses the same clock review and filters.
+
+```sh
+python -m strata clocks ./linux.sqlite --scope journal --minimum 1 --format csv
+python -m strata clocks ./linux.sqlite --scope journal --direction negative --order time
+python -m strata clocks ./linux.sqlite --scope wtmp --source wtmp.1
+python -m strata clocks ./windows.sqlite --scope windows --direction backward
+```
+
+### Compare journal source and reception times
+
+Open **Clock changes → Journal source time**. Each row compares two [systemd journal fields](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) in the same exported entry. STRATA subtracts `_SOURCE_REALTIME_TIMESTAMP` from `__REALTIME_TIMESTAMP` using integer microseconds. A negative value means the recorded reception precedes the source reading. Buffering, forwarding and clock differences can affect these readings. A difference alone cannot establish a network delay, clock change or process execution.
+
+Choose **Unresolved** to check missing, invalid, repeated and out-of-range values. Older indexes may have no source field count. **Not indexed** means that the older record has no usable source reading and its omission reason is unknown. A usable source time never replaces a missing reception time in a timeline or finding. Comparisons work without a boot ID or monotonic reading.
+
+Filter by path, exact boot ID, sign or absolute difference. **Reception UTC** sorts undated entries last. Expand **Raw clocks and locations** for both counters, field counts, entry locator, length and source SHA-256. **View interval in timeline** includes both whole seconds when both clocks resolve. The same pre-filter scan bounds and export rules apply as for adjacent journal entries.
+
+```sh
+python -m strata clocks ./linux.sqlite --scope journal-source --direction negative --minimum 0.000001
+python -m strata clocks ./linux.sqlite --scope journal-source --direction unknown --format csv
+```
 
 ### Linux wtmp clock readings
 
-Import an extracted `wtmp` or uncompressed rotation, or a supported ext4 volume. Select **Linux wtmp**. Expand **Raw clocks and locations** to verify the original file hash, record numbers, byte offsets and signed seconds and microseconds in `ut_tv`. Open either case row to check its source or save a finding. In **Combined timeline → Investigation → Linux**, search for `OLD_TIME` or `NEW_TIME` to compare individual readings across cases.
+Import an extracted `wtmp` or [rotation](#review-compressed-linux-logs), or a supported ext4 volume. Select **Linux wtmp**. Expand **Raw clocks and locations** to verify the original file hash, record numbers, byte offsets and signed seconds and microseconds in `ut_tv`. Open either case row to check its source or save a finding. In **Combined timeline → Investigation → Linux**, search for `OLD_TIME` or `NEW_TIME` to compare individual readings across cases.
 
 STRATA uses the [Linux utmp record types](https://man7.org/linux/man-pages/man5/utmp.5.html) for the supported little-endian 384-byte layout. It compares type 4 (`OLD_TIME`) immediately followed by type 3 (`NEW_TIME`) in physical file order. An intervening record, even an ignored one, breaks the pair. It never pairs across sources or uses `btmp` for clock changes. A negative difference means the new reading is earlier. Verify the layout and source independently. Adjacent records alone cannot establish the correct time, intent or drift between hosts.
 
@@ -974,6 +1353,12 @@ Use two distinct evidence databases without symbolic links. Supply the client fi
 
 ## Review and export a timeline
 
+In **Evidence coverage**, expand an artifact family and choose **Review source** for an input with indexed records. This opens **Case timeline** for just that source, including undated records. It starts with fresh filters. Refine the selection by time, activity or other fields. **Back to source** returns to the coverage entry. **Remove source** releases the source and artifact restriction while retaining other filters. **Reset** clears the selection.
+
+Source IDs distinguish separate indexed entries even when paths and hashes match. For browser history, **Profile timeline** can combine visits and downloads. **Review source** keeps them separate. A source ID is local to a case and can change on reimport. Cite the case, record ID, source hash and locator together. Duplicate inputs do not establish independent corroboration.
+
+The timeline, activity chart, full CSV/JSON exports and offline AI preview use the same selection. The appended `source_id` field in timeline records and exports is decimal text to preserve large IDs. Combined exports also include the case index. Timeline JSON still includes the full case inventory, even when records are filtered. Review it for sensitive names before sharing. A source filter does not grant access to additional fields in AI review.
+
 **Case timeline** combines all artifact families. Search for the path present at each observation, or filter by NTFS record and sequence number to follow the same file across names. The path filter accepts either slash direction. Use **Filter & export** in a file history to start from a single group. A path-only group may include different files with the same name or location.
 
 Select a record to inspect its source hash and locator. **View ±5 minutes** opens a new case-wide window around the selected second, clearing prior filters. It includes both whole UTC boundary seconds and stops at the limits of the Windows timeline (1601 through 9999). **Open file history** pivots from a timeline record to its group. Use **Reset** to clear all filters. UTC ranges include the entire first and last seconds. Setting either time boundary excludes undated references and snapshots.
@@ -987,7 +1372,16 @@ Exports and databases contain sensitive names and paths in plaintext. Keep them 
 
 ## Save a finding
 
-In the case manager, open a case and choose a record. **Bookmark or add note** keeps a record with an optional investigator note. **Findings** lets you revise the note, remove the bookmark or export a printable standalone HTML report and JSON. Reports distinguish the recorded observation from commentary, include case and source hashes and summarize coverage limitations. Reports may disclose sensitive paths and other metadata.
+In the case manager, open a record and choose **Bookmark or add note**. Open **Findings** to revise a note, remove a bookmark or download HTML, CSV or JSON.
+
+- **All saved findings** is the default. HTML and JSON include the case title and full evidence coverage. CSV contains one row per saved finding and omits the case inventory.
+- **Choose records** starts with nothing selected. Check **Include** beside each record and verify the included count. **Select all** in this mode still omits the original case title, image summary and evidence inventory. Selections affect these downloads only. They do not change bookmarks, combined timelines or AI review scopes.
+- Check the selected notes and parser details for sensitive information before sharing. Selected findings retain source paths, record locators, source and case SHA-256 values, original clocks and investigator notes. A selected report cannot establish coverage of the rest of the case. Refer to the original case when verifying a finding.
+- The workbench checks the case and ordered notebook revision before downloading. If either changes, reload Findings and review the selection again. The local viewer now sends an explicit selection to the manager in a POST request. Direct links to `findings.html` and `findings.json` no longer generate unreviewed reports.
+
+CSV is UTF-8 with a byte order mark. `time` is the UTC observation time and stays blank for undated records. `saved_utc` dates the note. The `details` column contains JSON. Import columns as text to preserve long identifiers, hashes, precision and leading zeros. STRATA prefixes formula-like cells with an apostrophe. Use JSON to preserve the original strings and avoid spreadsheet cell limits.
+
+**Evidence coverage** shows the first and last observed UTC time for each family across the whole case, even with filters or only one saved finding. Expand a family to see the source paths. Match a source number in the HTML report to `case.sources[].id` in the same case’s JSON. The `case.coverage_ranges` entries keep the stored timestamp, source ID and number of inputs sharing each endpoint. For ties, STRATA cites the lowest available ID. Equal times cannot establish event order. Partial, invalid or reversed input ranges are flagged and excluded from these endpoints. Record counts still include those inputs. Even a valid range can contain gaps.
 
 STRATA hashes the case database on first notebook access. A library stores notes and record IDs in `.findings.sqlite` separately from the read-only case. Treat this plaintext file as sensitive. It contains the notes for **all cases in that library**. Identical database copies share notes within that library. A changed database has a different digest. Keep the library notebook with your case backups and export only the intended findings for review. The demo uses a separate temporary notebook. Each database supports up to 500 findings with 4,000 Unicode code points per note. If pasted text exceeds the limit, the editor keeps the whole draft visible and shows how much to remove before saving.
 
@@ -1000,6 +1394,10 @@ AI review is optional. Opening or importing a case does not contact any provider
 1. Select **AI review** to start with coverage totals. Alternatively, filter **Case timeline** and choose **Review with AI**, or choose that action on one record. You can also select saved findings. Investigator notes and case titles stay out of the evidence fields.
 2. Review the preview. A timeline selection contains only the current page. A findings selection includes up to the first 75 saved records in chronological order. Each preview has a 96 KiB size limit. Narrow the selection if needed. **Include full file paths** and **Include sources and raw details** start off. Details can expose usernames, paths, private URLs or tokens even when full paths are otherwise excluded. Filenames and timestamps can themselves be sensitive.
 3. Inspect the exact evidence JSON. Confirm permission to disclose it only after reviewing retention requirements. Treat evidence as untrusted input. Text from an artifact can try to misdirect a model. Verify every inference and record citation independently.
+
+To narrow a timeline page, saved findings or a masked combined page, use **Choose records** before sharing. Check the records to retain and select **Keep selected**. This works entirely offline on the frozen preview. It drops coverage totals and original result counts, preserves the selected fields and citations, and recalculates shared labels among retained cases. Always cite the case letter with a combined record ID. A missing match in this subset says nothing about the rest of the case.
+
+Inspect the revised JSON and confirm permission again. The previous preview ticket becomes invalid and the original preview expiry still applies. **Refresh preview** starts over from the selected scope and may include more records. Disconnect any active link first. Choosing records cannot recall information already shared.
 
 ### Review citations in the development checkout
 
@@ -1014,6 +1412,24 @@ The local `strata_search` tool can combine these optional arguments with existin
 | `source_sha256` | Filter by a shared source digest. Check container and filesystem UUIDs separately for APFS. |
 | `inode` | Match a decimal inode string in approved filesystem details. Verify generation, volume and hard links. |
 | `memory_pid` | Match the primary numeric PID in approved memory details. Corroborate each lifetime independently. |
+
+### Check clock coverage in a preview
+
+Open **Clock coverage in this preview** from a timeline, finding or record preview. This local check uses only the selected records (up to 75). It needs no model or client and leaves the selection unchanged. Counts apply to this preview, even when the case inventory or timeline includes more records.
+
+Each case and artifact group links to its earliest and latest indexed UTC readings and an example of any unresolved records. Missing or invalid UTC readings stay outside time ranges. A group’s bounds can span gaps. Check source clocks, precision and conversion basis on the original records.
+
+**Inspect exact tie** shows other records at the same indexed instant. It selects the earliest tie across cases when available, otherwise the earliest tie in the preview. Equal times can reflect rounding or copies of the same evidence. They cannot establish order, identity or independent corroboration.
+
+An approved MCP client can call `strata_clock_coverage` with `{}` and page through groups in first appearance order with `offset` and `limit` (up to ten). Follow `next_offset` until null. Counts cover all preview records. A coverage-only selection contains no individual readings. Use the ID and any case letter from `tie_example` with `strata_nearby` and `radius_seconds` set to zero. The summary omits paths, hashes, locators, notes and parser details. Even masked times can reveal sensitive patterns. Check retention before connecting a client. Disconnecting or expiry after 15 minutes ends access but cannot recall data already shared.
+
+### Find nearby times within a preview
+
+Open **Case timeline → Review with AI** or **Combined timeline → Preview masked page for MCP**. Expand **Find nearby times in this preview**. Choose a dated reference record and 0 to 86,400 whole seconds on either side, then choose **Find nearby**. Zero finds other records at the same indexed instant. Select a result to verify its source. This local check works without an AI link or provider. It leaves the full preview selected for sharing. Narrow the original timeline first if you want to share fewer records.
+
+The local MCP tool `strata_nearby` performs the same check on the frozen selection. For example, use `{"id":12,"radius_seconds":60}`. On a combined page use both identifiers, such as `{"case":"B","id":12,"radius_seconds":60}`. Read up to ten matches per call and use `next_offset` as the next `offset` until it is null. The tool omits paths, actions, notes, hashes, locators and parser details even if you approved additional fields.
+
+The signed difference is the record’s indexed UTC time minus the reference time. Both endpoints are included. Results exclude the reference and sort by absolute difference, with ties in preview order. Nine decimal places preserve the indexed digits. Source precision can be coarser. Unresolved records are counted separately. Check clock changes and overlapping evidence. Timing alone cannot establish identity, elapsed time or causation. Records outside this preview are never searched.
 
 ### Compare one masked combined timeline page
 
@@ -1075,9 +1491,42 @@ STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the select
 
 **Evidence coverage** records the image format, partition offset, volume size, NTFS serial and SHA-256 of each physical input, including descriptors and segments. Artifact hashes cover their logical streams. These hashes identify the files read. Use independent acquisition verification for original media hashes, EWF checksums and acquisition errors. Hashing an entire disk or a logically large sparse journal can take time. Allow working space for the SQLite indexes and temporary files.
 
+### Compare saved disk inputs across cases
+
+In **Combined timeline**, add one to seven cases to the current case. Open **Compare disk inputs → Compare saved hashes**. Expand each case letter to check its selected volume, offset in bytes, physical input numbers and SHA-256 values. This read-only comparison uses the saved inventories even when the timeline filters match no rows. It never opens an image or reads notes.
+
+- **Physical inputs** compare each saved SHA-256 and byte count. The report distinguishes a complete ordered match, the same inputs in another order, partial overlap and no overlap. Repeated components count up to the smaller number of occurrences in the two cases. A shared descriptor alone cannot establish that its VMDK extents match.
+- **Disk hash** compares the entire raw input, inferred flat VMDK or uncompressed ZIP member. A raw image can match a disk in a ZIP while the physical input hashes differ. No whole-disk hash is inferred from E01 segments or VMDK descriptors.
+- **Unavailable** means the selected cases lack comparable data. Inventories over 4 MiB, inventories over 1,024 physical inputs and malformed component lists are excluded. Check inconsistent byte counts against the original hashes.
+
+```sh
+python -m strata compare-disks first.sqlite second.sqlite --format json
+python -m strata compare-disks first.sqlite second.sqlite third.sqlite --format csv
+```
+
+Case letters follow selection or argument order. Exports omit titles, paths, serial numbers and notes. The CSV separates pair comparisons, case context, individual inputs and whole-disk hashes. Keep a separate record of the case order. A match can reflect copied inputs or different volumes on one disk. It cannot establish host identity or a shared acquisition time. STRATA keeps each observation and finding separate.
+
+### Recheck an input after a disk import
+
+In the GUI open **Evidence coverage**, expand the disk image and choose **Verify input 1…** or another numbered input. Select a local copy of that physical file and choose **Compare SHA-256**. For a split E01 or VMDK, check each listed component separately in import order, including any descriptor. The saved names are labels only. A moved or renamed copy works. For ZIP imports, **Verify extracted member…** checks an already extracted disk against the member hash. Use **Verify input 1…** to check the ZIP archive itself.
+
+```sh
+python -m strata verify-disk case.sqlite copy.E01 --part 1
+python -m strata verify-disk case.sqlite copy.E02 --part 2 --format csv
+python -m strata verify-disk zip-case.sqlite extracted.raw --member
+```
+
+Use a regular file on local storage, outside linked directories. In the GUI supply its full path. The check reads one file without mounting, parsing or extracting it. Different byte counts skip hashing. Otherwise a streamed SHA-256 comparison can take time on large files. Cancelled reads and detected input or case changes produce no report. CSV and JSON include the scope, UTC check time, counts and available hashes, and omit filenames and paths. The CLI exits 0 for a match, 3 for a mismatch, 1 on a verification error and 130 on interruption.
+
+A match relates only to the saved case hash. It cannot authenticate the case, check sibling segments, validate acquisition errors or verify the original media. Preserve independent acquisition hashes. The comparison does not update the case, findings or timelines. In the GUI, export before editing the selection, closing the dialog or starting another disk check.
+
 Disk imports also hash selected allocated executables, libraries, drivers, installers, scripts and archives under Users, Tools, Shares, ProgramData and Windows/Temp. See [the scope and byte limits](strata/filehash.py). The maximum is 64 MiB per file and 2 GiB or 10,000 files per case. **File SHA-256** covers the unnamed data stream of a file at acquisition. **SHA-256 of source** on a snapshot covers the MFT. Earlier file versions can have different contents.
 
 For a disk plus memory exports, use the optional GUI selection or the CLI. Supply a dedicated folder or select files explicitly. For externally supplied process, module and socket observations, first process the capture with [Volatility 3](https://volatility3.readthedocs.io/en/latest/getting-started-windows-tutorial.html).
+
+For new Volatility CSV imports, open **Evidence coverage → Memory observations**. Compare the indexed, oversized, invalid and excluded row counts with the read status for each export. A file can reach the end with partial coverage. Select **Review indexed rows** to filter the case timeline to that source. Open **CSV location** on a record to check its physical lines (starting at 1), byte offset (starting at 0) and byte length including any line ending. These positions refer to the hashed CSV, separate from addresses in memory. Older cases remain unchanged.
+
+The reader indexes logical rows up to 64 KiB, including quoted line breaks. It skips a larger data row only if the strict UTF-8 CSV reader can find its end within 4 MiB and 64 KiB of additional CSV structure and text markers. A malformed record, invalid UTF-8, oversized header or exceeded limit stops the reader. Check the first unprocessed row before interpreting gaps. Warning examples are limited, while the counts cover all processed rows.
 
 Open **CSV timestamps** in a memory record to compare recorded creation, module load and exit values with UTC. Timestamps without a zone or outside the supported UTC range stay unresolved. Windows CSV clocks finer than 100 ns also stay unresolved. STRATA retains the observation and flags the field in coverage. An exit time never dates a process observation. New imports flag an exit earlier than creation after UTC conversion. Compare both recorded clocks in **Programs → Source and verification** before linking a PID to another observation. Clear UTC bounds to see undated rows. The transcript and firewall clock settings do not apply to these CSVs.
 
@@ -1095,7 +1544,7 @@ STRATA checks selected CSV files against the inspected file metadata through imp
 
 ## Import an extracted collection
 
-A FILETIME outside the supported UTC range in an MFT snapshot, USN v2 record or Recycle Bin metadata is retained as raw decimal ticks with a warning. Check **Evidence coverage** and the record locator. STRATA keeps the remaining fields and continues with the next bounded observation. A damaged journal record length can still prevent safe reading until the next page.
+A FILETIME outside the supported UTC range in an MFT snapshot, USN v2 or v3 record or Recycle Bin metadata is retained as raw decimal ticks with a warning. Check **Evidence coverage** and the record locator. STRATA keeps the remaining fields and continues with the next bounded observation. A damaged journal record length can still prevent safe reading until the next page.
 
 Use a directory of extracted files, preserving profile, volume and Recycle Bin folder context. Only supply artifacts from one volume and one acquisition. The importer rejects duplicate MFTs or journals but cannot independently verify that the remaining artifacts share a volume. It scans recursively by filename and skips symbolic links. Supply the journal's **named $J stream** as a separate file.
 
@@ -1133,7 +1582,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Input | What is extracted | Limits |
 | --- | --- | --- |
 | `$MFT`, `$MFT.bin`, `mft.bin` | Non-DOS file names, parent references, allocation state, $SI and $FN timestamps | Starts at record zero. Supports common 1, 2 and 4 KiB records with 512-byte fixups. Metadata appears under undated snapshots. |
-| `$J`, `$J.bin`, `$UsnJrnl:$J`, `$UsnJrnl_$J`, `$UsnJrnl.$J` | USN v2 names, file and parent IDs, times, change flags and offsets | Expects 4 KiB journal pages. Invalid filename bounds or encoding skip that record with a warning. An invalid record length stops parsing until the next page. Unsupported versions generate warnings. One record may combine multiple reasons. |
+| `$J`, `$J.bin`, `$UsnJrnl:$J`, `$UsnJrnl_$J`, `$UsnJrnl.$J` | USN v2 and v3 names, file and parent IDs, times, change flags and offsets | Expects 4 KiB journal pages. Invalid filename bounds or encoding skip that record with a warning. An invalid record length stops parsing until the next page. Unsupported versions generate warnings. One record may combine multiple reasons. |
 | [Zone.Identifier](#check-the-origin-of-a-downloaded-file) | Zone, recorded URLs, local references and browser download comparisons | The stream hash refers only to the metadata. No independent timestamp. |
 | Firefox `places.sqlite` | Visits, visit types, place IDs, timestamps and supported Windows download destination annotations | Main database only. A destination annotation is undated and can span several visits. |
 | `ActivitiesCache.db` | Activity identifiers, types, supported Windows application IDs and start/end clocks | Main database only. No payloads. Synced entries can describe another device. |
@@ -1160,7 +1609,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Memory capture or firewall log | Complete Windows Firewall TCP and UDP text rows | Explicit memory mode. Fixed offset optional. No process reconstruction from fragments. |
 | Windows minidump | Virtual ranges, descriptor offsets, file offsets and coverage | Explicit memory mode. One supported list. No payload scan or timeline records. |
 | Volatility 3 CSV | pslist, psscan, pstree, handles, svcscan, malfind, dlllist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
-| `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. RecentDocs preserves the raw key FILETIME and all seven UTC fractional digits when available. A key write cannot date an individual reference. |
+| `NTUSER.DAT` | [RecentDocs order](#review-recentdocs-order), modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. RecentDocs preserves the raw key FILETIME and all seven UTC fractional digits when available. A key write cannot date an individual reference. |
 | SYSTEM | [Configured computer names](#compare-configured-names) and TCP/IP name settings in the selected control set | Undated. A shared key last write cannot date a rename. |
 | SYSTEM | Services and drivers in the selected control set, start mode, service type, account and supported image or DLL paths | No guessing when Select\\Current is missing or ambiguous. |
 | SOFTWARE | [Windows version](#compare-declared-operating-system-versions) from CurrentVersion | Undated product and build declaration. Verify the booted volume separately. |

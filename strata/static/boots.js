@@ -13,6 +13,10 @@
   root.innerHTML=
     '<div class="heading"><h1>Boot activity</h1><div class="exports" id="bootExports" hidden>'+
       '<a id="bootCSV" download>Export CSV</a><a id="bootJSON" download>Export JSON</a></div></div>'+
+    '<section id="shutdownClocks" hidden aria-label="SYSTEM shutdown clocks">'+
+      '<div><strong id="shutdownCount"></strong>'+
+      '<p>All SYSTEM hives in this case. These values are separate from event filters and exports. Verify the host and shutdown independently.</p></div>'+
+      '<button id="shutdownReview">Review in case timeline</button></section>'+
     '<div id="bootAnchor" hidden><div class="bootAnchorHead">'+
       '<strong id="bootFocus" tabindex="-1"></strong><button id="bootClearAnchor">Clear selection</button></div>'+
       '<div id="bootContext"></div><p id="bootContextHint"></p></div>'+
@@ -31,6 +35,28 @@
   const rows=$("bootRows"), status=$("bootStatus"), notices=$("bootNotices"), error=$("bootError");
   const downloads=$("bootExports"), pager=$("bootPager");
   let scope="all", anchor=null, response=null, version=0, lookup=0, timer;
+
+  const shutdownKind="Windows shutdown clock";
+  function shutdownSummary(){
+    const sources=(info?.sources || []).filter(s=>s.kind===shutdownKind);
+    $("shutdownClocks").hidden=!sources.length;
+    if(!sources.length) return;
+    const total=sources.reduce((n,s)=>n+s.n,0);
+    const undated=sources.reduce((n,s)=>n+(s.undated || 0),0);
+    const issue=sources.some(s=>s.issues);
+    $("shutdownCount").textContent="Registry ShutdownTime · "+(total?num(total)+(total===1?" value":" values")+
+      (undated?" · "+num(undated)+" undated":""):"No values indexed")+(issue?" · Check Evidence coverage":"");
+    $("shutdownReview").hidden=!total;
+  }
+  $("shutdownReview").onclick=()=>{
+    initTimeline();
+    clearFilters();
+    $("kind").value=shutdownKind;
+    timelinePage();
+    const control=document.querySelector("#kind+.ftChoice") || $("kind");
+    control.focus({preventScroll:true});
+    control.scrollIntoView({block:"center"});
+  };
 
   function timestamp(value){
     if(!value) return '<span class="bootMissing">Time unavailable</span>';
@@ -132,6 +158,7 @@
     rows.setAttribute("aria-busy","true");
   }
   async function load(offset=0){
+    shutdownSummary();
     invalidate();
     const request=version, args={scope};
     try{

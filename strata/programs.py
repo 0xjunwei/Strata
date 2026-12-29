@@ -168,8 +168,8 @@ def _classify(row, *, service_field=None, task_target=None):
                 not program.casefold().endswith((".exe", ".com", ".lnk", ".bat", ".cmd", ".scr")) and
                 ("!" in program or program.startswith(("{", "UEME_", "Microsoft."))))):
         location_type = "Identifier"
-    category = SOURCES[source][1]
-    if category in ("Configuration", "Inventory"):
+    category = "Metadata" if action == "Prefetch record" else SOURCES[source][1]
+    if category in ("Configuration", "Inventory", "Metadata"):
         when = None
     view = _text(data.get("Registry view")) if kind in (*case.REGISTRY_SOURCES, case.USERASSIST) else None
     return (number, program, name, windows_key(name), location_type, source, category, when, identity,
@@ -245,6 +245,10 @@ def _index(db):
 
 def _coverage(db, idx):
     totals = dict(idx.execute("SELECT source,count(*) FROM program_index GROUP BY source"))
+    metadata, = idx.execute("SELECT count(*) FROM program_index WHERE source='Prefetch' AND action='Prefetch record'").fetchone()
+    categories = {}
+    if metadata:
+        categories["Prefetch"] = "Metadata" if metadata == totals["Prefetch"] else "Launch trace and metadata"
     inputs, issues, partial = Counter(), Counter(), Counter()
     recovery = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='registry_recovery'").fetchone()
     if recovery:
@@ -254,7 +258,7 @@ def _coverage(db, idx):
     for kind, count, warnings in db.execute("SELECT kind,count(*),SUM(issues) FROM sources GROUP BY kind"):
         inputs[kind] = count
         issues[kind] = warnings or 0
-    return [dict(source=source, category=category, kind=kind, n=totals.get(source, 0),
+    return [dict(source=source, category=categories.get(source, category), kind=kind, n=totals.get(source, 0),
                  inputs=inputs[kind], issues=issues[kind], partial=partial[kind])
             for source, (kind, category, _) in SOURCES.items()]
 
@@ -277,7 +281,7 @@ def _options(args):
             raise ValueError("Invalid program search.")
         if key == "source" and value not in SOURCES:
             raise ValueError("Invalid program source.")
-        if key == "category" and value not in {s[1] for s in SOURCES.values()}:
+        if key == "category" and value not in {s[1] for s in SOURCES.values()} | {"Metadata"}:
             raise ValueError("Invalid evidence type.")
         if key == "sort" and value not in ("name", "count", "latest"):
             raise ValueError("Invalid order.")
@@ -301,7 +305,11 @@ def _search(*values):
 
 def _where(idx, options, *, locations=False):
     terms, params = [], []
-    for key, field in (("category", "category"), ("source", "source"), ("program", "key"),
+    # Existing immutable indexes classified undated Prefetch metadata as a launch trace.
+    if "category" in options:
+        terms.append("(CASE WHEN source='Prefetch' AND action='Prefetch record' THEN 'Metadata' ELSE category END)=?")
+        params.append(options["category"])
+    for key, field in (("source", "source"), ("program", "key"),
                        ("location", "program")):
         if key in options and not (locations and key == "location"):
             terms.append(field + "=?")
@@ -355,6 +363,8 @@ def _records(idx, filters, offset=None):
     keys = [k[0] for k in cursor.description]
     for row in cursor:
         item = dict(zip(keys, row))
+        if item["source"] == "Prefetch" and item["action"] == "Prefetch record":
+            item["category"] = "Metadata"
         item["meaning"] = _meaning(item)
         yield item
 
@@ -407,6 +417,12 @@ def _cited(db, observations, *, export=False):
         for item in batch:
             e = evidence[item["id"]]
             item.update(artifact_path=e["source"], locator=e["locator"], sha256=e["sha256"])
+            if e["kind"] == case.PREFETCH:
+                fields = case.prefetch.citation(e["kind"], e["details"])
+                if fields.get("FILETIME status") == "Outside supported UTC range":
+                    item["meaning"] = f"Slot {fields['Run slot']} has an out-of-range FILETIME. No UTC time assigned."
+                if not export:
+                    item["event"] = fields
             if e["kind"] == case.MEMORY:
                 clocks = memory.clock_citation(e["details"])
                 if warning := clocks.get("Lifetime warning"):

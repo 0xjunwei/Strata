@@ -12,19 +12,123 @@ const findingTools = (() => {
   const current=id=>data?.findings.find(item=>item.record.id===id);
   const record=item=>({...item.record,details:JSON.stringify(item.record.details)});
 
+  let exporting=false, stale=false;
+  const picked=new Set();
   $("notebook").innerHTML=
-    '<div class="heading"><h1>Findings</h1><div class="exports" id="findingExports" hidden>'+
-      '<a href="findings.html" download="STRATA-findings.html">HTML report</a>'+
-      '<a href="findings.json" download="STRATA-findings.json">Export JSON</a></div></div>'+
+    '<div class="heading"><h1>Findings</h1><strong id="findingCount" tabindex="-1"></strong></div>'+
     '<div id="findingStatus" role="status"></div>'+
     '<div id="findingBody" hidden>'+
-      '<div class="findingSummary"><strong id="findingCount" tabindex="-1"></strong><p id="findingStorage"></p></div>'+
+      '<section id="findingExports" aria-label="Export findings" hidden>'+
+        '<fieldset><legend>Export scope</legend>'+
+          '<label><input type="radio" name="findingScope" value="all" checked> All saved findings</label>'+
+          '<label><input type="radio" name="findingScope" value="selected" id="pickFindings"> Choose records</label>'+
+        '</fieldset>'+
+        '<div class="findingButtons">'+
+          '<span id="pickedCount" role="status"></span>'+
+          '<button type="button" id="pickAll" hidden>Select all</button>'+
+          '<button type="button" id="pickNone" hidden>Clear selection</button>'+
+          '<button type="button" data-fmt="html">HTML report</button>'+
+          '<button type="button" data-fmt="csv">Export CSV</button>'+
+          '<button type="button" data-fmt="json">Export JSON</button>'+
+        '</div>'+
+        '<p id="findingDisclosure"></p>'+
+        '<div id="exportNotice" role="status"></div>'+
+        '<button type="button" id="reloadFindings" hidden>Reload findings</button>'+
+      '</section>'+
+      '<p id="findingStorage"></p>'+
       '<div class="panel" id="findingList"></div>'+
       '<p class="note" id="findingFoot"></p>'+
     '</div>';
 
+  const choosing=()=>$("pickFindings").checked;
+  const formats=$("findingExports").querySelectorAll("[data-fmt]");
+  function refreshScope(){
+    const selected=choosing(), total=data.findings.length, count=selected?picked.size:total;
+    $("pickedCount").textContent=num(count)+" of "+num(total)+" included";
+    $("pickAll").hidden=$("pickNone").hidden=!selected;
+    $("findingDisclosure").textContent=(selected?
+      "Selected records and notes only. Case title and inventory omitted. This selection applies only to these downloads. ":
+      "HTML and JSON include the case title and full evidence coverage. CSV includes records and notes only. ")+
+      "Files may contain sensitive paths and parser details.";
+    $("reloadFindings").hidden=!stale;
+    for(const button of formats) button.disabled=!count || stale || exporting;
+    for(const control of $("findingExports").querySelectorAll("input,#pickAll,#pickNone"))
+      control.disabled=exporting;
+    for(const input of $("findingList").querySelectorAll("[data-pick]")){
+      input.disabled=exporting;
+      input.parentElement.hidden=!selected;
+      input.checked=picked.has(Number(input.dataset.pick));
+    }
+  }
+  function changeScope(){
+    if(!stale && !exporting) $("exportNotice").textContent="";
+    refreshScope();
+  }
+  $("findingExports").onchange=changeScope;
+  $("findingList").onchange=event=>{
+    const input=event.target;
+    if(input.dataset.pick==null) return;
+    const i=Number(input.dataset.pick);
+    if(input.checked) picked.add(i);
+    else picked.delete(i);
+    changeScope();
+  };
+  $("pickAll").onclick=()=>{
+    data.findings.forEach((_,i)=>picked.add(i));
+    changeScope();
+  };
+  $("pickNone").onclick=()=>{
+    picked.clear();
+    changeScope();
+  };
+  $("reloadFindings").onclick=async()=>{
+    await tab.onclick();
+    if(!$("notebook").hidden && !$("findingCount").hidden) $("findingCount").focus();
+  };
+  for(const button of formats) button.onclick=async()=>{
+    if(pending || exporting || stale || (choosing() && !picked.size)) return;
+    const format=button.dataset.fmt, reviewed=data.revision;
+    const selection=choosing()?[...picked]:"all";
+    exporting=true;
+    refreshScope();
+    $("exportNotice").textContent="Preparing download…";
+    try {
+      const response=await fetch("findings",{
+        method:"POST",headers:{"Content-Type":"application/json","X-STRATA":"1"},
+        body:JSON.stringify({action:"export",format,reviewed,selection})
+      });
+      if(response.status===409){
+        stale=true;
+        $("exportNotice").textContent="The case or findings changed. Reload and review the selection again.";
+        return;
+      }
+      if(!response.ok) throw new Error();
+      const file=await response.blob();
+      if(data.revision!==reviewed || pending){
+        $("exportNotice").textContent="Findings changed. Check your selection and export again.";
+        return;
+      }
+      const link=document.createElement("a"), url=URL.createObjectURL(file);
+      link.href=url;
+      link.download="STRATA-findings."+format;
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      const n=selection==="all"?data.findings.length:selection.length;
+      $("exportNotice").textContent=format.toUpperCase()+" download started for "+num(n)+(n===1?" finding.":" findings.");
+    }catch{
+      $("exportNotice").textContent="Could not download findings. Check the case and try again.";
+    }finally{
+      exporting=false;
+      refreshScope();
+      if(document.activeElement===document.body && !$("notebook").hidden && !$("record").open)
+        (stale?$("reloadFindings"):button).focus();
+    }
+  };
+
   function render(){
     const count=data.findings.length;
+    stale=false;
+    $("findingCount").hidden=false;
     $("findingStatus").textContent="";
     $("findingBody").hidden=false;
     $("findingExports").hidden=!count;
@@ -32,7 +136,9 @@ const findingTools = (() => {
     $("findingStorage").textContent=storage();
     $("findingList").innerHTML=data.findings.map((item,i)=>{
       const e=record(item);
-      return '<article class="findingRow"><div class="findingMeta"><span class="tag">'+esc(e.kind)+
+      return '<article class="findingRow"><div class="findingMeta">'+
+        '<label class="pickFinding" hidden><input type="checkbox" data-pick="'+i+'" aria-label="Include record '+esc(e.id)+'">Include</label>'+
+        '<span class="tag">'+esc(e.kind)+
         '</span>'+(e.time?'<time>'+reviewTime(e.time)+'</time>':'<span>Undated record</span>')+
         '<span>Record #'+esc(e.id)+'</span></div>'+
         '<button class="findingEvidence" data-open="'+i+'">'+eventLabel(e,true)+'</button>'+
@@ -42,8 +148,8 @@ const findingTools = (() => {
         '<button class="findingRemove" data-remove="'+i+'">Remove</button></div></article>';
     }).join("") || '<div class="empty"><strong>No saved findings</strong>'+
       '<p>Open any record in File history or Case timeline, then choose Bookmark or add note.</p></div>';
-    $("findingFoot").textContent=(count?"Reports include all saved findings, notes and evidence coverage. ":"")+
-      "Case SHA-256 · "+data.case_sha256;
+    $("findingFoot").textContent="Case SHA-256 · "+data.case_sha256;
+    refreshScope();
   }
 
   async function post(change){
@@ -79,6 +185,10 @@ const findingTools = (() => {
       // Escape may already have returned focus while the request was pending.
       const active=$("findingList").querySelector("button:focus");
       const restore=active && returnFocus(active);
+      const reset=data && result.revision!==data.revision;
+      const lost=reset && choosing() && picked.size;
+      if(reset) picked.clear();
+      $("exportNotice").textContent=lost?"Findings changed. Choose the records to include again.":"";
       data=result;
       render();
       restore?.();
@@ -89,7 +199,7 @@ const findingTools = (() => {
   tab.hidden=false;
   tab.onclick=async()=>{
     page("findings");
-    $("findingBody").hidden=$("findingExports").hidden=true;
+    $("findingCount").hidden=$("findingBody").hidden=$("findingExports").hidden=true;
     $("findingStatus").textContent=loading();
     try { await load(); }
     catch { $("findingStatus").textContent="Could not load the notebook. Check access to the case and library, then select Findings again."; }

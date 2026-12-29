@@ -35,6 +35,7 @@
 .mergeFields {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px 16px}
 #combinedForm>.mergeFields {grid-template-columns:1fr 1.3fr 1.2fr 1fr 1.45fr 1.45fr}
 #combinedMore {margin-top:3px}
+#combinedMore .journalFileID {grid-column:1/-1;max-width:440px}
 #combinedMore p {margin:8px 0 18px}
 .mergeRun {margin:2px 0 18px}
 .mergeRun p {flex:1 1 300px}
@@ -42,6 +43,15 @@
 .mergeBar:not(:has(#combinedStatus:empty)) {margin:16px 0 4px}
 #combinedStatus {font-size:14px;font-weight:560;overflow-wrap:anywhere;scroll-margin-top:calc(var(--bar) + 16px)}
 #combinedNotice {margin-bottom:17px}
+#sourceMatchSummary {margin:12px 0;padding:12px 15px;background:#eff5fb;border-left:3px solid #386789;
+  color:#294a67;line-height:1.55;font-size:13px;overflow-wrap:anywhere}
+#sourceMatchSummary strong {display:block;font-size:14px;color:#14385b}
+#sourceMatchSummary p {margin:4px 0 0}
+.mergeClock {display:block;margin-top:7px;padding:7px 10px;background:#eff5fb;color:#294a67;
+  border-left:3px solid #547797;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.mergeClock span {display:block;font-size:12px}
+.mergeShared {display:block;width:fit-content;max-width:100%;margin-top:6px;padding:3px 7px;border-radius:4px;
+  font-size:12px;line-height:1.5;font-weight:600;color:#72460e;background:#fff2dc;overflow-wrap:anywhere}
 #combinedRows h2 {margin:12px 0 0;padding:8px 13px;background:var(--soft);font-weight:590;letter-spacing:normal;font-size:13px;color:#364e64;border-radius:6px}
 #combinedRows details {border-bottom:1px solid var(--line);scroll-margin-top:calc(var(--bar) + 12px)}
 #combinedRows summary {padding:13px;list-style:none;display:grid;grid-template-columns:137px minmax(115px,.7fr) minmax(0,2fr) minmax(108px,.56fr) 12px;gap:15px;align-items:baseline;overflow-wrap:anywhere}
@@ -92,11 +102,16 @@
   #combinedRows .mergeCase {grid-area:2/1/3/-1}
   #combinedForm>.mergeFields {grid-template-columns:1fr 1fr;gap:10px}
   #combinedForm>.mergeFields label:nth-child(n+5),.mergePick label,#combinedView #combinedPath {grid-column:1/-1;flex-basis:100%}
+  #combinedMore .sourceMatchChoice {grid-column:1/-1}
   #combinedView .mergeRun p {flex-basis:100%}
   .mergeEvidence .recordGroup dl>div {grid-template-columns:minmax(0,1fr);gap:3px;padding:9px 0}
   #combinedView :is(input,select,.ftChoice) {padding-inline:7px}
   #combinedView .mergeRun {margin-bottom:10px}
   #combinedView .mergePick button {padding-block:4px}
+}
+
+@container (max-width:400px){
+  #combinedForm .mergeFields {grid-template-columns:minmax(0,1fr);gap:10px}
 }
 
 /* Investigation controls share the case picker but have independent results. */
@@ -117,9 +132,14 @@
 #investigation :focus-visible {outline:3px solid #326a9e;outline-offset:2px}
 #traceStatus {font-weight:550;color:#294a68}
 #traceReport .exports {margin-block:10px;flex-wrap:wrap}
-#traceCoverage {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
-#traceFlows article {padding-block:12px;border-block-start:1px solid var(--line);overflow-wrap:anywhere}
-#traceFlows>div {max-height:48vh;overflow:auto}
+#traceCoverage .inodeTotals {font-weight:600;color:#234663}
+#traceCoverage {margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
+#traceFlows>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:10px;max-height:52vh;overflow:auto}
+#traceFlows article {min-width:0;padding:12px;border:1px solid var(--line);background:white;border-radius:7px;overflow-wrap:anywhere}
+#traceFlows article p {margin:5px 0}
+#traceFlows article>span {display:block;margin-top:6px;font-weight:550}
+#traceFlows article time {display:block;width:auto;font:12.5px/1.5 var(--mono);color:#34536e}
+#traceFlows article .flowUnknown {color:#913914;font-weight:550}
 #traceCoverage section,#traceRows article {min-width:0;border-radius:7px;padding:14px;border:1px solid var(--line);background:white}
 #traceCoverage summary {padding-bottom:2px}
 #traceCoverage .warning {color:#913914}
@@ -142,4 +162,62 @@
   #traceRows time {flex-basis:100%}
   #traceRows .reviewSource dl {display:block}
   #traceRows .reviewSource dd {margin:3px 0 10px}
+}
+
+/* Selected clock readings belong only to the reviewed combined timeline. */
+.mergeActions,#combinedTimes :is(.compareHeading,.compareExports,article>div) {
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px
+}
+#combinedView .mergeActions button {margin:0}
+#combinedView .mergeActions button:first-child {padding-left:0}
+#combinedView button[data-compare-time],#combinedTimes button {background:white;border:1px solid #b4c7da;border-radius:5px}
+#combinedView button[data-compare-time][aria-pressed=true] {background:#1b476e;color:#fff}
+#combinedTimes {margin:16px 0 22px;padding:16px;background:#edf3f9;border:1px solid #c3d3e2;border-radius:7px;
+  scroll-margin-top:calc(var(--bar) + 12px);overflow-wrap:anywhere;color:var(--ink)}
+#combinedTimes h2 {font-size:16px;font-weight:620;margin:0 auto 0 0;letter-spacing:normal}
+#combinedTimes .compareResult {margin:12px 0 6px;font-size:14px}
+#combinedTimes .compareResult strong {font:600 14px/1.55 var(--mono);color:#193d62}
+#combinedTimes p {margin:6px 0;color:#425c77}
+#combinedTimes .compareWarning {padding:7px 10px;border-left:3px solid #c98831;background:#fff7e9;color:#644017}
+.compareCards {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.compareCards article {min-width:0;background:white;border:1px solid #d4e0ec;border-radius:6px;padding:10px 14px}
+.compareCards article>div {justify-content:space-between;margin-bottom:6px}
+.compareCards code,.compareCards dd {font:12.5px/1.55 var(--mono);white-space:pre-wrap;color:#193d62}
+.compareCards code {display:block}
+.compareCards details {margin-top:8px;border-top:1px solid #dee7f0}
+.compareCards summary {color:#174a77;padding:9px 0 3px;cursor:pointer;font-weight:580;min-height:36px}
+.compareCards dl {margin:8px 0 0;grid-template-columns:34% minmax(0,1fr);gap:10px 14px;align-items:baseline}
+.compareCards dt {font-weight:600;font-size:12px;color:#455e77}
+.compareCards dd {margin:0}
+.compareExports {margin:10px 0 4px}
+#combinedTimes :focus-visible,.mergeActions button:focus-visible {outline:2px solid #24619e;outline-offset:2px}
+@container (max-width:680px){
+  .compareCards {grid-template-columns:minmax(0,1fr)}
+  #combinedTimes {padding:12px}
+  #combinedTimes h2 {flex-basis:100%}
+  .compareCards article {padding:8px 10px}
+}
+@container (max-width:400px){
+  .compareCards dl {display:block}
+  .compareCards dd {margin:2px 0 10px}
+}
+
+/* Saved disk comparison is independent of the timeline result page. */
+#diskComparison {margin:14px 0;border:1px solid var(--line);border-radius:9px;background:#f5f8fb;
+  padding:0 14px;min-width:0;overflow-wrap:anywhere}
+#diskComparison summary {display:flex;justify-content:space-between;gap:10px;line-height:1.5}
+#diskComparison[open] {padding-bottom:14px}
+#diskComparison .diskActions {display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 0}
+#diskComparison .exports {flex-wrap:wrap}
+#diskComparison #diskCompare {background:#214f79;color:white;border-radius:6px}
+#diskCompareStatus:not(:empty) {margin:12px 0;scroll-margin-block:80px}
+#diskPairs article {display:grid;grid-template-columns:65px minmax(0,1.3fr) minmax(0,1fr);gap:10px;
+  background:white;padding:12px;border:1px solid var(--line);border-radius:6px;margin-bottom:7px}
+#diskPairs>p {margin:12px 0}
+#diskPairs details {border-top:1px solid var(--line)}
+#diskPairs details>div {margin:10px 0;background:white;padding:10px;border-radius:5px}
+#diskPairs code {display:block;font:12px/1.55 var(--mono);user-select:text;margin-top:4px}
+@container (max-width:700px){
+  #diskPairs article {grid-template-columns:minmax(0,1fr);gap:5px}
+  #diskComparison {padding-inline:10px}
 }

@@ -28,11 +28,57 @@ INSTALL = {"displayName": "Example Tools", "displayVersion": "2.1", "processName
 HISTORY = plistlib.dumps([INSTALL], fmt=plistlib.FMT_BINARY)
 
 
+JOURNAL = (b"__REALTIME_TIMESTAMP=1735689600123456\n__MONOTONIC_TIMESTAMP=123456\n"
+           b"_SOURCE_REALTIME_TIMESTAMP=1735689600123450\n_BOOT_ID=00112233445566778899aabbccddeeff\n"
+           b"_TRANSPORT=journal\n_SYSTEMD_UNIT=example.service\nMESSAGE=OMIT_TOKEN\n\n"
+           b"_SYSTEMD_UNIT=example.service\n__MONOTONIC_TIMESTAMP=987654\n_CMDLINE=OMIT_TOKEN\n\n")
+
+
+JOURNAL_BOOT = "0123456789abcdef0123456789abcdef"
+
+
+def journal_reading(reception, monotonic, boot=JOURNAL_BOOT):
+    fields = [("_BOOT_ID", boot), ("__REALTIME_TIMESTAMP", reception), ("__MONOTONIC_TIMESTAMP", monotonic)]
+    return ("".join(f"{key}={value}\n" for key, value in fields if value is not None)
+            + "MESSAGE=OMIT_TOKEN\n\n").encode("ascii")
+
+
+JOURNAL_CLOCKS = (journal_reading(1735689600123456, 1_000_000)
+                  + journal_reading(1735689604123457, 2_000_000)
+                  + journal_reading(1735689603123456, 3_000_001)
+                  + journal_reading(None, 4_000_000))
+
+
 def put(root, name, data):
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return path
+
+
+def lastlog2(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            PRAGMA page_size=512;
+            CREATE TABLE Lastlog2(Name TEXT PRIMARY KEY, Time INTEGER, TTY TEXT, RemoteHost TEXT, Service TEXT);
+            INSERT INTO Lastlog2(rowid, Name, Time, TTY, RemoteHost, Service) VALUES
+                (23, 'Vale', 2147483648, 'pts/9', '2001:db8::27', 'sshd');
+            CREATE TABLE unrelated(data TEXT);
+            INSERT INTO unrelated VALUES('OMIT_TOKEN');
+        """)
+
+
+def tcc(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA page_size=512")
+        db.execute("""CREATE TABLE access(service TEXT, client TEXT, client_type INTEGER,
+                   auth_value INTEGER, auth_reason INTEGER, last_modified INTEGER,
+                   csreq BLOB, indirect_object_identifier TEXT)""")
+        db.executemany("INSERT INTO access VALUES (?,?,?,?,?,?,?,?)", [
+            ("kTCCServiceCamera", "org.example.viewer", 0, 2, 2, 1735689600, b"OMIT_TOKEN", "OMIT_TOKEN"),
+            ("kTCCServiceMicrophone", "/synthetic/OMIT_TOKEN", 1, 0, 4, 0, None, None)])
 
 
 def safari(path):
@@ -52,19 +98,41 @@ def safari(path):
             """)
 
 
+AUDIT = (b'type=EXECVE msg=audit(1735689600.016:71): argc=1 a0="OMIT_TOKEN"\r\n'
+         b'node=lab-a type=USER_AUTH msg=audit(1735689600.017:72): pid=31 uid=0 auid=4294967295 ses=4294967295 '
+         b'msg=\'op=PAM:authentication acct="Brook" exe="/OMIT_TOKEN" addr=192.0.2.41 terminal=ssh res=failed\'\r\n'
+         b'type=USER_LOGIN msg=audit(1735689601.820:73): pid=31 uid=0 auid=1002 ses=8 '
+         b'msg=\'op=login id=1002 exe="/OMIT_TOKEN" hostname=? addr=2001:db8::41 res=success\'\x1dUID="OMIT_TOKEN"\n')
+
+
+SAFARI_DOWNLOADS = plistlib.dumps({"DownloadHistory": [
+    {"DownloadEntryURL": "https://files.example/OMIT_TOKEN?code=OMIT_TOKEN",
+     "DownloadEntryPath": "/OMIT_TOKEN/Review.zip", "DownloadEntryBookmarkBlob": b"OMIT_TOKEN",
+     "DownloadEntryDateAddedKey": datetime(2025, 1, 2, 11, 22, 30, 125000),
+     "DownloadEntryDateFinishedKey": datetime(2025, 1, 2, 11, 22, 35),
+     "DownloadEntryProgressBytesSoFar": 2048, "DownloadEntryProgressTotalToLoad": 2048},
+    {"DownloadEntryURL": "https://[2001:db8::42]/OMIT_TOKEN", "DownloadEntryProgressTotalToLoad": -1}
+]}, fmt=plistlib.FMT_BINARY)
+
+
 def fixtures(root):
     linux, mac = root / "linux", root / "mac"
+    put(linux, "journal.export", JOURNAL)
+    put(linux, "etc/timezone", b"Asia/Kathmandu\n")
     put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")
     put(mac, "Library/Preferences/SystemConfiguration/preferences.plist", plistlib.dumps({
         "System": {"System": {"ComputerName": "Lab Desk", "HostName": "lab-node.example"},
                    "Network": {"HostNames": {"LocalHostName": "Lab-Desk"}}},
         "NetworkServices": {"Ignored": "OMIT_TOKEN"}}, fmt=plistlib.FMT_BINARY))
+    tcc(mac / "Library/Application Support/com.apple.TCC/TCC.db")
     safari(mac / "Library/Safari/History.db")
+    put(mac, "Library/Safari/Downloads.plist", SAFARI_DOWNLOADS)
     put(linux, "usr/lib/os-release", b'NAME="Example Linux"\r\nID=example\r\nVERSION_ID="12.1"\r\n')
     put(mac, "System/Library/CoreServices/SystemVersion.plist", plistlib.dumps(
         {"ProductName": "Example OS", "ProductVersion": "14.2", "ProductBuildVersion": "23X001"},
         fmt=plistlib.FMT_BINARY))
     put(linux, "var/log/dpkg.log.1", DPKG)
+    put(linux, "var/log/audit/audit.log", AUDIT)
     put(mac, "Library/Receipts/InstallHistory.plist", HISTORY)
     put(linux, "var/log/auth.log", (
         b"2025-01-02T00:15:01.1234567+05:45 lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2: OMIT_TOKEN\r\n"
@@ -80,6 +148,7 @@ def fixtures(root):
     struct.pack_into("<ii", raw, 340, 1735756204, 456)
     put(linux, "var/log/wtmp", raw)
     put(linux, "var/log/lastlog", bytes(292*42) + struct.pack("<I32s256s", 1735756204, b"pts/1", b"192.0.2.25"))
+    lastlog2(linux / "var/lib/lastlog/lastlog2.db")
     put(mac, "Library/LaunchAgents/org.example.demo.plist", plistlib.dumps(
         {"Label": "org.example.demo", "RunAtLoad": True, "UserName": "River",
          "ProgramArguments": ["/opt/demo", "OMIT_TOKEN"], "EnvironmentVariables": {"X": "OMIT_TOKEN"}},
@@ -91,8 +160,9 @@ def fixtures(root):
         db.executescript("""
             CREATE TABLE LSQuarantineEvent(LSQuarantineEventIdentifier,LSQuarantineTimeStamp,
                 LSQuarantineAgentName, LSQuarantineAgentBundleIdentifier, LSQuarantineTypeNumber,
-                LSQuarantineDataURLString);
-            INSERT INTO LSQuarantineEvent VALUES('test-1',757382400.125,'Example','org.example.agent',3,'OMIT_TOKEN');
-            INSERT INTO LSQuarantineEvent VALUES('test-2',NULL,'Other',NULL,1,'OMIT_TOKEN');
+                LSQuarantineDataURLString,LSQuarantineOriginURLString);
+            INSERT INTO LSQuarantineEvent VALUES('test-1',757382400.125,'Example','org.example.agent',3,
+                'https://[2001:db8::42]/OMIT_TOKEN','https://OMIT_TOKEN@Archive.Example:8443/OMIT_TOKEN');
+            INSERT INTO LSQuarantineEvent VALUES('test-2',NULL,'Other',NULL,1,'file:///OMIT_TOKEN',NULL);
             """)
     return linux, mac

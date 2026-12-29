@@ -8,18 +8,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import bridge, case, connections, indicators, jobs, leads, lineage, notebook, relationships, report, timeline
+from . import bridge, case, connections, indicators, jobs, leads, lineage, notebook, relationships, timeline
 from .assistant import Assistant
-from . import programs, tasks
+from . import finding_export, programs, tasks
 from .manager import readonly
 
 STATIC = Path(__file__).with_name("static")
-STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json",
+STRICT_REVIEW_ROUTES = ("memory-gaps", "memory-gaps.csv", "memory-gaps.json",
+                        "boots", "boots.csv", "boots.json",
                         "sessions", "sessions.csv", "sessions.json",
                         "pids", "pids.csv", "pids.json", "navigation", "origins", "zone-groups", "link-groups")
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
+        "disk-check.js": ("disk-check.js", "text/javascript"),
         "memory-map.js": ("memory-map.js", "text/javascript"),
+        "capture-check.js": ("capture-check.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
         "bench.css": ("bench.css", "text/css"),
         "choices.js": ("choices.js", "text/javascript"),
@@ -57,6 +60,7 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "relationships.js": ("relationships.js", "text/javascript"),
         "relationships.css": ("relationships.css", "text/css"),
         "investigation.js": ("investigation.js", "text/javascript"),
+        "time-comparison.js": ("time-comparison.js", "text/javascript"),
         "combined.js": ("combined.js", "text/javascript"),
         "combined.css": ("combined.css", "text/css"),
         "timeline.js": ("timeline.js", "text/javascript"),
@@ -75,12 +79,19 @@ HOME = {"strata.svg": VIEW["strata.svg"],
 
 def query(db, route, args):
     offset = max(0, int(args.get("offset", 0)))
+    if route == "memory-gaps":
+        return case.memory_layout.gaps(db, args)
     if route == "memory-map":
         if args.get("all") == "1":
             return case.memory_layout.page(db, limit=case.memory_layout.LIMIT)
         return case.memory_layout.page(db, offset)
     if route == "summary":
-        return case.summary(db)
+        data = case.summary(db)
+        for source in data["sources"]:
+            # Match timeline IDs without rounding SQLite integers in a browser.
+            if type(source["id"]) is int and source["id"] >= 2**53:
+                source["id"] = str(source["id"])
+        return data
     if route == "files":
         return case.search(db, args.get("q", ""), offset)
     if route == "histogram":
@@ -146,7 +157,7 @@ def server(path=None, port=0, *, manager=None):
     if manager:
         assistant = Assistant()
         explorer = relationships.Explorer()
-        reviews = {name: jobs.Searches() for name in ("indicators", "leads", "investigation")}
+        reviews = {name: jobs.Searches() for name in ("indicators", "leads", "investigation", "capture-check", "disk-check")}
         library = notebook.Notebook(manager.library)
         demo = notebook.Notebook(Path(manager.temp.name))
 
@@ -272,7 +283,7 @@ def server(path=None, port=0, *, manager=None):
                     filename, mime = assets[route]
                     return self.respond((STATIC / filename).read_bytes(), mime)
                 if manager and source and route == "findings":
-                    return self.respond(book(source).list(source))
+                    return self.respond(finding_export.reviewed(book(source).list(source)))
                 if manager and source and route == "partners":
                     return self.respond([r for r in manager.recent() if r["path"] != str(source)])
                 if manager and source and route in ("relationships.json", "relationships.html"):
@@ -288,13 +299,22 @@ def server(path=None, port=0, *, manager=None):
                         body = json.dumps(data, indent=2).encode("utf-8")
                     return self.download((body,), route)
                 if manager and source and route in ("indicators.json", "indicators.html", "leads.json", "leads.html",
-                                                       "investigation.json", "investigation.csv"):
+                                                       "investigation.json", "investigation.csv",
+                                                       "capture-check.json", "capture-check.csv",
+                                                       "disk-check.json", "disk-check.csv"):
+
                     kind = route.split(".")[0]
                     params = parse_qs(urlsplit(self.path).query, max_num_fields=1)
                     try:
                         data = reviews[kind].report(match[1], params["job"][0])
                     except ValueError as error:
                         return self.respond({"error": str(error)}, status=409)
+                    if kind == "capture-check":
+                        from . import capture_check
+                        return self.download((capture_check.export(data, route.split(".")[1]),), route)
+                    if kind == "disk-check":
+                        from . import disk_check
+                        return self.download((disk_check.export(data, route.split(".")[1]),), route)
                     if route == "investigation.csv":
                         from .investigation import export_csv
                         return self.download((export_csv(data),), route)
@@ -305,7 +325,8 @@ def server(path=None, port=0, *, manager=None):
                     else:
                         body = json.dumps(data, indent=2).encode("utf-8")
                     return self.download((body,), route)
-                if manager and source and route in ("combined", "combined.csv", "combined.json"):
+                if manager and source and route in ("combined", "combined.csv", "combined.json",
+                                                     "disk-comparison", "disk-comparison.csv", "disk-comparison.json"):
                     from . import combined
                     try:
                         params = parse_qs(urlsplit(self.path).query, max_num_fields=28,
@@ -317,6 +338,17 @@ def server(path=None, port=0, *, manager=None):
                         with manager.lock:
                             paths = [source] + [manager.views[token] for token in tokens]
                         args = {k: v[0] for k, v in params.items()}
+                        if route.startswith("disk-comparison"):
+                            from . import disk_compare
+                            preview = route == "disk-comparison"
+                            if set(args) != (set() if preview else {"reviewed"}):
+                                raise ValueError("Compare the selected disk inventories before exporting.")
+                            result = disk_compare.compare(paths)
+                            if preview:
+                                return self.respond(result)
+                            if args["reviewed"] != result["fingerprint"]:
+                                raise ValueError("Case selection changed. Compare the inputs again.")
+                            return self.download((disk_compare.export(result, route.split(".")[1]),), route)
                         if route == "combined":
                             return self.respond(combined.page(paths, args, book))
                         fingerprint = args.pop("reviewed", None)
@@ -345,10 +377,6 @@ def server(path=None, port=0, *, manager=None):
                     else:
                         body = json.dumps(data, indent=2).encode()
                     return self.download((body,), route)
-                if manager and source and route in ("findings.html", "findings.json"):
-                    data = book(source).report(source)
-                    body = report.render(data) if route.endswith(".html") else json.dumps(data, indent=2).encode()
-                    return self.download((body,), route)
                 if not source or route not in ("summary", "memory-map", "files", "history", "related", "timeline", "lineage", "file", "record",
                                                "folder-coverage.csv", "folder-coverage.json",
                                                "memory-map.csv", "memory-map.json", "timeline.csv", "timeline.json", "histogram",
@@ -369,9 +397,12 @@ def server(path=None, port=0, *, manager=None):
                 if strict and any(not v[0].strip() for v in values.values()):
                     raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items()
-                        if v[0] or k in ("log_source", "history_source", "history_change", "zone_id",
-                                        "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer")}
+                        if v[0] or k in ("source_id", "log_source", "history_source", "history_change", "zone_id",
+                                        "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer", "host_label")}
                 with closing(readonly(source)) as db:
+                    if route in ("memory-gaps.csv", "memory-gaps.json"):
+                        payload = case.memory_layout.export_gaps(db, args, route.split(".")[1])
+                        return self.download((payload,), route)
                     if route in ("folder-coverage.csv", "folder-coverage.json"):
                         from . import folder_coverage
                         if values:
@@ -418,7 +449,7 @@ def server(path=None, port=0, *, manager=None):
                 return self.mcp()
             try:
                 route = self.route()
-                match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(findings|indicators|leads|investigation|relationships|assistant/[a-z]+)", route)
+                match = re.fullmatch(r"view/([A-Za-z0-9_-]+)/(findings|indicators|leads|investigation|capture-check|disk-check|relationships|assistant/[a-z]+)", route)
                 if not manager or not (match or route.startswith("api/")):
                     raise PermissionError
                 # JSON + a custom header disallow cross-site form submissions.
@@ -447,6 +478,24 @@ def server(path=None, port=0, *, manager=None):
                         searches = reviews[operation]
                         if args["action"] != "start":
                             return self.respond(searches.action(view, args["job"], args["action"]))
+                        if operation == "capture-check":
+                            from . import capture_check
+                            if (set(args) not in ({"action", "capture"}, {"action", "capture", "selection"})
+                                    or not isinstance(args["capture"], str)
+                                    or not Path(args["capture"]).is_absolute()):
+                                raise ValueError("Choose a local capture with a full path.")
+                            if "selection" in args:
+                                capture_check.validate_selection(args["selection"])
+                            return self.respond(searches.start(view, capture_check.verify, source, args["capture"],
+                                                               args.get("selection")))
+                        if operation == "disk-check":
+                            from . import disk_check
+                            if (set(args) != {"action", "file", "part", "expected"}
+                                    or not isinstance(args["file"], str) or not Path(args["file"]).is_absolute()
+                                    or not isinstance(args["expected"], str)):
+                                raise ValueError("Select a disk input and a local file.")
+                            return self.respond(searches.start(view, disk_check.verify, source, args["file"],
+                                                              args["part"], args["expected"]))
                         if operation == "investigation":
                             from . import investigation
                             peers = args.get("peers", [])
@@ -467,11 +516,20 @@ def server(path=None, port=0, *, manager=None):
                         return self.respond(searches.start(view, indicators.scan, paths, parse(args["text"]),
                                                           cases=len(paths)))
                     if operation == "findings":
+                        notes = book(source)
+                        if args["action"] == "export":
+                            try:
+                                body = finding_export.export(notes, source, args)
+                            except finding_export.StaleFindings as exc:
+                                return self.respond({"error": str(exc)}, status=409)
+                            return self.download((body,), "findings." + args["format"])
                         if args["action"] == "save":
-                            return self.respond(book(source).save(source, args["id"], args["note"]))
-                        if args["action"] == "remove":
-                            return self.respond(book(source).remove(source, args["id"]))
-                        raise ValueError("Unknown findings action.")
+                            data = notes.save(source, args["id"], args["note"])
+                        elif args["action"] == "remove":
+                            data = notes.remove(source, args["id"])
+                        else:
+                            raise ValueError("Unknown findings action.")
+                        return self.respond(finding_export.reviewed(data))
                     if operation == "assistant/combined":
                         from .assistant import combined_preview
                         peers = args.get("peers")

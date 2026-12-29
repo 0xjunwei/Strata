@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-from . import __version__, case, instants, observables, review
+from . import __version__, case, instants, observables, quarantine, review
 from .indicator_fields import LINK_CAUTION, LINK_SOURCES, MODULE_CAUTION, TRANSFER_CAUTION, fields
 from .manager import readonly
 from .jobs import Cancelled, identity
@@ -43,6 +43,10 @@ def _record(bucket, kind, row, observed, field, details):
         bucket["undated"] += 1
     counts = bucket["by_source"]
     counts[kind] = counts.get(kind, 0) + 1
+    if kind == quarantine.KIND:
+        hosts = list(quarantine.hosts(details))
+        if len(hosts) == 2 and hosts[0][0] == hosts[1][0] and hosts[0][3] == hosts[1][3]:
+            field = "Origin and data URL host"
     fields_seen = bucket["by_field"]
     fields_seen[field] = fields_seen.get(field, 0) + 1
     if bucket.get("sample_limited"):
@@ -154,10 +158,18 @@ def _search(db, wanted, progress, stopped):
     if sources.get(case.BAM) and kinds.intersection(("registry", "account", "path", "filename")):
         warnings.append("BAM/DAM activity is associated with a SID. It cannot identify the person who "
                         "initiated the activity or establish a process start time.")
+    if sources.get(case.unix_artifacts.LASTLOG2) and kinds.intersection(("ip", "domain")):
+        warnings.append("Lastlog2 remote hosts are editable account metadata. Check session logs and WAL changes.")
     if (any(sources.get(k) for k in (case.VISITS, case.artifact_databases.FIREFOX, case.unix_artifacts.SAFARI))
             and kinds.intersection(("ip", "domain"))):
         warnings.append("A host in browser history may come from a redirect, sync or import. "
                         "Corroborate local network activity independently.")
+    if sources.get(quarantine.KIND) and kinds.intersection(("ip", "domain")):
+        warnings.append(quarantine.CAUTION)
+    if sources.get(case.unix_artifacts.AUDIT) and "ip" in kinds:
+        warnings.append(case.unix_artifacts.linux_audit.CAUTION)
+    if sources.get(case.unix_artifacts.DOWNLOADS) and kinds.intersection(("ip", "domain")):
+        warnings.append(case.unix_artifacts.safari_downloads.CAUTION)
     if sources.get(case.ZONE) and kinds.intersection(("ip", "domain", "filename", "path", "sha256")):
         warnings.append("Zone.Identifier is editable, undated metadata. An exported filename may differ from the "
                         "original. Verify transfers and connections independently. Stream hashes identify metadata only.")

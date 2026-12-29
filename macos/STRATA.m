@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 #import <signal.h>
+#import "LocalExport.h"
 
 static NSOpenPanel *picker(NSString *mode) {
     NSDictionary *titles = @{@"image": @"Choose a disk image",
@@ -195,7 +196,7 @@ static void setupMenu(void) {
     self.base = [NSURL URLWithString:url];
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
-    for (NSString *name in @[@"pick", @"importing"]) {
+    for (NSString *name in @[@"pick", @"importing", @"saveSelection"]) {
         [config.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:name];
     }
     self.web = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:config];
@@ -342,6 +343,31 @@ static void setupMenu(void) {
     if ([message.name isEqual:@"importing"] && [message.body isKindOfClass:NSNumber.class]) {
         self.importing = [message.body boolValue];
         reply(nil, nil);
+        return;
+    }
+    if ([message.name isEqual:@"saveSelection"]) {
+        NSData *bytes = localExportData(message.body);
+        if (!bytes || self.closing || self.window.attachedSheet) {
+            reply(nil, @"Selection export unavailable.");
+            return;
+        }
+        NSDictionary *body = message.body;
+        NSString *ext = body[@"format"];
+        NSSavePanel *panel = NSSavePanel.savePanel;
+        panel.title = @"Export STRATA selection";
+        panel.message = @"Choose a new filename. Source citations may contain sensitive information.";
+        panel.canCreateDirectories = YES;
+        panel.allowedFileTypes = @[ext];
+        panel.nameFieldStringValue = [NSString stringWithFormat:@"STRATA-%@.%@", body[@"name"], ext];
+        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
+            if (result != NSModalResponseOK) {
+                reply(@NO, nil);
+            } else if ([self trusted:self.web.URL] && !self.closing && writeLocalExport(bytes, panel.URL, ext)) {
+                reply(@YES, nil);
+            } else {
+                reply(nil, @"Choose a new filename in a writable location.");
+            }
+        }];
         return;
     }
     NSOpenPanel *panel = [message.name isEqual:@"pick"] ? picker(message.body) : nil;

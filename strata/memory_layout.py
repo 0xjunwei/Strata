@@ -1,9 +1,11 @@
-"""File-backed ranges for Windows minidumps, Linux LiME v1, ELF64 and Mach-O cores."""
+"""File-backed ranges for Windows minidumps, Linux LiME v1, ELF and Mach-O cores."""
 import csv
+import hashlib
 from dataclasses import dataclass
 from io import StringIO
 import json
 import re
+import sqlite3
 import struct
 
 from .review import unique_metadata
@@ -12,10 +14,16 @@ LIMIT = 4096
 MAX_COMMAND_BYTES = 16 << 20
 PAGE = 25
 LIME = struct.Struct("<IIQQ8s")
-ELF = struct.Struct("<16sHHIQQQIHHHHHH")
-PROGRAM = struct.Struct("<II6Q")
+ELF32 = struct.Struct("<16sHHIIIIIHHHHHH")
+PROGRAM32 = struct.Struct("<8I")
+ELF64 = struct.Struct("<16sHHIQQQIHHHHHH")
+PROGRAM64 = struct.Struct("<II6Q")
+ELF_ARCH = {32: {3: "i386", 40: "ARM"}, 64: {62: "x86_64", 183: "AArch64"}}
+ELF_LAYOUTS = {f"ELF{bits} core · {arch}": bits for bits, names in ELF_ARCH.items() for arch in names.values()}
 MACH = struct.Struct("<8I")
 SEGMENT = struct.Struct("<II16s4Q4I")
+_MACH_FIELDS = ("initprot", "maxprot", "initial_rwx", "maximum_rwx", "protection_warning")
+_MACH_SCOPE = "LC_SEGMENT_64 · initial and maximum"
 UNSUPPORTED = (b"PMDM", b"LiME", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
                b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf", b"\xbe\xba\xfe\xca", b"\xbf\xba\xfe\xca")
 
@@ -31,10 +39,30 @@ class Range:
     high: bool = False
     paddr: int | None = None
     permissions: str | None = None
+    protections: tuple[int, int] | None = None
 
     @property
     def address(self):
         return self.base + (self.size - self.length if self.high else 0)
+
+    def mach_fields(self):
+        if self.protections is None:
+            return {}
+        initial, maximum = self.protections
+
+        def label(bits):
+            # XNU vm_prot_t has a different bit order from ELF p_flags.
+            if bits & ~7:
+                return None
+            return "".join(c if bits & bit else "-" for bit, c in ((1, "r"), (2, "w"), (4, "x")))
+
+        warning = None
+        if (initial | maximum) & ~7:
+            warning = "Additional protection bits. Check raw values."
+        elif initial & ~maximum:
+            warning = "Initial permissions exceed maximum. Verify the segment header."
+        return dict(initprot=f"0x{initial:08x}", maxprot=f"0x{maximum:08x}",
+                    initial_rwx=label(initial), maximum_rwx=label(maximum), protection_warning=warning)
 
     def row(self):
         # Keep potentially large values exact in JavaScript and JSON exports.
@@ -43,7 +71,8 @@ class Range:
                 "file_offset": str(self.file) if self.length else None, "file_bytes": str(self.length),
                 "mapped_start": hex(self.address) if self.length else None,
                 "missing_bytes": str(self.size - self.length), "high_vm": self.high,
-                **({"p_paddr": hex(self.paddr), "permissions": self.permissions} if self.paddr is not None else {})}
+                **({"p_paddr": hex(self.paddr), "permissions": self.permissions} if self.paddr is not None else {}),
+                **self.mach_fields()}
 
 
 @dataclass(frozen=True)
@@ -58,17 +87,63 @@ class Layout:
         ordered = sorted(self.ranges, key=lambda r: r.base)
         covered = sum(r.length for r in ordered)
         gaps = sum(a.base + a.size < b.base for a, b in zip(ordered, ordered[1:]))
-        return {"Layout": self.name, "Address role": self.role, "Segments": len(ordered),
-                "File-backed bytes": str(covered), "Outside segments (bytes)": str(self.size - covered),
-                "Unbacked segment bytes": str(sum(r.size - r.length for r in ordered)),
-                "Address gaps between segments": gaps}
+        summary = {"Layout": self.name, "Address role": self.role, "Segments": len(ordered),
+                   "File-backed bytes": str(covered), "Outside segments (bytes)": str(self.size - covered),
+                   "Unbacked segment bytes": str(sum(r.size - r.length for r in ordered)),
+                   "Address gaps between segments": gaps}
+        if ordered and ordered[0].protections is not None:
+            summary["Mach-O protections"] = _MACH_SCOPE
+            summary["Segments with protection warnings"] = sum(
+                bool(r.mach_fields()["protection_warning"]) for r in ordered)
+        return summary
 
     def locate(self, region, offset):
+        mach = region.mach_fields()
+        fields = {}
+        if mach:
+            fields = {"Mach-O initprot": mach["initprot"], "Mach-O maxprot": mach["maxprot"],
+                      "Initial permissions": mach["initial_rwx"] or "Unresolved",
+                      "Maximum permissions": mach["maximum_rwx"] or "Unresolved"}
+            if mach["protection_warning"]:
+                fields["Protection warning"] = mach["protection_warning"]
         return {"Layout": self.name, "Segment": str(region.index), "Header offset": str(region.header),
                 "Segment file offset": str(region.file), "Segment file bytes": str(region.length),
                 "Address role": self.role, "Recorded address": hex(region.address + offset - region.file),
                 **({"ELF p_paddr": hex(region.paddr), "ELF flags": region.permissions}
-                   if region.paddr is not None else {})}
+                   if region.paddr is not None else {}), **fields}
+
+
+_ELF_LOAD_FIELDS = ("program_header_index", "p_offset", "p_align")
+_ELF_TABLE_FIELDS = ("ELF table offset", "ELF entry bytes", "ELF program headers", "PT_NOTE headers", "PT_NULL headers")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ELFLoad(Range):
+    slot: int
+    alignment: int
+
+    def row(self):
+        # p_offset is a header value even if no byte in this segment is stored.
+        return {**super().row(), "program_header_index": self.slot,
+                "p_offset": str(self.file), "p_align": str(self.alignment)}
+
+
+@dataclass(frozen=True)
+class ELFCore(Layout):
+    table: int
+    width: int
+    notes: int
+    nulls: int
+
+    def summary(self):
+        return {**super().summary(), "ELF table offset": str(self.table), "ELF entry bytes": self.width,
+                "ELF program headers": len(self.ranges) + self.notes + self.nulls,
+                "PT_NOTE headers": self.notes, "PT_NULL headers": self.nulls}
+
+    def locate(self, region, offset):
+        return {**super().locate(region, offset), "ELF program header index": str(region.slot),
+                "ELF table offset": str(self.table), "ELF entry bytes": str(self.width),
+                "ELF p_offset": str(region.file), "ELF p_align": str(region.alignment)}
 
 
 def _read(stream, offset, length):
@@ -109,34 +184,49 @@ def _disjoint(spans):
 
 def _elf(stream, size, check):
     """Accept sectionless Linux core layouts. Never parse note contents."""
-    if size < ELF.size:
-        raise ValueError("Incomplete ELF header. Expected ELF64 core or flat RAM.")
-    ident, kind, machine, version, _, table, sections, _, header, width, count, _, shnum, names = (
-        ELF.unpack(_read(stream, 0, ELF.size)))
-    arch = {62: "x86_64", 183: "AArch64"}.get(machine)
-    if (ident[:7] != b"\x7fELF\x02\x01\x01" or ident[7] not in (0, 3)
-            or kind != 4 or not arch or version != 1 or header != ELF.size):
-        raise ValueError("Expected a little-endian x86_64 or AArch64 ELF64 core.")
+    if size < ELF32.size:
+        raise ValueError("Incomplete ELF header. Expected an ELF32 or ELF64 core or flat RAM.")
+    ident = _read(stream, 0, 16)
+    if ident[4] not in (1, 2) or ident[5:7] != b"\x01\x01" or ident[7] not in (0, 3):
+        raise ValueError("Expected a little-endian ELF32 or ELF64 core with System V or Linux ABI.")
+    narrow = ident[4] == 1
+    bits, elf, program = (32, ELF32, PROGRAM32) if narrow else (64, ELF64, PROGRAM64)
+    if size < elf.size:
+        raise ValueError("Incomplete ELF64 header. Expected an ELF64 core or flat RAM.")
+    _, kind, machine, version, _, table, sections, _, header, width, count, _, shnum, names = (
+        elf.unpack(ident + _read(stream, 16, elf.size - 16)))
+    arch = ELF_ARCH[bits].get(machine)
+    if kind != 4 or not arch or version != 1 or header != elf.size:
+        raise ValueError(f"Unsupported ELF{bits} core architecture or header.")
+    address_limit = 1 << bits
     if sections or shnum or names:
         raise ValueError("ELF section tables and extended numbering are unsupported.")
-    if (width != PROGRAM.size or not 1 <= count <= LIMIT or table < header or table % 8
-            or table + count * width > size):
+    if (width != program.size or not 1 <= count <= LIMIT or table < header or table % (bits // 8)
+            or table + count * width > min(size, address_limit)):
         raise ValueError("Invalid, truncated or excessive ELF program header table.")
     spans = [(0, table + count * width)]
     ranges = []
+    notes = nulls = 0
     for i in range(count):
         check()
         pos = table + i * width
-        tag, flags, file, base, physical, backed, extent, align = PROGRAM.unpack(_read(stream, pos, width))
+        fields = program.unpack(_read(stream, pos, width))
+        # Elf32_Phdr puts p_flags after p_memsz, Elf64_Phdr immediately after p_type.
+        if narrow:
+            tag, file, base, physical, backed, extent, flags, align = fields
+        else:
+            tag, flags, file, base, physical, backed, extent, align = fields
         if tag == 0:  # PT_NULL
+            nulls += 1
             continue
-        if tag not in (1, 4) or file + backed > size:
+        if tag not in (1, 4) or file + backed > min(size, address_limit):
             raise ValueError("Unsupported ELF program header or truncated data.")
         if backed:
             spans.append((file, backed))
         if tag == 4:  # PT_NOTE can contain registers and arguments.
+            notes += 1
             continue
-        if not extent or backed > extent or base + extent > 1 << 64 or flags & ~7:
+        if not extent or backed > extent or base + extent > address_limit or flags & ~7:
             raise ValueError("Invalid ELF load range or unsupported permissions.")
         if align > 1 and (align & (align - 1) or (base - file) % align):
             raise ValueError("Invalid ELF load alignment.")
@@ -145,11 +235,13 @@ def _elf(stream, size, check):
         perms = "".join(letter if flags & bit else "-" for bit, letter in ((4, "r"), (2, "w"), (1, "x")))
         # The Linux process core writer sets p_paddr to zero. Preserve it as
         # a segment field and never use it for physical address translation.
-        ranges.append(Range(len(ranges)+1, pos, file, backed, base, extent, paddr=physical, permissions=perms))
+        ranges.append(ELFLoad(len(ranges)+1, pos, file, backed, base, extent, paddr=physical,
+                              permissions=perms, slot=i, alignment=align))
     if not any(r.length for r in ranges):
         raise ValueError("No file-backed ELF load ranges.")
     _disjoint(spans)
-    return Layout("linux", "ELF64 core · " + arch, "Virtual address", tuple(ranges), size)
+    return ELFCore("linux", f"ELF{bits} core · {arch}", "Virtual address", tuple(ranges), size,
+                   table, width, notes, nulls)
 
 
 def _mach(stream, size, check):
@@ -174,14 +266,16 @@ def _mach(stream, size, check):
         if cmd == 0x19:  # LC_SEGMENT_64
             if width != SEGMENT.size:
                 raise ValueError("Expected a 72-byte Mach-O segment without sections.")
-            _, _, _, base, extent, file, backed, _, _, sections, flags = SEGMENT.unpack(_read(stream, pos, width))
+            _, _, _, base, extent, file, backed, maximum, initial, sections, flags = SEGMENT.unpack(
+                _read(stream, pos, width))
             if sections or flags & ~5:
                 raise ValueError("Unsupported Mach-O segment sections, flags or protection.")
             if not extent or base + extent > 1 << 64 or backed > extent or file + backed > size:
                 raise ValueError("Invalid or truncated Mach-O segment range.")
             if backed:
                 spans.append((file, backed))
-            ranges.append(Range(len(ranges)+1, pos, file, backed, base, extent, bool(flags & 1)))
+            ranges.append(Range(len(ranges)+1, pos, file, backed, base, extent, bool(flags & 1),
+                                protections=(initial, maximum)))
         elif cmd == 0x31 and width == 40:  # LC_NOTE, never interpret the payload
             file, backed = struct.unpack("<QQ", _read(stream, pos+24, 16))
             if file + backed > size:
@@ -198,6 +292,21 @@ def _mach(stream, size, check):
     return Layout("macos", "Mach-O core · " + arch, "Virtual address", tuple(ranges), size)
 
 
+_SYSTEM_INFO = struct.Struct("<H4xBB4I")
+_SYSTEM_FIELDS = ("architecture_code", "processors", "product_type", "major", "minor", "build", "platform_id")
+_ARCHITECTURES = {0: "x86", 5: "ARM", 6: "IA64", 9: "x64", 12: "ARM64"}
+
+
+def _system_info(count, entry=None, pos=None, width=None, values=None):
+    if count != 1:
+        return dict(count=count, status="Multiple streams" if count else "Absent")
+    citation = dict(count=count, directory_offset=str(entry), stream_offset=str(pos), stream_bytes=str(width))
+    if width < 56:
+        return dict(citation, status="Short stream")
+    return dict(citation, status="Recorded", architecture=_ARCHITECTURES.get(values[0], "Unknown"),
+                **dict(zip(_SYSTEM_FIELDS, values, strict=True)))
+
+
 @dataclass(frozen=True)
 class Minidump(Layout):
     directory_entry: int
@@ -206,21 +315,25 @@ class Minidump(Layout):
     version: int
     timestamp: int
     flags: int
+    directory_start: int
+    system_info: dict
 
     def summary(self):
         return {**super().summary(), "Directory entries": self.stream_count,
+                "Directory start": str(self.directory_start),
                 "Directory entry offset": str(self.directory_entry), "List offset": str(self.stream_offset),
                 "Version field": hex(self.version), "Flags": hex(self.flags),
-                "TimeDateStamp / Reserved (raw)": str(self.timestamp)}
+                "TimeDateStamp / Reserved (raw)": str(self.timestamp), "SystemInfoStream": self.system_info}
 
 
 def _minidump(stream, size, check):
-    """Read just the directory and one explicit memory list. Never traverse nested streams."""
+    """Read one memory list and optional numeric system fields. Never follow nested references."""
     _, version, count, table, _, timestamp, flags = struct.unpack("<6IQ", _read(stream, 0, 32))
     if version & 0xffff != 42899 or not 1 <= count <= LIMIT or table < 32 or table + count * 12 > size:
         raise ValueError("Unsupported minidump version or invalid stream directory.")
     spans = [(0, 32), (table, count * 12)]
     lists = []
+    systems = []
     for i in range(count):
         check()
         entry = table + i * 12
@@ -231,6 +344,8 @@ def _minidump(stream, size, check):
             spans.append((pos, width))
         if tag in (5, 9):
             lists.append((entry, tag, width, pos))
+        elif tag == 7:
+            systems.append((entry, pos, width))
     _disjoint(spans)
     if len(lists) != 1:
         raise ValueError("Expected exactly one MemoryListStream or Memory64ListStream in the minidump.")
@@ -264,8 +379,16 @@ def _minidump(stream, size, check):
         ranges.append(Range(i+1, header, file, length, base, length))
     _disjoint(spans)
     _disjoint((r.base, r.size) for r in ranges)
+    # Validate all spans first. Only the first 24 bytes of a complete MINIDUMP_SYSTEM_INFO
+    # are needed. Ignore the service pack string RVA, CPU details and any extensions.
+    if len(systems) == 1:
+        directory, start, length = systems[0]
+        values = _SYSTEM_INFO.unpack(_read(stream, start, _SYSTEM_INFO.size)) if length >= 56 else None
+        info = _system_info(1, directory, start, length, values)
+    else:
+        info = _system_info(len(systems))
     return Minidump("windows", "Minidump · " + name, "Virtual address", tuple(ranges), size,
-                    entry, pos, count, version, timestamp, flags)
+                    entry, pos, count, version, timestamp, flags, table, info)
 
 
 def inspect(stream, check=lambda: None):
@@ -279,7 +402,26 @@ def inspect(stream, check=lambda: None):
         return reader(stream, stream.seek(0, 2), check)
 
 
-def save(db, sid, layout):
+def _map_digest(sid, source, digest, size, coverage, regions):
+    """Version 1 binds the capture citation and the complete ordered map. No payload reads."""
+    checksum = hashlib.sha256()
+
+    def add(value):
+        text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+        checksum.update(text.encode("ascii") + b"\n")
+
+    add(["STRATA memory map", 1, sid, source, digest, size, coverage])
+    for region in regions:
+        add(region.row())
+    return checksum.hexdigest()
+
+
+def save(db, sid, layout, report):
+    source, digest, size = db.execute("SELECT path,sha256,bytes FROM sources WHERE id=?", (sid,)).fetchone()
+    report["Map checksum version"] = 1
+    checksum = _map_digest(sid, source, digest, size, report, layout.ranges)
+    db.execute("CREATE TABLE memory_map_checks (source_id INTEGER PRIMARY KEY, sha256 TEXT NOT NULL)")
+    db.execute("INSERT INTO memory_map_checks VALUES (?,?)", (sid, checksum))
     db.execute("CREATE TABLE memory_segments (id INTEGER PRIMARY KEY, source_id INTEGER, fields TEXT)")
     db.executemany("INSERT INTO memory_segments VALUES (?,?,?)",
                    ((r.index, sid, json.dumps(r.row())) for r in layout.ranges))
@@ -294,7 +436,7 @@ def _number(raw):
     return value
 
 
-def _stored_range(raw, index, size, name):
+def _stored_range(raw, index, size, name, *, mach=False):
     """Validate the indexed coordinates before using them in either direction."""
     row = unique_metadata(raw) or {}
     base, last = (_number(row.get(k)) for k in ("address_start", "address_end"))
@@ -307,26 +449,189 @@ def _stored_range(raw, index, size, name):
             or (name == "LiME v1" or name.startswith("Minidump")) and length != last - base + 1):
         raise ValueError("Inconsistent segment bounds. Verify the case.")
     physical = permissions = None
-    if name.startswith("ELF64 core"):
+    if name in ELF_LAYOUTS:
         physical = _number(row.get("p_paddr"))
         permissions = row.get("permissions")
         if not isinstance(permissions, str) or not re.fullmatch("[r-][w-][x-]", permissions):
             raise ValueError("Invalid ELF permissions in segment map.")
-    region = Range(index, header, file, length, base, last - base + 1, high, physical, permissions)
+    protections = None
+    if mach:
+        protections = _number(row.get("initprot")), _number(row.get("maxprot"))
+        if max(protections) >= 1 << 32:
+            raise ValueError("Invalid Mach-O protection value in segment map.")
+    region = Range(index, header, file, length, base, last - base + 1, high, physical, permissions, protections)
+    if name in ELF_LAYOUTS and any(k in row for k in _ELF_LOAD_FIELDS):
+        slot = row.get("program_header_index")
+        if type(slot) is not int or not 0 <= slot < LIMIT:
+            raise ValueError("Invalid ELF program header index.")
+        region = ELFLoad(index, header, _number(row.get("p_offset")), length, base, last - base + 1,
+                         paddr=physical, permissions=permissions, slot=slot, alignment=_number(row.get("p_align")))
     if row != region.row():
         raise ValueError("Inconsistent segment map. Verify the case.")
     return region
 
 
-def page(db, offset=0, limit=PAGE):
+def _validate_system_info(coverage, regions, size):
+    """Check the saved citation without reopening the capture. Older indexes omit this key."""
+    if "SystemInfoStream" not in coverage and "Directory start" not in coverage:
+        return
+    info = coverage.get("SystemInfoStream")
+    entries = coverage.get("Directory entries")
+    if (not coverage["Layout"].startswith("Minidump") or not isinstance(info, dict)
+            or type(entries) is not int or not 1 <= entries <= LIMIT
+            or type(info.get("count")) is not int or not 0 <= info["count"] < entries):
+        raise ValueError("Invalid minidump system stream count.")
+    table = _number(coverage.get("Directory start"))
+    directory = range(table, table + 12 * entries, 12)
+    other = _number(coverage.get("Directory entry offset"))
+    start = _number(coverage.get("List offset"))
+    prefix = 16 if coverage["Layout"].endswith("Memory64ListStream") else 4
+    list_size = prefix + 16 * len(regions)
+    if (table < 32 or directory.stop > size or max(table, start) >= 1 << 32 or other not in directory
+            or start + list_size > size or any(r.header != start + prefix + 16 * i for i, r in enumerate(regions))):
+        raise ValueError("Invalid minidump directory or descriptor offset.")
+    spans = [(0, 32), (table, entries * 12), (start, list_size)]
+    count = info["count"]
+    if count == 1:
+        entry, pos, width = (_number(info.get(k)) for k in ("directory_offset", "stream_offset", "stream_bytes"))
+        if entry == other or entry not in directory or max(pos, width) >= 1 << 32 or pos + width > size:
+            raise ValueError("Invalid minidump system stream bounds.")
+        if width:
+            spans.append((pos, width))
+        values = None
+        if width >= 56:
+            values = tuple(info.get(k) for k in _SYSTEM_FIELDS)
+            for value, bits in zip(values, (16, 8, 8, 32, 32, 32, 32), strict=True):
+                if type(value) is not int or not 0 <= value < 1 << bits:
+                    raise ValueError("Invalid minidump system field.")
+        expected = _system_info(count, entry, pos, width, values)
+    else:
+        expected = _system_info(count)
+    _disjoint(spans + [(r.file, r.length) for r in regions])
+    if info != expected:
+        raise ValueError("Inconsistent minidump system information.")
+
+
+def _check_elf_map(regions, bits, size, coverage):
+    """Validate persisted ELF load order, field widths and program header positions."""
+    elf, program = (ELF32, PROGRAM32) if bits == 32 else (ELF64, PROGRAM64)
+    limit = 1 << bits
+    # Older maps retained only the load header offsets. Never guess where
+    # the table started or how many non-load headers were present.
+    indexed = any(k in coverage for k in _ELF_TABLE_FIELDS)
+    if indexed:
+        first = _number(coverage.get("ELF table offset"))
+        width, count, notes, nulls = (coverage.get(k) for k in _ELF_TABLE_FIELDS[1:])
+        if (any(type(n) is not int or n < 0 for n in (width, count, notes, nulls))
+                or width != program.size or count != len(regions) + notes + nulls or count > LIMIT
+                or str(first) != coverage["ELF table offset"]):
+            raise ValueError("Inconsistent ELF program header inventory.")
+        end = first + count * width
+    else:
+        first = regions[0].header
+        end = regions[-1].header + program.size
+    if (first < elf.size or first % (bits // 8) or end > min(size, limit)
+            or end - first > LIMIT * program.size or not any(r.length for r in regions)):
+        raise ValueError("Inconsistent ELF program headers. Verify the case.")
+    previous = -1
+    address = 0
+    for r in regions:
+        if indexed != isinstance(r, ELFLoad):
+            raise ValueError("Incomplete ELF load citations.")
+        if indexed:
+            a = r.alignment
+            if (r.slot >= count or first + r.slot * width != r.header or r.file >= limit or r.file > size
+                    or a >= limit or a > 1 and (a & (a - 1) or (r.base - r.file) % a)):
+                raise ValueError("Inconsistent ELF load citation. Verify the case.")
+        # PT_NOTE and PT_NULL may occupy slots between load headers.
+        if (r.header <= previous or (r.header - first) % program.size or r.base < address
+                or r.size >= limit or r.base + r.size > limit or r.paddr >= limit
+                or r.length and (r.file < end or r.file + r.length > limit)):
+            raise ValueError("Inconsistent ELF segment coordinates. Verify the case.")
+        previous, address = r.header, r.base + r.size
+
+
+def _check_minidump(regions, coverage, size):
+    """Even older maps identify the list and its own directory entry."""
+    wide = coverage["Layout"].endswith("Memory64ListStream")
+    prefix = 16 if wide else 4
+    entry = _number(coverage.get("Directory entry offset"))
+    start = _number(coverage.get("List offset"))
+    entries = coverage.get("Directory entries")
+    length = prefix + 16 * len(regions)
+    if (type(entries) is not int or not 1 <= entries <= LIMIT or 32 + entries * 12 > size
+            or entry < 32 or entry + 12 > size or start >= 1 << 32 or start + length > size):
+        raise ValueError("Invalid minidump list or directory bounds.")
+    spans = [(0, 32), (entry, 12), (start, length)]
+    cursor = regions[0].file
+    for i, r in enumerate(regions):
+        if (r.header != start + prefix + i * 16 or wide and r.file != cursor
+                or not wide and max(r.file, r.length) >= 1 << 32):
+            raise ValueError("Inconsistent minidump descriptor or payload position.")
+        spans.append((r.file, r.length))
+        cursor += r.length
+    _disjoint(spans)
+
+
+def _check_coordinates(regions, coverage, size):
+    name = coverage["Layout"]
+    if name == "LiME v1":
+        pos = prior = 0
+        for r in regions:
+            if r.header != pos or r.file != pos + LIME.size or r.base < prior:
+                raise ValueError("Inconsistent LiME header or physical range order.")
+            pos, prior = r.file + r.length, r.base + r.size
+        if pos != size:
+            raise ValueError("Incomplete LiME file coverage.")
+    elif name.startswith("Mach-O core"):
+        # Only segment commands are indexed. Gaps can contain opaque thread or note commands.
+        end = MACH.size
+        commands = len(regions)
+        for r in regions:
+            gap = r.header - end
+            if gap < 0 or gap % 8 or gap == 8 or r.size >= 1 << 64:
+                raise ValueError("Inconsistent Mach-O command positions.")
+            commands += int(gap > 0)
+            end = r.header + SEGMENT.size
+        if (commands > LIMIT or end > min(size, MACH.size + MAX_COMMAND_BYTES)
+                or not any(r.length for r in regions) or any(r.length and r.file < end for r in regions)):
+            raise ValueError("Inconsistent Mach-O command table or data bounds.")
+    elif name.startswith("Minidump"):
+        _check_minidump(regions, coverage, size)
+
+
+def _check_index(db, sid, source, digest, size, coverage, regions):
+    if "Map check" in coverage or "Map SHA-256" in coverage:
+        raise ValueError("Unexpected stored validation result.")
+    table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_map_checks'").fetchone()
+    if not table and "Map checksum version" not in coverage:
+        return {"Map check": "Structure only"}
+    version = coverage.get("Map checksum version")
+    if not table or type(version) is not int or version != 1:
+        raise ValueError("Missing or unsupported memory map checksum.")
+    rows = db.execute("""SELECT source_id, CASE WHEN length(CAST(sha256 AS BLOB))=64 THEN sha256 END
+                         FROM memory_map_checks LIMIT 2""").fetchall()
+    if len(rows) != 1 or type(rows[0][0]) is not int or rows[0][0] != sid or not isinstance(rows[0][1], str):
+        raise ValueError("Invalid memory map checksum inventory.")
+    expected = _map_digest(sid, source, digest, size, coverage, regions)
+    if rows[0][1] != expected:
+        raise ValueError("Memory map checksum mismatch. Verify the case.")
+    return {"Map check": "Checksum matched", "Map SHA-256": expected}
+
+
+def page(db, offset=0, limit=PAGE, *, expected_source=None):
     if not 0 <= offset < LIMIT or not 1 <= limit <= LIMIT:
         raise ValueError("Invalid memory map page.")
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_segments'").fetchone():
         raise ValueError("No segmented memory map in this case.")
     sid, total, linked, last = db.execute(
         "SELECT min(source_id),count(*),count(source_id),max(source_id) FROM memory_segments").fetchone()
-    if not 1 <= total <= LIMIT or total != linked or type(sid) is not int or sid != last:
+    if not 1 <= total <= LIMIT or total != linked or type(sid) is not int or sid <= 0 or sid != last:
         raise ValueError("Invalid segment inventory.")
+    if expected_source is not None and sid != expected_source:
+        raise ValueError("Conflicting memory map source.")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_runs'").fetchone():
+        raise ValueError("Missing memory map report.")
     source_row = db.execute(
         """SELECT s.path,s.sha256,s.bytes,m.report FROM sources s JOIN memory_runs m ON m.source_id=s.id
            WHERE s.id=? AND s.kind='Memory observations' AND length(CAST(m.report AS BLOB))<=65536
@@ -339,29 +644,129 @@ def page(db, offset=0, limit=PAGE):
     name = coverage.get("Layout")
     role = "Physical address" if name == "LiME v1" else "Virtual address"
     if (name not in ("LiME v1", "Mach-O core · arm64", "Mach-O core · x86_64",
-                     "ELF64 core · x86_64", "ELF64 core · AArch64",
+                     *ELF_LAYOUTS,
                      "Minidump · MemoryListStream", "Minidump · Memory64ListStream")
             or not isinstance(source, str) or coverage.get("Address role") != role
             or type(size) is not int or size <= 0 or type(coverage.get("Segments")) is not int
             or coverage["Segments"] != total or not isinstance(digest, str)
             or not re.fullmatch("[0-9a-fA-F]{64}", digest)):
         raise ValueError("Incomplete memory map.")
+    # Older maps omitted both words. Never infer zero permissions from missing fields.
+    mach = "Mach-O protections" in coverage
+    if (mach != ("Segments with protection warnings" in coverage)
+            or mach and (not name.startswith("Mach-O core") or coverage["Mach-O protections"] != _MACH_SCOPE
+                         or type(coverage["Segments with protection warnings"]) is not int)):
+        raise ValueError("Inconsistent Mach-O protection coverage.")
     # Check the complete bounded inventory before presenting even one page.
     # A conflicting mapping can occur on a different page or in a different order.
     rows = db.execute("""SELECT id,CASE WHEN length(CAST(fields AS BLOB))<=2048 THEN fields END
                          FROM memory_segments WHERE source_id=? ORDER BY id LIMIT ?""", (sid, LIMIT))
     regions = []
     for i, (key, raw) in enumerate(rows, 1):
-        if key != i:
+        if type(key) is not int or key != i:
             raise ValueError("Incomplete segment inventory.")
-        regions.append(_stored_range(raw, i, size, name))
+        regions.append(_stored_range(raw, i, size, name, mach=mach))
+    if name in ELF_LAYOUTS:
+        _check_elf_map(regions, ELF_LAYOUTS[name], size, coverage)
+    elif any(k in coverage for k in _ELF_TABLE_FIELDS):
+        raise ValueError("Unexpected ELF program header inventory.")
+    if len(regions) != total:
+        raise ValueError("Incomplete segment inventory.")
+    _check_coordinates(regions, coverage, size)
     _disjoint((r.base, r.size) for r in regions)
     _disjoint((r.file, r.length) for r in regions if r.length)
+    _validate_system_info(coverage, regions, size)
     summary = Layout("", name, role, tuple(regions), size).summary()
-    if any(coverage.get(k) != v for k, v in summary.items()):
+    if any(type(coverage.get(k)) is not type(v) or coverage[k] != v for k, v in summary.items()):
         raise ValueError("Inconsistent memory coverage. Verify the case.")
+    coverage.update(_check_index(db, sid, source, digest, size, coverage, regions))
     return dict(source=source, sha256=digest, file_size=str(size), coverage=coverage, offset=offset, total=total,
                 segments=[r.row() for r in regions[offset:offset+limit]])
+
+
+WINDOWS_INPUT = {"Parser platform": "Windows", "Mode": "Unmapped input · firewall scan"}
+
+
+def flat_input(db):
+    """Identify a single original input, never a plugin CSV or a failed segment map."""
+    tables = {tuple(row) for row in db.execute(
+        "SELECT lower(name), type FROM sqlite_master WHERE lower(name) IN "
+        "('memory_runs','memory_segments','memory_map_checks') AND type IN ('table','view')")}
+    if tables != {("memory_runs", "table")}:
+        return None
+    # A native scan may be followed by a bounded set of offline plugin reports.
+    # Read no paths and require every companion to refer to this same capture.
+    rows = db.execute("""
+        SELECT s.id, CASE WHEN length(CAST(s.kind AS BLOB))<=64 THEN s.kind END,
+               CASE WHEN typeof(s.bytes)='integer' THEN s.bytes END,
+               CASE WHEN length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END,
+               CASE WHEN length(CAST(r.report AS BLOB))<=4096 THEN r.report END
+        FROM memory_runs r LEFT JOIN sources s ON s.id=r.source_id LIMIT 65""")
+    target = None
+    plugins = []
+    seen = set()
+    for sid, kind, size, digest, raw in rows:
+        if type(sid) is not int or not 1 <= sid < 2**53 or sid in seen or len(seen) >= 64:
+            return None
+        seen.add(sid)
+        report = unique_metadata(raw) or {}
+        if (kind == "Memory observations" and isinstance(report.get("Plugin"), str)
+                and report.get("Status") in ("Failed", "Parsed", "Check warnings")
+                and report.get("Mode") in (None, "Offline")
+                and not {"Layout", "Segments", "Map checksum version"}.intersection(report)):
+            plugins.append(report.get("Capture SHA-256"))
+            continue
+        if (target or type(size) is not int or size <= 0
+                or not isinstance(digest, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", digest)):
+            return None
+        if kind == "Firewall records" and report == WINDOWS_INPUT:
+            platform, mode = "Windows", WINDOWS_INPUT["Mode"]
+        elif (kind == "Memory observations" and set(report) == {"Platform selected", "Mode", "Scope"}
+              and report["Mode"] == "Flat RAM · kernel banners"
+              and report["Platform selected"] in ("Linux", "macOS") and isinstance(report["Scope"], str)):
+            platform, mode = report["Platform selected"], report["Mode"]
+        else:
+            return None
+        target = dict(source_id=sid, platform=platform, mode=mode, file_size=str(size), sha256=digest.lower())
+    if target and all(digest == target["sha256"] for digest in plugins):
+        return target
+    return None
+
+
+def attach_reports(db, sources):
+    """Keep unrelated observations accessible if map review fails."""
+    tables = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_runs','memory_segments','memory_map_checks')")}
+    if not tables:
+        return
+    flat = flat_input(db) if tables == {"memory_runs"} else None
+    runs = {}
+    if "memory_runs" in tables:
+        runs = dict(db.execute("""SELECT source_id, CASE WHEN length(CAST(report AS BLOB))<=65536 THEN report END
+                                  FROM memory_runs"""))
+    indexed = set()
+    for table in ("memory_segments", "memory_map_checks"):
+        if table in tables:
+            indexed.update(row[0] for row in db.execute(f"SELECT source_id FROM {table} LIMIT ?", (LIMIT + 1,)))
+    for source in sources:
+        sid = source["id"]
+        if sid not in runs and sid not in indexed:
+            continue
+        report = unique_metadata(runs.get(sid))
+        if flat and sid == flat["source_id"]:
+            source["flat_input"] = flat["mode"]
+        if report == WINDOWS_INPUT and source["kind"] == "Firewall records" and sid not in indexed:
+            # Preserve firewall clock coverage, separate from plugin run details.
+            continue
+        if sid not in indexed and report and not any(k in report for k in ("Layout", "Segments", "Map checksum version")):
+            source["memory_run"] = report
+            continue
+        try:
+            if not report:
+                raise ValueError("Unreadable memory report.")
+            source["memory_run"] = page(db, limit=1, expected_source=sid)["coverage"]
+        except (ValueError, sqlite3.Error, RecursionError):
+            source["memory_map_error"] = True
 
 
 def export(db, fmt):
@@ -379,6 +784,10 @@ def export(db, fmt):
     writer = csv.writer(out)
     fields = ("segment", "header_offset", "address_start", "address_end", "file_offset", "file_bytes",
               "mapped_start", "missing_bytes", "high_vm", "p_paddr", "permissions")
+    if "Mach-O protections" in data["coverage"]:
+        fields += _MACH_FIELDS
+    if "program_header_index" in data["segments"][0]:
+        fields += _ELF_LOAD_FIELDS
     writer.writerow(["source", "sha256", "file_size", "layout", "address_role", *fields, "coverage_json"])
     report = data["coverage"]
     context = [data["source"], data["sha256"], data["file_size"], report["Layout"], report["Address role"]]
@@ -411,6 +820,10 @@ def _intervals(rows, address, size):
 
 def _parts(rows, address, size, start, stop):
     gap = "Outside declared ranges" if address else "Outside file-backed segments"
+    keys = _CITATION + (_MACH_FIELDS if "initprot" in rows[0] else ())
+
+    if "program_header_index" in rows[0]:
+        keys += _ELF_LOAD_FIELDS
 
     def part(lo, hi, status, row=None):
         count = hi - lo
@@ -424,7 +837,7 @@ def _parts(rows, address, size, start, stop):
                     address_end=hex(addr + count - 1) if addr is not None else None,
                     file_offset=str(file) if file is not None else None,
                     file_end=str(file + count - 1) if file is not None else None,
-                    **{k: row.get(k) if row else None for k in _CITATION})
+                    **{k: row.get(k) if row else None for k in keys})
 
     cursor = start
     for low, high, status, row in _intervals(rows, address, size):
@@ -447,6 +860,12 @@ _CITATION = ("segment", "header_offset", "high_vm", "p_paddr", "permissions")
 
 def lookup(db, *, address=None, file_offset=None, length=None):
     """Translate an indexed byte or partition a range. Never open the capture."""
+    return select(page(db, limit=LIMIT), address=address, file_offset=file_offset, length=length)
+
+
+def select(data, *, address=None, file_offset=None, length=None):
+    """Use a single validated, complete map for lookup and capture verification."""
+    result = data.copy()
     if (address is None) == (file_offset is None):
         raise ValueError("Choose one address or file offset.")
     by_address = address is not None
@@ -455,7 +874,8 @@ def lookup(db, *, address=None, file_offset=None, length=None):
     stop = start + count
     if not count or stop > 1 << 64:
         raise ValueError("Enter a positive byte count that stays within 64 bits.")
-    result = page(db, limit=LIMIT)
+    if by_address and ELF_LAYOUTS.get(result["coverage"]["Layout"]) == 32 and stop > 1 << 32:
+        raise ValueError("ELF32 virtual addresses must stay within 0x0–0xffffffff.")
     segments = result.pop("segments")
     result.pop("offset")
     parts = list(_parts(segments, by_address, int(result["file_size"]), start, stop))
@@ -468,7 +888,43 @@ def lookup(db, *, address=None, file_offset=None, length=None):
     stored = sum(int(p["bytes"]) for p in parts if p["status"] == "File-backed")
     selection = dict(axis="address" if by_address else "file_offset", start=fmt(start), end=fmt(stop-1),
                      requested_bytes=str(count), file_backed_bytes=str(stored))
-    return dict(result, selection=selection, parts=parts)
+    return dict(result, selection=selection, continuity=_continuity(parts), parts=parts)
+
+
+def _continuity(parts):
+    """Summarize translations in query order. Never join across a gap on either axis."""
+    omitted = {"Unbacked": 0, "Outside declared ranges": 0,
+               "Outside file-backed segments": 0, "Outside capture": 0}
+    runs = length = longest = 0
+    previous = first_gap = first_jump = longest_start = longest_end = None
+    for number, part in enumerate(parts, 1):
+        size = int(part["bytes"])
+        if part["status"] != "File-backed":
+            omitted[part["status"]] += size
+            first_gap = first_gap or number
+            previous = None
+            continue
+        if previous is None or (int(previous["address_end"], 16) + 1 != int(part["address_start"], 16)
+                                or int(previous["file_end"]) + 1 != int(part["file_offset"])):
+            if previous is not None and first_jump is None:
+                first_jump = number
+            runs += 1
+            run_start = number
+            length = 0
+        length += size
+        if length > longest:
+            longest, longest_start, longest_end = length, run_start, number
+        previous = part
+
+    mapping = ("Unmapped" if not runs else "Partial" if first_gap else
+               "Split" if runs > 1 else "Contiguous")
+    return dict(mapping=mapping, mapped_runs=runs, longest_run_bytes=str(longest),
+                longest_start_part=longest_start, longest_end_part=longest_end,
+                first_unmapped_part=first_gap, first_jump_part=first_jump,
+                unbacked_bytes=str(omitted["Unbacked"]),
+                outside_declared_bytes=str(omitted["Outside declared ranges"]),
+                outside_segments_bytes=str(omitted["Outside file-backed segments"]),
+                outside_capture_bytes=str(omitted["Outside capture"]))
 
 
 def export_range(result, fmt):
@@ -481,11 +937,78 @@ def export_range(result, fmt):
         raise ValueError("Choose CSV or JSON.")
     coverage = result["coverage"]
     common = {k: result[k] for k in ("source", "sha256", "file_size")}
-    common.update(layout=coverage["Layout"], address_role=coverage["Address role"], **result["selection"])
+    common.update(layout=coverage["Layout"], address_role=coverage["Address role"], **result["selection"], **result["continuity"])
+    common.update(map_check=coverage["Map check"], map_sha256=coverage.get("Map SHA-256"))
+    if "SystemInfoStream" in coverage:
+        common["system_info_json"] = json.dumps(coverage["SystemInfoStream"], separators=(",", ":"))
     out = StringIO(newline="")
     writer = csv.writer(out)
-    writer.writerow([*common, *result["parts"][0]])
-    for row in result["parts"]:
+    writer.writerow([*common, "part_number", *result["parts"][0]])
+    for number, row in enumerate(result["parts"], 1):
         writer.writerow(_spreadsheet(str(v).lower() if isinstance(v, bool) else v)
-                        for v in (*common.values(), *row.values()))
+                        for v in (*common.values(), number, *row.values()))
+    return out.getvalue().encode("utf-8-sig")
+
+
+GAP_PAGE = 10
+GAP_SCOPES = ("all", "between", "unbacked")
+_GAP_FIELDS = ("kind", "address_start", "address_end", "bytes", "segment", "header_offset",
+               "previous_segment", "previous_header_offset", "next_segment", "next_header_offset")
+
+
+def _gaps(rows):
+    """Cite an omitted interval by its owner, or a hole by both bounding headers."""
+    previous = None
+    end = None
+    for lo, hi, status, row in _intervals(rows, True, None):
+        if previous is not None and end < lo:
+            yield dict(kind="between", address_start=hex(end), address_end=hex(lo-1), bytes=str(lo-end),
+                       previous_segment=previous["segment"], previous_header_offset=previous["header_offset"],
+                       next_segment=row["segment"], next_header_offset=row["header_offset"])
+        if status == "Unbacked":
+            yield dict(kind="unbacked", address_start=hex(lo), address_end=hex(hi-1), bytes=str(hi-lo),
+                       segment=row["segment"], header_offset=row["header_offset"])
+        previous, end = row, hi
+
+
+def gaps(db, args, *, full=False):
+    """Review only the span of declared addresses, without reading capture bytes."""
+    scope = args.get("scope")
+    if scope not in GAP_SCOPES or set(args) - ({"scope"} if full else {"scope", "offset"}):
+        raise ValueError("Choose all, between or unbacked. Gap exports include all matching pages.")
+    offset = args.get("offset", "0")
+    if not isinstance(offset, str) or not re.fullmatch(r"0|[1-9][0-9]{0,3}", offset):
+        raise ValueError("Invalid gap page.")
+    offset = int(offset)
+    data = page(db, limit=LIMIT)
+    coverage = data["coverage"]
+    if len(data["segments"]) != data["total"]:
+        raise ValueError("Incomplete memory map.")
+    matched = [r for r in _gaps(data["segments"]) if scope == "all" or r["kind"] == scope]
+    if offset and (offset % GAP_PAGE or offset >= len(matched)):
+        raise ValueError("Invalid gap page.")
+    return dict(source=data["source"], sha256=data["sha256"], file_size=data["file_size"],
+                coverage=coverage, offset_kind="descriptor" if coverage["Layout"].startswith("Minidump") else "header",
+                scope=scope, total=len(matched), total_bytes=str(sum(int(r["bytes"]) for r in matched)),
+                offset=offset, intervals=matched if full else matched[offset:offset+GAP_PAGE])
+
+
+def export_gaps(db, args, fmt):
+    """Export a complete filtered inventory. No implied file offsets or payload."""
+    from .timeline import _spreadsheet
+
+    result = gaps(db, args, full=True)
+    if fmt == "json":
+        return json.dumps(result, indent=2).encode() + b"\n"
+    if fmt != "csv":
+        raise ValueError("Choose CSV or JSON.")
+    coverage = result["coverage"]
+    common = {k: result[k] for k in ("source", "sha256", "file_size", "scope", "total", "total_bytes", "offset_kind")}
+    common.update(layout=coverage["Layout"], address_role=coverage["Address role"],
+                  map_check=coverage.get("Map check"), map_sha256=coverage.get("Map SHA-256"))
+    out = StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow([*common, *_GAP_FIELDS])
+    for row in result["intervals"]:
+        writer.writerow(_spreadsheet(v) for v in (*common.values(), *(row.get(k) for k in _GAP_FIELDS)))
     return out.getvalue().encode("utf-8-sig")

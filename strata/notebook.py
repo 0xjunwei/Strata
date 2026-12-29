@@ -144,7 +144,7 @@ class Notebook:
         return [{"record": event, "note": notes[event["id"]][0], "saved_utc": notes[event["id"]][1]}
                 for event in events]
 
-    def _review(self, path, record_id=None, note=None, *, report=False):
+    def _review(self, path, record_id=None, note=None, *, report=False, inventory=True):
         path = Path(path).absolute()
         if path.resolve() in {Path(str(self.path) + s).resolve() for s in ("", *_SUFFIXES)}:
             raise ValueError("The case and findings database must be separate files.")
@@ -167,7 +167,9 @@ class Notebook:
                                        (digest, record_id, note, _now()))
                     result = {"case_sha256": digest, "findings": self._findings(source, db, digest)}
                     if report:
-                        result.update(strata=__version__, exported_utc=_now(), case=case.summary(source))
+                        context = case.summary(source) if inventory else {
+                            "demo": bool(source.execute("SELECT demo FROM info").fetchone()[0])}
+                        result.update(strata=__version__, exported_utc=_now(), case=context)
                     if _case_stamp(path) != stamp:
                         _changed()
                     return result
@@ -185,5 +187,5 @@ class Notebook:
         _check_id(record_id)
         return self._review(path, record_id)
 
-    def report(self, path):
-        return self._review(path, report=True)
+    def report(self, path, *, inventory=True):
+        return self._review(path, report=True, inventory=inventory)

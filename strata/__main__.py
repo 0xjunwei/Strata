@@ -82,13 +82,24 @@ def main():
     ingest.add_argument("--memory-os", choices=("windows", "linux", "macos"),
                         help="Capture platform for --format memory. Windows (default) maps minidump ranges "
                              "or scans flat RAM and logs for firewall text. "
-                             "Scan flat RAM, Linux LiME v1, ELF64 cores or macOS Mach-O cores for kernel banners.")
+                             "Scan flat RAM, Linux LiME v1, ELF32 or ELF64 cores or macOS Mach-O cores for kernel banners.")
     ingest.add_argument("--volatility", action="store_true",
                         help="Run offline Volatility 3 via STRATA_VOL_PYTHON with --format memory")
     ingest.add_argument("--memory-dir", type=Path,
                         help="Include same-host Volatility CSVs from this folder with a disk image")
     ingest.add_argument("--memory-file", action="append", metavar="NAME",
                         help="Include only this CSV basename from --memory-dir (repeat for multiple exports)")
+    clocks = commands.add_parser("clocks", help="Review recorded clock evidence without changing case times")
+    clocks.add_argument("case", type=Path)
+    clocks.add_argument("--scope", choices=("windows", "wtmp", "journal", "journal-source"), required=True)
+    clocks.add_argument("--source", help="Linux source path contains")
+    clocks.add_argument("--host", help="Windows computer name contains")
+    clocks.add_argument("--boot", help="Exact journal boot ID")
+    clocks.add_argument("--direction", help="Journal: negative, positive, equal or unknown. "
+                        "Windows and wtmp: backward, forward, unchanged or unknown.")
+    clocks.add_argument("--minimum", help="Minimum absolute difference in seconds")
+    clocks.add_argument("--order", choices=("largest", "time"))
+    clocks.add_argument("--format", choices=("csv", "json"), default="json")
     trace = commands.add_parser("trace", help="Review selected values, file history or activity across cases")
     trace.add_argument("case", type=Path, nargs="+")
     trace.add_argument("--mode", required=True)
@@ -96,6 +107,16 @@ def main():
     trace.add_argument("--start", default="", help="First UTC second, YYYY-MM-DDTHH:MM:SS")
     trace.add_argument("--end", default="", help="Last UTC second, YYYY-MM-DDTHH:MM:SS")
     trace.add_argument("--format", choices=("csv", "json"), default="json")
+    compare = commands.add_parser("compare-disks", help="Compare saved disk inventories across two to eight cases")
+    compare.add_argument("cases", nargs="+", type=Path, help="Closed STRATA cases in A to H order")
+    compare.add_argument("--format", choices=("json", "csv"), default="json")
+    disk = commands.add_parser("verify-disk", help="Compare one local file with a saved disk input SHA-256")
+    disk.add_argument("case", type=Path)
+    disk.add_argument("file", help="Local copy of the selected physical input or extracted ZIP member")
+    pick = disk.add_mutually_exclusive_group(required=True)
+    pick.add_argument("--part", type=int, help="Physical input number in import order, starting at 1")
+    pick.add_argument("--member", action="store_true", help="Compare the extracted disk with its ZIP member hash")
+    disk.add_argument("--format", choices=("csv", "json"), default="json")
     recover = commands.add_parser("recover-bin", help="Copy an independently verified Recycle Bin companion")
     recover.add_argument("case", type=Path)
     recover.add_argument("id", type=int, help="Case record number of the $I observation")
@@ -119,19 +140,74 @@ def main():
     demo = commands.add_parser("demo", help="Parse synthetic raw artifacts and view the result")
     for cmd in (demo, view):
         cmd.add_argument("--port", type=int, default=0, help="Loopback port (default automatic)")
+    verify = commands.add_parser("verify-memory", help="Check a local memory input against its saved hash and any segment map")
+    verify.add_argument("case", type=Path)
+    verify.add_argument("capture", help="Explicit path to the local capture to read and hash")
+    verify.add_argument("--format", choices=("csv", "json"), default="json")
+    axis = verify.add_mutually_exclusive_group()
+    axis.add_argument("--address", help="Hash mapped parts from this declared address")
+    axis.add_argument("--file-offset", help="Hash mapped parts from this capture file offset")
+    verify.add_argument("--length", help="Byte count for range hashes, decimal or 0x hexadecimal (up to 64 MiB)")
+    verify.add_argument("--whole-range", action="store_true",
+                        help="Also hash all selected bytes in increasing address or file offset order. "
+                             "Requires a range with complete file backing.")
     ranges = commands.add_parser("memory-map", help="List declared capture ranges and file coverage")
     ranges.add_argument("case", type=Path)
     ranges.add_argument("--format", choices=("csv", "json"), default="json",
                         help="Export the complete map or a selected range. Single-byte lookups without --length use JSON only.")
     target = ranges.add_mutually_exclusive_group()
+    target.add_argument("--gaps", choices=case.memory_layout.GAP_SCOPES,
+                        help="Review internal address gaps and unbacked parts of declared segments.")
     target.add_argument("--address", help="Declared address in decimal or 0x hexadecimal")
     target.add_argument("--file-offset", help="Capture file offset in decimal or 0x hexadecimal")
     ranges.add_argument("--length", help="Check a range starting at --address or --file-offset. "
                         "Enter a positive decimal or 0x hexadecimal byte count.")
     args = parser.parse_args()
+    if args.command == "clocks":
+        from . import clock as review_clock
+        from .manager import readonly
+        filters = {k: v for k, v in vars(args).items() if k not in ("case", "format", "command") and v is not None}
+        with closing(readonly(args.case)) as db:
+            for chunk in review_clock.export(db, filters, args.format):
+                sys.stdout.buffer.write(chunk)
+        return
+    if args.command == "verify-memory":
+        from . import capture_check
+        selection = {k: v for k, v in (("address", args.address), ("file_offset", args.file_offset),
+                                       ("length", args.length)) if v is not None}
+        if args.whole_range:
+            selection["whole_range"] = True
+        if selection:
+            capture_check.validate_selection(selection)
+        result = capture_check.verify(args.case, args.capture, selection or None)
+        sys.stdout.buffer.write(capture_check.export(result, args.format))
+        if result["result"] != "Matched":
+            raise SystemExit(1)
+        if selection and result["range"]["coverage"] != "Complete":
+            raise SystemExit(2)
+        return
+    if args.command == "compare-disks":
+        from . import disk_compare
+        sys.stdout.buffer.write(disk_compare.export(disk_compare.compare(args.cases), args.format))
+        return
+    if args.command == "verify-disk":
+        from . import disk_check
+        try:
+            result = disk_check.verify(args.case, args.file, "member" if args.member else args.part)
+            sys.stdout.buffer.write(disk_check.export(result, args.format))
+        except KeyboardInterrupt:
+            raise SystemExit(130) from None
+        if result["result"] != "Matched":
+            raise SystemExit(3)
+        return
     if args.command == "memory-map":
         from .manager import readonly
         with closing(readonly(args.case)) as db:
+            if args.gaps is not None:
+                if args.length is not None:
+                    raise ValueError("Use --length only with --address or --file-offset.")
+                sys.stdout.buffer.write(case.memory_layout.export_gaps(db, {"scope": args.gaps}, args.format))
+                return
             if args.length is not None:
                 result = case.memory_layout.lookup(db, address=args.address, file_offset=args.file_offset,
                                                    length=args.length)

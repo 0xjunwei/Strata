@@ -15,10 +15,10 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, memory, pca, prefetch, readers, srum, transfers, userassist
-from . import configured_names, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
+from . import clock_settings, configured_names, network_profiles, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
-from . import folder_coverage, instants, memory_layout, raw_memory
+from . import folder_coverage, gzip_logs, instants, memory_layout, raw_memory, registry_shutdown
 from .paths import build_paths, _valid as valid_reference
 
 ZONE = zone.KIND
@@ -35,17 +35,18 @@ USERASSIST = "UserAssist"
 BAM = "BAM/DAM"
 AMCACHE = "Amcache"
 TRANSCRIPTS = transcripts.KIND
-CLOCK_FIELDS = {TRANSCRIPTS: "transcript_clock", transfers.KIND: "transfer_clock", firewall.KIND: "firewall_clock"}
+CLOCK_FIELDS = {packets.KIND: "packet_clock", unix_artifacts.JOURNAL: "journal_clock",
+                TRANSCRIPTS: "transcript_clock", transfers.KIND: "transfer_clock", firewall.KIND: "firewall_clock"}
 TASK_XML = "Task definitions"
 TASK_CACHE = "Registry TaskCache"
 SERVICES = "Registry services"
 STARTUP = "Registry startup"
 PROFILES = "Registry profiles"
 REGISTRY = (STARTUP, SERVICES, PROFILES)
-REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE, TASK_CACHE, configured_names.WINDOWS, registry_version.KIND)
+REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE, TASK_CACHE, configured_names.WINDOWS, registry_version.KIND, network_profiles.KIND, registry_shutdown.KIND, clock_settings.WINDOWS)
 # One physical hive can support several independent artifact inventories.
-HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP, TASK_CACHE, registry_version.KIND),
-                SERVICES: (BAM, configured_names.WINDOWS)}
+HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP, TASK_CACHE, registry_version.KIND, network_profiles.KIND),
+                SERVICES: (BAM, configured_names.WINDOWS, registry_shutdown.KIND, clock_settings.WINDOWS)}
 HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
@@ -62,7 +63,10 @@ READERS = {**EXTRA, "MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin
            TRANSCRIPTS: transcripts.read,
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
+           registry_shutdown.KIND: registry_shutdown.read,
+           clock_settings.WINDOWS: clock_settings.windows,
            configured_names.WINDOWS: registry_names.read, registry_version.KIND: registry_version.read,
+           network_profiles.KIND: network_profiles.read,
            PROFILES: registry_startup.read_profiles, BAM: bam.read, AMCACHE: amcache.read,
            TASK_CACHE: task_cache.read, TASK_XML: task_xml.read}
 
@@ -72,6 +76,7 @@ CREATE TABLE info (title TEXT, demo INTEGER);
 CREATE TABLE sources (id INTEGER PRIMARY KEY, kind TEXT, path TEXT, bytes INTEGER, sha256 TEXT,
                       issues INTEGER DEFAULT 0, warnings TEXT DEFAULT '[]');
 CREATE TABLE browser_profiles (downloads INTEGER PRIMARY KEY, visits INTEGER UNIQUE);
+CREATE TABLE memory_csv (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
 CREATE TABLE source_clocks (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
 CREATE TABLE history_recovery (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL);
 CREATE TABLE events (id INTEGER PRIMARY KEY, source_id INTEGER, entity TEXT, name TEXT,
@@ -145,6 +150,7 @@ class _Progress:
         self.cancel = cancel
         self.next_update = 0
         self.nanoseconds = False
+        self.gzip_remaining = gzip_logs.MAX_TOTAL
 
     def check(self):
         if self.cancel is not None and self.cancel.is_set():
@@ -666,7 +672,11 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = (host or "Browser visit")[:255]
             title = meta.get("Title", "")
             path = name + (" · " + title[:300] if title else "")
-        elif kind in (*unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS):
+        elif kind == MEMORY and action == memory.DESCRIPTOR:
+            name = path.rsplit("/", 1)[-1] or path  # Backslashes are literal on Unix.
+        elif kind == EVENTS and meta.get("Category") == network_profiles.FAMILY:
+            name = path  # A recorded profile label may itself contain slashes.
+        elif kind in (unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
             name = (path.rsplit("/", 1)[-1] or "/") if kind in unix_artifacts.DISKS else readers.target_name(path)
@@ -676,12 +686,18 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             for label in ("Logon", "RDP", "Network", "Task", "Defender", "Directory"):
                 if omitted := meta.get(label + " fields omitted"):
                     warn(f"{locator} · ambiguous {label} fields omitted · {omitted}")
-            entity = "event:" + meta["Category"] + ":" + observables.windows_key(path)
+            # Repeated profile names cannot group connections across sources.
+            entity = (f"artifact:{sid}:{count}" if meta["Category"] == network_profiles.FAMILY else
+                      "event:" + meta["Category"] + ":" + observables.windows_key(path))
         elif kind in unix_artifacts.DISKS:
             prefix = "apfs" if kind == apfs.KIND else "ext4"
             entity = f"{prefix}:{sid}:{identity}"
         elif kind in EXTRA:
             entity = f"artifact:{sid}:{count}"
+        elif kind == "USN Journal" and "File ID bytes" in meta:
+            # Scope opaque v3 IDs to one source, including when two sources share a hash.
+            key = f"row-{count}" if identity in readers.UNUSABLE_IDS else identity
+            entity = f"usn3:{sid}:{key}"
         elif kind == TRANSCRIPTS:
             # The header identifies a transcript session, not a process lifetime or a file.
             entity = f"transcript:{sid}:{meta['Session offset']}"
@@ -729,13 +745,18 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if not clock_counts:
                 if kind == transfers.KIND:
                     clock_basis["Time basis"] = transfers.CLOCK_POLICY
+                elif kind == packets.KIND:
+                    clock_basis["Time basis"] = "Unix UTC from capture clocks. UTC order requires an exact nanosecond conversion."
                 else:
                     clock_basis.update({key: meta[key] for key in
                                         ("Time basis", "IANA zone", "Timezone database") if key in meta})
-                    fixed = firewall_offset if kind == firewall.KIND else transcript_offset
+                    fixed = {firewall.KIND: firewall_offset, TRANSCRIPTS: transcript_offset}.get(kind)
                     if fixed is not None:
                         clock_basis["UTC offset"] = fixed
-            status = meta["Time status" if kind == transfers.KIND else "Local time status"]
+            if kind == packets.KIND:
+                status = "Exact UTC" if time else meta["Time status"]
+            else:
+                status = meta["Time status" if kind in (transfers.KIND, unix_artifacts.JOURNAL) else "Local time status"]
             clock_counts[status] = clock_counts.get(status, 0) + 1
         if comparison:
             comparison.observe(row_id, path, action, locator, meta, time)
@@ -836,7 +857,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if raw_system:
                 options.update(system=raw_system, digest=digest, layout=layout)
             elif kind == MEMORY:
-                options.update(filename=label, provenance=provenance)
+                options.update(filename=label, provenance=provenance, csv_report={})
             if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS):
                 options["filename"] = label.rsplit("/", 1)[-1]
             if kind == TASK_XML:
@@ -863,8 +884,17 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if browser:
                 first = db.execute("SELECT COALESCE(MAX(id), 0)+1 FROM events").fetchone()[0]
                 prior_issues = issues
+            if kind in (unix_artifacts.AUTH, unix_artifacts.DPKG, unix_artifacts.SESSIONS) and label.endswith(".gz"):
+                progress("Validating gzip log", force=False)
+                decoded, fields = gzip_logs.decode(data, size, digest, progress)
+
+                def decoded_emit(path, action, locator, meta, **kwargs):
+                    emit(path, action, gzip_logs.PREFIX + locator, {**meta, **fields}, **kwargs)
+
+                with decoded:
+                    reader(decoded, decoded_emit, lambda message: warn(gzip_logs.PREFIX + message), **options)
             # Minidumps contribute a hashed segment map only. No content parser or timeline events.
-            if not isinstance(layout, memory_layout.Minidump):
+            elif not isinstance(layout, memory_layout.Minidump):
                 reader(data, emit, warn, **options)
             if browser:
                 browser_report["comparison"] = history_recovery.compare(
@@ -876,12 +906,17 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                     clock_counts.clear()
                     warn("Input changed while reading. Records discarded")
                     options.pop("coverage", None)
+                    options.pop("csv_report", None)
                     if zones is not None:
                         zones.count = 0
+            if options.get("csv_report"):
+                db.execute("INSERT INTO memory_csv VALUES (?,?)", (sid, json.dumps(options["csv_report"])))
             if "coverage" in options:
                 options["tally"].save(db, sid, options["coverage"])
     except (sqlite3.Error, ImportCancelled):
         raise
+    except gzip_logs.InvalidLog as exc:
+        warn(str(exc))
     except Exception as exc:  # Isolate corrupt inputs and report failures in the source inventory.
         if raw_system or kind in unix_artifacts.DISKS:
             raise
@@ -1243,20 +1278,24 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                     digest, = db.execute("SELECT sha256 FROM sources WHERE id=?", (sid,)).fetchone()
                     if not digest:
                         raise ValueError("Cannot verify the selected memory capture.")
-                    if kind == MEMORY:
-                        db.execute("CREATE TABLE memory_runs(source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)")
+                    db.execute("CREATE TABLE memory_runs(source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)")
+                    if kind == firewall.KIND:
+                        # The Windows reader also accepts a standalone firewall log.
+                        # Record the input route, without claiming it contains RAM.
+                        info = memory_layout.WINDOWS_INPUT
+                    else:
                         if isinstance(layout, memory_layout.Minidump):
-                            info = {"Platform selected": "Windows", "Mode": "Minidump · range metadata only",
-                                    "Scope": "Only the declared memory list is mapped. No payload scan or timeline "
-                                             "events. Verify origin and completeness separately."}
+                            info = {"Platform selected": "Windows", "Mode": "Minidump · metadata only",
+                                    "Scope": "Memory list and optional numeric system fields. No payload scan or "
+                                             "timeline events. Verify host, OS and process separately."}
                         else:
                             info = {"Platform selected": raw_memory.PLATFORMS[system],
                                     "Mode": ("Segmented memory" if layout else "Flat RAM") + " · kernel banners",
                                     "Scope": "Undated strings only. Verify active kernel and symbols separately."}
                         if layout:
-                            memory_layout.save(db, sid, layout)
                             info.update(layout.summary())
-                        db.execute("INSERT INTO memory_runs VALUES (?,?)", (sid, json.dumps(info)))
+                            memory_layout.save(db, sid, layout, info)
+                    db.execute("INSERT INTO memory_runs VALUES (?,?)", (sid, json.dumps(info)))
                     if volatility:
                         from .volatility import analyze
                         analyze(db, root, Path(folder), progress, system, digest)
@@ -1330,6 +1369,8 @@ def _has_paths(db):
 
 
 def summary(db):
+    from itertools import groupby
+
     result = rows(db, "SELECT * FROM info")[0]
     if (counts := folder_coverage.read(db)) is not None:
         result["folder_coverage"] = counts
@@ -1343,9 +1384,15 @@ def summary(db):
             SELECT s.*, COALESCE(t.n, 0) AS n, t.first, t.last{extra} FROM sources s
             LEFT JOIN source_totals t ON t.source_id=s.id ORDER BY s.kind,s.path""")
     else:
-        result["sources"] = rows(db, """
-            SELECT s.*, count(e.id) AS n, min(e.time) AS first, max(e.time) AS last
+        tick = instants.order(db, "e.time")
+        suffix = "" if tick == "e.time" else "||'Z'"
+        result["sources"] = rows(db, f"""
+            SELECT s.*, count(e.id) AS n, min({tick}){suffix} AS first, max({tick}){suffix} AS last
             FROM sources s LEFT JOIN events e ON e.source_id=s.id GROUP BY s.id ORDER BY s.kind,s.path""")
+    result["coverage_ranges"] = {
+        kind: instants.coverage_bounds(inputs)
+        for kind, inputs in groupby(result["sources"], key=lambda s: s["kind"])
+    }
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='log_ranges'").fetchone():
         ranges = {row["source_id"]: row for row in rows(db, "SELECT * FROM log_ranges")}
         for source in result["sources"]:
@@ -1361,11 +1408,12 @@ def summary(db):
         for source in result["sources"]:
             if source["id"] in histories:
                 source["history"] = json.loads(histories[source["id"]])
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_runs'").fetchone():
-        runs = dict(db.execute("SELECT source_id,report FROM memory_runs"))
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_csv'").fetchone():
+        reports = dict(db.execute("SELECT source_id,report FROM memory_csv"))
         for source in result["sources"]:
-            if source["id"] in runs:
-                source["memory_run"] = json.loads(runs[source["id"]])
+            if source["kind"] == MEMORY and source["id"] in reports:
+                source["memory_csv"] = json.loads(reports[source["id"]])
+    memory_layout.attach_reports(db, result["sources"])
     # Read the original transcript-only inventory too. Never reconstruct
     # clock decisions for an older case from warnings or current rules.
     tables = {name for name, in db.execute(

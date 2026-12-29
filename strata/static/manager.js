@@ -161,7 +161,11 @@ function selectCapture(){
     " Requires STRATA_VOL_PYTHON and matching local symbols. Review sensitive fields before sharing.";
   if(layout){
     const platform={windows:"Windows",linux:"Linux",macos:"macOS"}[layout.system];
-    const scope=windows?"Map virtual addresses only. No payload scan or timeline events.":
+    const info=layout.SystemInfoStream;
+    const reported=info?.status==="Recorded"?
+      "Reported "+info.architecture+" · OS "+info.major+"."+info.minor+" build "+info.build+". ":
+      info?"System info unavailable ("+info.status.toLowerCase()+"). ":"";
+    const scope=windows?reported+"No payload scan or timeline events.":
       "Scan each segment separately for undated kernel banners.";
     $("captureHelp").textContent=layout.Layout+" · "+layout.Segments+" segments · "+
       layout["File-backed bytes"]+" file-backed bytes. "+
@@ -235,7 +239,7 @@ function clearSelection(){
   $("sourceName").textContent=kind==="image"?"Choose a disk image":
     kind==="memory"?"Choose a memory capture or firewall log":"Choose a folder";
   $("sourceHint").textContent=kind==="image"?"E01, raw (.dd, .img, .raw), VMDK or ZIP":
-    kind==="memory"?"Flat RAM, minidump, LiME v1, ELF64 core, Mach-O core or pfirewall.log":"Extracted artifacts or packet captures";
+    kind==="memory"?"Flat RAM, minidump, LiME v1, ELF32 or ELF64 core, Mach-O core or pfirewall.log":"Extracted artifacts or packet captures";
   $("chooseText").textContent="Browse…";
   $("choose").removeAttribute("title");
   buttons();

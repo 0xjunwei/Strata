@@ -1,10 +1,6 @@
 r"""Read only the name settings selected by SYSTEM\Select\Current in the offline hive."""
-import struct
-
-from dissect.regf.regf import REG_DWORD
-
 from . import configured_names as names
-from .registry_common import MALFORMED, key_time_fields, literal_sz, open_hive, selected_entries
+from .registry_common import MALFORMED, current_control_set, key_time_fields, literal_sz, open_hive, selected_entries
 
 
 def read(stream, emit, warn, *, check):
@@ -13,18 +9,8 @@ def read(stream, emit, warn, *, check):
         hive = open_hive(stream, warn)
         if hive is None:
             return
-        root = hive.root()
-        select = selected_entries(root, ("Select",), check, children=True)["select"]
-        value = selected_entries(select, ("Current",), check)["current"]
-        if value.type != REG_DWORD or value.size != 4:
-            raise ValueError
-        current, = struct.unpack("<I", value.data)
-        if not 1 <= current <= 999:
-            raise ValueError
-        control = f"ControlSet{current:03d}"
-        base = selected_entries(root, (control,), check, children=True)[control.lower()]
-        if base is None:
-            raise ValueError
+        base, current = current_control_set(hive, check)
+        control = base.name
     except MALFORMED:
         warn(r"Missing, invalid or ambiguous SYSTEM Select\Current or selected control set. Names omitted.")
         return

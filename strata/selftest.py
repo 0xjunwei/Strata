@@ -4,10 +4,11 @@ import io
 import json
 import sys
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import (__version__, boots, case, clock, hosts, indicator_report, indicators, investigation, lead_report, leads, log_coverage,
+from . import (__version__, boots, capture_check, case, clock, hosts, indicator_report, indicators, investigation, lead_report, leads, log_coverage,
                navigation, observables, origins, pids, programs, relationship_report, relationships, sample, sessions,
                task_process, tasks, timeline, zone_groups)
 from .manager import readonly
@@ -20,7 +21,24 @@ def check(ok, message):
         raise RuntimeError("STRATA self-test failed: " + message)
 
 
+def _library_clocks(root):
+    from .library import browser_inventory
+
+    folder = root / "preview"
+    folder.mkdir()
+    (folder / "auth.log").write_bytes(
+        b"2025-01-01T00:00:00Z lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2\n"
+        b"2025-01-01T00:00:00.000000001Z lab sshd[12]: Failed password for River from 192.0.2.9 port 2134 ssh2\n")
+    path = root / "preview.sqlite"
+    case.build(folder, path)
+    card, = browser_inventory(root, [{"path": str(path), "title": "Synthetic"}])
+    check(card["status"] == "ready" and card["records"] == 2 and card["kinds"][0].get("span") == [0, 100],
+          "One-nanosecond library range")
+
+
 def _transcript_zone(root):
+    from . import bridge
+
     # Exercise the actual installed resources, including the frozen Mac engine.
     check("America/New_York" in case.transcripts.zone_names(), "offline transcript timezone list")
     source = root / "clock"
@@ -43,37 +61,106 @@ def _transcript_zone(root):
               and markers["20251102013000"]["time"] is None
               and len(json.loads(markers["20251102013000"]["details"])["UTC candidates"]) == 2,
               "offline transcript timezone rules")
+        # The masked preview has no need for source fields or access to a model.
+        preview = {"records": [{k: row[k] for k in ("id", "kind", "time")} for row in records]}
+        clocks = bridge.preview_clocks(preview, 0)
+        check(clocks["dated"] == clocks["unresolved"] == 2 and clocks["distinct_instants"] == 2
+              and clocks["total_groups"] == 1, "preview clock coverage excludes unresolved candidates")
+        nearby = bridge.preview_nearby(preview, 0, 60, 0)
+        check(nearby["unresolved"] == 2 and nearby["total"] == 0 and nearby["included"] == 4,
+              "preview keeps ambiguous and skipped clocks out of proximity results")
+    from . import combined
+    fixed = root / "fixed-transcript.sqlite"
+    case.build(source, fixed, transcript_offset="-05:00")
+    diff = combined.page([output, fixed], {"source_match": "clocks"}, None)
+    check(diff["source_match"]["clocks"]["differing_markers"] == 4 and len(diff["records"]) == 8
+          and sum(row["time"] is None for row in diff["records"]) == 2,
+          "compare transcript clock interpretations without resolving skipped or repeated times")
+
+
+def _journal_v3(root):
+    folder = root / "journal"
+    folder.mkdir()
+    file_id, parent = bytes(range(16)), bytes(range(16, 32))
+    (folder / "$J").write_bytes(sample.usn3("change.txt", file_id, parent))
+    dest = root / "journal.sqlite"
+    case.build(folder, dest)
+    with closing(readonly(dest)) as db:
+        row, = timeline.page(db, {"usn_file_id": file_id.hex()})["records"]
+        check(row["path_status"] == "unresolved" and row["path"] == "change.txt"
+              and json.loads(row["details"])["Parent ID bytes"] == parent.hex(), "USN v3 byte order")
 
 
 def _unix_folders(root):
+    import gzip
     from . import sample_unix, unix_artifacts
     paths = []
     for folder in sample_unix.fixtures(root):
         if folder.name == "linux":
             sample_unix.put(folder, "var/log/wtmp.1", sample_unix.CLOCK_PAIR)
+            sample_unix.put(folder, "time.journal-export", sample_unix.JOURNAL_CLOCKS)
+            failed = sample_unix.wtmp(6, 120).replace(b"OMIT_TOKEN", bytes(10))
+            sample_unix.put(folder, "var/log/btmp.2.gz", gzip.compress(failed, mtime=0))
         sample_unix.put(folder, "unrecognized/scan.tracev3", b"")
         output = root / (folder.name + ".sqlite")
         scan = case.build(folder, output)["folder_coverage"]
         check(scan["tracev3"] == 1 and scan["unrecognized"] >= 1, "Folder scan exclusions")
         paths.append(output)
     with closing(readonly(paths[0])) as db:
+        source = clock.page(db, {"scope": "journal-source", "boot": "00112233445566778899aabbccddeeff"})
+        check(source["counts"]["comparable"] == 1 and source["records"][0]["delta_seconds"] == "+0.000006",
+              "Journal reception minus source time")
+        pairs = clock.page(db, {"scope": "journal", "boot": sample_unix.JOURNAL_BOOT})
+        check([r["delta_seconds"] for r in pairs["records"]] == ["+3.000001", "-2.000002", None]
+              and pairs["counts"]["paired"] == 3, "Adjacent journal clock differences")
+        auth, = timeline.page(db, {"kind": unix_artifacts.AUDIT, "principal": "Brook", "ip": "192.0.2.41"})["records"]
+        check(auth["time"] == "2025-01-01T00:00:00.0170000Z" and auth["action"] == "Audit authentication failed"
+              and json.loads(auth["details"])["Audit serial"] == "72" and "OMIT_TOKEN" not in auth["details"],
+              "Audit result, clock and excluded payloads")
+        check(timeline.page(db, {"uid": "42", "kind": unix_artifacts.LASTLOG})["total"] == 1 and
+              timeline.page(db, {"uid": "1001", "kind": unix_artifacts.AUTH})["total"] == 1,
+              "Linux lastlog and PAM user IDs")
         change, = clock.page(db, {"scope": "wtmp"})["records"]
         check(change["delta_seconds"] == "-300.000001" and change["current_id"] != change["previous_id"],
               "Linux wtmp clock readings")
         check(change["sha256"] and change["current_locator"] == "Record 2 · byte offset 384",
               "Linux wtmp provenance")
+        entry, = timeline.page(db, {"kind": unix_artifacts.LASTLOG2, "principal": "Vale", "ip": "2001:db8::27"})["records"]
+        check(entry["time"] == "2038-01-19T03:14:08.0000000Z" and entry["locator"] == "Lastlog2 · rowid 23"
+              and json.loads(entry["details"])["PAM service"] == "sshd", "64-bit Linux lastlog2 entry")
+        failure, = db.execute("SELECT locator FROM events WHERE action='Failed login recorded'")
+        check(failure[0] == "Gzip · decoded log · Record 1 · byte offset 0", "Gzip login coordinates")
     for mode, kinds in unix_artifacts.PLATFORMS.items():
-        if mode in ("ext4", "apfs", "releases", "hostnames"):
+        if mode in ("ext4", "apfs", "releases", "hostnames", "timezones"):
             continue
         records = investigation.scan(paths, mode)["records"]
         check({row["kind"] for row in records} == set(kinds) and
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    journal = investigation.scan(paths, "linux", "00112233445566778899aabbccddeeff")["records"]
+    check(len(journal) == 1 and journal[0]["time"] == "2025-01-01T00:00:00.1234560Z"
+          and journal[0]["details"]["Monotonic microseconds"] == "123456"
+          and journal[0]["locator"] == "Entry 1 · byte offset 0" and "OMIT_TOKEN" not in str(journal),
+          "Linux journal reception time, boot scope and exclusions")
+    zone, = investigation.scan(paths, "timezones", "Asia/Kathmandu")["records"]
+    check(zone["time"] is None and zone["locator"] == "Line 1 · byte offset 0", "Linux timezone declaration")
     releases = investigation.scan(paths, "releases")["records"]
     settings = investigation.scan(paths, "hostnames", "lab-node.example")["records"]
     check({r["kind"] for r in settings} == set(unix_artifacts.HOSTNAMES)
           and all(not r["host"] and r["time"] is None for r in settings), "Separate name declarations")
+    setting, = investigation.scan(paths, "macos", "org.example.viewer")["records"]
+    check(setting["details"]["Stored decision"] == "Allowed" and setting["locator"] == "access · rowid 1"
+          and setting["time"] == "2025-01-01T00:00:00.0000000Z" and "OMIT_TOKEN" not in json.dumps(setting),
+          "TCC setting, row modification time and exclusions")
+    origin, = investigation.scan(paths, "domain", "archive.example")["records"]
+    check(origin["matches"] == {"Origin URL host": "Archive.Example"}
+          and origin["details"]["Data URL host"] == "2001:db8::42"
+          and "OMIT_TOKEN" not in json.dumps(origin), "Quarantine URL roles and omissions")
+    downloads = investigation.scan(paths, "domain", "files.example")["records"]
+    check([r["time"] for r in downloads] == ["2025-01-02T11:22:30.1250000Z", "2025-01-02T11:22:35.0000000Z"]
+          and all(r["sha256"] and "DownloadHistory[0]" in r["locator"] for r in downloads)
+          and "OMIT_TOKEN" not in json.dumps(downloads), "Safari download dates, citations and exclusions")
     visit, = investigation.scan(paths, "domain", "review.example")["records"]
     check(visit["kind"] == unix_artifacts.SAFARI and visit["time"] == "2025-01-01T00:00:00.1250000Z"
           and "OMIT_TOKEN" not in json.dumps(visit), "Safari host, timestamp and URL exclusions")
@@ -84,16 +171,29 @@ def _unix_folders(root):
 
 
 def _ext4(root):
-    from . import sample_ext4, unix_artifacts
+    from . import disk_check, sample_ext4, unix_artifacts
     path = root / "ext4.raw"
-    path.write_bytes(sample_ext4.image())
+    path.write_bytes(sample_ext4.clock_image())
     output = root / "ext4.sqlite"
     summary = case.build(path, output)
     check(summary["image"]["serial"] == sample_ext4.UUID_TEXT, "ext4 volume")
+    verified = disk_check.verify(output, path, 1)
+    check(verified["result"] == "Matched" and verified["observed_sha256"] == summary["image"]["parts"][0]["sha256"],
+          "physical disk input SHA-256")
     with closing(readonly(output)) as db:
         item, = timeline.page(db, {"kind": unix_artifacts.AUTH})["records"]
         check(item["source"] == "/auth.log" and json.loads(item["details"])["Inode"] == 11,
               "ext4 artifact provenance")
+        rows = timeline.page(db, {"kind": unix_artifacts.EXT4, "q": "/auth.log"})["records"]
+        creation, = [row for row in rows if row["action"] == "ext4 creation time"]
+        clock = json.loads(creation["details"])
+        check(creation["time"] == "2024-07-03T09:46:39.0000000Z" and clock["Precision"] == "seconds"
+              and clock["Seconds offset in inode"] == 144 and "Extra word" not in clock,
+              "ext4 creation seconds without an extra word")
+        unresolved = timeline.page(db, {"kind": unix_artifacts.EXT4, "time_scope": "undated"})
+        check(unresolved["total"] == 3, "ext4 invalid fraction on two links and unset root creation")
+        check(timeline.page(db, {"ext4_owner": "UID 0", "q": "/linked.log"})["total"] == 4,
+              "ext4 inode ownership by path")
 
 
 def _apfs(root):
@@ -107,6 +207,81 @@ def _apfs(root):
         item, = timeline.page(db, {"kind": unix_artifacts.LAUNCH})["records"]
         check(item["source"] == "/LaunchAgents/review.plist" and json.loads(item["details"])["Inode"] == "17",
               "APFS artifact provenance")
+        check(timeline.page(db, {"inode_owner": "GID 0", "q": "/LaunchAgents/review.plist"})["total"] == 4,
+              "APFS inode group and clock scope")
+        entry, = timeline.page(db, {"activity": "apfs-entry", "q": item["source"]})["records"]
+        fields = json.loads(entry["details"])
+        check(fields["Parent inode"] == "16" and fields["Directory time (raw)"] == "1720000000000000000"
+              and int(fields["Clock byte offset"]) == fields["Directory entry offset"]+8
+              and entry["time"] == "2024-07-03T09:46:40.0000000Z", "APFS directory entry clock")
+
+
+def _network_profiles(output):
+    with closing(readonly(output)) as db:
+        row, = timeline.page(db, {"activity": "network-profiles", "time_scope": "undated"})["records"]
+        fields = json.loads(row["details"])
+        check(row["time"] is None and fields["DateLastConnected"] == "2025-11-02T01:30:00.123"
+              and "OMIT_TOKEN" not in row["details"], "NetworkList local profile clocks")
+
+
+def _profile_events(root):
+    from . import sample_evtx, sample_registry
+
+    folder = root / "profile-events"
+    folder.mkdir()
+    (folder / "SOFTWARE").write_bytes(sample_registry.network_profiles())
+    (folder / "profiles.evtx").write_bytes(sample_evtx.network_profile_events())
+    path = root / "profiles.sqlite"
+    case.build(folder, path)
+    records = investigation.scan([path], "network-profiles")["records"]
+    events = [r for r in records if r["kind"] == case.EVENTS]
+    check(len(records) == 3 and len(events) == 2 and all(
+        r["time"] and "Same GUID in this case" in r["details"]["Registry lead"] for r in events)
+        and "OMIT_TOKEN" not in str(records), "NetworkProfile UTC events and same-case Registry leads")
+
+
+def _packet_clocks(root):
+    folder = root / "synthetic-packets"
+    folder.mkdir()
+    (folder / "sample.pcapng").write_bytes(sample.capture())
+    path = root / "packets.sqlite"
+    case.build(folder, path)
+    records = investigation.scan([path], "network")["records"]
+    check([r["time"] for r in records] == ["2023-11-14T22:13:20.0000001Z", "2023-11-14T22:13:20.000000101Z",
+                                          "2023-11-14T22:13:20.000000102Z", None]
+          and records[-1]["details"]["Capture block"] == "pcapng simple", "packet clock ordering")
+
+
+def _csv_boundaries(root):
+    from . import sample_tasks
+
+    folder = root / "csv-boundaries"
+    folder.mkdir()
+    raw = sample_tasks.large_csv()
+    (folder / "pslist.csv").write_bytes(raw)
+    dest = root / "csv-boundaries.sqlite"
+    source, = case.build(folder, dest)["sources"]
+    with closing(readonly(dest)) as db:
+        rows = timeline.page(db, {"memory_source": str(source["id"])})["records"]
+        check([row["name"] for row in rows] == ["first.exe", "after.exe"]
+              and source["memory_csv"]["oversized"] == 1 and rows[-1]["locator"] == "CSV row 7"
+              and int(json.loads(rows[-1]["details"])["CSV byte offset"]) == raw.index(b"43,1,after"),
+              "oversized Volatility CSV boundary")
+
+
+def _descriptor_exports(root):
+    from . import sample_tasks
+
+    folder = root / "descriptors"
+    folder.mkdir()
+    for filename, data in sample_tasks.DESCRIPTORS.items():
+        (folder / filename).write_bytes(data)
+    dest = root / "descriptors.sqlite"
+    case.build(folder, dest)
+    rows = investigation.scan([dest], "memory-file", "73")["records"]
+    check(len(rows) == 4 and all(r["time"] is None for r in rows)
+          and any(r["details"].get("Inode changed (UTC)") == "2025-04-01T19:17:03.123456789Z" for r in rows),
+          "memory descriptors and Windows File handles")
 
 
 def _task_exports(root):
@@ -116,6 +291,10 @@ def _task_exports(root):
         dest = folder.with_suffix(".sqlite")
         case.build(folder, dest)
         paths.append(dest)
+    for path, uid in zip(paths, ("1001", "501")):
+        with closing(readonly(path)) as db:
+            check(timeline.page(db, {"uid": uid, "pid": "73"})["total"] == 1 and
+                  not timeline.page(db, {"uid": "0"})["total"], "Unix process UID field roles")
     rows = investigation.scan(paths, "memory-process", "73")["records"]
     check(len(rows) == 2 and rows[0]["details"]["TID"] == "81" and rows[1]["time"] is None,
           "Linux and macOS memory task clocks")
@@ -137,6 +316,9 @@ def _task_exports(root):
         source.write_bytes(sample_tasks.flat(system))
         dest = root / (system + "-ram.sqlite")
         case.build(source, dest, fmt="memory", memory_os=system)
+        verified = capture_check.verify(dest, source)
+        check(verified["result"] == "Matched" and verified["segment_check"] == "Not applicable"
+              and verified["segments"] is None, "Flat RAM whole-file verification")
         banner, = investigation.scan([dest], "memory-banner")["records"]
         check(banner["details"]["File offset"] == "4093" and banner["time"] is None
               and banner["details"]["Capture SHA-256"] == banner["sha256"], "Flat RAM banner and hash")
@@ -150,6 +332,26 @@ def _task_exports(root):
         case.build(source, segmented, fmt="memory", memory_os=system)
         hit, = investigation.scan([segmented], "memory-banner")["records"]
         check(hit["details"]["Recorded address"] == address, "Segment mapping and isolation")
+        if system == "macos":
+            with closing(readonly(segmented)) as db:
+                segment = case.memory_layout.lookup(db, address=address)["segment"]
+            check(segment["initial_rwx"] == "rw-" and segment["maximum_rwx"] == "rwx"
+                  and segment["initprot"] == hit["details"]["Mach-O initprot"] == "0x00000003"
+                  and segment["maxprot"] == hit["details"]["Mach-O maxprot"] == "0x00000007",
+                  "Mach-O initial and maximum protections")
+    source = root / "linux32.core"
+    source.write_bytes(sample_tasks.elf32(40))
+    dest = root / "elf32.sqlite"
+    case.build(source, dest, fmt="memory", memory_os="linux")
+    hit, = investigation.scan([dest], "memory-banner")["records"]
+    with closing(readonly(dest)) as db:
+        byte = case.memory_layout.lookup(db, file_offset="4099")
+        end = case.memory_layout.lookup(db, address="0xffffffff")
+    check(hit["details"]["Recorded address"] == byte["lookup"]["address"] == "0xfffff003"
+          and hit["details"]["ELF program header index"] == "2" and byte["segment"]["p_align"] == "4096"
+          and end["segment"]["program_header_index"] == 2 and end["lookup"]["file_offset"] is None
+          and byte["segment"]["p_paddr"] == "0x13570000" and end["lookup"]["status"] == "Unbacked",
+          "ELF32 ARM address provenance and final virtual byte")
     source = root / "linux.core"
     source.write_bytes(sample_tasks.elf())
     dest = root / "elf.sqlite"
@@ -160,17 +362,54 @@ def _task_exports(root):
     check(hit["details"]["File offset"] == byte["file_offset"] == "4099", "ELF64 virtual mapping")
     for wide in (False, True):
         source = root / "synthetic.dmp"
-        source.write_bytes(sample_tasks.minidump(wide=wide))
+        source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True))
         dest = root / ("wide.sqlite" if wide else "list.sqlite")
         summary = case.build(source, dest, fmt="memory", memory_os="windows")
+        verified = capture_check.verify(dest, source, {"address": "0x3fff", "length": "8", "whole_range": True})
+        check(verified["range"]["range_sha256"] is None, "Incomplete memory range has no whole digest")
+        complete = capture_check.verify(dest, source, {"address": "0x4000", "length": "6", "whole_range": True})
+        check(complete["range"]["range_sha256"] == sha256(b"ABC\r\nZ").hexdigest(), "Whole memory range digest")
+        hashes = [p["part_sha256"] for p in verified["range"]["parts"]]
+        check(hashes == [None, sha256(b"ABC\r\nZ").hexdigest(), None], "Verified minidump range and gaps")
+        check(verified["result"] == "Matched" and verified["segment_check"] == "Matched"
+              and "synthetic.dmp" not in str(verified), "Explicit capture comparison")
         with closing(readonly(dest)) as db:
             byte = case.memory_layout.lookup(db, address="0x4001")["lookup"]
+            gap, = case.memory_layout.gaps(db, {"scope": "all"})["intervals"]
+            check(gap["address_start"] == "0x4006" and gap["previous_segment"] == 2
+                  and gap["next_segment"] == 1, "minidump gap in address order")
             span = case.memory_layout.lookup(db, address="0x3fff", length="8")
+            system_info = span["coverage"]["SystemInfoStream"]
+            check(system_info["architecture"] == ("x64" if wide else "ARM64")
+                  and system_info["build"] == 22631 and system_info["stream_offset"] == "288",
+                  "Minidump reported system and stream citation")
+            check(span["coverage"]["Map check"] == "Checksum matched"
+                  and span["coverage"]["Map SHA-256"] == summary["sources"][0]["memory_run"]["Map SHA-256"],
+                  "Saved memory map checksum and coverage")
+            check(span["continuity"]["mapping"] == "Partial"
+                  and span["continuity"]["outside_declared_bytes"] == "2"
+                  and span["continuity"]["longest_run_bytes"] == "6", "Minidump range continuity")
             check(span["selection"]["file_backed_bytes"] == "6"
                   and [part["bytes"] for part in span["parts"]] == ["1", "6", "1"],
                   "Minidump range coverage with two gaps")
         check(byte["file_offset"] == ("270" if wide else "209") and summary["sources"][0]["n"] == 0,
               "Windows minidump address mapping without payload observations")
+
+
+def _report_clocks(root):
+    from . import report, sample_unix
+
+    folder = root / "clocks"
+    for name, fraction in (("one", ""), ("two", ".000000001")):
+        line = f"2025-01-01T12:00:00{fraction}Z lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2\n"
+        sample_unix.put(folder, name + "/auth.log", line.encode("ascii"))
+    info = case.build(folder, root / "clocks.sqlite")
+    span = info["coverage_ranges"]["Linux authentication"]
+    first, last = span["first"], span["last"]
+    page = report._coverage(info)
+    check(first["time"].endswith(".0000000Z") and last["time"].endswith(".000000001Z")
+          and first["source_id"] != last["source_id"] and page.index(first["time"]) < page.index(last["time"]),
+          "mixed precision in findings coverage")
 
 
 def run():
@@ -179,22 +418,56 @@ def run():
         check((STATIC / filename).stat().st_size, "missing " + filename)
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
+        _report_clocks(root)
         _transcript_zone(root)
+        _library_clocks(root)
+        _journal_v3(root)
         _unix_folders(root)
         _ext4(root)
         _apfs(root)
+        from . import disk_compare
+        pair, = disk_compare.compare([root / "ext4.sqlite", root / "apfs.sqlite"])["comparisons"]
+        check(pair["disk"] == "Different" and pair["shared_inputs"] == 0, "disk inventory comparison")
+        _packet_clocks(root)
+        _csv_boundaries(root)
+        _descriptor_exports(root)
         _task_exports(root)
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)
+        with closing(readonly(out)) as db:
+            pf, = programs.page(db, {"program": "EXAMPLE.EXE", "source": "Prefetch"})["records"]
+            check(pf["event"]["FILETIME"] == str(sample.stamp("09:10:00"))
+                  and pf["event"]["Decoded slot offset"] == 128 and pf["event"]["Decoded run count offset"] == 200,
+                  "Prefetch run slot clock and offsets")
+        _network_profiles(out)
+        _profile_events(root)
+        from .assistant import Assistant
+        review = Assistant()
+        page = review.action("demo", out, None, "preview", {"scope": "timeline", "coverage": True})
+        kept = review.action("demo", out, None, "subset", {"ticket": page["ticket"], "indexes": [1]})
+        check(kept["snapshot"]["records"] == page["snapshot"]["records"][1:2]
+              and not kept["snapshot"]["coverage"] and page["ticket"] not in review.selections,
+              "offline preview selection")
         versions = investigation.scan([out], "releases", "26100")["records"]
         check(len(versions) == 1 and versions[0]["time"] is None and versions[0]["details"]["UBR"] == 1234
               and versions[0]["locator"] == case.registry_version.KEY, "Windows SOFTWARE version declaration")
+        zone, = investigation.scan([out], "timezones", "Eastern Standard Time")["records"]
+        check(zone["time"] is None and zone["details"]["DaylightBias (minutes)"] == -60
+              and zone["details"]["Registry view"] == "Replayed", "Windows timezone setting")
         recovery = next(s["registry"] for s in info["sources"] if s["kind"] == case.SERVICES)
         check(recovery["state"] == "replayed" and recovery["applied"] == 1
               and recovery["comparison"]["changed"] == 1, "offline Registry replay and comparison")
         with closing(readonly(out)) as db:
             name, = hosts.page(db, {"scope": "configured"})["records"]
+            shutdown, = timeline.page(db, {"kind": case.registry_shutdown.KIND})["records"]
+            check(shutdown["time"] == "2026-03-12T11:30:02.2345678Z"
+                  and json.loads(shutdown["details"])["Key last write (UTC)"] == "2026-03-12T11:30:03.0000000Z",
+                  "SYSTEM ShutdownTime and key last write")
+            settings = timeline.page(db, {"host_label": "demo."})["records"]
+            markers = timeline.page(db, {"host_label": "DEMO.invalid", "activity": "transcript"})["total"]
+            check(len(settings) == 1 and settings[0]["kind"] == case.configured_names.WINDOWS and markers == 3,
+                  "Host label keeps short names and fully qualified names separate")
         check(name["system_hive"]["Registry view"] == "Replayed" and name["name"] == "DEMO"
               and name["system_hive"]["Control set"] == "ControlSet001", "Selected SYSTEM computer name")
         required = set(case.READERS) - {case.SRUM, case.firewall.KIND, *case.EXTRA}
@@ -210,20 +483,37 @@ def run():
                             b"0 - 0 0 0 - - - SEND 614\r\n")
         fragment = root / "fragment.sqlite"
         case.build(capture, fragment, fmt="memory", firewall_offset="+02:00")
+        check(capture_check.verify(fragment, capture)["parser_platform"] == "Windows",
+              "Windows firewall input verification")
         with closing(readonly(fragment)) as db:
             row, = timeline.page(db, {"activity": "firewall", "ip": "198.51.100.5"})["records"]
             check(row["time"] == "2026-03-12T13:27:04.0000000Z"
                   and json.loads(row["details"])["PID"] == 614, "memory firewall evidence")
         from . import combined
+        alternate = root / "alternate.sqlite"
+        case.build(capture, alternate, fmt="memory", firewall_offset="+01:00")
+        overlap = combined.page([fragment, alternate], {"source_match": "shared"}, None)
+        first, second = overlap["records"]
+        check(first["time"] != second["time"] and first["sha256"] == second["sha256"]
+              and first["source_hash_peer_indexes"] == [1] and second["source_hash_peer_indexes"] == [0],
+              "shared source hash with independent clock interpretations")
         merged = combined.page([out, fragment], {"activity": "uploaded"}, None)
         check(len(merged["records"]) == 1 and merged["records"][0]["case_index"] == 0,
               "combined timeline transfer filter")
+        readings = combined.page([root / "clock.sqlite", fragment], {}, None)["clocks"]
+        check(len(readings) == 5 and sum(r["unix_ns"] is not None for r in readings) == 3
+              and any(r["unix_ns"] is None and "UTC candidate 2" in r["fields"] for r in readings),
+              "combined timeline keeps unresolved clocks separate")
         with closing(readonly(out)) as db:
             check(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "database integrity")
             item, = case.search(db, r"Planning\Budget")
             events = case.history(db, item["id"])
             check(events[0]["historical_path"] == r"\Planning\Budget draft.xlsx", "historical name")
             check(events[4]["historical_path"] == r"\Finance\Budget Q1.xlsx", "directory rename")
+            recent, = timeline.page(db, {"kind": "RecentDocs", "activity": "references"})["records"]
+            order = json.loads(recent["details"])
+            check(recent["time"] is None and order["MRU position"] == 1 and order["MRUListEx byte offset"] == 0,
+                  "RecentDocs relative order and undated reference")
             filters = {"activity": "rename"}
             check(timeline.page(db, filters)["total"] == 4, "timeline")
             services = timeline.page(db, {"kind": case.SERVICES, "registry_filter": "Automatic",
@@ -304,6 +594,12 @@ def run():
                   "Registry startup and profile mappings")
             download, = timeline.page(db, {"activity": "download"})["records"]
             check(download["time"] == "2026-03-12T07:59:30.0000000Z", "browser download time")
+            source_filter = {"source_id": download["source_id"]}
+            selected = timeline.page(db, source_filter)
+            chart = timeline.histogram(db, source_filter)
+            check(selected["total"] == chart["dated"] + chart["undated"]
+                  and [row["id"] for row in selected["records"]] == [download["id"]],
+                  "exact source selection across profile and timeline")
             mark, = timeline.page(db, {"zone_id": "3", "q": "Travel.pdf"})["records"]
             groups = zone_groups.page(db, {"record": mark["id"]})
             check({g["key"]: g["count"] for g in groups["groups"]} ==
@@ -331,6 +627,16 @@ def run():
             check(len(report["records"]) == 4, "JSON export")
             exported = b"".join(timeline.export(db, filters, "csv")).decode("utf-8-sig")
             check(len(list(csv.DictReader(io.StringIO(exported)))) == 4, "CSV export")
+        from . import finding_export, notebook
+        book = notebook.Notebook(root / "review")
+        book.save(out, mark["id"], "Excluded synthetic note")
+        checked = finding_export.reviewed(book.save(out, download["id"], "Selected synthetic note"))
+        position = next(i for i, f in enumerate(checked["findings"]) if f["record"]["id"] == download["id"])
+        for fmt in ("html", "json", "csv"):
+            body = finding_export.export(book, out, {"action": "export", "reviewed": checked["revision"],
+                                                     "format": fmt, "selection": [position]})
+            check(b"Selected synthetic note" in body and b"Excluded synthetic note" not in body
+                  and download["sha256"].encode() in body, "Selected findings and citation in " + fmt)
         review = leads.scan(out)
         check(review["indexed"] == __version__ and any(
             t["provider"] == "Security" and t["code"] == 4624 and t["count"] == 2

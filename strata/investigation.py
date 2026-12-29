@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import instants
+from . import host_labels, inode_owners, instants, quarantine
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -37,7 +37,8 @@ QueryResults|QueryStatus|SubStatus|AuthenticationPackageName|WorkstationName|Pri
 
 for code in directory.EVENTS:
     DETAILS.update(directory.roles(code))
-DETAILS.update(("Packet SHA-256", "Interface", "Wire bytes", "Captured bytes", "IP bytes", "VLAN", "TCP flags",
+DETAILS.update(("Capture block", "Interface block offset", "Recorded seconds", "Recorded fraction",
+                "Resolution basis", "Offset basis", "Packet SHA-256", "Interface", "Wire bytes", "Captured bytes", "IP bytes", "VLAN", "TCP flags",
                 "Transport payload bytes", "Flow", "Direction", "Recorded ticks", "Ticks per second", "Interface offset (s)",
                 "Time status", "DNS ID", "Question type", "DNS role", "Response code", "Answer count", "Decode warning",
                 "SMB2 command", "SMB2 role", "Message ID", "SMB2 status", "Transfer state", "Evidence", "Client",
@@ -114,10 +115,31 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode in inode_owners.MODES:
+        role, number = key
+        if kind in inode_owners.MODES[mode] and inode_owners.READERS[kind].owner_match(
+                action, row[6], data, role, number):
+            return {"Stored inode " + role: str(number)}
+        return {}
+    if mode == "host-label":
+        return host_labels.match(kind, action, row[5], row[6], path, data, key)
+    if mode == "network-profiles" or kind == case.network_profiles.KIND:
+        if mode == "network-profiles" and kind == case.EVENTS:
+            return case.network_profiles.event_match(action, row[6], path, data, key)
+        if mode == "network-profiles" and kind == case.network_profiles.KIND:
+            return case.network_profiles.match(action, row[5], row[6], path, data, key)
+        return {}
+    if kind in case.clock_settings.KINDS:
+        if kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
+            return {}
+        if not case.clock_settings.verified(kind, action, row[5], row[6], path, data):
+            return {}
+        return {data["Setting"]: path} if not key or key == path else {}
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
-    safari_host = kind == case.unix_artifacts.SAFARI and mode in ("ip", "domain")
-    if not safari_host and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
+    host_search = kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.DOWNLOADS, case.unix_artifacts.LASTLOG2, quarantine.KIND) and mode in ("ip", "domain")
+    audit_address = kind == case.unix_artifacts.AUDIT and mode == "ip"
+    if not (host_search or audit_address) and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
                             or kind in (case.configured_names.WINDOWS, case.registry_version.KIND)):
         if mode != "packages" and kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
             return {}
@@ -126,6 +148,12 @@ def _match(mode, key, row, data):
             if not key:
                 return {"Observation": action} if fields else {}
             return {label: str(value) for label, value in fields.items() if str(value) == key}
+        if kind == case.unix_artifacts.PRIVACY:
+            fields = case.unix_artifacts.tcc.verified_fields(action, row[5], row[6], path, data)
+            if not key:
+                return {"Observation": action} if fields else {}
+            return {label: key for label in ("TCC service", "Client bundle ID", "Stored decision")
+                    if fields.get(label) == key}
         if kind in case.configured_names.KINDS:
             names = case.configured_names
             role = names.verified_role(kind, action, row[5], row[6], path, data)
@@ -134,6 +162,11 @@ def _match(mode, key, row, data):
             return {role: path}
         if not key:
             return {"Observation": action}
+        if kind == case.unix_artifacts.LASTLOG2:
+            values = {"User": data.get("User"), "Remote host": data.get("Remote host"), "Source": row[10]}
+            return {role: value for role, value in values.items() if value == key}
+        if kind == case.unix_artifacts.JOURNAL:
+            return {label: key for label in ("System unit", "Boot ID") if data.get(label) == key}
         if kind in case.unix_artifacts.RELEASES:
             return {label: value for label, value in data.items()
                     if label in case.unix_artifacts.os_release.FIELDS and value == key}
@@ -146,8 +179,14 @@ def _match(mode, key, row, data):
                     return {label: key}
             if mode == "packages":
                 return {"Package and architecture": key} if key == path else {}
+        if kind == case.unix_artifacts.AUDIT:
+            return {role: data[role] for role in ("User", "SourceIp", "Audit node") if data.get(role) == key}
+        if kind == case.unix_artifacts.DOWNLOADS:
+            return {role: data[role] for role in ("Web host", "Destination name") if data.get(role) == key}
         values = {"Name": name, "Source": row[10], "Target": path, **{k: data.get(k) for k in (
             "Computer", "User", "Remote host", "SourceIp", "Label", "Agent", "Agent bundle ID")}}
+        if kind == quarantine.KIND and action == quarantine.ACTION:
+            values.update({label: host for _, host, label, _ in quarantine.hosts(data)})
         return {role: v for role, v in values.items() if v == key}
     if mode in case.unix_artifacts.PLATFORMS:
         return {}
@@ -200,6 +239,20 @@ def _match(mode, key, row, data):
         if kind == case.MEMORY and action == case.memory.KERNEL and (not key or data.get("Kernel module") == key):
             return {"Observation": action}
         return {}
+    if mode == "memory-file":
+        if kind != case.MEMORY:
+            return {}
+        if action == case.memory.DESCRIPTOR:
+            target = path
+        elif action == "Memory handle observed" and data.get("Object type") == "File":
+            target = data.get("Object name")
+        else:
+            return {}
+        if type(key) is int and (type(data.get("PID")) is not int or data["PID"] != key):
+            return {}
+        if isinstance(key, str) and target != key:
+            return {}
+        return {"Observation": action}
     if mode.startswith("memory"):
         if kind != case.MEMORY or (key is not None and data.get("PID") != key):
             return {}
@@ -224,6 +277,17 @@ def _record(index, row, data, roles, mode):
     if time is not None and not instants.canonical(time):
         raise ValueError("Noncanonical case time. Check the original record before combining cases.")
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
+    if mode == "network-profiles" and kind == case.EVENTS:
+        details = {k: str(v) for k, v in report.event_citation(kind, data).items()}
+    if kind == case.network_profiles.KIND:
+        details = case.network_profiles.fields(data)
+        details.update(report.hive_fields(data, "SOFTWARE"))
+    if kind in case.clock_settings.KINDS:
+        details = case.clock_settings.citation(kind, data)
+    if kind == "USN Journal" and entity.startswith("usn3:"):
+        details.update({k: str(data[k]) for k in ("USN version", "File ID bytes", "Parent ID bytes", "ID basis",
+                        "ID status", "Filename offset", "Filename bytes", "Record length", "FILETIME", "FILETIME status",
+                        "Attributes", "Source info", "Security ID") if type(data.get(k)) in (str, int)})
     if kind == case.configured_names.WINDOWS:
         details.update({k: str(data[k]) for k in (*case.configured_names.FIELDS, "Select Current")})
         details.update(report.hive_fields(data, "SYSTEM"))
@@ -232,10 +296,22 @@ def _record(index, row, data, roles, mode):
                    if k in data}
         details["Context"] = case.registry_version.CONTEXT
         details.update(report.hive_fields(data, "SOFTWARE"))
-    if kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
+    if kind in inode_owners.READERS:
+        details.update({k: str(v) for k, v in data.items()
+                        if k in inode_owners.READERS[kind].OWNER_FIELDS and type(v) in (str, int)})
+    if kind == case.unix_artifacts.PRIVACY:
+        details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
+        for key in ("Inode", "Inode byte offset", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
+            if type(data.get(key)) in (int, str):
+                details[key] = str(data[key])
+    elif kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
-    if kind in (case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
+    if kind == quarantine.KIND:
+        details.update({k: data[k] for k in quarantine.FIELDS if isinstance(data.get(k), str)})
+    if kind == case.apfs.KIND and action == case.apfs.ENTRY:
+        details.update({k: data[k] for k in case.apfs.ENTRY_FIELDS if isinstance(data.get(k), str)})
+    if kind in (case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
         for citation in report.source_citations(kind, data).values():
             for label, field in citation.items():
                 details[label] = json.dumps(field, ensure_ascii=False) if isinstance(field, (list, dict)) else str(field)
@@ -249,8 +325,10 @@ def _record(index, row, data, roles, mode):
         details.update(case.memory.clock_citation(data))
         if action == case.raw_memory.ACTION:
             details = {k: str(v) for k, v in case.raw_memory.citation(data).items()}
+        elif action == case.memory.DESCRIPTOR:
+            details = {k: str(v) for k, v in case.memory.citation(data).items()}
         elif action == case.memory.KERNEL:
-            details = {k: str(v) for k, v in case.memory.citation(data).items() if k in case.memory.KERNEL_FIELDS}
+            details = {k: str(v) for k, v in case.memory.citation(data).items() if k in (*case.memory.KERNEL_FIELDS, *case.memory.CSV_FIELDS)}
         elif action == case.memory.NETWORK:
             details.update({k: str(v) for k, v in case.memory.citation(data).items()
                             if k in case.memory.SOCKET_FIELDS or k == "Owner"})
@@ -270,7 +348,7 @@ def _record(index, row, data, roles, mode):
 
 
 def _related(db, refs):
-    # Follow an NTFS segment AND sequence only inside this volume's case.
+    # Follow a full NTFS reference within this case or an opaque v3 ID within its source.
     if not refs:
         return
     history = case._has_paths(db)
@@ -279,7 +357,8 @@ def _related(db, refs):
     slots = ",".join("?" for _ in refs)
     yield from db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,e.details,
         {columns},s.path,s.sha256,e.entity FROM events e JOIN sources s ON s.id=e.source_id {join}
-        WHERE e.entity IN ({slots}) AND s.kind IN ('MFT','USN Journal')""", tuple(refs))
+        WHERE e.entity IN ({slots}) AND s.kind IN ('MFT','USN Journal')
+        AND (e.entity LIKE 'ntfs:%' OR (s.kind='USN Journal' AND e.entity LIKE 'usn3:'||s.id||':%'))""", tuple(refs))
 
 
 def _annotate_tree(record, stack):
@@ -334,14 +413,18 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise ValueError("Select one to eight distinct cases.")
     if not isinstance(value, str) or len(value) > 4096:
         raise ValueError("Invalid investigation value.")
-    if mode in ("network", "transfers"):
+    if mode == "host-label":
+        key = host_labels.key(value)
+    elif mode in ("network", "transfers"):
         key = None
         if value:
             try:
                 key = ("ip", observables.key("ip", value))
             except ValueError:
                 key = ("filename", observables.key("filename", value))
-    elif mode == "packages" or mode in case.unix_artifacts.PLATFORMS:
+    elif mode in inode_owners.MODES:
+        key = inode_owners.owner_query(value)
+    elif mode in ("packages", "network-profiles") or mode in case.unix_artifacts.PLATFORMS:
         key = value
     elif mode == "artifacts" or mode in DIRECTORY_MODES:
         key = observables.windows_key(value)
@@ -349,7 +432,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if len(value) > 256 or not value.isprintable():
             raise ValueError("Use an exact name or kernel release up to 256 printable characters or leave it empty.")
         key = value
-    elif mode in ("memory", "memory-process", "memory-region"):
+    elif mode == "memory-file" and value and not re.fullmatch("[0-9]+", value):
+        if not value.isprintable() or not value.strip():
+            raise ValueError("Enter a decimal PID, an exact recorded name or leave the field empty.")
+        key = value
+    elif mode in ("memory", "memory-process", "memory-region", "memory-file"):
         if value and (not re.fullmatch("[0-9]{1,10}", value) or int(value) >= 2**32):
             raise ValueError("Use a decimal PID or leave it empty.")
         key = int(value) if value else None
@@ -389,6 +476,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     stats["shadow"] = image.get("shadow")
             cases.append(stats)
 
+            owner_inodes, owner_paths = set(), set()
+
             def consume(rows, related=False):
                 nonlocal seen, size
                 for row in rows:
@@ -403,11 +492,16 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         when = row[5]
                         if not when or (first and when < first) or (last and when > last):
                             continue
-                    data = review.unique_metadata(row[7])
+                    data = (inode_owners.owner_metadata(row[7]) if mode in inode_owners.MODES
+                            else host_labels.metadata(row[7]) if mode == "host-label" else review.unique_metadata(row[7]))
                     if data is None:
                         stats["ambiguous"] += 1
                         continue
-                    roles = {"Same case NTFS reference": row[-1]} if related else _match(mode, key, row, data)
+                    if related:
+                        role = "Same journal USN v3 file ID" if row[-1].startswith("usn3:") else "Same case NTFS reference"
+                        roles = {role: row[-1]}
+                    else:
+                        roles = _match(mode, key, row, data)
                     if not roles:
                         continue
                     record = _record(index, row, data, roles, mode)
@@ -420,10 +514,15 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     size += len(json.dumps(record))
                     if len(results) >= LIMIT or size > MAX_BYTES:
                         raise ValueError("Over 2,000 rows or 12 MiB. Narrow the selection or use the timeline.")
-                    if record["reference"] and re.fullmatch(r"ntfs:[0-9]+:[1-9][0-9]*", row[-1]):
+                    if record["reference"] and re.fullmatch(
+                            r"ntfs:[0-9]+:[1-9][0-9]*|usn3:[1-9][0-9]*:[a-f0-9]{32}", row[-1]):
                         refs.add(row[-1])
                         if len(refs) > 256:
-                            raise ValueError("Over 256 NTFS references. Choose a more specific path.")
+                            raise ValueError("Over 256 file references. Choose a more specific path.")
+                    if mode in inode_owners.MODES:
+                        # Group inside one case and source only. Preserve all clock observations.
+                        owner_inodes.add((row[1], row[10], row[11], data["Inode"], data["Inode byte offset"]))
+                        owner_paths.add(row[3])
                     matched.add(row[0])
                     results.append(record)
                     stats["related" if related else "direct"] += 1
@@ -433,9 +532,15 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["hosts"][record["host"]] += 1
 
             try:
-                for _, sql, params in indicators._queries(db, {(mode, key)}):
-                    consume(db.execute(sql, params))
-                consume(_related(db, refs), True)
+                if mode == "host-label":
+                    consume(host_labels.rows(db))
+                elif mode in inode_owners.MODES:
+                    consume(inode_owners.rows(db, mode))
+                    stats.update(inode_count=len(owner_inodes), path_count=len(owner_paths))
+                else:
+                    for _, sql, params in indicators._queries(db, {(mode, key)}):
+                        consume(db.execute(sql, params))
+                    consume(_related(db, refs), True)
             except sqlite3.OperationalError:
                 if stopped():
                     raise jobs.Cancelled from None
@@ -453,6 +558,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode in ("memory", "memory-banner"):
         limits += (" Kernel banners are undated strings. File offsets are byte positions in the input. "
                    "Cached copies can differ from the active kernel. Clear UTC bounds to see them.")
+    if mode in ("memory", "memory-file"):
+        limits += (" Clear UTC bounds for descriptor and File handle snapshots. Names can identify pipes, devices "
+                   "or sockets. Inode times and granted rights cannot establish an open, read or write time. "
+                   "Check capture, process lifetime and filesystem separately. PIDs and descriptors can be reused.")
     if mode in ("memory", "memory-kernel"):
         limits += (" Kernel module lists are undated snapshots. Clear UTC bounds to include them. "
                    "Verify symbols and the capture before comparing names. A list entry cannot establish execution or integrity.")
@@ -463,15 +572,32 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    "Numeric IDs alone cannot establish a user, a process lifetime or a cross-host link.")
     if mode in case.unix_artifacts.PLATFORMS:
         limits = ("Compare each source and host. UTC bounds exclude undated observations. " +
-                  ("Authentication alone does not prove a session. Cron and service settings do not prove execution."
+                  ("Verify journal reception times and boot IDs separately. Authentication alone does not prove a session. "
+                   "Journal entries, cron and service settings do not prove execution."
                    if mode == "linux" else
-                   "Quarantine records and launchd settings do not prove execution. Check the original database for WAL changes."))
+                   "Privacy settings do not prove use. Quarantine and launchd records do not prove execution. "
+                   "Check the original database for WAL changes."))
     if mode in ("ext4", "apfs"):
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
+    if mode in inode_owners.MODES:
+        limits = inode_owners.LIMITS + " Date bounds select inode clocks."
+        if case.apfs.KIND in inode_owners.MODES[mode]:
+            limits += inode_owners.APFS_LIMIT
+    if mode == "network-profiles":
+        case.network_profiles.annotate(results)
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
+        limits = ("Clear UTC bounds to include Registry snapshots. GUID leads use only the filtered rows in one case. "
+                  "Check source computers independently. Events cannot establish Internet access or session duration. "
+                  + case.network_profiles.CONTEXT)
     if mode == "releases":
         limits = ("Clear UTC bounds to see undated version declarations. Compare each file separately. "
                   "Windows labels can be stale. Check build values independently. Key timestamps cannot date installation. "
                   "Verify the booted system and host independently. Containers and alternate volumes may differ.")
+    if mode == "host-label":
+        limits = host_labels.LIMITS
+    if mode == "timezones":
+        limits = case.clock_settings.LIMITS
     if mode == "hostnames":
         limits = ("Clear UTC bounds to include undated settings. Compare each name and role separately. "
                   "Display names, local host names and templates may differ from the active host name. "
@@ -479,9 +605,19 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == "packages":
         limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")
+    if any(r["kind"] == quarantine.KIND for r in results):
+        limits += " " + quarantine.CAUTION + " Main database only. Check WAL coverage."
+    if any(r["kind"] == case.unix_artifacts.AUDIT for r in results):
+        limits += (" Audit results are reports. A matching account, node or address cannot establish "
+                   "a common identity or a completed session.")
+    if any(r["kind"] == case.unix_artifacts.DOWNLOADS for r in results):
+        limits += " " + case.unix_artifacts.safari_downloads.CAUTION
     if any(r["kind"] == case.unix_artifacts.SAFARI for r in results):
         limits += (" Safari history uses the main database only. A URL host is a mention. "
                    "Verify load flags, synchronization and device of origin separately.")
+    if any(r["kind"] == case.unix_artifacts.LASTLOG2 for r in results):
+        limits += (" Lastlog2 shows editable account entries from the main database only. "
+                   "Check WAL changes and verify the remote host and session separately.")
     if mode in DIRECTORY_MODES:
         stages = ["Authentication", "Privileges", "Accounts", "Groups", "Directory objects"]
         limits += (" Compare the recorded computer and domain on each row. Account events can be local. "
@@ -502,7 +638,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         flow["packets"] += 1
         flow["last"] = r["time"]
     if flows:
-        limits += (" Flow counts cover matched packets only. A is the first observed endpoint. Transport payload "
+        limits += (" Flow counts cover matched packets only. Each undated packet stands alone. A is the first observed endpoint. Transport payload "
                    "counts include retransmissions. A tuple cannot identify a process or prove receipt.")
     return dict(version=__version__, start=first, end=last, flows=list(flows.values()), generated=datetime.now(timezone.utc).isoformat(), mode=mode, value=value,
                 cases=cases, records=results, stages=stages, limits=limits)

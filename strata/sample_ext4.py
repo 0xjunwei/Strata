@@ -40,19 +40,38 @@ def image(*, payload=AUTH, name=b"auth.log", directory=None):
     inode(2, 0o40755, BLOCK, 5)
     inode(11, 0o100600, len(payload), 6)
 
-    def entries(block, current, items):
+    def entries(block, current, items, parent=2):
         pos = BLOCK*block
-        for ino, label, length, kind in [(current, b".", 12, 2), (2, b"..", 12, 2), *items]:
+        for ino, label, length, kind in [(current, b".", 12, 2), (parent, b"..", 12, 2), *items]:
             put(pos, "IHBB", ino, length, len(label), kind)
             data[pos+8:pos+8+len(label)] = label
             pos += length
 
     if directory:
-        put(BLOCK*2, "H", 0xff)
-        inode(12, 0o40755, BLOCK, 7)
-        entries(5, 2, [(12, directory, BLOCK-24, 2)])
-        entries(7, 12, [(11, name, BLOCK-24, 1)])
+        components = directory.split(b"/")
+        if len(components) > 5 or any(not 1 <= len(part) <= 255 for part in components):
+            raise ValueError("Unsupported fixture directory")
+        put(BLOCK*2, "H", (1 << (7 + len(components))) - 1)
+        put(BLOCK*3, "H", (1 << (11 + len(components))) - 1)
+        block, current, parent = 5, 2, 2
+        for i, component in enumerate(components):
+            inode(12+i, 0o40755, BLOCK, 7+i)
+            entries(block, current, [(12+i, component, BLOCK-24, 2)], parent)
+            block, current, parent = 7+i, 12+i, current
+        entries(block, current, [(11, name, BLOCK-24, 1)], parent)
     else:
         entries(5, 2, [(11, name, 16, 1), (11, b"linked.log", BLOCK-40, 1)])
     data[BLOCK*6:BLOCK*6+len(payload)] = payload
+    return data
+
+
+def clock_image():
+    """Seconds-only creation, invalid modification fraction and an unset root clock."""
+    data = image()
+    root = 4*BLOCK + 256
+    inode = 4*BLOCK + 10*256
+    pack_into("<II", data, root+144, 0, 0)
+    pack_into("<H", data, inode+128, 20)
+    pack_into("<I", data, inode+136, 1_000_000_000 << 2)
+    pack_into("<I", data, inode+148, 0xffffffff)  # Beyond i_extra_isize.
     return data

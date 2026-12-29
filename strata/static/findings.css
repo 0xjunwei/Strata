@@ -1,7 +1,6 @@
-#notebook .heading,.findingSummary,.findingMeta,.findingActions{
+#notebook .heading,.findingMeta,.findingActions{
   display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px
 }
-.findingSummary{justify-content:space-between;margin-bottom:18px;font-size:13px;line-height:1.55}
 #findingStatus:not(:empty){color:var(--muted);padding:18px 0}
 #findingList{border:0;box-shadow:none;border-radius:0}
 #findingList .findingRow{padding:23px 3px}
@@ -51,4 +50,29 @@
   #noteTools{padding:0 16px 12px}
   .findingActions{gap:4px 11px}
   .findingActions small{width:100%}
+}
+#notebook .heading{justify-content:space-between}
+#findingCount,#findingStorage,#findingExports{font-size:13px;line-height:1.55}
+#findingStorage{color:#425d76;margin:12px 0}
+#findingExports{padding:16px 18px;background:#f0f5fa;border:1px solid #d7e2ec;border-radius:8px}
+#findingExports fieldset{border:0;padding:0;margin:0;min-width:0}
+#findingExports legend{font-size:14px;font-weight:650;padding:0;color:#183752}
+#findingExports label,.findingMeta .pickFinding{display:inline-flex;align-items:center;gap:7px;min-height:36px;
+  color:#234765;font-weight:600;cursor:pointer}
+#findingExports label{margin-right:18px}
+#findingExports input,.pickFinding input{margin:0;width:17px;height:17px;accent-color:#245988}
+.findingButtons{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
+#pickedCount{font-weight:600;margin-right:auto}
+#findingExports button{background:white;border:1px solid #b8cbdc;min-height:38px;padding:7px 12px;
+  border-radius:6px;color:#17446e;font-weight:600;white-space:normal}
+#findingExports button:hover:not(:disabled){background:#e3edf6}
+#findingExports button:disabled{opacity:.6;cursor:default}
+#findingExports :focus-visible,.pickFinding input:focus-visible{outline:2px solid #205f94;outline-offset:3px}
+#findingExports :is(input,button),.pickFinding input{scroll-margin-block:84px}
+#findingDisclosure{margin:10px 0 0;color:#40576d}
+#exportNotice:not(:empty){margin:10px 0;color:#193e61;font-weight:600}
+@media(max-width:540px){
+  #findingExports{padding:12px}
+  #pickedCount{flex-basis:100%}
+  #findingExports label{margin-right:6px}
 }

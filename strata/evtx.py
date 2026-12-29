@@ -14,7 +14,7 @@ from dissect.eventlog.bxml import (
 )
 from dissect.eventlog.exceptions import BxmlException
 
-from . import defender, directory, task_xml
+from . import defender, directory, network_profiles, task_xml
 
 
 HEADER = 4096
@@ -240,13 +240,18 @@ def _normalize(row):
         if not provider.isascii() or not _uint32(raw_id):
             kind = "service" if service else "logon" if logon else "task" if task else "Sysmon"
             raise ValueError(f"Invalid or ambiguous {kind} record header")
+    if key == network_profiles.PROVIDER and not _unsigned_id(_plain(row["EventRecordID"]), 64, minimum=1):
+        raise ValueError("Invalid network profile record ID")
     if (key, event_id) in REQUIRED_CHANNELS and not _uint32(raw_id):
         raise ValueError("Invalid event identifier")
     # Client event 1029 contains an account-derived fingerprint. Even the
     # low-level iterator returns only the record context for this event.
     private = event_id == 1029 and key in RDP_CLIENT_PROVIDERS
     omitted = set()
-    if (key, event_id) in SESSION_CHANNELS and not (
+    if key == network_profiles.PROVIDER and (
+            not provider.isascii() or not channel.isascii() or channel.lower() != network_profiles.CHANNEL):
+        fields = {}
+    elif (key, event_id) in SESSION_CHANNELS and not (
             provider.isascii() and channel.isascii() and channel.lower() == "security"):
         fields = {}
     else:
@@ -422,6 +427,7 @@ REQUIRED_CHANNELS = {**{(directory.PROVIDER, code): "security"
                        for code in directory.EVENTS.keys() - directory.LEGACY},
                      **CLOCK_CHANNELS, **SESSION_CHANNELS, ("eventlog", 6011): "system",
                      **{("service control manager", code): "system" for code in (7036, 7040)},
+                     **{(network_profiles.PROVIDER, code): network_profiles.CHANNEL for code in network_profiles.EVENTS},
                      **{(defender.PROVIDER, code): defender.CHANNEL for code in defender.STRICT},
                      **{key: spec[0] for key, spec in BOOT_EVENTS.items()}}
 CLOCK_CHANGE = ("Clock", "System time change recorded")
@@ -523,6 +529,8 @@ PROVIDERS = {
     "microsoft-windows-winrm": {
         6: ("WinRM", "WinRM client session initialization"),
         91: ("WinRM", "WinRM shell creation recorded")},
+    network_profiles.PROVIDER: {code: (network_profiles.FAMILY, label)
+                                for code, label in network_profiles.EVENTS.items()},
     BITS_CLIENT: BITS_EVENTS,
     "microsoft-windows-powershell": POWERSHELL, "powershellcore": POWERSHELL,
     "powershell": {400: ("PowerShell", "PowerShell engine state recorded"),
@@ -1160,6 +1168,25 @@ def _activity_fields(provider, code, data, omitted=None, *, compact=False):
     Applied to new BinXML records and direct compact() callers. Keep the same
     output keys on a second pass, including normalized SCM insertion strings.
     """
+    if provider == network_profiles.PROVIDER:
+        if code not in network_profiles.EVENTS or not isinstance(data, dict):
+            return {}
+        names, out = _field_names(data), {}
+        for role in network_profiles.EVENT_FIELDS:
+            if role.lower() not in names:
+                continue
+            value = _plain(data[role]) if names[role.lower()] == role else None
+            if role == "Name":
+                valid = isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable() and value.strip()
+            elif role == "Guid":
+                valid = network_profiles.guid_key(value)
+            else:
+                valid = _unsigned_id(value, 32)
+            if valid:
+                out[role] = value
+            elif omitted is not None:
+                omitted.add(role)
+        return out
     if provider == BITS_CLIENT and code in BITS_EVENTS:
         names = _field_names(data)
         out = {}
@@ -1594,7 +1621,25 @@ def compact(event, *, command_lines=False, warn=lambda message: None):
             omitted.update(k for k in prior if isinstance(k, str) and k in roles)
         if omitted:
             meta["Task fields omitted"] = ", ".join(sorted(omitted))
-    if category == "Host":
+    if category == network_profiles.FAMILY:
+        data = event.get("data", {})
+        if (not isinstance(data, dict) or type(event.get("record_id")) is not int
+                or not 0 < event["record_id"] < 2**64):
+            return None
+        names = _field_names(data)
+        if any(k.lower() in names for k in SYSTEM):
+            return None
+        prior = event.get("omitted_fields")
+        if isinstance(prior, list):
+            omitted.update(k for k in network_profiles.EVENT_FIELDS if k in prior)
+        for field, label in network_profiles.EVENT_FIELDS.items():
+            if field in focused and field not in omitted:
+                meta[label] = focused[field]
+        if omitted:
+            meta["Profile fields omitted"] = ", ".join(sorted(omitted))
+            warn(f"EVTX record {event['record_id']} · invalid or ambiguous profile fields omitted · "
+                 + meta["Profile fields omitted"])
+    elif category == "Host":
         if focused:
             meta["PreviousName"], meta["NewName"] = focused["Data"]
     elif category == "Defender":
@@ -1668,6 +1713,8 @@ def compact(event, *, command_lines=False, warn=lambda message: None):
         preferred = ("SubjectUserName",) if "SubjectLogonId" in meta else ("TargetUserName",)
     path = next((meta[key] for key in preferred if isinstance(meta.get(key), str)
                  and ntpath.basename(meta[key].rstrip("\\/"))), f"{category} event {event['event_id']}")
+    if category == network_profiles.FAMILY:
+        path = network_profiles.event_target(event["event_id"], meta)
     return {"path": path, "action": action, "locator": f"EVTX record {event['record_id']} · event {event['event_id']}",
             "meta": meta, "time": event["time"]}
 

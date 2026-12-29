@@ -37,16 +37,22 @@
     const meta=ready?[item.format||"Artifact folder",item.volume!=null?"Volume "+item.volume:null,
                     item.disk_size?bytes(item.disk_size):null,item.serial?"NTFS "+item.serial:null].filter(Boolean):[];
     const msg={external:"Open this case to review evidence stored outside the library.",
+      limited:"The case preview reached its reading limit. No partial counts are shown. Use Refresh cases to retry, or open the case to review its inventory.",
       legacy:"Open this older case to load its full inventory.",unavailable:"Check the storage device or use Open existing case to locate the database."};
     inspector.innerHTML='<div class="inspectorHead"><div><h3>'+text(item.title)+'</h3><bdi>'+text(item.path)+'</bdi></div>'+
       '<button class="primary" id="inspectOpen">Open case <svg class="line"><use href="#arrow"/></svg></button></div>'+
-      (!ready?'<p class="libMissing">'+text(msg[item.status]||"Open this case for details.")+'</p>':
+      (!ready?'<p role="status" class="'+(item.status==="limited"?"libPreviewLimit":"libMissing")+'">'+
+        text(msg[item.status]||"Open this case for details.")+'</p>':
       '<div class="libMeta">'+meta.map(s=>'<span>'+text(s)+'</span>').join("")+'</div>'+
-      '<div class="libScroll"><table><thead><tr><th>Artifact</th><th>Records</th><th>First observed · UTC</th>'+
-      '<th>Observed span</th><th>Last observed · UTC</th><th>Issues</th></tr></thead><tbody>'+
-      kinds.map(k=>'<tr><th scope="row">'+text(k.kind)+'</th><td>'+fmt(k.n)+'</td><td>'+stamp(k.first)+'</td><td>'+timeline(k)+
-        '</td><td>'+stamp(k.last)+'</td><td class="'+(k.issues?"libWarn":"")+'">'+fmt(k.issues)+'</td></tr>').join("")+
-      '</tbody></table></div><p class="libCaption">Ranges show the first and last indexed timestamps. Gaps may exist. Review parser issues in Evidence coverage.</p>');
+      '<div class="libScroll"><table aria-label="Indexed artifact ranges"><thead><tr><th>Artifact</th>'+
+      '<th>Records</th><th>First observed</th><th>Observed span</th><th>Last observed</th><th>Issues</th></tr></thead><tbody>'+
+      kinds.map(k=>'<tr><th scope="row">'+text(k.kind)+'</th>'+
+        '<td>'+fmt(k.n)+'</td>'+
+        '<td>'+stamp(k.first)+'</td>'+
+        '<td>'+timeline(k)+'</td>'+
+        '<td>'+stamp(k.last)+'</td>'+
+        '<td class="'+(k.issues?"libWarn":"")+'">'+fmt(k.issues)+'</td></tr>').join("")+
+      '</tbody></table></div><p class="libCaption">Spans use verified UTC readings. Gaps may exist. Review parser issues in Evidence coverage.</p>');
     $("inspectOpen").onclick=()=>openCase(item.path);
   }
   function list(){
@@ -60,9 +66,10 @@
     }
     grid.innerHTML='<div class="libRow libLabels"><span>Case name</span><span>Evidence</span><span>Records</span><span>Database</span><span></span></div>'+
       rows.map(c=>'<div class="libRow"><button data-inspect="'+items.indexOf(c)+'" title="'+text(c.path)+'">'+badge+'<bdi>'+text(c.title)+'</bdi></button>'+
-        '<span>'+text(c.status==="ready"?(c.format||"Artifact folder"):({external:"Outside library",legacy:"Older index",unavailable:"Unavailable"})[c.status])+'</span>'+
-        '<span>'+fmt(c.records)+'</span><span>'+(c.bytes?bytes(c.bytes):"—")+'</span>'+
-        '<button class="openRow" data-open="'+items.indexOf(c)+'" aria-label="Open '+text(c.title)+'">Open ↗</button></div>').join("");
+        '<span>'+text(c.status==="ready"?(c.format||"Artifact folder"):({external:"Outside library",legacy:"Older index",limited:"Preview limit",unavailable:"Unavailable"})[c.status])+'</span>'+
+        '<span>'+fmt(c.records)+(c.status==="limited"?'<span class="libLimitSmall"> · Preview limit</span>':"")+
+        '</span><span>'+(c.bytes?bytes(c.bytes):"—")+'</span>'+
+        '<button class="openRow" data-open="'+items.indexOf(c)+'" aria-label="Open '+text(c.title)+'">Open <svg class="line" aria-hidden="true"><use href="#arrow"/></svg></button></div>').join("");
     inspect(rows.find(c=>c.path===chosen?.path)||rows[0]);
   }
   async function load(){

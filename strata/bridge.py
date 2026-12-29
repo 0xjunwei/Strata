@@ -27,6 +27,9 @@ _INSTRUCTIONS = (
 _FIELDS = ("id", "time", "kind", "action", "path", "entity", "path_status", "case", "source_group", "host_group")
 _CASE = {"type": "string", "maxLength": 1, "enum": list("ABCDEFGH"),
          "description": "Case letter on a masked combined page. IDs are local to each case."}
+_ID = {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}
+_PAGE = {"offset": {"type": "integer", "minimum": 0, "maximum": 75, "default": 0},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 10}}
 
 
 def _tool(description, properties, required=()):
@@ -67,12 +70,25 @@ _TOOLS = {
                       "description": "Inclusive UTC YYYY-MM-DDTHH:MM:SSZ, up to 9 fractional digits."},
             "end": {"type": "string", "maxLength": 30,
                     "description": "Inclusive UTC as for start. Whole seconds include the full second."},
-            "offset": {"type": "integer", "minimum": 0, "maximum": 75, "default": 0},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 10},
+            **_PAGE,
         }),
     "strata_record": _tool(
         "Get one approved observation by ID. On combined pages also supply its case letter.",
-        {"id": {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}, "case": _CASE}, ("id",)),
+        {"id": _ID, "case": _CASE}, ("id",)),
+    "strata_nearby": _tool(
+        "Find dated observations around an approved record in this preview only. "
+        "Supply case and id on combined pages. Sorted by absolute UTC difference, then preview order. "
+        "Follow next_offset until null. Proximity alone cannot establish a link.", {
+            "id": _ID, "case": _CASE,
+            "radius_seconds": {"type": "integer", "minimum": 0, "maximum": 86400,
+                               "description": "Inclusive whole seconds on either side. Zero finds exact ties."},
+            **_PAGE,
+        }, ("id", "radius_seconds")),
+    "strata_clock_coverage": _tool(
+        "Count dated, unresolved and tied UTC readings in the approved preview only. "
+        "Page through case and artifact groups in first appearance order. First and last cite one record "
+        "at each bound. Use strata_nearby with radius_seconds 0 on tie_example to inspect an exact tie. "
+        "Follow next_offset until null. Counts cover this preview across all pages of groups.", _PAGE),
 }
 
 
@@ -141,7 +157,7 @@ def _search(records, args):
             continue
         if "kind" in args and row["kind"] != args["kind"]:
             continue
-        if "time_scope" in args and bool(row["time"]) != (args["time_scope"] == "dated"):
+        if "time_scope" in args and (_reading(row["time"]) is not None) != (args["time_scope"] == "dated"):
             continue
         if digest and (not isinstance(row.get("sha256"), str) or row["sha256"].lower() != digest):
             continue
@@ -159,7 +175,7 @@ def _search(records, args):
         if query and not any(query in row.get(k, "").casefold() for k in ("path", "action")):
             continue
         if start or end:
-            if not row["time"]:
+            if _reading(row["time"]) is None:
                 continue
             stamp = _utc(row["time"])
             if (start and stamp < start) or (end and stamp > end):
@@ -172,6 +188,118 @@ def _search(records, args):
             "records": [{k: row[k] for k in keys if k in row} for row in matches[offset:stop]]}
 
 
+def _reading(stamp):
+    if not isinstance(stamp, str):
+        return None
+    try:
+        utc = _utc(stamp)
+    except _InputError:
+        return None
+    span = datetime.fromisoformat(utc[:19]) - datetime(1970, 1, 1)
+    return (span.days * 86400 + span.seconds) * 10**9 + int(utc[20:])
+
+
+def _clock_coverage(records, args):
+    """Group the frozen projection only. Never consult the optional case inventory."""
+    groups, readings = {}, {}
+    unresolved = 0
+    for row in records:
+        case = row.get("case")
+        group = groups.setdefault((case, row["kind"]), [[], []])
+        tick = _reading(row["time"])
+        if tick is None:
+            group[1].append(row)
+            unresolved += 1
+        else:
+            group[0].append((tick, row))
+            readings.setdefault(tick, []).append(row)
+
+    def ref(row):
+        # Do not promote any unparsed clock text or optional fields into a citation.
+        return {k: row[k] for k in ("case", "id") if k in row}
+
+    totals = []
+    for (case, kind), (dated, missing) in groups.items():
+        entry = dict(kind=kind, dated=len(dated), unresolved=len(missing))
+        if case is not None:
+            entry["case"] = case
+        if dated:
+            for label, choose in (("first", min), ("last", max)):
+                _, row = choose(dated, key=lambda pair: pair[0])
+                entry[label] = dict(ref(row), time=row["time"])
+        if missing:
+            entry["unresolved_example"] = ref(missing[0])
+        totals.append(entry)
+
+    # Prefer an example shared across cases. Within either category, use the earliest tie.
+    ties = [tick for tick, rows in readings.items() if len(rows) > 1]
+    shared = [tick for tick in ties if len({r.get("case") for r in readings[tick]}) > 1]
+    example = None
+    if ties:
+        rows = readings[min(shared or ties)]
+        example = dict(ref(rows[0]), time=rows[0]["time"], count=len(rows))
+    offset = args.get("offset", 0)
+    stop = offset + args.get("limit", 10)
+    return dict(included=len(records), dated=len(records)-unresolved, unresolved=unresolved,
+                distinct_instants=len(readings), tied_instants=len(ties), cross_case_ties=len(shared),
+                tie_example=example, total_groups=len(totals), offset=offset, groups=totals[offset:stop],
+                next_offset=stop if stop < len(totals) else None,
+                limits="Preview records only. Bounds use indexed UTC and cannot establish continuous coverage. "
+                       "Equal instants may reflect clock precision or repeated evidence. "
+                       "Ties cannot establish order, host identity or independent corroboration.")
+
+
+def preview_clocks(snapshot, offset):
+    return _call("strata_clock_coverage", {"offset": offset}, snapshot)
+
+
+def _nearby(records, anchor, args):
+    """Only use indexed readings in the frozen projection. Never open a case."""
+    center = _reading(anchor["time"])
+    if center is None:
+        raise _InputError("Choose a record with a resolved UTC time in this preview.")
+    fields = ("case", "id", "kind", "time", "source_group", "host_group")
+
+    def citation(row):
+        return {k: row[k] for k in fields if k in row}
+
+    radius = args["radius_seconds"]
+    matches = []
+    unresolved = 0
+    for row in records:
+        if row is anchor:
+            continue
+        reading = _reading(row["time"])
+        if reading is None:
+            unresolved += 1
+            continue
+        delta = reading - center
+        if abs(delta) <= radius * 10**9:
+            whole, fraction = divmod(abs(delta), 10**9)
+            sign = "-" if delta < 0 else "+" if delta > 0 else ""
+            matches.append((abs(delta), dict(citation(row), difference_seconds=f"{sign}{whole}.{fraction:09d}")))
+    matches.sort(key=lambda pair: pair[0])
+    offset = args.get("offset", 0)
+    stop = offset + args.get("limit", 10)
+    return {"anchor": citation(anchor), "radius_seconds": radius, "included": len(records),
+            "unresolved": unresolved, "total": len(matches), "offset": offset,
+            "next_offset": stop if stop < len(matches) else None,
+            "records": [item for _, item in matches[offset:stop]],
+            "limits": "This preview only. Difference is record UTC minus anchor UTC. "
+                      "Check clock precision, changes and repeated evidence. Ties cannot establish order. "
+                      "Proximity cannot establish elapsed time, identity or causation."}
+
+
+def preview_nearby(snapshot, index, radius, offset):
+    """Local preview controls address the row by position, without sending evidence values."""
+    records = snapshot["records"]
+    if type(index) is not int or not 0 <= index < len(records):
+        raise _InputError("Select a record in the current preview.")
+    row = records[index]
+    args = {k: row[k] for k in ("case", "id") if k in row}
+    return _call("strata_nearby", dict(args, radius_seconds=radius, offset=offset), snapshot)
+
+
 def _call(name, args, snapshot):
     records = snapshot["records"]
     _validate(_TOOLS[name]["inputSchema"], args)
@@ -181,12 +309,16 @@ def _call(name, args, snapshot):
                 **({"combined": snapshot["combined"]} if "combined" in snapshot else {})}
     if name == "strata_search":
         return _search(records, args)
+    if name == "strata_clock_coverage":
+        return _clock_coverage(records, args)
     if "combined" in snapshot and "case" not in args:
         raise _InputError("Include both the case letter and record ID for this page.")
-    for row in records:
-        if row["id"] == args["id"] and row.get("case") == args.get("case"):
-            return row
-    raise _InputError("No such observation in this preview.")
+    matches = [row for row in records if row["id"] == args["id"] and row.get("case") == args.get("case")]
+    if len(matches) != 1:
+        raise _InputError("No unique observation with that ID in this preview.")
+    if name == "strata_nearby":
+        return _nearby(records, matches[0], args)
+    return matches[0]
 
 
 def _error(request_id, code, message, status=200, **data):

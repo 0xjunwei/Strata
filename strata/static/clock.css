@@ -19,6 +19,18 @@
 #clockFilters :is(input,select){display:block}
 #clockFilters input:focus{outline:2px solid #286599;outline-offset:1px}
 #clockFilters input[aria-invalid=true]{border-color:#9d401a}
+#clockFilters #clockBootField{grid-column:1/-1;max-width:405px;width:100%}
+#clockBoot{font-family:var(--mono)}
+#clockView .wtmpGrid .clockSource{font-variant-numeric:tabular-nums}
+@container (min-width:816px){
+  #clockFilters #clockBootField{grid-column:1/5;max-width:405px}
+}
+@container (max-width:815px){
+  #clockFilters #clockBootField{grid-column:1/-2}
+}
+@container (max-width:520px){
+  #clockFilters #clockBootField{grid-column:1/-1}
+}
 #clockReset{min-height:37px;padding:6px 9px;color:var(--green);font-size:13px;font-weight:570}
 #clockMinHint,#clockLimit,#clockView .clockFoot{font-size:12.5px;line-height:1.6;color:#50677c;margin:8px 0}
 #clockLimit{max-width:110ch;margin-top:19px}
@@ -39,9 +51,10 @@
 .clockAmount strong.longDelta{font-size:13px;overflow-wrap:normal}.clockAmount small,.clockLogged small{display:none}
 .clockAmount>span{display:block;color:#455c72;font-size:12.5px;margin-top:3px}
 .clockAmount .clockFraction{white-space:nowrap}
-.clockAmount[data-direction=backward] strong{color:#8a470e}
-.clockAmount[data-direction=forward] strong{color:#185382}
+.clockAmount[data-direction=negative] strong,.clockAmount[data-direction=backward] strong{color:#8a470e}
+.clockAmount[data-direction=positive] strong,.clockAmount[data-direction=forward] strong{color:#185382}
 .clockTimes>span{display:grid;grid-template-columns:58px minmax(0,1fr);align-items:baseline}
+.clockTimes.sourceTimes>span{grid-template-columns:76px minmax(0,1fr)}
 .clockTimes small,.clockLogged small{font-size:12px;color:#50687d}
 .clockGrid time,.clockMissing{width:auto;min-width:0;white-space:normal;word-break:normal;overflow-wrap:normal;font:12.5px/1.85 var(--mono);color:#233d55;direction:ltr;text-align:left}
 .clockGrid time span{display:inline-block;white-space:nowrap}

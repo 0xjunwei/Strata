@@ -54,15 +54,17 @@ class CaptureTests(unittest.TestCase):
                 db = root / f"{n}.sqlite"
                 cases.append(db)
                 info = case.build(folder, db)
-                self.assertEqual(info["sources"][0]["issues"], n)
+                self.assertEqual(info["sources"][0]["issues"], 0)
                 self.assertEqual(src.read_bytes(), data)
             report = investigation.scan(cases, "network")
             self.assertEqual(len(report["records"]), 4)
-            self.assertIsNone(report["records"][-1]["time"])
+            self.assertEqual([r["time"] for r in report["records"]], [
+                "1970-01-01T00:00:01.0000000Z", "1970-01-01T00:00:01.0000001Z",
+                "1970-01-01T00:00:01.000000101Z", "1970-01-01T00:00:01.0000010Z"])
             self.assertEqual(len(report["flows"]), 3)
             bound = "1970-01-01T00:00:01"
             limited = investigation.scan(cases, "network", "", bound, bound)
-            self.assertEqual(len(limited["records"]), 3)
+            self.assertEqual(len(limited["records"]), 4)
             self.assertTrue(all(row["time"] for row in limited["records"]))
             with self.assertRaises(ValueError):
                 investigation.scan(cases, "network", "", bound, bound[:-1]+"0")
