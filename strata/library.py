@@ -57,6 +57,34 @@ def _case_size(root, path):
     return info.st_size
 
 
+class _PreviewLimit(Exception):
+    """The preview stopped before all stored counts could be checked."""
+
+
+def _range_key(stamp):
+    # A terminal Z sorts after digits. Compare the counters at equal width,
+    # while retaining the original strings for display and separate validation.
+    if stamp.endswith(("Z", "+00:00")):
+        raw = stamp.removesuffix("Z").removesuffix("+00:00")
+        seconds, _, fraction = raw.partition(".")
+        return seconds + "." + fraction.ljust(9, "0")
+    return stamp
+
+
+def _utc_ns(stamp):
+    """Recognize indexed UTC, including older +00:00 forms, without rounding."""
+    from . import clock, evtx, instants
+
+    if not isinstance(stamp, str):
+        return None
+    if stamp.endswith("+00:00"):
+        stamp = stamp[:-6] + "Z"
+    if len(stamp) == 30 and instants.canonical(stamp):
+        return clock._ticks(stamp) * 100 + int(stamp[27:29])
+    normalized = evtx.logged_utc(stamp)
+    return clock._ticks(normalized) * 100 if normalized else None
+
+
 def _counts(db):
     # Reading two bounded tables separately avoids a quadratic join if a
     # database has missing indexes or duplicate source IDs.
@@ -66,7 +94,9 @@ def _counts(db):
     totals = {}
     for key, n, first, last in db.execute(
             "SELECT source_id,n,first,last FROM source_totals NOT INDEXED LIMIT ?", (limit + 1,)):
-        if len(totals) >= limit or key in totals:
+        if len(totals) >= limit:
+            raise _PreviewLimit
+        if key in totals:
             raise ValueError("Invalid source totals")
         totals[_number(key)] = (_number(n), first, last)
         for timestamp in (first, last):
@@ -77,20 +107,24 @@ def _counts(db):
     records = 0
     for key, name, issues in db.execute(
             "SELECT id,kind,issues FROM sources NOT INDEXED LIMIT ?", (limit + 1,)):
-        if len(seen) >= limit or key in seen:
+        if len(seen) >= limit:
+            raise _PreviewLimit
+        if key in seen:
             raise ValueError("Invalid sources")
         seen.add(_number(key))
         n, first, last = totals.pop(key, (0, None, None))
-        group = kinds.setdefault(_text(name), dict(kind=name, n=0, issues=0, inputs=0, first=None, last=None))
-        if len(kinds) > 64:
-            raise ValueError("Too many kinds")
+        group = kinds.get(name)
+        if group is None:
+            if len(kinds) >= 64:
+                raise ValueError("Too many kinds")
+            group = kinds[_text(name)] = dict(kind=name, n=0, issues=0, inputs=0, first=None, last=None)
         records = _number(records + n)
         group["n"] += n
         group["issues"] = _number(group["issues"] + _number(issues))
         group["inputs"] += 1
-        if first and (not group["first"] or first < group["first"]):
+        if first and (not group["first"] or _range_key(first) < _range_key(group["first"])):
             group["first"] = first
-        if last and (not group["last"] or last > group["last"]):
+        if last and (not group["last"] or _range_key(last) > _range_key(group["last"])):
             group["last"] = last
     if totals:
         raise ValueError("Unmatched source totals")
@@ -108,7 +142,7 @@ def _inventory_totals(db):
         for stamp in (first, last):
             if stamp is not None:
                 _text(stamp, 64)
-        if (first is None) != (last is None) or first and (not n or first > last):
+        if (first is None) != (last is None) or first and (not n or _range_key(first) > _range_key(last)):
             raise ValueError("Invalid inventory range")
         records = _number(records + _number(n))
         kinds[name] = dict(kind=name, inputs=inputs, n=n, issues=_number(issues), first=first, last=last)
@@ -120,12 +154,24 @@ def _metadata(db):
     budget = 1000
     deadline = monotonic() + 0.4
 
+    stopped = False
+
     def stop():
-        nonlocal budget
+        nonlocal budget, stopped
         budget -= 1
-        return budget <= 0 or monotonic() > deadline
+        stopped = budget <= 0 or monotonic() > deadline
+        return stopped
 
     db.set_progress_handler(stop, 1000)
+    try:
+        return _read_metadata(db)
+    except sqlite3.OperationalError as exc:
+        if stopped and getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+            raise _PreviewLimit from None
+        raise
+
+
+def _read_metadata(db):
     db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 256 * 1024)
     db.execute("PRAGMA trusted_schema=OFF")
     db.execute("PRAGMA query_only=ON")
@@ -193,6 +239,8 @@ def inventory(library, recent):
             with closing(sqlite3.connect(uri, uri=True, timeout=0)) as db:
                 metadata = _metadata(db)
             card.update(metadata, bytes=size)
+        except _PreviewLimit:
+            card["status"] = "limited"
         except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError):
             continue
     return entries
@@ -200,8 +248,6 @@ def inventory(library, recent):
 
 def browser_inventory(library, recent):
     """Scale valid UTC ranges before sending numbers to a millisecond-resolution browser."""
-    from . import clock, evtx
-
     cards = inventory(library, recent)
     for card in cards:
         # SQLite counters can exceed the exact integer range of JSON.parse.
@@ -212,9 +258,9 @@ def browser_inventory(library, recent):
             for field in ("n", "issues"):
                 if row[field] >= 2**53:
                     row[field] = str(row[field])
-            first, last = evtx.logged_utc(row["first"]), evtx.logged_utc(row["last"])
-            if first and last and first <= last:
-                ranges.append((row, clock._ticks(first), clock._ticks(last)))
+            first, last = _utc_ns(row["first"]), _utc_ns(row["last"])
+            if first is not None and last is not None and first <= last:
+                ranges.append((row, first, last))
         if ranges:
             start = min(first for _, first, _ in ranges)
             duration = max(1, max(last for _, _, last in ranges) - start)

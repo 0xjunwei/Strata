@@ -21,6 +21,21 @@ def check(ok, message):
         raise RuntimeError("STRATA self-test failed: " + message)
 
 
+def _library_clocks(root):
+    from .library import browser_inventory
+
+    folder = root / "preview"
+    folder.mkdir()
+    (folder / "auth.log").write_bytes(
+        b"2025-01-01T00:00:00Z lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2\n"
+        b"2025-01-01T00:00:00.000000001Z lab sshd[12]: Failed password for River from 192.0.2.9 port 2134 ssh2\n")
+    path = root / "preview.sqlite"
+    case.build(folder, path)
+    card, = browser_inventory(root, [{"path": str(path), "title": "Synthetic"}])
+    check(card["status"] == "ready" and card["records"] == 2 and card["kinds"][0].get("span") == [0, 100],
+          "One-nanosecond library range")
+
+
 def _transcript_zone(root):
     from . import bridge
 
@@ -298,6 +313,7 @@ def run():
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
         _transcript_zone(root)
+        _library_clocks(root)
         _unix_folders(root)
         _ext4(root)
         _apfs(root)

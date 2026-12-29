@@ -282,6 +282,10 @@ These are test builds. The Windows executable is unsigned. The Mac app has an ad
 
 In **Case library**, select a case name to review artifact counts and recorded date ranges, then select **Open case**. The date ranges show the earliest and latest observations. Span charts use the full recorded UTC precision. If either timestamp lacks a verified UTC interpretation, the library keeps the recorded text and omits the span. Gaps in collection can occur anywhere in between. Cases outside the library directory must be opened before inspection.
 
+A **Preview limit** label means STRATA stopped before checking all cached totals. The library withholds partial counts. Select **Refresh cases** to retry, or **Open case** to review the inventory. Each preview has a 400 ms SQLite progress deadline and a one-million-instruction budget. Older indexes can also reach the limit of 65,536 rows per source table. These checks never scan the event timeline or update the case. **Unavailable** is reserved for files that cannot be safely read or validated.
+
+The library compares seven-digit and nine-digit UTC fractions at nanosecond precision before scaling the span chart. Two readings may share a pixel. Use the original timestamp text to check short intervals.
+
 The Workbench layout keeps case navigation beside the records. On narrow screens, use **Toggle sidebar** to open the case tools.
 
 On the timeline, select a bar in **Activity · UTC** to filter to that time interval. Both endpoints are inclusive. Use the arrow keys, Home or End to move between populated intervals. Press Enter to zoom. Select **Previous range** to return to the bar you chose. Undated records are counted separately and are excluded while a time range is applied.

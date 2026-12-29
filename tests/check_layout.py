@@ -3477,6 +3477,64 @@ class WorkbenchLayout(unittest.TestCase):
             page.press("#programBack", "Enter")
             page.wait_for_selector("button[data-item]:focus")
 
+    def test_library_preview_limit_and_exact_spans(self):
+        from strata import library
+
+        root = self.case_file.parent
+        folder = root / "clocks"
+        folder.mkdir()
+        (folder / "auth.log").write_bytes(
+            b"2025-01-01T12:00:00Z lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2\n"
+            b"2025-01-01T12:00:00.000000001Z lab sshd[12]: Failed password for River from 192.0.2.9 port 2134 ssh2\n")
+        (folder / "etc").mkdir()
+        (folder / "etc" / "hostname").write_bytes(b"lab.example\n")
+        path = root / "clock.sqlite"
+        case.build(folder, path, title="Linux clock review")
+        before = path.read_bytes()
+        recents = [{"path": str(path), "title": "Linux clock review"},
+                   {"path": str(self.other), "title": "Second case"}]
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page, \
+                    patch.object(self.app, "recent", return_value=recents):
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                with patch.object(library, "_metadata", side_effect=library._PreviewLimit):
+                    page.goto(self.base)
+                    message = page.locator("#caseInspector .libPreviewLimit")
+                    message.wait_for()
+                    self.assertIn("Refresh cases", message.inner_text())
+                    self.assertIn("Preview limit", page.inner_text("#caseGrid"))
+                    self.assertEqual(page.locator("#caseInspector table").count(), 0)
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                page.fill("#libSearch", "Linux clock")
+                page.press("#libRefresh", "Enter")
+                table = page.get_by_role("table", name="Indexed artifact ranges")
+                table.wait_for()
+                self.assertTrue(message.is_hidden())
+                self.assertEqual(page.input_value("#libSearch"), "Linux clock")
+                self.assertEqual(page.locator("#caseGrid [data-inspect]").count(), 1)
+                row = table.locator("tbody tr").filter(has_text="Linux authentication")
+                self.assertEqual(row.locator(".libTime").all_text_contents(),
+                                 ["2025-01-01T12:00:00.0000000Z", "2025-01-01T12:00:00.000000001Z"])
+                self.assertEqual(row.locator(".rangeLine").count(), 1)
+                self.assertNotIn("unverified", row.inner_text())
+                self.assertTrue(page.locator(".libScroll").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                if width == 1366:
+                    self.assertTrue(table.locator("thead th").nth(1).evaluate(
+                        "e=>getComputedStyle(e).whiteSpace==='nowrap'"))
+                if width == 320:
+                    self.assertTrue(row.locator(".libTime").evaluate_all(
+                        "els=>els.every(e=>e.scrollWidth<=e.clientWidth+1 && e.clientHeight<24)"))
+                page.fill("#libSearch", "")
+                page.locator("#caseGrid [data-inspect]").first.press("ArrowDown")
+                self.assertEqual(page.inner_text("#caseInspector h3"), "Second case")
+                page.keyboard.press("ArrowUp")
+                self.assertEqual(page.inner_text("#caseInspector h3"), "Linux clock review")
+                page.press("#inspectOpen", "Enter")
+                page.wait_for_selector("#timeline", state="attached")
+        self.assertEqual(path.read_bytes(), before)
+
     def test_library_counts_and_toolbar_fit_beside_sidebar(self):
         from strata import library
 

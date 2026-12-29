@@ -58,6 +58,7 @@
 #caseInspector tbody th{color:var(--ink);font-weight:540}
 @container library (min-width:746px){
  #caseInspector :is(thead,tbody) th{white-space:normal;text-wrap:balance;min-width:10ch;overflow-wrap:anywhere}
+ #caseInspector thead th:is(:nth-child(2),:last-child){white-space:nowrap}
  #caseInspector td{white-space:normal}
  #caseInspector td:is(:nth-child(3),:nth-child(5)){min-width:19ch}
 }
@@ -77,6 +78,9 @@
 .noTime{color:#627382;font:12px system-ui}
 .libMissing{padding:24px}
 .libCaption{font-size:12px;margin:9px 0}
+.libLimitSmall{display:none}
+#caseGrid .openRow svg{width:14px;height:14px;flex:none}
+#caseInspector .libPreviewLimit{margin-top:14px;padding:13px 16px;border-left:3px solid #b26c18;background:#fff7e9;color:#754108;line-height:1.55}
 .ftCase .day{display:grid;align-items:center;grid-template-columns:1fr auto;line-height:16px;letter-spacing:.6px}
 .ftCase .day span:nth-child(2){display:none}
 .ftCase #chronology .day{position:static}
@@ -297,6 +301,7 @@
 }
 @container library (max-width:680px){
  .ftLibrary #caseGrid{scroll-padding-top:0}
+ .ftLibrary .libLimitSmall{display:inline;color:#824d0d}
  .ftLibrary #caseGrid .libRow{grid-template-columns:minmax(0,1fr) 68px}
  .ftLibrary .libLabels,.ftLibrary .libRow>*:nth-child(2),.ftLibrary .libRow>*:nth-child(4){display:none}
  .ftLibrary #caseGrid .libRow>*{padding:9px 6px;font-size:12px;gap:4px}
@@ -473,10 +478,14 @@
  .ftShell #logWindows td:nth-child(3)::before{content:"Decoded / indexed"}
  .ftShell #logWindows td:nth-child(4)::before{content:"Window check"}
  .ftShell #caseInspector td:nth-child(2)::before{content:"Records"}
- .ftShell #caseInspector td:nth-child(3)::before{content:"First seen · UTC"}
+ .ftShell #caseInspector td:nth-child(3)::before{content:"First observed"}
  .ftShell #caseInspector td:nth-child(4)::before{content:"Observed span"}
- .ftShell #caseInspector td:nth-child(5)::before{content:"Last seen · UTC"}
+ .ftShell #caseInspector td:nth-child(5)::before{content:"Last observed"}
  .ftShell #caseInspector td:nth-child(6)::before{content:"Issues"}
+}
+@container coverage (max-width:470px){
+ .ftShell #caseInspector tbody tr>td:is(:nth-child(3),:nth-child(5)):not(:first-child){grid-template-columns:minmax(0,1fr);gap:3px}
+ .ftShell #caseInspector .libTime{font-size:12px}
 }
 
 /* Expand citations without making identifiers part of the record button. */
