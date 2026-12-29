@@ -979,6 +979,67 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.locator("#aiJSON").text_content(), "")
                 self.assertTrue(page.is_disabled("#aiSubmit"))
 
+    def test_elf_file_regions(self):
+        from strata import elf_file, sample_tasks
+        from tests.test_elf_file import scattered
+
+        for width, raw in ((320, scattered()), (1366, sample_tasks.elf())):
+            src = self.case_file.parent / ("synthetic-" + str(width) + ".core")
+            src.write_bytes(raw)
+            path = src.with_suffix(".sqlite")
+            case.build(src, path, fmt="memory", memory_os="linux", title="Core review")
+            src.rename(src.with_suffix(".offline"))
+            with closing(manager.readonly(path)) as db:
+                expected = {fmt: elf_file.export(db, {"scope": "notes"}, fmt) for fmt in ("csv", "json")}
+            url = self.base + self.app.register(path)
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                urls = []
+                page.on("request", lambda request: urls.append(request.url))
+                page.goto(url)
+                self.navigate(page, "coverage")
+                panel = page.locator(".memoryMap")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                panel.get_by_role("radio", name="Virtual address").press("ArrowRight")
+                start = "3072" if width == 320 else "256"
+                field = panel.locator("input[name=byte]")
+                field.fill(start)
+                field.press("Enter")
+                panel.locator("output").filter(has_text="PT_NOTE").wait_for()
+                self.assertIn("No virtual address", panel.locator("output").inner_text())
+                panel.get_by_role("button", name="Review ELF file coverage").press("Enter")
+                table = panel.get_by_role("table", name="ELF file regions in file order")
+                table.wait_for()
+                self.assertIn("Unclassified", table.inner_text())
+                self.assertIn("Program table", table.inner_text())
+                status = panel.locator('.elfFile [role=status]')
+                self.assertTrue(status.evaluate("e=>e===document.activeElement"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                controls = panel.get_by_role("group", name="File region filter")
+                controls.get_by_role("button", name="Notes").press("Enter")
+                controls.locator('[data-elf="notes"][aria-pressed=true]').wait_for()
+                if width == 320:
+                    self.assertEqual(table.locator("tbody tr").count(), 25)
+                    panel.get_by_role("button", name="Next regions").press("Enter")
+                    status.filter(has_text="Region 26 of 26").wait_for()
+                    self.assertIn("1 · 120", table.inner_text())
+                else:
+                    self.assertIn("0 · 64", table.inner_text())
+                self.assertIn(start, table.inner_text())
+                self.assertNotIn("PT_LOAD", table.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        panel.get_by_role("link", name="Export matching file regions as "+fmt.upper()).press("Enter")
+                    self.assertEqual(download.value.path().read_bytes(), expected[fmt])
+                self.assertFalse(any(start in url.split("?", 1)[-1] for url in urls if "memory-map?" in url))
+                panel.get_by_role("button", name="Back to segments").press("Enter")
+                panel.get_by_role("button", name="Review ELF file coverage").wait_for()
+
     def test_elf_byte_lookup(self):
         from strata import sample_tasks
 

@@ -9,7 +9,7 @@ import webbrowser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import __version__, case, sample
+from . import __version__, case, elf_file, sample
 from .images import open_image
 from .library import DEFAULT_RECENT_LIMIT, MAX_RECENT_LIMIT
 from .manager import Manager
@@ -156,6 +156,8 @@ def main():
     ranges.add_argument("--format", choices=("csv", "json"), default="json",
                         help="Export the complete map or a selected range. Single-byte lookups without --length use JSON only.")
     target = ranges.add_mutually_exclusive_group()
+    target.add_argument("--elf-file", choices=elf_file.SCOPES,
+                        help="Account for ELF file bytes by header, note, load or unclassified region.")
     target.add_argument("--gaps", choices=case.memory_layout.GAP_SCOPES,
                         help="Review internal address gaps and unbacked parts of declared segments.")
     target.add_argument("--address", help="Declared address in decimal or 0x hexadecimal")
@@ -203,6 +205,11 @@ def main():
     if args.command == "memory-map":
         from .manager import readonly
         with closing(readonly(args.case)) as db:
+            if args.elf_file is not None:
+                if args.length is not None:
+                    raise ValueError("Use --length only with --address or --file-offset.")
+                sys.stdout.buffer.write(elf_file.export(db, {"scope": args.elf_file}, args.format))
+                return
             if args.gaps is not None:
                 if args.length is not None:
                     raise ValueError("Use --length only with --address or --file-offset.")

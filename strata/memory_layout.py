@@ -129,17 +129,27 @@ class ELFLoad(Range):
                 "p_offset": str(self.file), "p_align": str(self.alignment)}
 
 
+def _note_summary(notes):
+    # The map checksum includes this canonical sequence of program header coordinates.
+    digest = hashlib.sha256()
+    for slot, offset, length in notes:
+        digest.update(struct.pack("<IQQ", slot, offset, length))
+    return {"PT_NOTE file bytes": str(sum(n for _, _, n in notes)),
+            "Empty PT_NOTE headers": sum(n == 0 for _, _, n in notes),
+            "PT_NOTE index SHA-256": digest.hexdigest()}
+
+
 @dataclass(frozen=True)
 class ELFCore(Layout):
     table: int
     width: int
-    notes: int
+    notes: tuple[tuple[int, int, int], ...]
     nulls: int
 
     def summary(self):
         return {**super().summary(), "ELF table offset": str(self.table), "ELF entry bytes": self.width,
-                "ELF program headers": len(self.ranges) + self.notes + self.nulls,
-                "PT_NOTE headers": self.notes, "PT_NULL headers": self.nulls}
+                "ELF program headers": len(self.ranges) + len(self.notes) + self.nulls,
+                "PT_NOTE headers": len(self.notes), "PT_NULL headers": self.nulls, **_note_summary(self.notes)}
 
     def locate(self, region, offset):
         return {**super().locate(region, offset), "ELF program header index": str(region.slot),
@@ -207,7 +217,8 @@ def _elf(stream, size, check):
         raise ValueError("Invalid, truncated or excessive ELF program header table.")
     spans = [(0, table + count * width)]
     ranges = []
-    notes = nulls = 0
+    notes = []
+    nulls = 0
     for i in range(count):
         check()
         pos = table + i * width
@@ -225,7 +236,7 @@ def _elf(stream, size, check):
         if backed:
             spans.append((file, backed))
         if tag == 4:  # PT_NOTE can contain registers and arguments.
-            notes += 1
+            notes.append((i, file, backed))
             continue
         if not extent or backed > extent or base + extent > address_limit or flags & ~7:
             raise ValueError("Invalid ELF load range or unsupported permissions.")
@@ -242,7 +253,7 @@ def _elf(stream, size, check):
         raise ValueError("No file-backed ELF load ranges.")
     _disjoint(spans)
     return ELFCore("linux", f"ELF{bits} core · {arch}", "Virtual address", tuple(ranges), size,
-                   table, width, notes, nulls)
+                   table, width, tuple(notes), nulls)
 
 
 def _mach(stream, size, check):
@@ -541,6 +552,11 @@ def _map_digest(sid, source, digest, size, coverage, regions):
 
 def save(db, sid, layout, report):
     source, digest, size = db.execute("SELECT path,sha256,bytes FROM sources WHERE id=?", (sid,)).fetchone()
+    if isinstance(layout, ELFCore):
+        db.execute("""CREATE TABLE memory_elf_notes (
+                   slot INTEGER PRIMARY KEY, source_id INTEGER, file_offset INTEGER, file_bytes INTEGER)""")
+        db.executemany("INSERT INTO memory_elf_notes VALUES (?,?,?,?)",
+                       ((slot, sid, start, length) for slot, start, length in layout.notes))
     report["Map checksum version"] = 1
     checksum = _map_digest(sid, source, digest, size, report, layout.ranges)
     db.execute("CREATE TABLE memory_map_checks (source_id INTEGER PRIMARY KEY, sha256 TEXT NOT NULL)")
@@ -677,6 +693,45 @@ def _check_elf_map(regions, bits, size, coverage):
         previous, address = r.header, r.base + r.size
 
 
+def _elf_notes(db, sid, regions, size, coverage):
+    """Validate the complete PT_NOTE inventory independently of its page or filter."""
+    table = db.execute("SELECT type FROM sqlite_master WHERE name='memory_elf_notes' COLLATE NOCASE").fetchone()
+    if not table and not any(key in coverage for key in _note_summary(())):
+        return None  # Older indexes retained at most the header count.
+    if (not table or table[0] != "table" or coverage["Layout"] not in ELF_LAYOUTS
+            or "ELF table offset" not in coverage or coverage.get("Map checksum version") != 1):
+        raise ValueError("Incomplete or unexpected ELF note index.")
+    count = coverage["ELF program headers"]
+    end = int(coverage["ELF table offset"]) + count * coverage["ELF entry bytes"]
+    limit = 1 << ELF_LAYOUTS[coverage["Layout"]]
+    spans = [(0, end)] + [(r.file, r.length) for r in regions if r.length]
+    occupied = {r.slot for r in regions}
+    notes = []
+    columns = ("slot", "source_id", "file_offset", "file_bytes")
+    fields = ",".join(f"CASE WHEN typeof({key})='integer' THEN {key} END" for key in columns)
+    try:
+        rows = db.execute(f"SELECT {fields} FROM memory_elf_notes LIMIT ?", (coverage["PT_NOTE headers"] + 1,))
+    except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+            raise
+        raise ValueError("Unreadable ELF note index.") from exc
+    for slot, source, start, length in rows:
+        if (any(type(n) is not int for n in (slot, source, start, length)) or source != sid
+                or not 0 <= slot < count or slot in occupied
+                or not 0 <= start < limit or not 0 <= length < limit or start + length > min(size, limit)):
+            raise ValueError("Invalid ELF note coordinates.")
+        occupied.add(slot)
+        notes.append((slot, start, length))
+        if length:
+            spans.append((start, length))
+    _disjoint(spans)
+    notes.sort()
+    if len(notes) != coverage["PT_NOTE headers"] or any(
+            type(coverage.get(k)) is not type(v) or coverage[k] != v for k, v in _note_summary(notes).items()):
+        raise ValueError("Inconsistent ELF note inventory.")
+    return notes
+
+
 def _check_minidump(regions, coverage, size):
     """Even older maps identify the list and its own directory entry."""
     wide = coverage["Layout"].endswith("Memory64ListStream")
@@ -745,7 +800,7 @@ def _check_index(db, sid, source, digest, size, coverage, regions):
     return {"Map check": "Checksum matched", "Map SHA-256": expected}
 
 
-def page(db, offset=0, limit=PAGE, *, expected_source=None):
+def page(db, offset=0, limit=PAGE, *, expected_source=None, file_regions=False):
     if not 0 <= offset < LIMIT or not 1 <= limit <= LIMIT:
         raise ValueError("Invalid memory map page.")
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_segments'").fetchone():
@@ -815,8 +870,14 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None):
     if any(type(coverage.get(k)) is not type(v) or coverage[k] != v for k, v in summary.items()):
         raise ValueError("Inconsistent memory coverage. Verify the case.")
     coverage.update(_check_index(db, sid, source, digest, size, coverage, regions))
-    return dict(source=source, sha256=digest, file_size=str(size), coverage=coverage, offset=offset, total=total,
-                segments=[r.row() for r in regions[offset:offset+limit]])
+    notes = _elf_notes(db, sid, regions, size, coverage)
+    result = dict(source=source, sha256=digest, file_size=str(size), coverage=coverage, offset=offset, total=total,
+                  segments=[r.row() for r in regions[offset:offset+limit]])
+    if file_regions and name in ELF_LAYOUTS and notes is not None:
+        from .elf_file import partition
+        header = ELF32 if ELF_LAYOUTS[name] == 32 else ELF64
+        result["file_regions"] = partition(header.size, coverage, size, regions, notes)
+    return result
 
 
 WINDOWS_INPUT = {"Parser platform": "Windows", "Mode": "Unmapped input · firewall scan"}
@@ -826,7 +887,7 @@ def flat_input(db):
     """Identify a single original input, never a plugin CSV or a failed segment map."""
     tables = {tuple(row) for row in db.execute(
         "SELECT lower(name), type FROM sqlite_master WHERE lower(name) IN "
-        "('memory_runs','memory_segments','memory_map_checks') AND type IN ('table','view')")}
+        "('memory_runs','memory_segments','memory_map_checks','memory_elf_notes') AND type IN ('table','view')")}
     if tables != {("memory_runs", "table")}:
         return None
     # A native scan may be followed by a bounded set of offline plugin reports.
@@ -871,7 +932,7 @@ def flat_input(db):
 def attach_reports(db, sources):
     """Keep unrelated observations accessible if map review fails."""
     tables = {row[0] for row in db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_runs','memory_segments','memory_map_checks')")}
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_runs','memory_segments','memory_map_checks','memory_elf_notes')")}
     if not tables:
         return
     flat = flat_input(db) if tables == {"memory_runs"} else None
@@ -880,6 +941,8 @@ def attach_reports(db, sources):
         runs = dict(db.execute("""SELECT source_id, CASE WHEN length(CAST(report AS BLOB))<=65536 THEN report END
                                   FROM memory_runs"""))
     indexed = set()
+    # PT_NOTE rows are subordinate to a checked map. Read them only inside
+    # page() so a damaged optional table cannot hide unrelated coverage.
     for table in ("memory_segments", "memory_map_checks"):
         if table in tables:
             indexed.update(row[0] for row in db.execute(f"SELECT source_id FROM {table} LIMIT ?", (LIMIT + 1,)))
@@ -1003,7 +1066,8 @@ _CITATION = ("segment", "header_offset", "high_vm", "p_paddr", "permissions")
 
 def lookup(db, *, address=None, file_offset=None, length=None):
     """Translate an indexed byte or partition a range. Never open the capture."""
-    return select(page(db, limit=LIMIT), address=address, file_offset=file_offset, length=length)
+    data = page(db, limit=LIMIT, file_regions=file_offset is not None and length is None)
+    return select(data, address=address, file_offset=file_offset, length=length)
 
 
 def select(data, *, address=None, file_offset=None, length=None):
@@ -1019,6 +1083,7 @@ def select(data, *, address=None, file_offset=None, length=None):
         raise ValueError("Enter a positive byte count that stays within 64 bits.")
     if by_address and ELF_LAYOUTS.get(result["coverage"]["Layout"]) == 32 and stop > 1 << 32:
         raise ValueError("ELF32 virtual addresses must stay within 0x0–0xffffffff.")
+    regions = result.pop("file_regions", ())
     segments = result.pop("segments")
     result.pop("offset")
     parts = list(_parts(segments, by_address, int(result["file_size"]), start, stop))
@@ -1026,6 +1091,8 @@ def select(data, *, address=None, file_offset=None, length=None):
         # Preserve the original single-byte JSON contract.
         item, = parts
         match = dict(status=item["status"], address=item["address_start"], file_offset=item["file_offset"])
+        if not by_address and item["status"] == "Outside file-backed segments" and regions:
+            result["file_region"] = next(r for r in regions if int(r["file_offset"]) <= start <= int(r["file_end"]))
         return dict(result, lookup=match, segment=segments[item["segment"]-1] if item["segment"] else None)
     fmt = hex if by_address else str
     stored = sum(int(p["bytes"]) for p in parts if p["status"] == "File-backed")

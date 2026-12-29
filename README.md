@@ -613,6 +613,21 @@ For ELF, verify Linux provenance separately. STRATA uses p_vaddr for virtual add
 
 STRATA marks a word with additional bits as unresolved and warns when basic initial permissions exceed the declared maximum. Coverage counts affected segments. Segment and range exports retain both words, including for unbacked addresses within a segment. Gaps have no protection values. For a matching banner, check the cited segment, header offset, file offset and capture hash. Older indexes remain readable and unchanged. To recover protections missing from an older index, import the original capture into a new case.
 
+### Account for the bytes in an ELF core
+
+Open **Evidence coverage → Memory observations → Review segments → Review ELF file coverage** after a Linux ELF32 or ELF64 import. The table follows file order, including regions that have no virtual address. Enter a single **File offset** with the byte count blank to identify the containing region. Offset queries stay in the browser.
+
+```sh
+python -m strata memory-map ./core.sqlite --elf-file all
+python -m strata memory-map ./core.sqlite --elf-file outside --format csv
+python -m strata memory-map ./core.sqlite --elf-file notes
+```
+
+- **All bytes** partitions the file into the ELF header, program table, PT_LOAD data, PT_NOTE regions and unclassified bytes. The first and last offsets are inclusive. **Outside loads** reconciles with the outside-segment byte total. The `loads` and `unclassified` filters are also available.
+- **Notes** cites the zero-based program header index, header offset and file extent of each nonempty PT_NOTE segment. A segment may contain multiple notes. Empty headers count separately and contribute no bytes. The reader indexes header coordinates only. The original file hash still covers the full capture. No registers, process arguments or note contents are exported.
+- Only PT_LOAD file bytes receive virtual mappings. Avoid treating an unclassified region as zeroes or padding without independent verification. File coverage describes layout and cannot establish how much data was searched or why a virtual range is missing.
+- CSV and JSON cover every page of the active filter and retain the source hash and map checksum. Older cases still support their original segment views. Import into a new case for note locations. STRATA checks the saved coordinate inventory before displaying any page, even when the filter hides notes.
+
 ### Check a saved memory map
 
 Open **Evidence coverage → Memory observations → Review segments**. STRATA checks every indexed segment before showing a page, translating an address or exporting the map. It checks file and address bounds, overlaps and coverage totals. It also checks LiME header order, ELF load header positions, Mach-O segment command bounds and Windows dump descriptor positions and page run lengths. Memory64ListStream bytes must follow one another in descriptor order. MemoryListStream offsets can be disjoint.
