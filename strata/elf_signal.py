@@ -1,4 +1,4 @@
-"""Opt-in Linux CORE/NT_SIGINFO review on a verified capture handle."""
+"""Bounded CORE note framing and opt-in NT_SIGINFO review on a verified capture handle."""
 import struct
 
 MAX_NOTES = 4096
@@ -29,15 +29,15 @@ def _mapping(layout, address):
     return {"mapping": "Outside declared ranges"}
 
 
-def review(stream, layout, check):
-    """Read a fixed subset only after checking uniqueness across all PT_NOTE headers."""
+def scan(stream, layout, check, note_type):
+    """Return matching CORE locations only after checking every note boundary."""
     from .memory_layout import ELF_LAYOUTS, PROGRAM32, PROGRAM64, _read
 
     bits = ELF_LAYOUTS[layout.name]
     program = PROGRAM32 if bits == 32 else PROGRAM64
     result = dict(note_index_sha256=layout.summary()["PT_NOTE index SHA-256"], notes_checked=0,
                   matches_seen=0, address_bits=bits)
-    match = None
+    matches = []
     for slot, start, length in layout.notes:
         check()
         if not length:
@@ -47,27 +47,39 @@ def review(stream, layout, check):
                       note_segment_bytes=str(length))
         alignment = program.unpack(_read(stream, header, program.size))[-1]
         if alignment not in (0, 1, 4) or start % 4:
-            return dict(result, **source, status="Unsupported note alignment")
+            return dict(result, **source, status="Unsupported note alignment"), []
         pos, end = start, start + length
         while pos < end:
             check()
             if result["notes_checked"] == MAX_NOTES:
-                return dict(result, **source, status="Note limit reached", stopped_offset=str(pos))
+                return dict(result, **source, status="Note limit reached", stopped_offset=str(pos)), []
             if end - pos < HEADER.size:
-                return dict(result, **source, status="Incomplete note header", stopped_offset=str(pos))
+                return dict(result, **source, status="Incomplete note header", stopped_offset=str(pos)), []
             namesz, descsz, kind = HEADER.unpack(_read(stream, pos, HEADER.size))
             owner = pos + HEADER.size
             desc = owner + ((namesz + 3) & ~3)
             stop = desc + ((descsz + 3) & ~3)
             if stop > end:
-                return dict(result, **source, status="Invalid note extent", stopped_offset=str(pos))
+                return dict(result, **source, status="Invalid note extent", stopped_offset=str(pos)), []
             result["notes_checked"] += 1
-            if kind == NT_SIGINFO and namesz == 5 and _read(stream, owner, 5) == b"CORE\0":
+            if kind == note_type and namesz == 5 and _read(stream, owner, 5) == b"CORE\0":
                 result["matches_seen"] += 1
-                match = dict(source, note_offset=str(pos), descriptor_offset=str(desc), descriptor_bytes=descsz)
+                matches.append(dict(source, note_offset=str(pos), descriptor_offset=str(desc), descriptor_bytes=descsz))
             pos = stop
-    if result["matches_seen"] != 1:
-        return dict(result, status="Multiple matching notes" if match else "No matching note")
+    return result, matches
+
+
+def review(stream, layout, check):
+    """Read a fixed subset only after checking uniqueness across all PT_NOTE headers."""
+    from .memory_layout import _read
+
+    result, matches = scan(stream, layout, check, NT_SIGINFO)
+    if "status" in result:
+        return result
+    if len(matches) != 1:
+        return dict(result, status="Multiple matching notes" if matches else "No matching note")
+    match, = matches
+    bits = result["address_bits"]
     result.update(match)
     if match["descriptor_bytes"] != 128:
         return dict(result, status="Unsupported descriptor size")

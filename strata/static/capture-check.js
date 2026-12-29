@@ -27,7 +27,10 @@ function captureCheckControls(role="Address",elfNotes=false){
     'Protect hashes, especially for short ranges.</p></fieldset>')+
     (elfNotes && !flat?'<div class="signalOpt"><label class="hashOpt"><input name="elfSignal" type="checkbox" '+
       'aria-describedby="signalHelp"> Review Linux signal note</label></div>'+
-      '<p id="signalHelp">After a match, check CORE / NT_SIGINFO. The report can include a sensitive fault address.</p>':"")+
+      '<p id="signalHelp">After a match, check CORE / NT_SIGINFO. The report can include a sensitive fault address.</p>'+
+      '<div class="signalOpt"><label class="hashOpt"><input name="elfThreads" type="checkbox" '+
+      'aria-describedby="threadHelp"> Review Linux thread notes</label></div>'+
+      '<p id="threadHelp">Include thread IDs and signal fields in this report. Use only with a known Linux process core.</p>':"")+
     '<div><button type="submit" name="run">Start verification</button>'+
     '<button type="button" name="cancel" hidden>Cancel</button>'+
     '<button type="button" name="clear">Clear</button></div>'+
@@ -85,6 +88,66 @@ function elfSignalResult(s){
     '<p>Program header indexes and file offsets start at zero.</p></details></section>';
 }
 
+function elfThreadResult(t){
+  if(!t) return "";
+  if(t.status==="Withheld") return '<p class="warning">Thread review withheld. Verify the capture and map first.</p>';
+  const rows=t.records, recorded=rows?.length;
+  const counts=recorded?'<p>'+esc(rows.length)+' notes · '+esc(t.distinct_tids)+' distinct TIDs · '+
+    '<strong'+(t.flagged_notes?' class="threadFlag"':'')+'>'+esc(t.flagged_notes)+' flagged</strong></p>':
+    '<p class="warning">'+esc(t.status)+'. No fields decoded.</p>';
+  const controls=recorded?'<p>Linux can repeat the same signal across threads. Check other evidence to identify the faulting thread.</p>'+
+    '<div class="threadTools"><label>Exact TID<input type="search" inputmode="numeric" maxlength="10" spellcheck="false"></label>'+
+    '<label><input type="checkbox"> Flagged only</label></div>'+
+    '<div class="threadNav"><span aria-live="polite"></span>'+
+    '<button type="button" hidden>Previous</button><button type="button" hidden>Next</button></div>'+
+    '<div class="threadList"></div><p>Expand a row for offsets. Filters leave the full export unchanged.</p>':"";
+  const stop=t.program_header_index!=null?'<code>PT_NOTE index '+esc(t.program_header_index)+' · Header offset '+
+    esc(t.header_offset)+(t.stopped_offset!=null?' · Stopped at offset '+esc(t.stopped_offset):"")+'</code>':"";
+  return '<section class="dumpException elfThreads" aria-label="Linux thread review"><h4>Linux thread notes</h4>'+
+    counts+controls+'<details><summary>Thread note coverage</summary><code>CORE / NT_PRSTATUS</code>'+
+    '<code>Notes checked '+esc(t.notes_checked)+' · Matching notes seen '+esc(t.matches_seen)+'</code>'+stop+
+    (recorded?'<code>Expected descriptor size '+esc(t.expected_descriptor_bytes)+' bytes · Repeated IDs '+esc(t.duplicate_tids)+'</code>':"")+
+    '<code>PT_NOTE index SHA-256 '+coverageValue(t.note_index_sha256)+'</code>'+
+    '<p>Program header indexes and file offsets start at zero. TIDs may be reused or scoped to a PID namespace.</p></details></section>';
+}
+
+function elfThreadRows(rows){
+  const labels=["TID","pr_cursig","pr_info.si_signo","Note offset"];
+  const cell=(value,i)=>'<span><small>'+labels[i]+'</small>'+esc(value??"—")+'</span>';
+  const heading='<div class="threadHead" aria-hidden="true">'+labels.map(s=>'<span>'+s+'</span>').join("")+'</div>';
+  return !rows.length?"":heading+rows.map(r=>'<details><summary><span><span class="threadFields">'+
+    [r.tid,r.pr_cursig,r.pr_info_signo,r.note_offset].map(cell).join("")+'</span>'+
+    (r.review?'<span class="threadFlag">'+esc(r.review)+'</span>':"")+'</span></summary>'+
+    '<code>PT_NOTE index '+esc(r.program_header_index)+' · Header offset '+esc(r.header_offset)+'</code>'+
+    '<code>Segment offset '+esc(r.note_segment_offset)+' · '+esc(r.note_segment_bytes)+' bytes</code>'+
+    '<code>Descriptor offset '+esc(r.descriptor_offset)+' · '+esc(r.descriptor_bytes)+' bytes</code>'+
+    (r.tid_offset!=null?'<code>Field offsets · pr_pid '+esc(r.tid_offset)+' · pr_cursig '+esc(r.cursig_offset)+
+      ' · pr_info.si_signo '+esc(r.signo_offset)+'</code>':"")+'</details>').join("");
+}
+
+function setupElfThreads(output,threads){
+  if(!threads?.records?.length) return;
+  const panel=output.querySelector(".elfThreads"), [tid,flags]=panel.querySelectorAll("input");
+  const [prev,next]=panel.querySelectorAll("button"), size=10;
+  let start=0;
+  function show(offset){
+    const key=tid.value.trim();
+    const rows=threads.records.filter(r=>(!key || r.tid!=null && String(r.tid)===key) && (!flags.checked || r.review));
+    start=offset;
+    const end=Math.min(start+size,rows.length);
+    panel.querySelector(".threadNav span").textContent=rows.length?(start+1)+"–"+end+" of "+rows.length:"No matching notes";
+    prev.hidden=next.hidden=rows.length<=size;
+    prev.disabled=start===0;
+    next.disabled=end===rows.length;
+    panel.querySelector(".threadList").innerHTML=elfThreadRows(rows.slice(start,end));
+  }
+  tid.onkeydown=e=>{if(e.key==="Enter") e.preventDefault();};
+  tid.oninput=flags.onchange=()=>show(0);
+  prev.onclick=()=>{show(start-size); if(prev.disabled) next.focus();};
+  next.onclick=()=>{show(start+size); if(next.disabled) prev.focus();};
+  show(0);
+}
+
 function captureCheckResult(data,job){
   const flat=data.segments===null;
   const explanation={
@@ -105,7 +168,7 @@ function captureCheckResult(data,job){
     (flat?'No indexed map. The reader choice cannot establish the host, OS or input type.':
       'Segment headers · '+esc(data.segment_check))+'</p>'+
     '<p>This check cannot establish acquisition completeness or case authenticity.</p>'+
-    elfSignalResult(data.elf_signal)+captureRangeResult(data.range)+
+    elfSignalResult(data.elf_signal)+elfThreadResult(data.elf_threads)+captureRangeResult(data.range)+
     '<div class="mapExports"><span>Export check</span>'+link("csv")+link("json")+'</div>'+
     (flat?'<p>Reports include the saved hash and omit file paths.</p>':
       '<p>Reports include hashes and any selected coordinates. The file path is omitted.</p>');
@@ -150,6 +213,7 @@ function setupCaptureCheck(){
       selection.disabled=value || !fields.hashRange.checked;
     }
     if(fields.elfSignal) fields.elfSignal.disabled=value;
+    if(fields.elfThreads) fields.elfThreads.disabled=value;
     busy=toggle.disabled=input.disabled=fields.run.disabled=fields.clear.disabled=fields.browse.disabled=value;
     fields.cancel.hidden=!value;
     fields.cancel.disabled=false;
@@ -167,7 +231,7 @@ function setupCaptureCheck(){
     reset();
     input.focus();
   };
-  form.oninput=clear;
+  form.oninput=event=>{if(!output.contains(event.target)) clear();};
   fields.browse.onclick=async()=>{
     clear();
     fields.browse.disabled=fields.run.disabled=toggle.disabled=fields.clear.disabled=input.disabled=true;
@@ -194,6 +258,7 @@ function setupCaptureCheck(){
     clear();
     const request={action:"start",capture:input.value};
     if(fields.elfSignal?.checked) request.elf_signal=true;
+    if(fields.elfThreads?.checked) request.elf_threads=true;
     if(fields.hashRange?.checked){
       try{
         const start=memoryNumber(fields.startByte.value), count=memoryNumber(fields.bytes.value);
@@ -228,10 +293,13 @@ function setupCaptureCheck(){
           (state.result.segments===null?"File size and SHA-256 matched.":"Capture and map matched."):state.result.result+".";
         const signal=state.result.elf_signal;
         if(signal) status.textContent+=signal.status==="Recorded"?" Signal fields available.":" Signal review · "+signal.status+".";
+        const threads=state.result.elf_threads;
+        if(threads) status.textContent+=" Thread notes · "+threads.status+".";
         const coverage=state.result.range?.coverage;
         if(coverage) status.textContent+=" Range coverage · "+coverage+".";
         status.classList.toggle("warning",state.result.result!=="Matched" || !!coverage && coverage!=="Complete");
         output.innerHTML=captureCheckResult(state.result,job);
+        setupElfThreads(output,threads);
         output.hidden=false;
       }else throw new Error("Incomplete");
     }catch(error){

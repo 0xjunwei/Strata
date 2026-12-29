@@ -807,6 +807,20 @@ STRATA checks the complete SHA-256 and segment map before examining individual [
 
 Export the check before clearing it. JSON uses `elf_signal` and CSV uses `elf_signal_` columns. With a range selection, the same capture-level signal fields accompany each part. Keep fault addresses and hashes private. The review excludes register sets, arguments, sender identifiers and unrelated note contents. It adds no timeline entries or findings and leaves the case unchanged.
 
+#### Review Linux thread notes
+
+For a known Linux process core, use **Evidence coverage → Memory observations → Verify capture…** and select **Review Linux thread notes**. This independent option uses the same saved index, capture checks and 4,096-note limit as signal review. Confirm the OS and capture type separately. An ELF header alone cannot establish either.
+
+```sh
+python -m strata verify-memory ./core.sqlite ./process.core --elf-threads
+python -m strata verify-memory ./core.sqlite ./process.core --elf-threads --elf-signal --format csv
+```
+
+- **Exact TID** matches a decimal thread ID. **Flagged only** shows repeated IDs, invalid fields, inconsistent signals and unsupported sizes. Expand a row for zero-based decimal byte offsets. **Thread note coverage** shows the index hash and scan counts. Incomplete framing withholds all rows.
+- Each CORE / NT_PRSTATUS row cites [Linux thread status](https://codebrowser.dev/linux/linux/include/linux/elfcore.h.html) fields `pr_pid` (TID), `pr_cursig` and `pr_info.si_signo`. Expected sizes are 144 bytes for i386, 148 for ARM, 336 for x86-64 and 392 for AArch64. Other sizes retain their locations only. Zero records no signal. A dash means unavailable. With both reviews selected, STRATA also checks agreeing signal fields against a resolved NT_SIGINFO.
+- The [Linux core writer](https://codebrowser.dev/linux/linux/fs/binfmt_elf.c.html) can record the same signal for many threads. A TID can be reused and may belong to a PID namespace. These fields cannot establish the crashing thread, process identity, execution or timing.
+- Both exports include all reviewed rows regardless of page or filter. JSON stores them in `elf_threads.records`. In CSV, `record_type` distinguishes thread notes from range parts. These lists are independent. Protect exported IDs and hashes. The review excludes registers, stacks, paths and arguments. It adds nothing to the case, timeline, findings or AI review.
+
 #### Verify a flat memory input
 
 In **Evidence coverage**, expand **Memory observations** for Linux or macOS, or **Firewall records** for the Windows reader. Choose **Verify capture…** on the original input, select a local copy and start verification. You can also run `python -m strata verify-memory ./flat.sqlite ./copy.raw --format json`. Each reader supports CSV and JSON reports.
