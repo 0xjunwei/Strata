@@ -990,3 +990,15 @@ test("CSV coverage separates skipped and unexamined data and escapes source name
     assert.doesNotMatch(render(bad),/data-memory-source/);
   assert.equal(page.memoryCSVReport({...source,memory_csv:undefined}),"");
 });
+
+test("DHCP settings distinguish lease clocks from scheduled expiry and escape metadata", () => {
+  const label=details=>page.eventLabel({kind:"Windows DHCP settings",action:"DHCP settings recorded",
+    entity:"registry:1:1",path:"Client 192.0.2.14",details:JSON.stringify(details)},true);
+  const dated=label({"Lease obtained (UTC)":"2026-03-12T08:00:00.0000000Z",
+    "Scheduled expiry (UTC)":"2026-03-12T09:00:00.0000000Z",DhcpServer:"192.0.2.254"});
+  assert.match(dated,/Lease obtained · Server 192\.0\.2\.254 · Scheduled expiry 2026-03-12 09:00:00 UTC/);
+  const unresolved=label({Review:"DHCP disabled <test>",DhcpServer:"<input>"});
+  assert.match(unresolved,/Obtained time unavailable/);
+  assert.match(unresolved,/DHCP disabled &lt;test&gt;/);
+  assert.doesNotMatch(unresolved,/registry:|<input>|Scheduled expiry/);
+});

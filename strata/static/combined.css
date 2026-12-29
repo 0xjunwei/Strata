@@ -304,7 +304,13 @@
 .interfaceLine>:nth-child(3) bdi,.interfaceLine>:nth-child(2) bdi {font:13px/1.6 var(--mono);color:#183b60}
 .interfaceLine>:last-child bdi {font-weight:620;color:#174f80}
 .interfaceLine>span:not(:first-child)>span {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#traceRows .dhcpLine {grid-template-columns:92px repeat(2,minmax(120px,1fr)) repeat(2,minmax(155px,1.3fr)) 14px;
+  font-variant-numeric:tabular-nums}
+.dhcpLine>:nth-child(5) bdi {font-weight:450;color:#465f75}
+.dhcpLine small {grid-column:2/-1;font-size:12px}
+#traceRows .dhcpLine small bdi {color:#794a05}
 @container (max-width:790px){
+  .dhcpLine small {grid-column:1/-1}
   #traceRows .interfaceHead {display:none}
   #traceRows .interfaceRow summary {grid-template-columns:minmax(0,1fr) 14px;gap:5px 10px;padding:12px 6px}
   .interfaceLine>span {grid-column:1}

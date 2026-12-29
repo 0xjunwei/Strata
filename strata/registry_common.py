@@ -85,6 +85,36 @@ def selected_entries(key, wanted, check, *, children=False):
     return selected
 
 
+GUID = re.compile(r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}")
+
+
+def guid_keys(parent, check, warn, label, limit):
+    """Collect unique GUID keys before trusting any of their values."""
+    count = parent.cell.SubKeyCounts[0]
+    if count > limit:
+        raise ValueError
+    nodes = {}
+    n = 0
+    for n, child in enumerate(parent.subkeys(), 1):
+        check()
+        if n > count:
+            raise ValueError
+        guid = child.name
+        if not isinstance(guid, str) or not GUID.fullmatch(guid):
+            warn(f"Unsupported {label} key omitted")
+            continue
+        key = guid.lower()
+        width = 1 if KEY.COMP_NAME in child.cell.Flags else 2
+        if child.cell.NameLength != width*len(guid) or key in nodes:
+            nodes[key] = None
+            warn(f"Malformed or duplicate {label} GUID omitted")
+        else:
+            nodes[key] = child
+    if n != count:
+        raise ValueError
+    return [child for child in nodes.values() if child is not None]
+
+
 def current_control_set(hive, check):
     """Require one literal SYSTEM selection. Never substitute another control set."""
     root = hive.root()

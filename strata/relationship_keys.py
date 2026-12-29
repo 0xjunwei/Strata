@@ -150,7 +150,7 @@ def _observations(row, source, details, kinds):
     path = row.get("path") if isinstance(row.get("path"), str) else ""
     for kind, value, field in indicator_fields.fields(
             requested, source, name, path, history, row.get("path_status"), details,
-            entity=row.get("entity"), action=row.get("action")):
+            entity=row.get("entity"), action=row.get("action"), time=row.get("time"), locator=row.get("locator")):
         if kind == "account" and re.fullmatch(r"[Ss]-[0-9]+(?:-[0-9]+){2,18}", value):
             # The IOC reader includes named SIDs under account. Keep them
             # distinct here even during a filtered search for names alone.
@@ -196,6 +196,8 @@ def caution(kind, *sources, fields=()):
             note += " " + indicator_fields.MODULE_CAUTION
         if kind in ("ip", "tcp"):
             note += " Local and foreign endpoints alone cannot establish traffic direction or completion."
+    if case.registry_dhcp.KIND in sources:
+        note += " " + case.registry_dhcp.CONTEXT
     if case.firewall.KIND in sources:
         note += (" Verify the firewall line's clock and direction. A matching endpoint or PID "
                  "does not prove a shared process or completed connection.")

@@ -485,8 +485,16 @@ def _event(kinds, d, action):
             yield from _path(kinds, d["ShareLocalPath"], "ShareLocalPath")
 
 
-def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None):
+def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None, time=None, locator=None):
     """Read only fields with known semantics in each source's parser."""
+    if source_kind == case.registry_dhcp.KIND:
+        if case.registry_dhcp.verified(action, time, locator, path, details):
+            if "ip" in kinds:
+                for role, value in case.registry_dhcp.addresses(details):
+                    yield "ip", value, role
+            if "registry" in kinds:
+                yield "registry", "HKLM\\SYSTEM\\" + locator, "Registry key"
+        return
     if source_kind in (*unix_accounts.KINDS, *case.configured_names.KINDS, *case.unix_artifacts.RELEASES,
                        case.unix_artifacts.mac_interfaces.KIND, case.unix_artifacts.PRIVACY):
         # Bundle identifiers, names and version labels cannot establish a file or network observation.

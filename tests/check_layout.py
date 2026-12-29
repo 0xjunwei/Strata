@@ -2307,6 +2307,85 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(marker, hits.inner_text())
                 self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_dhcp_settings(self):
+        from tests.test_registry_dhcp import CLIENT, SERVER, fixtures, reg
+
+        first, second = fixtures(self.case_file.parent / "dhcp")
+        with closing(manager.readonly(first)) as db:
+            sha, = db.execute("SELECT DISTINCT sha256 FROM sources").fetchone()
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Windows DHCP settings").press("Enter")
+                self.assertIn(sha, page.inner_text("#families"))
+
+                def select_dhcp(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    for key in ("w", "ArrowDown", "Enter"):
+                        page.keyboard.press(key)
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "dhcp")
+
+                self.navigate(page, "timeline")
+                select_dhcp("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=dhcp"]')
+                target = page.locator("#results button.event").filter(has_text=CLIENT)
+                self.assertIn("Scheduled expiry", target.inner_text())
+                self.assertIn("DHCP disabled", page.inner_text("#results"))
+                target.press("Enter")
+                dialog = page.locator("#record[open]")
+                dialog.wait_for()
+                for value in (sha, SERVER, "Main hive SHA-256", reg.INTERFACE, "Lease clocks", "1773302400"):
+                    self.assertIn(value, dialog.inner_text())
+                self.assertTrue(page.is_hidden("#programPivot"))
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                select_dhcp("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                hits = page.locator("#combinedRows details")
+                hits.nth(2).wait_for()
+                self.assertIn("Scheduled expiry", hits.first.inner_text())
+                self.assertIn("DHCP disabled", hits.last.inner_text())
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.locator("#combinedControls > summary").press("Enter")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "dhcp")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                self.assertIn("lease obtained time", page.inner_text("#traceLimits"))
+                self.assertIn("DHCP disabled", rows.last.locator("summary").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                summary = rows.filter(has_text=CLIENT).first.locator("summary")
+                self.assertIn("2026-03-12 09:00:00", summary.text_content())
+                self.assertTrue(summary.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                summary.press("Enter")
+                details = page.locator(".interfaceRow[open]")
+                for value in (sha, reg.INTERFACE, "Main hive SHA-256", "1773306000", "3600 seconds", "DhcpIPAddress, DhcpServer"):
+                    self.assertIn(value, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#traceValue", SERVER)
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.press("#traceValue", "Enter")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for value in (sha, reg.INTERFACE, "1773302400", "Scheduled expiry"):
+                        self.assertIn(value.encode(), data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+
     def test_interface_inventory(self):
         from tests.test_mac_interfaces import fixtures, MAC
         first, second = fixtures(self.case_file.parent / "interfaces")
