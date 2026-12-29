@@ -18,6 +18,32 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("Review discovery searches only grouped catalog metadata and retains filter hints", () => {
+  const choices = {window: {}};
+  runInNewContext(readFileSync(join(__dirname, "../strata/static/choices.js"), "utf8"), choices);
+  const entries = Array.from(page.investigationReviews()).flatMap(([group, rows]) =>
+    Array.from(rows, ([id, label, hint, keywords]) => ({group, id, label, hint, keywords})));
+  const find = query => {
+    const matches = choices.choiceFilter(query);
+    return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
+  };
+  assert.equal(entries.length, 46);
+  assert.equal(new Set(find("")).size, entries.length);
+  assert.equal(entries[0].id, "filename");
+  assert.ok(entries.every(r => r.hint && r.label && r.group));
+  assert.deepEqual(find("  sha-256  FILE  "), ["sha256"]);
+  assert.deepEqual(find("safari downloads"), ["macos"]);
+  assert.deepEqual(find("memory Mach-O"), ["memory-captures"]);
+  assert.deepEqual(find("minidump"), ["memory-captures"]);
+  assert.deepEqual(find("Linux core"), ["linux-coredumps"]);
+  assert.deepEqual(find("WER windows"), ["wer"]);
+  assert.deepEqual(find("gid apfs"), ["inode-owner", "apfs-owner"]);
+  assert.deepEqual(find("auth active"), ["directory-auth"]);
+  assert.deepEqual(find("time zone"), ["timezones"]);
+  assert.deepEqual(find(".*"), []);
+  assert.deepEqual(find("<b>"), []);
+});
+
 test("Timeline summaries preserve whole UTC seconds, exact IDs and original filter text", () => {
   const timeline={pathLabels:[], $:()=>({addEventListener(){}})};
   runInNewContext(readFileSync(join(__dirname, "../strata/static/timeline.js"), "utf8"),timeline);

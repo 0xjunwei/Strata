@@ -2550,6 +2550,63 @@ class WorkbenchLayout(unittest.TestCase):
         page.keyboard.press("Enter")
         self.assertEqual(page.input_value("#traceMode"), mode)
 
+    def test_find_investigation_review(self):
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 800})) as page:
+                page.set_default_timeout(9000)
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.goto(self.url)
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                page.fill("#traceValue", "precision.txt")
+                page.press("#traceRun", "Enter")
+                page.wait_for_selector("#traceReport")
+                requests = []
+                page.on("request", lambda r: requests.append(r.method) if "investigation" in r.url else None)
+                picker.press("Enter")
+                menu = page.locator("#ftChoiceList")
+                menu.get_by_role("group", name="Disk ownership").wait_for()
+                self.assertEqual(picker.get_attribute("aria-expanded"), "true")
+                picker.fill("<unmatched>")
+                self.assertEqual(menu.inner_text(), "No matching reviews")
+                picker.press("Enter")
+                self.assertTrue(menu.is_visible())
+                picker.fill("memory")
+                self.assertEqual(menu.get_by_role("group").count(), 2)
+                picker.press("ArrowDown")
+                picker.press("Escape")
+                self.assertEqual(picker.input_value(), "File history · name")
+                self.assertEqual(page.input_value("#traceValue"), "precision.txt")
+                picker.click()
+                picker.fill("apfs")
+                picker.press("Tab")
+                self.assertTrue(page.locator("#traceValue").evaluate("e=>e===document.activeElement"))
+                self.assertTrue(page.is_visible("#traceReport"))
+                self.assertEqual(page.input_value("#traceMode"), "filename")
+                self.assertEqual(requests, [])
+                picker.press("Enter")
+                page.keyboard.type("gid apfs")
+                self.assertEqual(menu.get_by_role("option").count(), 2)
+                for element in [menu, *menu.get_by_role("option").all(), picker]:
+                    self.assertTrue(element.evaluate("""e=>{
+                        const r=e.getBoundingClientRect();
+                        return r.left>=0 && r.right<=innerWidth+1 && e.scrollWidth<=e.clientWidth+1;
+                    }"""))
+                picker.press("ArrowDown")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "apfs-owner")
+                self.assertIn("UID 501", page.inner_text("#traceLabel"))
+                self.assertTrue(page.is_hidden("#traceReport"))
+                self.assertEqual(page.input_value("#traceValue"), "")
+                picker.click()
+                picker.fill("minidump")
+                menu.get_by_role("option", name="Memory · capture comparison").click()
+                self.assertEqual(page.input_value("#traceMode"), "memory-captures")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                self.assertEqual(page.inner_text("#traceLabel"), "Full capture SHA-256 (optional)")
+
     def test_native_capture_comparison_without_events(self):
         from hashlib import sha256
         from strata import sample_tasks

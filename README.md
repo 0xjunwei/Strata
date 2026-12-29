@@ -625,6 +625,8 @@ Check for repeated evidence, clock changes and differences in timestamp meaning.
 
 ## Review an investigation
 
+In **Combined timeline → Investigation**, open **Review** to browse by task or type a few words such as `apfs gid`, `safari downloads` or `memory capture`. Use the arrows and Enter to choose a review. Escape or Tab keeps your existing review and results. This search only filters the built-in list. Enter evidence values in the field beside it or below it.
+
 Open **Combined timeline → Investigation** in the desktop case manager. Run a trace on the current case alone, or use **Add case** for up to seven other closed cases. Each letter identifies a case throughout that selection. **Hosts and inputs** shows computer names on matching rows and input families indexed in that case. Unrecorded hosts stay unassigned. Keep separate disk, memory and capture cases for each computer. Verify which computers they cover before drawing a connection.
 
 - **File history** searches a filename, a full recorded path or a file SHA-256. A full path preserves its volume context. A file hash is distinct from the artifact hash. Matching MFT and USN references can add other names from the same case, with the segment and sequence intact. Check the record locator, parent and reference for rename pairs and hard links. STRATA leaves unsupported stages at zero. A process start must name the child image. A parent, a file writer or a configured task does not count as a launch. The source record distinguishes a client transfer from a confirmed completion.
