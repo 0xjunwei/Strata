@@ -16,7 +16,7 @@ function investigationPanel(cases){
     ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42"],
     ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501"],
     ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
-    ["macos","macOS · Safari, privacy and system records","Exact bundle ID, service, decision, web host or label (optional)"],
+    ["macos","macOS · FSEvents, Safari, privacy and system records","Exact path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
     ["host-label","Recorded host label · logs and settings","Full host name, including any suffix"],
@@ -148,6 +148,7 @@ function investigationPanel(cases){
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
       r.kind==="macOS privacy settings"?privacyLabels(d):
       r.kind==="macOS quarantine"?[...quarantineLabels(d),"Main database only"]:
+      r.kind==="macOS FSEvents"?[...fsEventLabels(d),d.Flags]:
       r.kind==="macOS Safari downloads"?safariDownloadLabels(d):
       r.kind==="macOS Safari history"?
       ["Visit "+d["Visit ID"],d.Scheme,d["Host status"],

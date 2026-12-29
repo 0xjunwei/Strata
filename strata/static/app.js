@@ -124,6 +124,7 @@ const hints = {
   "Windows computer names":"Check Select\\Current and the SYSTEM hive view. A shared key timestamp cannot date a rename. Verify the active name independently.",
   "macOS computer names":"Compare display, host and local host names separately. Confirm the active device with independent evidence.",
   "macOS system version":"Compare the product and build versions. Check the original volume before attributing the running system.",
+  "macOS FSEvents":"Flags can combine changes. No individual timestamp, actor or move pairing is recorded. Compare event and node IDs within the same volume history only.",
   "macOS Safari downloads":"Match dates by source and entry index. A finish time or matching byte counts cannot confirm a complete file. Full URLs, directory paths and bookmarks are omitted.",
   "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
@@ -499,6 +500,7 @@ function recentDocsLabels(data){
 }
 function browserExportWarning(filters){
   if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Main database only.";
+  if(filters.kind==="macOS FSEvents") return " Volume-relative paths can be sensitive. Entries have no individual timestamp.";
   if(filters.kind==="macOS Safari downloads") return " Safari hosts and destination names can be sensitive.";
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
@@ -522,6 +524,9 @@ function quarantineLabels(data){
   if(!data["Quarantine rowid"]) labels.push("URL roles not indexed");
   if(data["Time status"]) labels.push(data["Time status"]);
   return labels;
+}
+function fsEventLabels(data){
+  return ["Event "+data["FSEvent ID"],data["Node ID"] && "Node "+data["Node ID"],data["Time status"]].filter(Boolean);
 }
 function safariDownloadLabels(data){
   return [data["Download index"]!=null && "Entry "+data["Download index"],
@@ -679,6 +684,7 @@ function eventLabel(e, related) {
     else if(data.ReferrerUrl) context.push("ReferrerUrl recorded");
     if(data["Attribute list SHA-256"]) context.push("Attribute list");
   }
+  if(e.kind==="macOS FSEvents") context.push(...fsEventLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS quarantine") context.push(...quarantineLabels(JSON.parse(e.details)).map(esc));
   if(browserKind(e.kind) || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads") context.push(...browserLabels(e.kind,JSON.parse(e.details)));
   if(e.kind==="Linux lastlog2") context.push(...lastlog2Labels(JSON.parse(e.details)).map(esc));
@@ -748,7 +754,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && !shortcutKind(e.kind))
+  if (related && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -954,6 +960,12 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["RecentDocs order",["RecentDocs list","Value name","MRU order","MRU position","MRU slots",
       "MRU missing values","MRUListEx value","MRUListEx byte offset","Key last write (shared)",
       "Key last write FILETIME","Key last write FILETIME status"]]);
+  }
+  if(row.kind==="macOS FSEvents"){
+    special.push(["Volume activity",["FSEvent ID","Node ID","Flags","Recorded flags","Uninterpreted flags",
+                  "Time status","Context","Path status","Path bytes (hex)"]],
+                 ["Decoded page",["Layout","Page offset","Page bytes","Page header word","Entry bytes",
+                  "3SLD extra word","Hash scope","Gzip members","Decoded bytes","Decoded SHA-256"]]);
   }
   if(row.kind==="macOS Safari downloads"){
     special.push(["Download entry",["Download index","Web host","Scheme","Host status","Destination name",
@@ -1276,7 +1288,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     program=details.Path;
   else if(e.kind==="Task definitions")
     program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
-  else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" ||
+  else if(e.kind==="macOS FSEvents" || e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" ||
           details.Category==="Task" || details.Category==="Network profile") program=null;
   else if(e.kind==="Registry services" || e.kind==="Registry startup")
     program=details["Image path"] || details["Service DLL"];
@@ -1345,7 +1357,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=nonFile || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" || (!$("explorer").hidden && mode==="history");
+  $("pivot").hidden=nonFile || e.kind==="macOS FSEvents" || e.kind==="Linux journal export" || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads" || e.kind==="macOS quarantine" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";

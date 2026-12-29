@@ -42,6 +42,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | macOS `Library/Preferences/SystemConfiguration/preferences.plist` | [Configured names](#compare-configured-names) and their individual plist keys | Binary or XML plist up to 2 MiB. Network service settings are excluded. |
 | `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid, timestamp and separate origin and data hosts from LSQuarantineEvent | Main database only. No WAL recovery, full URLs or inferred execution. |
 | `Library/Application Support/com.apple.TCC/TCC.db` | [Privacy settings](#review-macos-privacy-settings), service, bundle ID where available, stored decision and row modification time |
+| `.fseventsd/<16 hexadecimal digits>` | [macOS filesystem changes](#review-macos-fsevents), flags, volume-relative paths and IDs | Undated. A move flag does not identify a destination or user. |
 | `Safari/Downloads.plist` | [Safari download entries](#review-safari-downloads), reported added and finished dates, host, filename and progress | A list entry can produce two observations. Full URLs, containing directories and bookmarks are excluded. |
 | `Safari/History.db` or `Safari/Profiles/<UUID>/History.db` | [Safari visits](#review-safari-visits), web hosts, visit and item IDs, optional load and synthesis flags | Main database only. Missing items and unsupported URLs keep the visit without a host. |
 
@@ -69,6 +70,14 @@ Choose **New case → Artifact folder** with the relative path above, or select 
 **Combined timeline → Investigation → Linux** searches exact account and remote host text. **Host or domain** and **IP address** look for host mentions. A remote host does not identify the computer that recorded the row. Check authentication logs, login accounting and account reuse independently. Treat these names and addresses as sensitive in exports and explicit AI details.
 
 The reader supports the [util-linux lastlog2](https://man7.org/linux/man-pages/man3/lastlog2.3.html) five-column table with a text account key. Entries can be replaced or [updated](https://man7.org/linux/man-pages/man3/ll2_update_login_time.3.html). A single entry cannot establish login history, session duration or who used the account. The main database can lag recent WAL changes. STRATA reads up to 250,000 rows and 1 GiB per database, subject to the smaller ext4 file limit. Check **Evidence coverage** for rejected schemas, omitted accounts and invalid fields.
+
+### Review macOS FSEvents
+
+Keep the .fseventsd directory when extracting a volume, select that directory directly, or import a supported APFS volume. In **Case timeline**, choose **macOS FSEvents** as the source and include undated records. Search the recorded relative path with forward slashes. In **Combined timeline → Investigation → macOS**, search an exact path, FSEvent ID or node ID. Verify source and volume history before treating matches as leads. File IDs can recur, paths can change, and flags can combine several changes. No event timestamp, actor, execution or rename pair is inferred from IDs, gzip metadata, filenames or APFS clocks.
+
+STRATA reads gzip logs with [1SLD, 2SLD and 3SLD pages](https://www.fseventsparser.com/en/blog/fsevents-file-format-1sld-2sld-3sld). It preserves the [on-disk flag word](https://www.fseventsparser.com/en/blog/fsevents-flags-explained), unknown bits and the uninterpreted 3SLD extra word. On-disk flags differ from the live API. These layouts are based on third-party documentation and synthetic tests. Each entry carries the original compressed source hash, decoded SHA-256 and zero-based offset from the start of the concatenated decoded log. An invalid gzip member rejects the whole log. An invalid page header stops the scan. A malformed entry skips the remaining page. Inspect **Evidence coverage** for limits and warnings.
+
+Each input is limited to 64 MiB compressed, 96 MiB decoded, 1,024 gzip members, 65,536 pages of up to 8 MiB each and 250,000 records. Paths are limited to 4,096 bytes. The 512 MiB total decoded budget is shared with supported compressed Linux logs. Uncompressed pages and carved fragments are outside this reader.
 
 ### Review macOS privacy settings
 

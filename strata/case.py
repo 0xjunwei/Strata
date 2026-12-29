@@ -379,6 +379,8 @@ def collect(root, *, check=lambda: None, counts=None):
             if in_bin and name.casefold().startswith("$r"):
                 continue
             relative = p.relative_to(root).parts
+            if root.name == ".fseventsd" and len(relative) == 1:
+                relative = (root.name, *relative)
             if kind := (unix_artifacts.identify(relative) or identify(p)):
                 if kind in unix_artifacts.READERS and _link(p):
                     continue
@@ -679,7 +681,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
         elif kind in (unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
-            name = (path.rsplit("/", 1)[-1] or "/") if kind in unix_artifacts.DISKS else readers.target_name(path)
+            name = (path.rsplit("/", 1)[-1] or "/") if kind in (*unix_artifacts.DISKS, unix_artifacts.FSEVENTS) else readers.target_name(path)
         if not name or "\0" in path:
             raise ValueError("Missing or invalid target name")
         if kind == EVENTS:
@@ -884,9 +886,11 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if browser:
                 first = db.execute("SELECT COALESCE(MAX(id), 0)+1 FROM events").fetchone()[0]
                 prior_issues = issues
-            if kind in (unix_artifacts.AUTH, unix_artifacts.DPKG, unix_artifacts.SESSIONS) and label.endswith(".gz"):
+            fs_log = kind == unix_artifacts.FSEVENTS
+            if fs_log or (kind in (unix_artifacts.AUTH, unix_artifacts.DPKG, unix_artifacts.SESSIONS)
+                          and label.endswith(".gz")):
                 progress("Validating gzip log", force=False)
-                decoded, fields = gzip_logs.decode(data, size, digest, progress)
+                decoded, fields = gzip_logs.decode(data, size, digest, progress, concatenated=fs_log)
 
                 def decoded_emit(path, action, locator, meta, **kwargs):
                     emit(path, action, gzip_logs.PREFIX + locator, {**meta, **fields}, **kwargs)
@@ -1439,16 +1443,24 @@ def summary(db):
     return result
 
 
+def path_needles(db, value):
+    """Preserve Windows separators alongside literal FSEvents paths in mixed collections."""
+    q = value.casefold()
+    if "/" not in q or db.execute("SELECT 1 FROM sources WHERE kind IN (?,?)", unix_artifacts.DISKS).fetchone():
+        return (q,)
+    windows = q.replace("/", "\\")
+    if db.execute("SELECT 1 FROM sources WHERE kind=?", (unix_artifacts.FSEVENTS,)).fetchone():
+        return windows, q
+    return (windows,)
+
+
 def search(db, q="", offset=0):
     where, params = "", ()
     if q:
-        if "/" in q and not db.execute("SELECT 1 FROM sources WHERE kind IN (?,?)", unix_artifacts.DISKS).fetchone():
-            q = q.replace("/", "\\")
-        q = q.casefold()
+        params = path_needles(db, q)
         # Scan distinct, pre-folded names and paths instead of re-parsing every event.
         table = "search_paths" if _has_paths(db) else "events"
-        targets = f"SELECT entity FROM {table} WHERE instr(folded,?)"
-        params = (q,)
+        targets = f"SELECT entity FROM {table} WHERE " + " OR ".join("instr(folded,?)" for _ in params)
         where = f"WHERE entity IN ({targets})"
     latest = instants.order(db, "last")
     return rows(db, f"SELECT * FROM files {where} ORDER BY {latest} DESC,id DESC LIMIT 60 OFFSET ?",

@@ -138,6 +138,9 @@ def _unix_folders(root):
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    change, = investigation.scan(paths, "macos", "9007199254740993")["records"]
+    check(change["details"]["Node ID"] == "42" and change["time"] is None and
+          change["locator"] == "Gzip · decoded log · Page 1 · byte offset 12", "FSEvents provenance")
     journal = investigation.scan(paths, "linux", "00112233445566778899aabbccddeeff")["records"]
     check(len(journal) == 1 and journal[0]["time"] == "2025-01-01T00:00:00.1234560Z"
           and journal[0]["details"]["Monotonic microseconds"] == "123456"

@@ -1,4 +1,5 @@
 """Generate small Linux and macOS collections for offline self-tests."""
+import gzip
 import plistlib
 import sqlite3
 import struct
@@ -165,4 +166,7 @@ def fixtures(root):
                 'https://[2001:db8::42]/OMIT_TOKEN','https://OMIT_TOKEN@Archive.Example:8443/OMIT_TOKEN');
             INSERT INTO LSQuarantineEvent VALUES('test-2',NULL,'Other',NULL,1,'file:///OMIT_TOKEN',NULL);
             """)
+    record = b"Shared/example.txt\0" + struct.pack("<QIQI", 2**53+1, 0x00800011, 42, 501)
+    page = struct.pack("<4sII", b"3SLD", 0, 12+len(record)) + record
+    put(mac, ".fseventsd/0020000000000002", gzip.compress(page, mtime=0))
     return linux, mac
