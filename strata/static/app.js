@@ -395,6 +395,10 @@ function firewallContext(data){
   if(data["Local time status"]==="Outside UTC range") items.push("Outside UTC range");
   return items;
 }
+function ext4ClockContext(data){
+  if(data["Time status"]) return [esc(data["Time status"])];
+  return data.Precision==="seconds"?["Whole seconds"]:[];
+}
 function transferClockContext(data){
   const items=[];
   if(data["Recorded time"]) items.push("Client clock "+esc(data["Recorded time"]));
@@ -495,6 +499,7 @@ function eventLabel(e, related) {
   if(e.kind==="macOS privacy settings") context.push(...privacyLabels(JSON.parse(e.details)).map(esc));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
+  if(e.kind==="Linux ext4 metadata") context.push(...ext4ClockContext(JSON.parse(e.details)));
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
   if(e.kind==="PowerShell transcripts") context.push(...transcriptContext(JSON.parse(e.details)));
   if(shortcutKind(e.kind)){
@@ -734,6 +739,12 @@ function evidenceDetails(container, row, data, caseLabel) {
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
   const special=[];
+  if(row.kind==="Linux ext4 metadata"){
+    hint="Inode clocks can be shared by hard links. Verify the generation and volume. Field offsets start at the inode byte offset. Precision cannot establish clock accuracy.";
+    special.push(["Inode clock",["Time status","Recorded timestamp","Precision","Time basis","Unix seconds","Nanoseconds"]],
+                 ["On-disk clock words",["Inode byte offset","i_extra_isize","Seconds offset in inode","Seconds word",
+                                         "Extra offset in inode","Extra word","Epoch bits"]]);
+  }
   const scheduler=row.kind==="Windows events" && schedulerCode(data);
   if(scheduler){
     if(["107","108","109","110","118","119","153","322","324","325"].includes(scheduler))

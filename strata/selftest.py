@@ -109,7 +109,7 @@ def _unix_folders(root):
 def _ext4(root):
     from . import sample_ext4, unix_artifacts
     path = root / "ext4.raw"
-    path.write_bytes(sample_ext4.image())
+    path.write_bytes(sample_ext4.clock_image())
     output = root / "ext4.sqlite"
     summary = case.build(path, output)
     check(summary["image"]["serial"] == sample_ext4.UUID_TEXT, "ext4 volume")
@@ -117,6 +117,14 @@ def _ext4(root):
         item, = timeline.page(db, {"kind": unix_artifacts.AUTH})["records"]
         check(item["source"] == "/auth.log" and json.loads(item["details"])["Inode"] == 11,
               "ext4 artifact provenance")
+        rows = timeline.page(db, {"kind": unix_artifacts.EXT4, "q": "/auth.log"})["records"]
+        creation, = [row for row in rows if row["action"] == "ext4 creation time"]
+        clock = json.loads(creation["details"])
+        check(creation["time"] == "2024-07-03T09:46:39.0000000Z" and clock["Precision"] == "seconds"
+              and clock["Seconds offset in inode"] == 144 and "Extra word" not in clock,
+              "ext4 creation seconds without an extra word")
+        unresolved = timeline.page(db, {"kind": unix_artifacts.EXT4, "time_scope": "undated"})
+        check(unresolved["total"] == 3, "ext4 invalid fraction on two links and unset root creation")
 
 
 def _apfs(root):

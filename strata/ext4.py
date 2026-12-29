@@ -48,15 +48,22 @@ def probe(sb, size):
 
 
 def _time(inode, pos, extra, extra_size):
+    # Each word must fit separately. The bytes following i_extra_isize can
+    # belong to extended attributes even in a physically larger inode.
     seconds = unpack_from("<i", inode, pos)[0]
     has_extra = 128 + extra_size >= extra+4
     encoded = _u32(inode, extra) if has_extra else 0
     seconds += (encoded & 3) << 32
     ns = encoded >> 2
     details = {"Unix seconds": seconds, "Time basis": "ext4 inode · Unix UTC",
+               "Seconds word": f"0x{_u32(inode, pos):08x}", "Seconds offset in inode": pos,
                "Precision": "nanoseconds" if has_extra else "seconds"}
     if has_extra:
-        details["Nanoseconds"] = ns
+        details.update({"Extra word": f"0x{encoded:08x}", "Extra offset in inode": extra,
+                        "Epoch bits": encoded & 3, "Nanoseconds": ns})
+    if pos == 144 and not (seconds or ns):
+        details["Time status"] = "All-zero creation field"
+        return None, details
     if ns >= 1_000_000_000:
         details["Time status"] = "Invalid nanoseconds"
         return None, details
@@ -224,15 +231,26 @@ def read(stream, emit, warn, *, check, artifact):
             meta = {"Filesystem UUID": fs.uuid, "Inode": number, "Inode generation": _u32(inode, 100),
                     "Inode byte offset": pos, "Size": size, "Mode": oct(mode), "Links": _u16(inode, 26),
                     "Directory": directory}
+            if len(inode) > 128:
+                meta["i_extra_isize"] = extra
+                if extra % 4:
+                    warn(f"{loc} · unaligned i_extra_isize {extra} · only complete clock words used")
             if parts:
                 meta.update({"Parent inode": parent, "Directory entry offset": offset})
             clocks = [("modification", 16, 136), ("metadata change", 12, 132), ("access", 8, 140)]
-            if extra >= 24 and (_u32(inode, 144) or _u32(inode, 148)):
+            # i_crtime ends at +148. Its optional extension ends at +152.
+            if extra >= 20:
                 clocks.append(("creation", 144, 148))
             for field, base, ext in clocks:
                 when, details = _time(inode, base, ext, extra)
-                emit(path, "ext4 " + field + " time", loc + f" · field +{base}",
-                     {**meta, **details}, identity=str(number), time=when)
+                locator = loc + f" · field +{base}"
+                if "Extra word" in details:
+                    locator += f" · extra +{ext}"
+                if details.get("Time status") == "Invalid nanoseconds":
+                    link = f" · parent inode {parent} entry +{offset}" if parts else ""
+                    warn(f"{locator}{link} · invalid nanoseconds · {field} time kept undated")
+                action = f"ext4 {field} time" if when else f"ext4 {field} field"
+                emit(path, action, locator, {**meta, **details}, identity=str(number), time=when)
             if directory:
                 if number in directories or len(parts) >= 64:
                     raise ValueError("Repeated directory or depth limit")

@@ -53,6 +53,60 @@ class WorkbenchLayout(unittest.TestCase):
             page.click("#ftToggle")
         page.click("#" + tab)
 
+    def test_ext4_clock_review(self):
+        from strata import sample_ext4
+
+        image = self.case_file.parent / "clock.raw"
+        image.write_bytes(sample_ext4.clock_image())
+        dest = image.with_suffix(".sqlite")
+        case.build(image, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                creation = rows.filter(has_text="Whole seconds")
+                creation.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for value in ("Inode clock", "On-disk clock words", "Seconds word", "i_extra_isize", "field +144",
+                              "2024-07-03T09:46:39Z", "Source SHA-256"):
+                    self.assertIn(value, record.inner_text())
+                self.assertNotIn("Extra word", record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                page.press("#eventFilters summary", "Enter")
+                page.press("#filters [name=time_scope]+.ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="time_scope=undated"]')
+                self.assertEqual(rows.count(), 3)
+                self.assertEqual(rows.filter(has_text="All-zero creation field").count(), 1)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.filter(has_text="Invalid nanoseconds").first.press("Enter")
+                record.wait_for()
+                self.assertIn("0xee6b2800", record.inner_text())
+                self.assertIn("extra +136", record.inner_text())
+                record.get_by_label("Filter record fields").fill("epoch bits")
+                self.assertIn("Epoch bits", record.inner_text())
+                self.assertNotIn("Extra word", record.inner_text())
+                record.get_by_label("Filter record fields").fill("")
+                page.keyboard.press("Escape")
+                record.wait_for(state="hidden")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.fill("#combinedForm input[name=q]", "/auth.log")
+                page.press("#combinedRun:enabled", "Enter")
+                results = page.locator("#combinedRows")
+                results.get_by_text("Invalid nanoseconds", exact=True).first.wait_for()
+                self.assertIn("Whole seconds", results.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_folder_scan_review(self):
         from tests.test_folder_coverage import mixed
         import csv

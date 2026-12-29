@@ -147,7 +147,11 @@ python -m strata ingest ./disk.raw ./volume.sqlite --volume 2
 python -m strata trace ./volume.sqlite --mode ext4 --value /var/log/auth.log
 ```
 
-The reader handles allocated names and extent-backed data on supported unencrypted 1, 2 and 4 KiB block layouts. It reads modification, inode change, access and available creation times as Unix UTC. Valid inode clocks retain nanosecond precision in the UTC sequence. Check coverage for invalid names, unclean volumes and omissions. There is no journal replay, checksum validation, deleted-file recovery, symlink traversal, inline or encrypted content extraction. Review important results independently.
+The reader handles allocated names and extent-backed data on supported unencrypted 1, 2 and 4 KiB block layouts. It reads modification, inode change, access and available creation times as Unix UTC. Valid inode clocks retain the available precision through nanoseconds in the UTC sequence. Check coverage for invalid names, unclean volumes and omissions. There is no journal replay, checksum validation, deleted-file recovery, symlink traversal, inline or encrypted content extraction. Review important results independently.
+
+In **Case timeline**, select **Linux ext4 metadata**. Open an observation and check **Inode clock** and **On-disk clock words**. The [ext4 inode layout](https://docs.kernel.org/filesystems/ext4/inodes.html) bounds extended fields by `i_extra_isize`. With 20 extra bytes, creation seconds at inode +144 fit but the word at +148 does not. STRATA uses signed whole seconds in that case. With at least 24 extra bytes it adds the low two epoch bits times 2³² seconds and reads the high 30 bits as nanoseconds. Hex words show little-endian values decoded as unsigned integers. Add field offsets to the volume-relative inode offset, then add the volume start for an offset in the logical disk image.
+
+Choose **Undated only** to check invalid nanoseconds and all-zero creation fields. A missing creation field produces no row. The all-zero value cannot distinguish an unset field from the Unix epoch. Invalid nanoseconds and partial trailing words trigger coverage warnings. Hard links can repeat a reading. Reimport into a new case to obtain the new fields.
 
 Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of directory and selected file data. Each directory is limited to 16 MiB and each selected file to 64 MiB. Synthetic tests cover raw volumes, MBR, GPT and a single raw ZIP member. The 0.24.0 candidate packages do not include these development readers.
 

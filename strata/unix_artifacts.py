@@ -54,6 +54,7 @@ FIELDS = frozenset((
     "Visit ID", "History item ID", "Web host", "Host status", "Scheme", "Load successful flag", "Synthesized flag",
     "Filesystem UUID", "Inode", "Inode generation", "Inode byte offset", "Size", "Mode", "Links",
     "Directory", "Parent inode", "Directory entry offset", "Nanoseconds", "Precision",
+    "i_extra_isize", "Seconds word", "Seconds offset in inode", "Extra word", "Extra offset in inode", "Epoch bits",
     "Container UUID", "Checkpoint XID", "Volume XID",
     "Package", "Architecture", "Installed version", "Available version", "Package state",
     "Display name", "Display version", "Package identifiers", "Installer label", "Date bits",

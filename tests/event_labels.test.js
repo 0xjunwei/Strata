@@ -38,6 +38,14 @@ test("Journal labels keep reception distinct from transport and boot-relative ti
   assert.doesNotMatch(render("<invalid>"),/9911|<test>|<invalid>/);
 });
 
+test("ext4 clocks show whole seconds and unresolved status without interpreting case markup", () => {
+  assert.equal(page.ext4ClockContext({Precision:"seconds"}).join(""),"Whole seconds");
+  assert.equal(page.ext4ClockContext({Precision:"nanoseconds"}).length,0);
+  assert.equal(page.ext4ClockContext({Precision:"seconds","Time status":"All-zero creation field"}).join(""),
+               "All-zero creation field");
+  assert.equal(page.ext4ClockContext({"Time status":"<synthetic>"}).join(""),"&lt;synthetic&gt;");
+});
+
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
   const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");

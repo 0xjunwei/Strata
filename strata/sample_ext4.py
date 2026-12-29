@@ -63,3 +63,15 @@ def image(*, payload=AUTH, name=b"auth.log", directory=None):
         entries(5, 2, [(11, name, 16, 1), (11, b"linked.log", BLOCK-40, 1)])
     data[BLOCK*6:BLOCK*6+len(payload)] = payload
     return data
+
+
+def clock_image():
+    """Seconds-only creation, invalid modification fraction and an unset root clock."""
+    data = image()
+    root = 4*BLOCK + 256
+    inode = 4*BLOCK + 10*256
+    pack_into("<II", data, root+144, 0, 0)
+    pack_into("<H", data, inode+128, 20)
+    pack_into("<I", data, inode+136, 1_000_000_000 << 2)
+    pack_into("<I", data, inode+148, 0xffffffff)  # Beyond i_extra_isize.
+    return data

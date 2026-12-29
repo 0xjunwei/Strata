@@ -1,6 +1,8 @@
 """Compact generated layouts for ext4 stream and partition checks."""
 from contextlib import closing
+import csv
 import hashlib
+import io
 import json
 from pathlib import Path
 import struct
@@ -8,7 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import zipfile
 
-from strata import case, ext4, investigation, sample_ext4 as sample, timeline, unix_artifacts
+from strata import case, combined, ext4, investigation, notebook, sample_ext4 as sample, timeline, unix_artifacts
 from strata.images import open_image
 from strata.manager import Manager, readonly
 from tests.test_images import gpt, mbr, ntfs
@@ -131,3 +133,128 @@ class ExtTests(unittest.TestCase):
                 self.source.write_bytes(data)
                 result = case.build(self.source, self.root / f"{value}.sqlite")
                 self.assertEqual({r["kind"] for r in result["sources"]}, {ext4.KIND})
+
+    def test_creation_fields_stop_at_declared_size(self):
+        inode = 4*sample.BLOCK + 10*256
+        for size in (0, 16, 19, 20, 21, 23, 24, 32):
+            with self.subTest(size=size):
+                data = sample.image()
+                struct.pack_into("<H", data, inode+128, size)
+                struct.pack_into("<iI", data, inode+144, -1, (123456789 << 2) | 1)
+                self.source.write_bytes(data)
+                out = self.root / f"declared-{size}.sqlite"
+                summary = case.build(self.source, out)
+                disk, = [s for s in summary["sources"] if s["kind"] == ext4.KIND]
+                self.assertEqual("unaligned" in disk["warnings"], bool(size % 4))
+                report = investigation.scan([out], "ext4", "/auth.log")
+                creation = [r for r in report["records"] if r["action"] == "ext4 creation time"]
+                if size < 20:
+                    self.assertFalse(creation)
+                    continue
+                row, = creation
+                clock = row["details"]
+                self.assertEqual(clock["i_extra_isize"], str(size))
+                self.assertEqual(clock["Seconds word"], "0xffffffff")
+                self.assertEqual(clock["Seconds offset in inode"], "144")
+                self.assertIn("field +144", row["locator"])
+                if size < 24:
+                    self.assertEqual(row["time"], "1969-12-31T23:59:59.0000000Z")
+                    self.assertEqual(clock["Precision"], "seconds")
+                    self.assertNotIn("extra +148", row["locator"])
+                    for key in ("Epoch bits", "Extra word", "Extra offset in inode", "Nanoseconds"):
+                        self.assertNotIn(key, clock)
+                else:
+                    self.assertEqual(row["time"], "2106-02-07T06:28:15.123456789Z")
+                    self.assertEqual(clock["Extra word"], "0x1d6f3455")
+                    self.assertEqual(clock["Epoch bits"], "1")
+                    self.assertEqual(clock["Extra offset in inode"], "148")
+                    self.assertIn("extra +148", row["locator"])
+                    self.assertIn(b"0x1d6f3455", investigation.export_csv(report))
+
+    def test_creation_at_epoch_and_extended_seconds(self):
+        for epoch in range(4):
+            data = sample.image()
+            inode = 4*sample.BLOCK + 10*256
+            struct.pack_into("<II", data, inode+144, 0, (999999999 << 2) | epoch)
+            self.source.write_bytes(data)
+            out = self.root / f"epoch-{epoch}.sqlite"
+            case.build(self.source, out)
+            row, = [r for r in investigation.scan([out], "ext4", "/linked.log")["records"]
+                    if r["action"] == "ext4 creation time"]
+            self.assertEqual(int(row["details"]["Unix seconds"]), epoch << 32)
+            self.assertTrue(row["time"].endswith(".999999999Z"))
+
+    def test_clock_coverage_filters_and_exports(self):
+        data = sample.clock_image()
+        self.source.write_bytes(data)
+        summary = case.build(self.source, self.output)
+        digest = hashlib.sha256(data).hexdigest()
+        disk, = [s for s in summary["sources"] if s["kind"] == ext4.KIND]
+        self.assertEqual(disk["sha256"], digest)
+        self.assertEqual((disk["n"], disk["undated"], disk["issues"]), (12, 3, 2))
+        self.assertIn("field +16 · extra +136", json.loads(disk["warnings"])[0])
+        filters = {"kind": ext4.KIND, "time_scope": "undated"}
+        with closing(readonly(self.output)) as db:
+            counts = timeline.histogram(db, {"kind": ext4.KIND})
+            self.assertEqual((counts["dated"], counts["undated"]), (9, 3))
+            rows = timeline.page(db, filters)["records"]
+            self.assertEqual({r["path"] for r in rows}, {"/", "/auth.log", "/linked.log"})
+            self.assertTrue(all(r["time"] is None and r["sha256"] == digest for r in rows))
+            invalid = next(r for r in rows if r["path"] == "/auth.log")
+            zero = next(r for r in rows if r["path"] == "/")
+            self.assertEqual(json.loads(zero["details"])["Time status"], "All-zero creation field")
+            details = json.loads(invalid["details"])
+            self.assertEqual(details["Time status"], "Invalid nanoseconds")
+            self.assertEqual(details["Extra word"], "0xee6b2800")
+            self.assertNotIn("Recorded timestamp", details)
+            decoded = json.loads(b"".join(timeline.export(db, filters, "json")))["records"]
+            csv_text = b"".join(timeline.export(db, filters, "csv")).decode("utf-8-sig")
+            exported = list(csv.DictReader(io.StringIO(csv_text)))
+            self.assertEqual([json.loads(r["details"]) for r in exported], [r["details"] for r in decoded])
+            self.assertEqual([r["locator"] for r in decoded], [r["locator"] for r in rows])
+            self.assertTrue(all(not r["time"] for r in exported))
+            dated = timeline.page(db, {"kind": ext4.KIND, "start": "2024-07-03T09:46:39",
+                                       "end": "2024-07-03T09:46:39"})["records"]
+            self.assertEqual({r["path"] for r in dated}, {"/auth.log", "/linked.log"})
+            self.assertTrue(all(json.loads(r["details"])["Precision"] == "seconds" for r in dated))
+        other = self.root / "other.sqlite"
+        self.source.write_bytes(sample.image())
+        case.build(self.source, other)
+        before = self.output.read_bytes()
+        notes = notebook.Notebook(self.root / "library")
+        notes.save(self.output, invalid["id"], "Check raw word")
+        paths = [self.output, other]
+        args = dict(filters, scope="findings")
+        page = combined.page(paths, args, lambda _: notes)
+        row, = page["records"]
+        self.assertEqual(row["note"], "Check raw word")
+        self.assertEqual(row["locator"], invalid["locator"])
+        self.assertEqual(row["sha256"], digest)
+        for fmt in ("csv", "json"):
+            raw = b"".join(combined.export(paths, args, lambda _: notes, fmt, page["fingerprint"]))
+            if fmt == "json":
+                saved, = json.loads(raw)["records"]
+            else:
+                saved, = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+                saved["details"] = json.loads(saved["details"])
+            self.assertEqual(saved["details"], details)
+            for key in ("note", "sha256", "locator"):
+                self.assertEqual(saved[key], row[key])
+        self.assertEqual(self.output.read_bytes(), before)
+
+    def test_zero_creation_and_epoch_modification_without_extra_word(self):
+        data = sample.image()
+        inode = 4*sample.BLOCK + 10*256
+        struct.pack_into("<H", data, inode+128, 20)
+        struct.pack_into("<II", data, inode+144, 0, 0xffffffff)
+        struct.pack_into("<I", data, inode+16, 0)
+        struct.pack_into("<I", data, inode+136, 0)
+        self.source.write_bytes(data)
+        case.build(self.source, self.output)
+        rows = investigation.scan([self.output], "ext4", "/auth.log")["records"]
+        creation, = [r for r in rows if r["action"] == "ext4 creation field"]
+        self.assertIsNone(creation["time"])
+        self.assertEqual(creation["details"]["Time status"], "All-zero creation field")
+        self.assertNotIn("Extra word", creation["details"])
+        changed, = [r for r in rows if r["action"] == "ext4 modification time"]
+        self.assertEqual(changed["time"], "1970-01-01T00:00:00.0000000Z")
