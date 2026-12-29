@@ -1143,3 +1143,20 @@ test("Timer settings distinguish reset, default and unresolved targets", () => {
   assert.doesNotMatch(bad,/<img>|<iframe>|<script>/);
   assert.match(bad,/&lt;iframe&gt;/);
 });
+
+test("Launchd settings retain zeroes, missing fields and the recorded Disabled flag", () => {
+  const label=d=>page.eventLabel({kind:"macOS launchd",action:"launchd schedule setting",
+    path:"collect.plist",details:JSON.stringify(d)},true);
+  const fields={Label:"<img>",Trigger:"StartCalendarInterval","Array index":0,Disabled:false,
+    Weekday:0,Minute:0,Hour:0,"Omitted fields":"Month, Day"};
+  const text=label(fields);
+  assert.match(text,/StartCalendarInterval\[0\]/);
+  assert.match(text,/Weekday 0 · Hour 0 · Minute 0/);
+  assert.match(text,/Disabled = false/);
+  assert.match(text,/&lt;img&gt;/);
+  assert.doesNotMatch(text,/<img>|undefined|executed|enabled/i);
+  assert.match(label({...fields,Review:"<script>"}),/&lt;script&gt;/);
+  assert.doesNotMatch(label({...fields,Review:"Invalid"}),/Weekday 0/);
+  assert.equal(page.launchdSetting({"Omitted fields":"Month, Day, Weekday, Hour, Minute"}),"All fields omitted");
+  assert.equal(page.launchdSetting({Trigger:"StartInterval",Seconds:1}),"1 second");
+});

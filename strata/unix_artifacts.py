@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
 from . import fsevents, journal_export, native_journal
-from . import hosts_file, mac_interfaces, systemd_timers, tcc, unix_accounts
+from . import hosts_file, launchd, mac_interfaces, systemd_timers, tcc, unix_accounts
 from . import quarantine as quarantine_events
 from . import linux_audit
 from . import safari_downloads
@@ -31,7 +31,7 @@ DPKG = "Linux dpkg history"
 INSTALL = "macOS install history"
 RELEASE = "Linux OS release"
 SYSTEM_VERSION = "macOS system version"
-LAUNCH = "macOS launchd"
+LAUNCH = launchd.KIND
 QUARANTINE = quarantine_events.KIND
 PRIVACY = tcc.KIND
 FSEVENTS = fsevents.KIND
@@ -521,6 +521,8 @@ def launch(stream, emit, warn, *, check, filename):
     if len(raw) > 1024**2:
         raise ValueError("Launch plist exceeds 1 MiB")
     try:
+        if not raw.startswith(b"bplist"):
+            launchd.check_xml(raw)
         data = plistlib.loads(raw, dict_type=_Unique)
     except (ValueError, ExpatError, plistlib.InvalidFileException, OverflowError, RecursionError,
             TypeError, IndexError, struct.error):
@@ -541,6 +543,7 @@ def launch(stream, emit, warn, *, check, filename):
         if key in data:
             meta[key + " present"] = True
     emit(filename, "launchd job configured", "Root dictionary · Label", meta)
+    launchd.schedules(data, meta["Encoding"], filename, emit, warn, check)
 
 
 def _apple_time(raw, meta):

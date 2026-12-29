@@ -502,6 +502,8 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
             if "registry" in kinds:
                 yield "registry", "HKLM\\SYSTEM\\" + locator, "Registry key"
         return
+    if source_kind == case.unix_artifacts.LAUNCH and action == case.unix_artifacts.launchd.ACTION:
+        return
     if source_kind in (*unix_accounts.KINDS, *case.configured_names.KINDS, *case.unix_artifacts.RELEASES,
                        case.unix_artifacts.systemd_timers.KIND, case.unix_artifacts.mac_interfaces.KIND,
                        case.unix_artifacts.PRIVACY):

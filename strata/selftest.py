@@ -93,6 +93,7 @@ def _journal_v3(root):
 
 def _unix_folders(root):
     import gzip
+    import plistlib
     from . import sample_unix, unix_artifacts
     paths = []
     for folder in sample_unix.fixtures(root):
@@ -104,6 +105,9 @@ def _unix_folders(root):
         if folder.name == "linux":
             sample_unix.put(folder, "etc/hosts", b"192.0.2.8 node alpha.example # OMIT_TOKEN\r\n")
         else:
+            sample_unix.put(folder, "Library/LaunchAgents/schedule.plist", plistlib.dumps({
+                "Label": "org.example.schedule", "StartInterval": 300,
+                "StartCalendarInterval": [{"Hour": 0, "Minute": 0, "Weekday": 7}]}, fmt=plistlib.FMT_BINARY))
             sample_unix.put(folder, "private/etc/hosts", b"2001:db8::8 Alpha.example.\n")
         sample_unix.put(folder, "unrecognized/scan.tracev3", b"")
         output = root / (folder.name + ".sqlite")
@@ -151,6 +155,10 @@ def _unix_folders(root):
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    interval, calendar = investigation.scan(paths, "launchd-schedules", "org.example.schedule")["records"]
+    check(interval["details"]["Seconds"] == 300 and calendar["details"]["Hour"] == 0 and
+          calendar["locator"].endswith("StartCalendarInterval[0]") and calendar["time"] is None,
+          "macOS launchd interval and calendar citation")
     timer, reset, daily = investigation.scan(paths, "systemd-timers", "watch.service")["records"]
     check(timer["details"]["Reset at"] == reset["locator"] and daily["details"]["Setting"] == "daily"
           and daily["details"]["Service SHA-256"] and daily["time"] is None, "Linux timer and service citation")
