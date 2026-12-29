@@ -1,9 +1,11 @@
 """File-backed ranges for Windows minidumps, Linux LiME v1, ELF and Mach-O cores."""
 import csv
+import hashlib
 from dataclasses import dataclass
 from io import StringIO
 import json
 import re
+import sqlite3
 import struct
 
 from .review import unique_metadata
@@ -400,7 +402,26 @@ def inspect(stream, check=lambda: None):
         return reader(stream, stream.seek(0, 2), check)
 
 
-def save(db, sid, layout):
+def _map_digest(sid, source, digest, size, coverage, regions):
+    """Version 1 binds the capture citation and the complete ordered map. No payload reads."""
+    checksum = hashlib.sha256()
+
+    def add(value):
+        text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+        checksum.update(text.encode("ascii") + b"\n")
+
+    add(["STRATA memory map", 1, sid, source, digest, size, coverage])
+    for region in regions:
+        add(region.row())
+    return checksum.hexdigest()
+
+
+def save(db, sid, layout, report):
+    source, digest, size = db.execute("SELECT path,sha256,bytes FROM sources WHERE id=?", (sid,)).fetchone()
+    report["Map checksum version"] = 1
+    checksum = _map_digest(sid, source, digest, size, report, layout.ranges)
+    db.execute("CREATE TABLE memory_map_checks (source_id INTEGER PRIMARY KEY, sha256 TEXT NOT NULL)")
+    db.execute("INSERT INTO memory_map_checks VALUES (?,?)", (sid, checksum))
     db.execute("CREATE TABLE memory_segments (id INTEGER PRIMARY KEY, source_id INTEGER, fields TEXT)")
     db.executemany("INSERT INTO memory_segments VALUES (?,?,?)",
                    ((r.index, sid, json.dumps(r.row())) for r in layout.ranges))
@@ -530,15 +551,87 @@ def _check_elf_map(regions, bits, size, coverage):
         previous, address = r.header, r.base + r.size
 
 
-def page(db, offset=0, limit=PAGE):
+def _check_minidump(regions, coverage, size):
+    """Even older maps identify the list and its own directory entry."""
+    wide = coverage["Layout"].endswith("Memory64ListStream")
+    prefix = 16 if wide else 4
+    entry = _number(coverage.get("Directory entry offset"))
+    start = _number(coverage.get("List offset"))
+    entries = coverage.get("Directory entries")
+    length = prefix + 16 * len(regions)
+    if (type(entries) is not int or not 1 <= entries <= LIMIT or 32 + entries * 12 > size
+            or entry < 32 or entry + 12 > size or start >= 1 << 32 or start + length > size):
+        raise ValueError("Invalid minidump list or directory bounds.")
+    spans = [(0, 32), (entry, 12), (start, length)]
+    cursor = regions[0].file
+    for i, r in enumerate(regions):
+        if (r.header != start + prefix + i * 16 or wide and r.file != cursor
+                or not wide and max(r.file, r.length) >= 1 << 32):
+            raise ValueError("Inconsistent minidump descriptor or payload position.")
+        spans.append((r.file, r.length))
+        cursor += r.length
+    _disjoint(spans)
+
+
+def _check_coordinates(regions, coverage, size):
+    name = coverage["Layout"]
+    if name == "LiME v1":
+        pos = prior = 0
+        for r in regions:
+            if r.header != pos or r.file != pos + LIME.size or r.base < prior:
+                raise ValueError("Inconsistent LiME header or physical range order.")
+            pos, prior = r.file + r.length, r.base + r.size
+        if pos != size:
+            raise ValueError("Incomplete LiME file coverage.")
+    elif name.startswith("Mach-O core"):
+        # Only segment commands are indexed. Gaps can contain opaque thread or note commands.
+        end = MACH.size
+        commands = len(regions)
+        for r in regions:
+            gap = r.header - end
+            if gap < 0 or gap % 8 or gap == 8 or r.size >= 1 << 64:
+                raise ValueError("Inconsistent Mach-O command positions.")
+            commands += int(gap > 0)
+            end = r.header + SEGMENT.size
+        if (commands > LIMIT or end > min(size, MACH.size + MAX_COMMAND_BYTES)
+                or not any(r.length for r in regions) or any(r.length and r.file < end for r in regions)):
+            raise ValueError("Inconsistent Mach-O command table or data bounds.")
+    elif name.startswith("Minidump"):
+        _check_minidump(regions, coverage, size)
+
+
+def _check_index(db, sid, source, digest, size, coverage, regions):
+    if "Map check" in coverage or "Map SHA-256" in coverage:
+        raise ValueError("Unexpected stored validation result.")
+    table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_map_checks'").fetchone()
+    if not table and "Map checksum version" not in coverage:
+        return {"Map check": "Structure only"}
+    version = coverage.get("Map checksum version")
+    if not table or type(version) is not int or version != 1:
+        raise ValueError("Missing or unsupported memory map checksum.")
+    rows = db.execute("""SELECT source_id, CASE WHEN length(CAST(sha256 AS BLOB))=64 THEN sha256 END
+                         FROM memory_map_checks LIMIT 2""").fetchall()
+    if len(rows) != 1 or type(rows[0][0]) is not int or rows[0][0] != sid or not isinstance(rows[0][1], str):
+        raise ValueError("Invalid memory map checksum inventory.")
+    expected = _map_digest(sid, source, digest, size, coverage, regions)
+    if rows[0][1] != expected:
+        raise ValueError("Memory map checksum mismatch. Verify the case.")
+    return {"Map check": "Checksum matched", "Map SHA-256": expected}
+
+
+def page(db, offset=0, limit=PAGE, *, expected_source=None):
     if not 0 <= offset < LIMIT or not 1 <= limit <= LIMIT:
         raise ValueError("Invalid memory map page.")
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_segments'").fetchone():
         raise ValueError("No segmented memory map in this case.")
     sid, total, linked, last = db.execute(
         "SELECT min(source_id),count(*),count(source_id),max(source_id) FROM memory_segments").fetchone()
-    if not 1 <= total <= LIMIT or total != linked or type(sid) is not int or sid != last:
+    if not 1 <= total <= LIMIT or total != linked or type(sid) is not int or sid <= 0 or sid != last:
         raise ValueError("Invalid segment inventory.")
+    if expected_source is not None and sid != expected_source:
+        raise ValueError("Conflicting memory map source.")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_runs'").fetchone():
+        raise ValueError("Missing memory map report.")
     source_row = db.execute(
         """SELECT s.path,s.sha256,s.bytes,m.report FROM sources s JOIN memory_runs m ON m.source_id=s.id
            WHERE s.id=? AND s.kind='Memory observations' AND length(CAST(m.report AS BLOB))<=65536
@@ -570,21 +663,55 @@ def page(db, offset=0, limit=PAGE):
                          FROM memory_segments WHERE source_id=? ORDER BY id LIMIT ?""", (sid, LIMIT))
     regions = []
     for i, (key, raw) in enumerate(rows, 1):
-        if key != i:
+        if type(key) is not int or key != i:
             raise ValueError("Incomplete segment inventory.")
         regions.append(_stored_range(raw, i, size, name, mach=mach))
     if name in ELF_LAYOUTS:
         _check_elf_map(regions, ELF_LAYOUTS[name], size, coverage)
     elif any(k in coverage for k in _ELF_TABLE_FIELDS):
         raise ValueError("Unexpected ELF program header inventory.")
+    if len(regions) != total:
+        raise ValueError("Incomplete segment inventory.")
+    _check_coordinates(regions, coverage, size)
     _disjoint((r.base, r.size) for r in regions)
     _disjoint((r.file, r.length) for r in regions if r.length)
     _validate_system_info(coverage, regions, size)
     summary = Layout("", name, role, tuple(regions), size).summary()
-    if any(coverage.get(k) != v for k, v in summary.items()):
+    if any(type(coverage.get(k)) is not type(v) or coverage[k] != v for k, v in summary.items()):
         raise ValueError("Inconsistent memory coverage. Verify the case.")
+    coverage.update(_check_index(db, sid, source, digest, size, coverage, regions))
     return dict(source=source, sha256=digest, file_size=str(size), coverage=coverage, offset=offset, total=total,
                 segments=[r.row() for r in regions[offset:offset+limit]])
+
+
+def attach_reports(db, sources):
+    """Keep unrelated observations accessible if map review fails."""
+    tables = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_runs','memory_segments','memory_map_checks')")}
+    if not tables:
+        return
+    runs = {}
+    if "memory_runs" in tables:
+        runs = dict(db.execute("""SELECT source_id, CASE WHEN length(CAST(report AS BLOB))<=65536 THEN report END
+                                  FROM memory_runs"""))
+    indexed = set()
+    for table in ("memory_segments", "memory_map_checks"):
+        if table in tables:
+            indexed.update(row[0] for row in db.execute(f"SELECT source_id FROM {table} LIMIT ?", (LIMIT + 1,)))
+    for source in sources:
+        sid = source["id"]
+        if sid not in runs and sid not in indexed:
+            continue
+        report = unique_metadata(runs.get(sid))
+        if sid not in indexed and report and not any(k in report for k in ("Layout", "Segments", "Map checksum version")):
+            source["memory_run"] = report
+            continue
+        try:
+            if not report:
+                raise ValueError("Unreadable memory report.")
+            source["memory_run"] = page(db, limit=1, expected_source=sid)["coverage"]
+        except (ValueError, sqlite3.Error, RecursionError):
+            source["memory_map_error"] = True
 
 
 def export(db, fmt):
@@ -715,6 +842,7 @@ def export_range(result, fmt):
     coverage = result["coverage"]
     common = {k: result[k] for k in ("source", "sha256", "file_size")}
     common.update(layout=coverage["Layout"], address_role=coverage["Address role"], **result["selection"])
+    common.update(map_check=coverage["Map check"], map_sha256=coverage.get("Map SHA-256"))
     if "SystemInfoStream" in coverage:
         common["system_info_json"] = json.dumps(coverage["SystemInfoStream"], separators=(",", ":"))
     out = StringIO(newline="")

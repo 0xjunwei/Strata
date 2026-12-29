@@ -105,6 +105,8 @@ class MemoryRanges(unittest.TestCase):
         self.assertEqual(json.loads(layout.export(db, "json")), layout.page(db))
         # Simulate a pre-protection index with no new fields anywhere in the map.
         with closing(sqlite3.connect(self.path)) as writable:
+            from tests.test_map_validation import legacy
+            legacy(writable)
             report = json.loads(writable.execute("SELECT report FROM memory_runs").fetchone()[0])
             del report["Mach-O protections"], report["Segments with protection warnings"]
             writable.execute("UPDATE memory_runs SET report=?", (json.dumps(report),))

@@ -1265,19 +1265,27 @@ function minidumpSystem(report){
     line("Architecture code "+field(info.architecture_code),"Processors "+field(info.processors),
       "Product type "+field(info.product_type),"Platform ID "+field(info.platform_id))+locator);
 }
+function coverageValue(value){
+  if(typeof value==="string" && /^[0-9a-f]{64}$/i.test(value))
+    return '<bdi class="coverageHash">'+value.match(/.{16}/g).join("<wbr>")+'</bdi>';
+  return esc(String(value));
+}
 function coverageSource(s){
-  if(s.memory_run || ["Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  if(s.memory_map_error || s.memory_run || ["Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
-    const sourceClass=s.memory_run?"clockSource memorySource":
+    const sourceClass=s.memory_map_error || s.memory_run?"clockSource memorySource":
       s.kind==="Linux journal export"?"clockSource journalSource":
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
     const report=s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream").map(([label,value])=>
-      '<code>'+esc(label)+' · '+esc(String(value))+'</code>').join(""):sourceClockCoverage(s);
+      '<code>'+esc(label)+' · '+coverageValue(value)+'</code>').join(""):sourceClockCoverage(s);
     return '<div class="'+sourceClass+'"><span><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
-      ' bytes</span><code>SHA-256 <bdi>'+esc(s.sha256 || "Unavailable")+'</bdi></code>'+
+      ' bytes</span><code>SHA-256 '+coverageValue(s.sha256 || "Unavailable")+'</code>'+
+      (s.memory_map_error?'<p class="warning mapError" role="alert">Memory map unavailable. The saved index or report '+
+        'failed validation. Check the original capture and case before relying on addresses. '+
+        'Reimport into a separate case to rebuild the map.</p>':"")+
       (map?minidumpSystem(s.memory_run)+memoryMapControls(s.memory_run["Address role"])+
         '<div class="mapMetrics">'+report+'</div>':report)+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
@@ -1358,8 +1366,9 @@ function coverage(){
     const sources=loaded.filter(s=>s.kind===k);
     const n=sources.reduce((a,s)=>a+s.n,0), errors=sources.reduce((a,s)=>a+s.issues,0);
     const mapped=sources.find(s=>s.memory_run?.Segments)?.memory_run;
-    const label=!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":mapped?"Mapped":"No records";
-    const hint=mapped && !n?"Review the declared ranges below. Gaps may contain memory omitted from the file.":hints[k];
+    const failedMap=sources.some(s=>s.memory_map_error);
+    const label=failedMap?"Check map":!sources.length?"Missing":errors?(n?"Partial":"Check input"):n?"Parsed":mapped?"Mapped":"No records";
+    const hint=failedMap?"Map lookup and export are unavailable. Review other observations independently.":mapped && !n?"Review the declared ranges below. Gaps may contain memory omitted from the file.":hints[k];
     const dates=sources.filter(s=>s.first);
     // The terminal Z sorts after digits. Compare only the UTC digits so
     // a seven-digit tick sorts before its nanosecond successors.
@@ -1369,7 +1378,7 @@ function coverage(){
       n?"Snapshot or undated reference":mapped?esc(mapped.Layout):"No dated records";
     const total=mapped && !n?num(mapped.Segments)+(mapped.Segments===1?" segment":" segments"):
       num(n)+(n===1?" record":" records");
-    return '<details'+(mapped?' class="mappedFamily"':'')+'><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
+    return '<details'+(mapped || failedMap?' class="mappedFamily"':'')+'><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
       '<span class="total">'+total+'</span><span class="badge '+(["Parsed","Mapped"].includes(label)?"ok":"")+'">'+label+
       '</span></summary><div class="sources'+(browserKind(k)?' historySources':'')+'"><p>'+esc(hint)+'</p>'+
       (n && shortcutKind(k)?'<div class="originTop"><button type="button" data-link-review="'+esc(k)+'" aria-label="Review in timeline · '+esc(k)+'">Review in timeline ›</button></div>':"")+
@@ -1485,7 +1494,7 @@ async function init(){
   $("stats").textContent=num(info.files)+" groups · "+num(info.sources.reduce((a,s)=>a+s.n,0))+" records";
   coverage();
   if(!info.files && !location.hash && $("history").classList.contains("active")){
-    const map=$("families").querySelector(".memoryMap");
+    const map=$("families").querySelector(".memoryMap, .mapError");
     if(map){
       page("coverage");
       const family=map.closest("details");

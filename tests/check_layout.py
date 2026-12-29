@@ -725,6 +725,64 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(mapped["system_info_json"], outside["system_info_json"])
                 self.assertEqual(json.loads(mapped["system_info_json"])["architecture"], arch)
 
+    def test_map_check_and_failure(self):
+        import sqlite3
+        from strata import sample_tasks
+        from tests.test_map_validation import change, legacy
+
+        root = self.case_file.parent
+        for state in ("checked", "legacy", "damaged"):
+            source = root / (state + ".dmp")
+            source.write_bytes(sample_tasks.minidump())
+            dest = source.with_suffix(".sqlite")
+            case.build(source, dest, fmt="memory", memory_os="windows")
+            source.rename(source.with_suffix(".offline"))
+            with closing(sqlite3.connect(dest)) as db, db:
+                if state == "legacy":
+                    legacy(db)
+                if state == "damaged":
+                    change(db, 2, file_offset="220")
+            before = dest.read_bytes()
+            url = self.base + self.app.register(dest)
+            for width in (320, 1366):
+                with closing(self.browser.new_page(viewport={"width": width, "height": 820})) as page:
+                    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                    page.set_default_timeout(8000)
+                    page.goto(url)
+                    family = page.locator("details.mappedFamily[open]")
+                    family.wait_for()
+                    capture_hash = family.locator(".coverageHash").first.text_content()
+                    self.assertRegex(capture_hash, "^[0-9a-f]{64}$")
+                    if state == "damaged":
+                        warning = family.get_by_role("alert")
+                        self.assertIn("Memory map unavailable", warning.inner_text())
+                        self.assertIn("Check map", family.locator("summary").first.inner_text())
+                        self.assertEqual(family.locator(".memoryMap").count(), 0)
+                        self.assertNotIn("Checksum matched", family.inner_text())
+                        self.assertNotIn("Map only", family.inner_text())
+                        self.assertIn("SHA-256", family.inner_text())
+                        for route in ("memory-map?all=1", "memory-map.csv", "memory-map.json"):
+                            response = page.request.get(url+route)
+                            self.assertEqual(response.status, 400)
+                            self.assertNotIn(b"file_offset", response.body())
+                    else:
+                        review = family.get_by_role("button", name="Review segments")
+                        review.press("Enter")
+                        field = family.get_by_role("textbox", name="Start")
+                        field.wait_for()
+                        self.assertTrue(field.evaluate("e=>e===document.activeElement"))
+                        label = "Map checksum matched" if state == "checked" else "Structure only"
+                        self.assertIn(label, family.locator(".memoryMap").inner_text())
+                        self.assertEqual("Map SHA-256" in family.inner_text(), state == "checked")
+                        field.fill("0x4001")
+                        field.press("Enter")
+                        family.locator("output").filter(has_text="File offset 270").wait_for()
+                        review.press("Enter")
+                        self.assertTrue(field.is_hidden())
+                    self.assertTrue(family.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+            self.assertEqual(dest.read_bytes(), before)
+
     def test_segmented_capture_coverage(self):
         from strata import sample_tasks
 

@@ -27,6 +27,7 @@ $("families").addEventListener("click",async event=>{
     toggle.setAttribute("aria-expanded","false");
     form.hidden=true;
     form.reset();
+    form.inventory=null;
     clearMemoryRange(form);
     rows.hidden=true;
     return;
@@ -39,7 +40,7 @@ $("families").addEventListener("click",async event=>{
     const end=offset+segments.length;
     const page=(label,start)=>'<button type="button" data-map="'+start+'">'+label+'</button>';
     const count=segments.length===1?"Segment "+num(end):"Segments "+num(offset+1)+"–"+num(end);
-    rows.innerHTML='<p tabindex="-1" role="status">'+count+" of "+num(total)+
+    rows.innerHTML=memoryMapCheck(coverage)+'<p tabindex="-1" role="status">'+count+" of "+num(total)+
       ' · Address ends are inclusive. File offsets are decimal.'+
       (coverage.Layout.startsWith("ELF32 core")?' ELF32 virtual addresses end at 0xffffffff.':'')+'</p>'+
       machProtectionNote(coverage)+
@@ -58,14 +59,16 @@ $("families").addEventListener("click",async event=>{
          '<code>Starts at '+esc(r.mapped_start)+(r.high_vm?' · SG_HIGHVM':'')+'</code>')+
         '</article>').join("");
   } catch {
+    form.inventory=null;
+    clearMemoryRange(form);
     rows.innerHTML='<p role="alert" tabindex="-1">Unable to read the segment map. Verify the case.</p>';
   } finally {
     panel.removeAttribute("aria-busy");
     toggle.setAttribute("aria-expanded","true");
     rows.hidden=false;
-    form.hidden=false;
-    if(button===toggle) form.elements.byte.focus();
-    else rows.firstElementChild.focus();
+    form.hidden=!!rows.querySelector('[role="alert"]');
+    if(button===toggle && !form.hidden) form.elements.byte.focus();
+    else rows.querySelector("[tabindex]").focus();
   }
 });
 
@@ -80,6 +83,12 @@ function elfLoadLines(row){
   if(row.program_header_index==null) return "";
   return "<code>PT_LOAD · Header index "+esc(String(row.program_header_index))+"</code>"+
     "<code>Recorded p_offset "+esc(row.p_offset)+"</code><code>p_align "+esc(row.p_align)+"</code>";
+}
+
+function memoryMapCheck(coverage){
+  return coverage["Map check"]==="Checksum matched"?
+    "<p><strong>Map checksum matched.</strong> The saved index matches its import checksum. Verify the original capture separately.</p>":
+    "<p><strong>Structure only.</strong> This case has no saved map checksum. Verify the original capture separately.</p>";
 }
 
 function memoryMapControls(role){
@@ -183,6 +192,8 @@ function memoryByte(map,by,raw){
 function memoryRangeCSV(data){
   const common={source:data.source,sha256:data.sha256,file_size:data.file_size,layout:data.coverage.Layout,
     address_role:data.coverage["Address role"],...data.selection};
+  common.map_check=data.coverage["Map check"];
+  common.map_sha256=data.coverage["Map SHA-256"];
   if(data.coverage.SystemInfoStream) common.system_info_json=JSON.stringify(data.coverage.SystemInfoStream);
   const lines=[Object.keys({...common,...data.parts[0]}).join(",")];
   for(const part of data.parts) lines.push(Object.values({...common,...part}).map(localCSVCell).join(","));

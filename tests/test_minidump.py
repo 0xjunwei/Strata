@@ -260,6 +260,8 @@ class Minidumps(unittest.TestCase):
         self.src.write_bytes(sample_tasks.minidump(system_info=True))
         case.build(self.src, self.dest, fmt="memory")
         with closing(sqlite3.connect(self.dest)) as db:
+            from tests.test_map_validation import legacy
+            legacy(db)
             report = json.loads(db.execute("SELECT report FROM memory_runs").fetchone()[0])
             info = report.pop("SystemInfoStream")
             for key, bad in (("directory_offset", "56"), ("directory_offset", "43"), ("directory_offset", "68"),

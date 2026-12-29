@@ -125,6 +125,8 @@ class ELFLoads(unittest.TestCase):
     def test_legacy_load_maps_require_no_rewrite_or_guessed_indices(self):
         path = self.build("legacy", sample_tasks.elf())
         with closing(sqlite3.connect(path)) as db, db:
+            from tests.test_map_validation import legacy
+            legacy(db)
             report = json.loads(db.execute("SELECT report FROM memory_runs").fetchone()[0])
             for key in layout._ELF_TABLE_FIELDS:
                 del report[key]

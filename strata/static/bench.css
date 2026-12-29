@@ -343,6 +343,7 @@
 .mappedFamily>.sources{max-height:none;overflow:visible}
 .mapMetrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px 20px;border-top:1px solid #d9e3ed}
 .mapMetrics code{min-width:0}
+.clockSource .coverageHash{display:inline-block;vertical-align:top;max-width:100%;overflow-wrap:anywhere;user-select:text}
 .mapMetrics code:nth-child(3){grid-column:1/-1}
 .memorySource .dumpSystem{margin:6px 0 0;padding:10px 12px;border-left:3px solid #87a5c1;background:#f0f5fa;color:#264866;overflow-wrap:anywhere}
 .memorySource .dumpSystem code{display:flex;flex-wrap:wrap;column-gap:18px;padding-top:4px}

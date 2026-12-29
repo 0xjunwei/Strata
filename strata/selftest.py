@@ -250,6 +250,9 @@ def _task_exports(root):
             check(system_info["architecture"] == ("x64" if wide else "ARM64")
                   and system_info["build"] == 22631 and system_info["stream_offset"] == "288",
                   "Minidump reported system and stream citation")
+            check(span["coverage"]["Map check"] == "Checksum matched"
+                  and span["coverage"]["Map SHA-256"] == summary["sources"][0]["memory_run"]["Map SHA-256"],
+                  "Saved memory map checksum and coverage")
             check(span["selection"]["file_backed_bytes"] == "6"
                   and [part["bytes"] for part in span["parts"]] == ["1", "6", "1"],
                   "Minidump range coverage with two gaps")

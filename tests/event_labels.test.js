@@ -558,3 +558,14 @@ test("ELF load citations keep slot zero, exact alignment and an unmapped p_offse
   assert.equal(page.elfLoadLines({}),"");
   assert.doesNotMatch(page.elfLoadLines({...empty,p_offset:"<untrusted>"}),/<untrusted>/);
 });
+
+test("Map checks distinguish older cases and never render untrusted status text", () => {
+  assert.match(page.memoryMapCheck({"Map check":"Checksum matched"}),/Map checksum matched/);
+  assert.match(page.memoryMapCheck({"Map check":"Structure only"}),/Structure only/);
+  assert.doesNotMatch(page.memoryMapCheck({"Map check":"<tag>"}),/<tag>/);
+  const html=page.coverageSource({kind:"Memory observations",memory_map_error:true,
+    path:"<synthetic>.dmp",sha256:"0123",n:0,issues:0,bytes:1024});
+  assert.match(html,/Memory map unavailable/);
+  assert.match(html,/&lt;synthetic&gt;/);
+  assert.doesNotMatch(html,/Review segments|Map only|Checksum matched/);
+});

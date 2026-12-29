@@ -1260,8 +1260,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                                     "Mode": ("Segmented memory" if layout else "Flat RAM") + " · kernel banners",
                                     "Scope": "Undated strings only. Verify active kernel and symbols separately."}
                         if layout:
-                            memory_layout.save(db, sid, layout)
                             info.update(layout.summary())
+                            memory_layout.save(db, sid, layout, info)
                         db.execute("INSERT INTO memory_runs VALUES (?,?)", (sid, json.dumps(info)))
                     if volatility:
                         from .volatility import analyze
@@ -1367,11 +1367,7 @@ def summary(db):
         for source in result["sources"]:
             if source["id"] in histories:
                 source["history"] = json.loads(histories[source["id"]])
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_runs'").fetchone():
-        runs = dict(db.execute("SELECT source_id,report FROM memory_runs"))
-        for source in result["sources"]:
-            if source["id"] in runs:
-                source["memory_run"] = json.loads(runs[source["id"]])
+    memory_layout.attach_reports(db, result["sources"])
     # Read the original transcript-only inventory too. Never reconstruct
     # clock decisions for an older case from warnings or current rules.
     tables = {name for name, in db.execute(
