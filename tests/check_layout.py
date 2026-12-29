@@ -2040,6 +2040,82 @@ class WorkbenchLayout(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(source.read_bytes(), raw)
 
+    def test_verify_mach_threads(self):
+        import struct
+        from strata import sample_tasks
+
+        for width in (320, 1366):
+            cpu = 0x0100000C if width == 320 else 0x01000007
+            packed = width == 1366
+            size = 764 if packed else 312
+            good = sample_tasks.mach_states(cpu)[104:104+size]
+            bad = struct.pack("<IIII16s", 5, 32, 4 if packed else 6, 4, b"OMIT_PRIVATE")
+            raw = sample_tasks.mach_states(cpu, commands=[good, bad, good])
+            source = self.case_file.parent / f"OMIT_mach{width}.core"
+            source.write_bytes(raw)
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, fmt="memory", memory_os="macos", title="Command review")
+            before = path.read_bytes()
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base + self.app.register(path))
+                self.navigate(page, "coverage")
+                if not page.locator(".memoryMap").is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                option = form.get_by_role("checkbox", name="Review Mach-O thread commands")
+                self.assertFalse(option.is_checked())
+                self.assertEqual(form.locator("[name=elfThreads],[name=dumpThreads]").count(), 0)
+                form.get_by_label("Local capture path").fill(str(source))
+                option.press("Space")
+                form.get_by_role("button", name="Start verification").press("Enter")
+                panel = form.get_by_role("region", name="Mach-O thread review")
+                panel.wait_for()
+                rows = panel.locator(".threadList summary")
+                self.assertEqual(rows.count(), 7 if packed else 5)
+                self.assertIn("2 of 3 commands fully checked", panel.inner_text())
+                index = panel.get_by_label("Command index")
+                index.fill("3")
+                index.press("Enter")
+                self.assertEqual(rows.count(), 3 if packed else 2)
+                rows.first.press("Enter")
+                self.assertIn("State offset "+str(152+size), panel.inner_text())
+                index.press("Tab")
+                flags = panel.get_by_label("Flagged only")
+                self.assertTrue(flags.evaluate("e=>e===document.activeElement"))
+                flags.press("Space")
+                self.assertIn("No matching blocks", panel.inner_text())
+                index.fill("")
+                self.assertEqual(rows.count(), 1)
+                rows.first.press("Enter")
+                panel.get_by_text("Thread command coverage", exact=True).press("Enter")
+                for item in ("Count differs", "LC_UNIXTHREAD", "Stopped at offset "+str(112+size),
+                             "x86_THREAD_STATE64" if packed else "ARM_THREAD_STATE64", "Command index SHA-256"):
+                    self.assertIn(item, panel.inner_text())
+                for element in (panel, form, rows.first):
+                    self.assertTrue(element.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt).press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertNotIn(b"OMIT_", data)
+                    if fmt == "CSV":
+                        records = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+                        self.assertEqual(records[-1]["thread_command_index"], "3")
+                    else:
+                        records = json.loads(data)["mach_threads"]["records"]
+                        self.assertEqual(records[-1]["command_index"], 3)
+                    self.assertEqual(len(records), 7 if packed else 5)
+                form.get_by_role("button", name="Clear").press("Enter")
+                self.assertTrue(panel.is_hidden())
+                self.assertFalse(option.is_checked())
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(source.read_bytes(), raw)
+
     def test_verify_memory_capture(self):
         from hashlib import sha256
         from threading import Event

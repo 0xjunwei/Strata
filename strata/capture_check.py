@@ -10,7 +10,8 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, case, elf_signal, elf_threads, jobs, memory_layout, minidump_file, minidump_threads
+from . import (__version__, case, elf_signal, elf_threads, jobs, mach_file, mach_threads,
+               memory_layout, minidump_file, minidump_threads)
 from .manager import readonly
 
 CHUNK = 1 << 20
@@ -147,7 +148,7 @@ def _same_map(data, fresh):
     return True
 
 
-def _compare(data, value, progress, check, ranges, signal, threads, dump_threads):
+def _compare(data, value, progress, check, ranges, reviews):
     check()
     path = _capture_path(value)
     stat = path.lstat()
@@ -190,22 +191,26 @@ def _compare(data, value, progress, check, ranges, signal, threads, dump_threads
             return "Layout unreadable", "Matched", "Unreadable"
         if not _same_map(data, fresh):
             return "Map differs", "Matched", "Different"
-        if signal is not None:
+        if "elf_signal" in reviews:
             progress(1, "Checking ELF signal notes", 100)
-            signal.update(elf_signal.review(stream, fresh, check))
-        if threads is not None:
+            reviews["elf_signal"] = elf_signal.review(stream, fresh, check)
+        if "elf_threads" in reviews:
             progress(1, "Checking ELF thread notes", 100)
-            threads.update(elf_threads.review(stream, fresh, check, signal))
-        if dump_threads is not None:
+            reviews["elf_threads"] = elf_threads.review(stream, fresh, check, reviews.get("elf_signal"))
+        if "minidump_threads" in reviews:
             progress(1, "Checking minidump threads", 100)
-            dump_threads.update(minidump_threads.review(stream, fresh, check))
+            reviews["minidump_threads"] = minidump_threads.review(stream, fresh, check)
+        if "mach_threads" in reviews:
+            progress(1, "Checking Mach-O thread commands", 100)
+            reviews["mach_threads"] = mach_threads.review(stream, fresh, check)
         if ranges:
             ranges.finish(stream, progress, check)
         return "Matched", "Matched", "Matched"
 
 
 def verify(path, capture, selection=None, review_signal=False, review_threads=False,
-           review_minidump_threads=False, *, progress=lambda *args: None, stopped=lambda: False):
+           review_minidump_threads=False, review_mach_threads=False, *,
+           progress=lambda *args: None, stopped=lambda: False):
     """Neither a path from the case nor a path from the analyst belongs in the result."""
     def check():
         if stopped():
@@ -235,12 +240,16 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
         raise ValueError("Invalid minidump thread review option.")
     if review_minidump_threads and minidump_file.MARKER not in data.get("coverage", {}):
         raise ValueError("Thread review requires an indexed minidump directory.")
-    dump_threads = {} if review_minidump_threads else None
-    threads = {} if review_threads else None
-    signal = {} if review_signal else None
+    if type(review_mach_threads) is not bool:
+        raise ValueError("Invalid Mach-O thread review option.")
+    if review_mach_threads and mach_file.MARKER not in data.get("coverage", {}):
+        raise ValueError("Thread review requires an indexed Mach-O command table.")
+    options = dict(elf_signal=review_signal, elf_threads=review_threads,
+                   minidump_threads=review_minidump_threads, mach_threads=review_mach_threads)
+    reviews = {key: {"status": "Withheld"} for key, enabled in options.items() if enabled}
     ranges = _RangeHashes(data, selection) if selection is not None else None
     try:
-        result, hashed, decoded = _compare(data, capture, progress, check, ranges, signal, threads, dump_threads)
+        result, hashed, decoded = _compare(data, capture, progress, check, ranges, reviews)
     except (ValueError, OSError, RuntimeError):
         raise ValueError("Cannot verify this file. Choose an unchanged local capture without links.") from None
     check()
@@ -260,12 +269,7 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
         coverage = data["coverage"]
         report.update(layout=coverage["Layout"], segments=data["total"], map_check=coverage["Map check"],
                       map_sha256=coverage.get("Map SHA-256"))
-    if review_signal:
-        report["elf_signal"] = signal if result == "Matched" else {"status": "Withheld"}
-    if review_threads:
-        report["elf_threads"] = threads if result == "Matched" else {"status": "Withheld"}
-    if review_minidump_threads:
-        report["minidump_threads"] = dump_threads if result == "Matched" else {"status": "Withheld"}
+    report.update(reviews)
     if ranges:
         report["range"] = ranges.report if result == "Matched" else None
     return report
@@ -283,15 +287,16 @@ def export(result, fmt):
         fields = result.pop("elf_signal")
         result.update({"elf_signal_" + key: value for key, value in fields.items()})
     from .timeline import _spreadsheet
-    thread_key = "minidump_threads" if "minidump_threads" in result else "elf_threads"
-    if thread_key in result:
+    kinds = {"elf_threads": "Thread note", "minidump_threads": "Minidump thread", "mach_threads": "Mach-O block"}
+    thread_key = next((k for k in kinds if k in result), None)
+    if thread_key:
         # Thread notes and address ranges are independent lists. Never pair their rows.
         common = {k: v for k, v in result.items() if k not in ("range", thread_key)}
         fields = result[thread_key]
         common.update({thread_key + "_" + k: v for k, v in fields.items() if k != "records"})
         selection = result.get("range") or {}
         common.update({k: v for k, v in selection.items() if k != "parts"})
-        kind = "Thread note" if thread_key == "elf_threads" else "Minidump thread"
+        kind = kinds[thread_key]
         rows = [{"record_type": kind, **{"thread_" + k: v for k, v in note.items()}}
                 for note in fields.get("records", [])]
         rows.extend(dict(part, record_type="Range part") for part in selection.get("parts", []))

@@ -194,6 +194,7 @@ class CaptureCheck(unittest.TestCase):
             request(post, dict(start, elf_signal=invalid), 400)
             request(post, dict(start, elf_threads=invalid), 400)
             request(post, dict(start, minidump_threads=invalid), 400)
+            request(post, dict(start, mach_threads=invalid), 400)
         for invalid in (None, {}, {"address": "0", "length": 1}, {"file_offset": "0", "length": "0"},
                         {"address": "0", "length": "5", "path": "bad"},
                         {"whole_range": True}, {"file_offset": "0", "length": "2", "whole_range": 1},

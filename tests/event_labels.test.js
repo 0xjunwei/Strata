@@ -1182,12 +1182,12 @@ test("Exception review separates address coverage, numeric codes and source offs
 });
 
 test("Linux signal review requires an explicit choice in a managed ELF verification", () => {
-  assert.equal(page.captureCheckControls("Virtual address",true),"");
+  assert.equal(page.captureCheckControls("Virtual address",{"PT_NOTE index SHA-256":"a"}),"");
   page.location.pathname="/token/view/case-id/";
   try{
     assert.doesNotMatch(page.captureCheckControls("Virtual address"),/elfSignal/);
-    assert.doesNotMatch(page.captureCheckControls(null,true),/elfSignal/);
-    const controls=page.captureCheckControls("Virtual address",true);
+    assert.doesNotMatch(page.captureCheckControls(null,{"PT_NOTE index SHA-256":"a"}),/elfSignal/);
+    const controls=page.captureCheckControls("Virtual address",{"PT_NOTE index SHA-256":"a"});
     assert.match(controls,/name="elfSignal" type="checkbox"/);
     assert.doesNotMatch(controls,/name="elfSignal"[^>]*checked/);
   }finally{page.location.pathname="/";}
@@ -1209,8 +1209,8 @@ test("Thread review is opt-in, escapes citations and keeps zero separate from mi
   page.location.pathname="/token/view/case-id/";
   try{
     assert.doesNotMatch(page.captureCheckControls("Virtual address"),/elfThreads/);
-    assert.doesNotMatch(page.captureCheckControls(null,true),/elfThreads/);
-    const controls=page.captureCheckControls("Virtual address",true);
+    assert.doesNotMatch(page.captureCheckControls(null,{"PT_NOTE index SHA-256":"a"}),/elfThreads/);
+    const controls=page.captureCheckControls("Virtual address",{"PT_NOTE index SHA-256":"a"});
     assert.match(controls,/name="elfThreads" type="checkbox"/);
     assert.doesNotMatch(controls,/name="elfThreads"[^>]*checked/);
   }finally{page.location.pathname="/";}
@@ -1232,12 +1232,12 @@ test("Thread review is opt-in, escapes citations and keeps zero separate from mi
 });
 
 test("Minidump thread review is separate from ELF and shows conflicting map coordinates safely", () => {
-  assert.equal(page.captureCheckControls("Virtual address",false,true),"");
+  assert.equal(page.captureCheckControls("Virtual address",{"Minidump directory SHA-256":"a"}),"");
   page.location.pathname="/token/view/case-id/";
   try{
-    assert.doesNotMatch(page.captureCheckControls("Virtual address",true),/dumpThreads/);
-    assert.doesNotMatch(page.captureCheckControls(null,false,true),/dumpThreads/);
-    const controls=page.memoryMapControls("Virtual address",null,false,true);
+    assert.doesNotMatch(page.captureCheckControls("Virtual address",{"PT_NOTE index SHA-256":"a"}),/dumpThreads/);
+    assert.doesNotMatch(page.captureCheckControls(null,{"Minidump directory SHA-256":"a"}),/dumpThreads/);
+    const controls=page.memoryMapControls({"Address role":"Virtual address","Minidump directory SHA-256":"a"});
     assert.match(controls,/name="dumpThreads" type="checkbox"/);
     assert.doesNotMatch(controls,/elfThreads|elfSignal|name="dumpThreads"[^>]*checked/);
   }finally{page.location.pathname="/";}
@@ -1257,6 +1257,33 @@ test("Minidump thread review is separate from ELF and shows conflicting map coor
   assert.doesNotMatch(page.dumpThreadResult({...info,status:"Withheld"}),/2314|Exact TID/);
   assert.match(page.dumpThreadResult({...info,records:null,status:"List size differs"}),/No thread fields decoded/);
   assert.match(page.dumpThreadRows([{...row,exception_tid_match:null}]),/Exception TID<\/small>—/);
+});
+
+test("Mach-O review compares words by command index without implying thread identity", () => {
+  const coverage={"Address role":"Virtual address","Mach-O command index SHA-256":"a"};
+  assert.equal(page.captureCheckControls("Virtual address",coverage),"");
+  page.location.pathname="/token/view/case-id/";
+  try{
+    assert.doesNotMatch(page.captureCheckControls(null,coverage),/machThreads/);
+    assert.doesNotMatch(page.memoryMapControls({"Address role":"Virtual address"}),/machThreads/);
+    const form=page.memoryMapControls(coverage);
+    assert.match(form,/name="machThreads" type="checkbox"/);
+    assert.doesNotMatch(form,/name="machThreads"[^>]*checked|dumpThreads|elfThreads/);
+  }finally{page.location.pathname="/";}
+  const row={command_index:0,command_name:"LC_THREAD",command_offset:"32",command_bytes:32,header_offset:"40",
+    state_offset:null,flavor:6,flavor_name:"ARM_THREAD_STATE64",words:4,expected_words:68,
+    remaining_bytes:24,review:"Count differs"};
+  const report={architecture:"arm64",status:"Review required",command_index_sha256:"a".repeat(64),
+    thread_commands:1,complete_commands:0,flagged_commands:1,records:[row]};
+  const html=page.machThreadResult(report)+page.machThreadRows([row]);
+  assert.match(html,/Command index<input/);
+  assert.match(html,/4 \/ 68/);
+  assert.match(html,/Stopped at offset 40/);
+  assert.doesNotMatch(html,/undefined|Exact TID|State offset/);
+  assert.match(page.machThreadRows([{...row,flavor_name:"<img>"}]),/&lt;img&gt;/);
+  assert.doesNotMatch(page.machThreadResult({...report,status:"Withheld"}),/ARM_THREAD|Command index/);
+  assert.match(page.machThreadResult({...report,status:"Block limit reached",records:null,limit:4096,
+    stopped_command:0,stopped_offset:"56"}),/Stopped at command 0/);
 });
 
 test("IPS clocks and crash context stay separate from file and process relationships", () => {

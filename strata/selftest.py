@@ -420,6 +420,14 @@ def _task_exports(root):
                   and segment["initprot"] == hit["details"]["Mach-O initprot"] == "0x00000003"
                   and segment["maxprot"] == hit["details"]["Mach-O maxprot"] == "0x00000007",
                   "Mach-O initial and maximum protections")
+    for arch, cpu, words in (("arm64", 0x0100000C, [68, 4]), ("x86_64", 0x01000007, [44, 133, 6])):
+        source = root / f"mach-{arch}.core"
+        source.write_bytes(sample_tasks.mach_states(cpu))
+        dest = root / f"mach-{arch}.sqlite"
+        case.build(source, dest, fmt="memory", memory_os="macos")
+        command = capture_check.verify(dest, source, review_mach_threads=True)["mach_threads"]
+        check(command["status"] == "Recorded" and [r["words"] for r in command["records"]] == words
+              and command["records"][0]["state_offset"] == "120", "Mach-O command framing and offsets")
     source = root / "linux32.core"
     source.write_bytes(sample_tasks.elf32(40))
     dest = root / "elf32.sqlite"
