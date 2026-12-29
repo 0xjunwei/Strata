@@ -354,7 +354,7 @@
 .gzipSources .gzipSource code{overflow-wrap:anywhere;margin:0;line-height:1.55}
 .gzipSources .gzipSource .clockBasis{margin-top:4px}
 .mappedFamily{scroll-margin-top:68px}
-.mappedFamily>.sources{max-height:none;overflow:visible}
+.mappedFamily>.sources,.sources:has(.captureCheck form:not([hidden])){max-height:none;overflow:visible}
 .mapMetrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px 20px;border-top:1px solid #d9e3ed}
 .mapMetrics code{min-width:0}
 .clockSource .coverageHash{display:inline-block;vertical-align:top;max-width:100%;overflow-wrap:anywhere;user-select:text}

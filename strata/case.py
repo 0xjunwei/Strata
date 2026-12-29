@@ -1278,8 +1278,12 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                     digest, = db.execute("SELECT sha256 FROM sources WHERE id=?", (sid,)).fetchone()
                     if not digest:
                         raise ValueError("Cannot verify the selected memory capture.")
-                    if kind == MEMORY:
-                        db.execute("CREATE TABLE memory_runs(source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)")
+                    db.execute("CREATE TABLE memory_runs(source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)")
+                    if kind == firewall.KIND:
+                        # The Windows reader also accepts a standalone firewall log.
+                        # Record the input route, without claiming it contains RAM.
+                        info = memory_layout.WINDOWS_INPUT
+                    else:
                         if isinstance(layout, memory_layout.Minidump):
                             info = {"Platform selected": "Windows", "Mode": "Minidump · metadata only",
                                     "Scope": "Memory list and optional numeric system fields. No payload scan or "
@@ -1291,7 +1295,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         if layout:
                             info.update(layout.summary())
                             memory_layout.save(db, sid, layout, info)
-                        db.execute("INSERT INTO memory_runs VALUES (?,?)", (sid, json.dumps(info)))
+                    db.execute("INSERT INTO memory_runs VALUES (?,?)", (sid, json.dumps(info)))
                     if volatility:
                         from .volatility import analyze
                         analyze(db, root, Path(folder), progress, system, digest)

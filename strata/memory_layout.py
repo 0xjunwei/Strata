@@ -684,12 +684,62 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None):
                 segments=[r.row() for r in regions[offset:offset+limit]])
 
 
+WINDOWS_INPUT = {"Parser platform": "Windows", "Mode": "Unmapped input · firewall scan"}
+
+
+def flat_input(db):
+    """Identify a single original input, never a plugin CSV or a failed segment map."""
+    tables = {tuple(row) for row in db.execute(
+        "SELECT lower(name), type FROM sqlite_master WHERE lower(name) IN "
+        "('memory_runs','memory_segments','memory_map_checks') AND type IN ('table','view')")}
+    if tables != {("memory_runs", "table")}:
+        return None
+    # A native scan may be followed by a bounded set of offline plugin reports.
+    # Read no paths and require every companion to refer to this same capture.
+    rows = db.execute("""
+        SELECT s.id, CASE WHEN length(CAST(s.kind AS BLOB))<=64 THEN s.kind END,
+               CASE WHEN typeof(s.bytes)='integer' THEN s.bytes END,
+               CASE WHEN length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END,
+               CASE WHEN length(CAST(r.report AS BLOB))<=4096 THEN r.report END
+        FROM memory_runs r LEFT JOIN sources s ON s.id=r.source_id LIMIT 65""")
+    target = None
+    plugins = []
+    seen = set()
+    for sid, kind, size, digest, raw in rows:
+        if type(sid) is not int or not 1 <= sid < 2**53 or sid in seen or len(seen) >= 64:
+            return None
+        seen.add(sid)
+        report = unique_metadata(raw) or {}
+        if (kind == "Memory observations" and isinstance(report.get("Plugin"), str)
+                and report.get("Status") in ("Failed", "Parsed", "Check warnings")
+                and report.get("Mode") in (None, "Offline")
+                and not {"Layout", "Segments", "Map checksum version"}.intersection(report)):
+            plugins.append(report.get("Capture SHA-256"))
+            continue
+        if (target or type(size) is not int or size <= 0
+                or not isinstance(digest, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", digest)):
+            return None
+        if kind == "Firewall records" and report == WINDOWS_INPUT:
+            platform, mode = "Windows", WINDOWS_INPUT["Mode"]
+        elif (kind == "Memory observations" and set(report) == {"Platform selected", "Mode", "Scope"}
+              and report["Mode"] == "Flat RAM · kernel banners"
+              and report["Platform selected"] in ("Linux", "macOS") and isinstance(report["Scope"], str)):
+            platform, mode = report["Platform selected"], report["Mode"]
+        else:
+            return None
+        target = dict(source_id=sid, platform=platform, mode=mode, file_size=str(size), sha256=digest.lower())
+    if target and all(digest == target["sha256"] for digest in plugins):
+        return target
+    return None
+
+
 def attach_reports(db, sources):
     """Keep unrelated observations accessible if map review fails."""
     tables = {row[0] for row in db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_runs','memory_segments','memory_map_checks')")}
     if not tables:
         return
+    flat = flat_input(db) if tables == {"memory_runs"} else None
     runs = {}
     if "memory_runs" in tables:
         runs = dict(db.execute("""SELECT source_id, CASE WHEN length(CAST(report AS BLOB))<=65536 THEN report END
@@ -703,6 +753,11 @@ def attach_reports(db, sources):
         if sid not in runs and sid not in indexed:
             continue
         report = unique_metadata(runs.get(sid))
+        if flat and sid == flat["source_id"]:
+            source["flat_input"] = flat["mode"]
+        if report == WINDOWS_INPUT and source["kind"] == "Firewall records" and sid not in indexed:
+            # Preserve firewall clock coverage, separate from plugin run details.
+            continue
         if sid not in indexed and report and not any(k in report for k in ("Layout", "Segments", "Map checksum version")):
             source["memory_run"] = report
             continue

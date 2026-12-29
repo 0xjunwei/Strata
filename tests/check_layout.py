@@ -1111,6 +1111,59 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(mapped["system_info_json"], outside["system_info_json"])
                 self.assertEqual(json.loads(mapped["system_info_json"])["architecture"], arch)
 
+    def test_verify_flat_input(self):
+        from hashlib import sha256
+        from strata import sample_tasks
+        from tests.test_flat_verification import WINDOWS
+
+        for width, system in ((320, "windows"), (1366, "linux"), (350, "macos")):
+            raw = WINDOWS if system == "windows" else sample_tasks.flat(system)
+            source = self.case_file.parent / (system + ".raw")
+            source.write_bytes(raw)
+            dest = source.with_suffix(".sqlite")
+            case.build(source, dest, fmt="memory", memory_os=system)
+            original = dest.read_bytes()
+            copy = source.rename(source.with_suffix(".OMIT_PATH"))
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(self.base + self.app.register(dest))
+                self.navigate(page, "coverage")
+                family = "Firewall records" if system == "windows" else "Memory observations"
+                page.locator("#families summary").filter(has_text=family).press("Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                field = form.get_by_label("Local capture path")
+                self.assertTrue(field.evaluate("e=>e===document.activeElement"))
+                self.assertEqual(form.get_by_role("checkbox").count(), 0)
+                self.assertEqual(field.input_value(), "")
+                field.fill(str(copy))
+                field.press("Enter")
+                status = form.get_by_role("status")
+                status.filter(has_text="File size and SHA-256 matched").wait_for()
+                result = form.locator(".captureResult")
+                self.assertIn("No indexed map", result.inner_text())
+                self.assertTrue(form.evaluate("e=>{const s=e.closest('.sources');return s.scrollHeight<=s.clientHeight+1}"))
+                self.assertNotIn("OMIT_", result.inner_text())
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt.upper()).press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertIn(sha256(raw).hexdigest().encode(), data)
+                    self.assertIn(b"Not applicable", data)
+                    self.assertNotIn(b"OMIT_", data)
+                form.get_by_role("button", name="Clear").press("Enter")
+                self.assertEqual(field.input_value(), "")
+                self.assertTrue(result.is_hidden())
+                copy.write_bytes(b"!" + raw[1:])
+                field.fill(str(copy))
+                field.press("Enter")
+                status.filter(has_text="SHA-256 differs").wait_for()
+                self.assertNotIn(sha256(copy.read_bytes()).hexdigest(), result.inner_text())
+                self.assertEqual(dest.read_bytes(), original)
+
     def test_verify_memory_capture(self):
         from hashlib import sha256
         from threading import Event

@@ -1507,6 +1507,7 @@ function coverageSource(s){
       '<code>'+esc(label)+' · '+coverageValue(value)+'</code>').join(""):sourceClockCoverage(s);
     return '<div class="'+sourceClass+'"><span><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
       ' bytes</span><code>SHA-256 '+coverageValue(s.sha256 || "Unavailable")+'</code>'+
+      (s.flat_input?captureCheckControls(null):"")+
       (s.memory_map_error?'<p class="warning mapError" role="alert">Memory map unavailable. The saved index or report '+
         'failed validation. Check the original capture and case before relying on addresses. '+
         'Reimport into a separate case to rebuild the map.</p>':"")+

@@ -316,6 +316,9 @@ def _task_exports(root):
         source.write_bytes(sample_tasks.flat(system))
         dest = root / (system + "-ram.sqlite")
         case.build(source, dest, fmt="memory", memory_os=system)
+        verified = capture_check.verify(dest, source)
+        check(verified["result"] == "Matched" and verified["segment_check"] == "Not applicable"
+              and verified["segments"] is None, "Flat RAM whole-file verification")
         banner, = investigation.scan([dest], "memory-banner")["records"]
         check(banner["details"]["File offset"] == "4093" and banner["time"] is None
               and banner["details"]["Capture SHA-256"] == banner["sha256"], "Flat RAM banner and hash")
@@ -480,6 +483,8 @@ def run():
                             b"0 - 0 0 0 - - - SEND 614\r\n")
         fragment = root / "fragment.sqlite"
         case.build(capture, fragment, fmt="memory", firewall_offset="+02:00")
+        check(capture_check.verify(fragment, capture)["parser_platform"] == "Windows",
+              "Windows firewall input verification")
         with closing(readonly(fragment)) as db:
             row, = timeline.page(db, {"activity": "firewall", "ip": "198.51.100.5"})["records"]
             check(row["time"] == "2026-03-12T13:27:04.0000000Z"

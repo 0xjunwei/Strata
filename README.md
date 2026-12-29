@@ -540,7 +540,15 @@ python -m strata verify-memory ./dump.sqlite ./dump.dmp
 python -m strata verify-memory ./dump.sqlite ./dump.dmp --format csv
 ```
 
-Use a closed case with a valid indexed segment map. Flat captures without a map cannot be checked this way. Older maps are compared using the fields they recorded. The case and capture are read only.
+Use a closed case. Older maps are compared using the fields they recorded. The case and capture are read only.
+
+#### Verify a flat memory input
+
+In **Evidence coverage**, expand **Memory observations** for Linux or macOS, or **Firewall records** for the Windows reader. Choose **Verify capture…** on the original input, select a local copy and start verification. You can also run `python -m strata verify-memory ./flat.sqlite ./copy.raw --format json`. Each reader supports CSV and JSON reports.
+
+The check compares the saved byte count and SHA-256 of the entire input. It never reads a path from the case, runs a plugin or checks a memory address. A different size skips hashing. A mismatch report omits the other file’s hash. Both exports identify the source ID, input mode and parser platform. The fields `case_bytes` and `case_sha256` describe the original input as indexed, separate from the case database itself. Segment checks are inapplicable and the segment count is unknown. Range options require an indexed segment map.
+
+This works with the existing Linux and macOS flat RAM scan reports and newly indexed Windows memory inputs. The Windows reader also accepts standalone firewall logs. Its selection cannot establish that the input contains RAM, identify an operating system or authenticate the case. Earlier Windows indexes lack an explicit input declaration. Import the original separately to use this check. Plugin CSV hashes and damaged segment maps cannot substitute for a flat input.
 
 ### Hash selected memory intervals
 

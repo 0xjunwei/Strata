@@ -140,7 +140,7 @@ def main():
     demo = commands.add_parser("demo", help="Parse synthetic raw artifacts and view the result")
     for cmd in (demo, view):
         cmd.add_argument("--port", type=int, default=0, help="Loopback port (default automatic)")
-    verify = commands.add_parser("verify-memory", help="Compare a local capture with its indexed segment map")
+    verify = commands.add_parser("verify-memory", help="Check a local memory input against its saved hash and any segment map")
     verify.add_argument("case", type=Path)
     verify.add_argument("capture", help="Explicit path to the local capture to read and hash")
     verify.add_argument("--format", choices=("csv", "json"), default="json")

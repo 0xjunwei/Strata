@@ -1,4 +1,4 @@
-"""Explicit local comparison of a saved segment map with a selected memory capture."""
+"""Read-only checks of an explicit input against its saved hash and any indexed segment map."""
 from collections import deque
 from contextlib import closing
 import csv
@@ -180,6 +180,8 @@ def _compare(data, value, progress, check, ranges):
             raise ValueError("Capture grew during verification.")
         if digest.hexdigest() != data["sha256"].lower():
             return "SHA-256 differs", "Different", "Not checked"
+        if "mode" in data:
+            return "Matched", "Matched", "Not applicable"
         progress(1, "Comparing segment headers", 100)
         # Reuse the same checked handle. Never extract strings or run external plugins.
         try:
@@ -204,7 +206,11 @@ def verify(path, capture, selection=None, *, progress=lambda *args: None, stoppe
     try:
         before = jobs.identity(path)
         with closing(readonly(path)) as db:
-            data = memory_layout.page(db, limit=memory_layout.LIMIT)
+            data = memory_layout.flat_input(db)
+            if data is None:
+                data = memory_layout.page(db, limit=memory_layout.LIMIT)
+            elif selection is not None:
+                raise ValueError("Range hashes require an indexed segment map. Verify the whole file instead.")
     except OSError:
         raise ValueError("Could not open the saved case.") from None
     ranges = _RangeHashes(data, selection) if selection is not None else None
@@ -218,11 +224,17 @@ def verify(path, capture, selection=None, *, progress=lambda *args: None, stoppe
             raise ValueError("The case changed during verification. Reopen it and try again.")
     except OSError:
         raise ValueError("The case became unavailable during verification.") from None
-    coverage = data["coverage"]
     report = dict(version=__version__, checked_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                   result=result, capture_sha256_check=hashed, segment_check=decoded,
-                  case_sha256=data["sha256"], case_bytes=data["file_size"], layout=coverage["Layout"],
-                  segments=data["total"], map_check=coverage["Map check"], map_sha256=coverage.get("Map SHA-256"))
+                  case_sha256=data["sha256"], case_bytes=data["file_size"])
+    if "mode" in data:
+        report.update(layout=data["mode"], parser_platform=data["platform"], source_id=data["source_id"],
+                      segment_check="Not applicable",
+                      segments=None, map_check="Not applicable", map_sha256=None)
+    else:
+        coverage = data["coverage"]
+        report.update(layout=coverage["Layout"], segments=data["total"], map_check=coverage["Map check"],
+                      map_sha256=coverage.get("Map SHA-256"))
     if ranges:
         report["range"] = ranges.report if result == "Matched" else None
     return report

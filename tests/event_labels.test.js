@@ -682,6 +682,21 @@ test("Capture checks need a managed view and keep verdicts, hashes and downloads
   assert.doesNotMatch(html,/<bad>|<date>|<script>/);
 });
 
+test("Flat verification offers whole-file checks without mapped range claims", () => {
+  assert.equal(page.captureCheckControls(null),"");
+  page.location.pathname="/token/view/case-id/";
+  const controls=page.captureCheckControls(null);
+  page.location.pathname="/";
+  assert.match(controls,/Only file size and SHA-256/);
+  assert.doesNotMatch(controls,/hashRange|hashSelection|Range start/);
+  const html=page.captureCheckResult({result:"Matched",segments:null,layout:"Unmapped input",
+    source_id:1,case_sha256:"<bad>",case_bytes:"500",parser_platform:"<tag>",checked_utc:"time",
+    capture_sha256_check:"Matched",segment_check:"Not applicable"},"local");
+  assert.match(html,/No indexed map/);
+  assert.match(html,/Source 1 · &lt;tag&gt; reader/);
+  assert.doesNotMatch(html,/0 segments|Segment headers|<tag>|<bad>|undefined/);
+});
+
 test("Whole range digests require complete coverage and show escaped ordering metadata", () => {
   const span={axis:"file_offset",coverage:"Complete",file_backed_bytes:"3",requested_bytes:"3",
     start:"12",end:"14",range_order:"Increasing file offset",range_read:"<script>",range_sha256:"<digest>",parts:[]};
