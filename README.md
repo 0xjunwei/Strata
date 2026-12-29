@@ -830,7 +830,24 @@ If your case predates 0.16, reimport the original logs into a new case. If the i
 
 ## Check clock changes
 
-When two records appear out of order, open **Clock changes** before drawing conclusions about their sequence. Choose **Windows events** or **Linux wtmp**. Neither view adjusts timeline timestamps.
+When two records appear out of order, open **Clock changes** before drawing conclusions about their sequence. Choose **Windows events**, **Linux wtmp** or **Linux journal**. All three views leave timeline timestamps unchanged.
+
+### Linux journal clock comparisons
+
+After [importing a journal export](#review-linux-journal-exports), select **Linux journal**. STRATA compares neighboring entries in export order, even when reception timestamps run backward. Each pair must have consecutive entry numbers, contiguous byte ranges in one source and the same recorded boot ID. A skipped entry breaks the sequence. A middle entry can contribute to both neighboring pairs.
+
+The signed difference is the time elapsed on the [journal reception clock](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) minus the elapsed monotonic time. If reception advances four seconds while the monotonic clock advances one second, the difference is +3 seconds. Linux [CLOCK_MONOTONIC](https://man7.org/linux/man-pages/man3/clock_gettime.3.html) excludes time spent suspended. Verify suspend history, clock adjustments, host, boot and export completeness separately. A nonzero difference alone cannot establish a clock change or its cause.
+
+Select **Unresolved** to see single entries, missing clocks and pairs whose monotonic readings did not increase. Leave **Minimum size** blank to include these rows. You can filter by part of a source path and by exact boot ID. Expand **Raw clocks and locations** to verify the source hash, both entry offsets and original microseconds. Open either row to save a finding, or review the interval in the case timeline.
+
+The review scans up to 50,000 journal records or 32 MiB of indexed fields before filtering. Warnings flag partial results and inconsistent citations. CSV and JSON cover every matching row within the scan. The CLI uses the same clock review and filters.
+
+```sh
+python -m strata clocks ./linux.sqlite --scope journal --minimum 1 --format csv
+python -m strata clocks ./linux.sqlite --scope journal --direction negative --order time
+python -m strata clocks ./linux.sqlite --scope wtmp --source wtmp.1
+python -m strata clocks ./windows.sqlite --scope windows --direction backward
+```
 
 ### Linux wtmp clock readings
 

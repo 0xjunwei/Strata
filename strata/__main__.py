@@ -89,6 +89,17 @@ def main():
                         help="Include same-host Volatility CSVs from this folder with a disk image")
     ingest.add_argument("--memory-file", action="append", metavar="NAME",
                         help="Include only this CSV basename from --memory-dir (repeat for multiple exports)")
+    clocks = commands.add_parser("clocks", help="Review recorded clock evidence without changing case times")
+    clocks.add_argument("case", type=Path)
+    clocks.add_argument("--scope", choices=("windows", "wtmp", "journal"), required=True)
+    clocks.add_argument("--source", help="Linux source path contains")
+    clocks.add_argument("--host", help="Windows computer name contains")
+    clocks.add_argument("--boot", help="Exact journal boot ID")
+    clocks.add_argument("--direction", help="Journal: negative, positive, equal or unknown. "
+                        "Windows and wtmp: backward, forward, unchanged or unknown.")
+    clocks.add_argument("--minimum", help="Minimum absolute difference in seconds")
+    clocks.add_argument("--order", choices=("largest", "time"))
+    clocks.add_argument("--format", choices=("csv", "json"), default="json")
     trace = commands.add_parser("trace", help="Review selected values, file history or activity across cases")
     trace.add_argument("case", type=Path, nargs="+")
     trace.add_argument("--mode", required=True)
@@ -129,6 +140,14 @@ def main():
     ranges.add_argument("--length", help="Check a range starting at --address or --file-offset. "
                         "Enter a positive decimal or 0x hexadecimal byte count.")
     args = parser.parse_args()
+    if args.command == "clocks":
+        from . import clock as review_clock
+        from .manager import readonly
+        filters = {k: v for k, v in vars(args).items() if k not in ("case", "format", "command") and v is not None}
+        with closing(readonly(args.case)) as db:
+            for chunk in review_clock.export(db, filters, args.format):
+                sys.stdout.buffer.write(chunk)
+        return
     if args.command == "memory-map":
         from .manager import readonly
         with closing(readonly(args.case)) as db:

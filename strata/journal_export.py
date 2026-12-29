@@ -91,6 +91,11 @@ def _reception(meta, samples, count):
     if raw is None:
         return None, "Invalid"
     meta["Recorded timestamp"] = raw
+    return reception_utc(raw)
+
+
+def reception_utc(raw):
+    """Convert a validated decimal count without using the examiner clock."""
     seconds, micros = divmod(int(raw), 1_000_000)
     try:
         moment = datetime(1970, 1, 1) + timedelta(seconds=seconds)

@@ -1,4 +1,4 @@
-"""Read Windows events and Linux wtmp clocks without altering any case timestamps."""
+"""Read Windows and Linux clocks without altering any case timestamps."""
 import csv
 import io
 import json
@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 from .review import distinct_fields, json_rows
-from . import __version__, case, evtx, timeline, wtmp_clock
+from . import __version__, case, evtx, journal_clock, timeline, wtmp_clock
 from .log_coverage import correlation_computer_key, valid_computer
 
 
@@ -28,12 +28,12 @@ _FIELDS = ("id", "computer", "time", "previous", "current", "delta_seconds", "di
            "creation_filetime", "creation_status", "previous_field", "previous_raw", "current_raw")
 # The predicate also selects the partial index on new cases. Do not scan the whole
 # timeline to answer a question about the small set of clock records.
-_COLUMNS = """SELECT e.id, e.source_id, e.time,
+_SELECT = """SELECT e.id, e.source_id, e.time,
                    CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END,
                    CASE WHEN length(CAST(s.path AS BLOB))<=16384 THEN s.path END,
                    CASE WHEN length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END,
-                   CASE WHEN length(CAST(e.locator AS BLOB))<=16384 THEN e.locator END
-            FROM events e JOIN sources s ON s.id=e.source_id"""
+                   CASE WHEN length(CAST(e.locator AS BLOB))<=16384 THEN e.locator END"""
+_COLUMNS = _SELECT + " FROM events e JOIN sources s ON s.id=e.source_id"
 _QUERY = _COLUMNS + " WHERE e.action='System time change recorded' AND s.kind=? ORDER BY e.id LIMIT ?"
 
 
@@ -51,8 +51,9 @@ def _format(delta):
     return f"{sign}{seconds}.{part:07d}"
 
 
-def _minimum(value):
-    if not isinstance(value, str) or (value and not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,7})?", value)):
+def _minimum(value, *, journal=False):
+    digits = 14 if journal else 12
+    if not isinstance(value, str) or (value and not re.fullmatch(rf"[0-9]{{1,{digits}}}(?:\.[0-9]{{1,7}})?", value)):
         raise ValueError("Enter non-negative seconds with up to seven decimal places.")
     whole, _, part = value.partition(".")
     return int(whole or "0") * TICKS + int(part.ljust(7, "0"))
@@ -137,13 +138,18 @@ def _coverage(db, notices):
 
 
 def _selection(db, args):
-    linux = args.get("scope") == "wtmp"
-    if (args.get("scope", "windows") not in ("windows", "wtmp")
-            or set(args) - {"scope", "direction", "source" if linux else "host", "order", "offset", "minimum"}):
+    scope = args.get("scope", "windows")
+    journal = scope == "journal"
+    linux = scope in ("wtmp", "journal")
+    allowed = {"scope", "direction", "source" if linux else "host", "order", "offset", "minimum"}
+    if journal:
+        allowed.add("boot")
+    if scope not in ("windows", "wtmp", "journal") or set(args) - allowed:
         raise ValueError("Unknown clock filter.")
     direction, host = args.get("direction", ""), args.get("host", "")
     order, offset = args.get("order", ""), args.get("offset", 0)
-    if direction not in ("", *DIRECTIONS) or order not in ("", "largest", "time"):
+    choices = journal_clock.DIRECTIONS if journal else DIRECTIONS
+    if direction not in ("", *choices) or order not in ("", "largest", "time"):
         raise ValueError("Invalid clock selection.")
     if not isinstance(host, str) or len(host) > 255 or not host.isprintable():
         raise ValueError("Check the computer name.")
@@ -151,7 +157,7 @@ def _selection(db, args):
         offset = int(offset)
     if type(offset) is not int or not 0 <= offset <= 999_999_999:
         raise ValueError("Invalid page offset.")
-    minimum = _minimum(args.get("minimum", ""))
+    minimum = _minimum(args.get("minimum", ""), journal=journal)
     host = host.strip().lower()
     notices, rows = [], []
     if linux:
@@ -159,14 +165,19 @@ def _selection(db, args):
         if not isinstance(source, str) or len(source) > 255 or not source.isprintable():
             raise ValueError("Check the source path.")
         source = source.strip().casefold()
-        for row, micros in wtmp_clock.comparisons(db, _COLUMNS, notices, MAX_ROWS, MAX_BYTES):
-            if source not in row["source"].casefold():
+        boot = args.get("boot", "")
+        if boot != "" and not journal_clock.valid_boot(boot):
+            raise ValueError("Enter a nonzero 32-digit hexadecimal boot ID.")
+        reader, columns = (journal_clock, _SELECT) if journal else (wtmp_clock, _COLUMNS)
+        for row, micros in reader.comparisons(db, columns, notices, MAX_ROWS, MAX_BYTES):
+            if source not in row["source"].casefold() or boot and boot != row["boot_id"]:
                 continue
             delta = micros * 10 if micros is not None else None
-            if (direction and direction != _direction(delta)) or minimum and (delta is None or abs(delta) < minimum):
+            label = journal_clock.direction(micros) if journal else _direction(delta)
+            if (direction and direction != label) or minimum and (delta is None or abs(delta) < minimum):
                 continue
-            # The threshold is in 100 ns ticks. Keep the original six digits for wtmp.
-            row.update(direction=_direction(delta), delta_seconds=_format(delta)[:-1] if delta is not None else None)
+            # Filters use 100 ns ticks. Keep the original Linux microsecond precision.
+            row.update(direction=label, delta_seconds=_format(delta)[:-1] if delta is not None else None)
             rows.append((row, delta))
         return _results(args, rows, notices, offset, order, linux=True)
     skipped = size = 0
@@ -219,14 +230,16 @@ def _results(args, rows, notices, offset, order, *, linux=False):
 
     matches = [row for row, _ in sorted(rows, key=sort_key)]
     totals = Counter(r["direction"] for r in matches)
-    counts = {k: totals[k] for k in DIRECTIONS}
+    journal = args.get("scope") == "journal"
+    counts = {k: totals[k] for k in (journal_clock.DIRECTIONS if journal else DIRECTIONS)}
     if linux:
         counts["paired"] = sum(bool(r["previous_id"] and r["current_id"]) for r in matches)
     else:
         counts["paired"] = sum(bool(r["peer_count"]) for r in matches)
     if matches and not all(r["sha256"] for r in matches):
         notices.append("Some source hashes are missing or invalid. Verify the evidence separately.")
-    data = dict(total=len(matches), counts=counts, notices=notices, limitation=wtmp_clock.LIMITATION if linux else LIMITATION,
+    limitation = journal_clock.LIMITATION if journal else wtmp_clock.LIMITATION if linux else LIMITATION
+    data = dict(total=len(matches), counts=counts, notices=notices, limitation=limitation,
                 filters={k: v for k, v in args.items() if k != "offset"})
     return data, matches, offset
 
@@ -250,16 +263,17 @@ def export(db, args, fmt):
 def _csv(data, rows):
     buf = io.StringIO(newline="")
     writer = csv.writer(buf)
-    linux = data["filters"].get("scope") == "wtmp"
-    fields = wtmp_clock.FIELDS if linux else (*_FIELDS, "peer_ids")
+    scope = data["filters"].get("scope", "windows")
+    fields = {"journal": journal_clock.FIELDS, "wtmp": wtmp_clock.FIELDS}.get(scope, (*_FIELDS, "peer_ids"))
     writer.writerow((*fields, "limitation", "notices"))
     yield buf.getvalue().encode("utf-8-sig")
     for row in rows:
         buf.seek(0)
         buf.truncate()
-        # Only the signed delta is a number we constructed ourselves.
-        if not linux:
+        # Only computed signed numbers may bypass spreadsheet escaping.
+        if scope == "windows":
             row = dict(row, peer_ids=", ".join(str(peer["id"]) for peer in row["peers"]))
-        values = [row[k] if k == "delta_seconds" else timeline._spreadsheet(row[k]) for k in fields]
+        values = [row[k] if k in ("delta_seconds", "realtime_elapsed_us") else timeline._spreadsheet(row[k])
+                  for k in fields]
         writer.writerow((*values, data["limitation"], " ".join(data["notices"])))
         yield buf.getvalue().encode()

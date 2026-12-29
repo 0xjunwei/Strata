@@ -34,6 +34,21 @@ JOURNAL = (b"__REALTIME_TIMESTAMP=1735689600123456\n__MONOTONIC_TIMESTAMP=123456
            b"_SYSTEMD_UNIT=example.service\n__MONOTONIC_TIMESTAMP=987654\n_CMDLINE=OMIT_TOKEN\n\n")
 
 
+JOURNAL_BOOT = "0123456789abcdef0123456789abcdef"
+
+
+def journal_reading(reception, monotonic, boot=JOURNAL_BOOT):
+    fields = [("_BOOT_ID", boot), ("__REALTIME_TIMESTAMP", reception), ("__MONOTONIC_TIMESTAMP", monotonic)]
+    return ("".join(f"{key}={value}\n" for key, value in fields if value is not None)
+            + "MESSAGE=OMIT_TOKEN\n\n").encode("ascii")
+
+
+JOURNAL_CLOCKS = (journal_reading(1735689600123456, 1_000_000)
+                  + journal_reading(1735689604123457, 2_000_000)
+                  + journal_reading(1735689603123456, 3_000_001)
+                  + journal_reading(None, 4_000_000))
+
+
 def put(root, name, data):
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)

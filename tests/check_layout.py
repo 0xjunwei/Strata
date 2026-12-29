@@ -1902,6 +1902,64 @@ class WorkbenchLayout(unittest.TestCase):
             page.press("#taskBack", "Enter")
             page.wait_for_selector("#taskRows [data-group]:focus")
 
+    def test_journal_elapsed_clocks(self):
+        from strata.sample_unix import JOURNAL_BOOT, JOURNAL_CLOCKS, put
+
+        folder = self.case_file.parent / "journal-clocks"
+        put(folder, "journal.export", JOURNAL_CLOCKS)
+        path = folder.with_suffix(".sqlite")
+        source, = case.build(folder, path)["sources"]
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "clock")
+                rows = page.locator("#clockRows")
+                rows.locator(".clockEntry").nth(2).wait_for()
+                self.assertEqual(page.get_attribute("#clockJournal", "aria-pressed"), "true")
+                self.assertIn("Suspend", page.inner_text("#clockJournalIntro"))
+                for text in ("+3.000001", "-2.000002", "Unresolved reception time", "Monotonic 1.000001 s"):
+                    self.assertIn(text, rows.inner_text())
+                page.fill("#clockBoot", "0"*32)
+                page.press("#clockBoot", "Enter")
+                page.wait_for_selector('#clockBoot[aria-invalid="true"]')
+                self.assertTrue(page.locator("#clockExports").is_hidden())
+                page.fill("#clockBoot", JOURNAL_BOOT)
+                page.fill("#clockMinimum", "2.000002")
+                page.press("#clockDirection+.ftChoice", "Enter")
+                page.keyboard.press("n")
+                page.keyboard.press("Enter")
+                page.wait_for_selector('#clockCSV[href*="direction=negative"][href*="scope=journal"]')
+                self.assertEqual(rows.locator(".clockEntry").count(), 1)
+                rows.locator("summary").press("Enter")
+                for text in (source["sha256"], JOURNAL_BOOT, "Entry 2", "Entry 3", "1735689603123456"):
+                    self.assertIn(text, rows.inner_text())
+                self.assertTrue(page.locator("#clockView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        page.press("#clock"+fmt, "Enter")
+                    payload = event.value.path().read_bytes()
+                    self.assertIn(b"-2.000002", payload)
+                    self.assertIn(source["sha256"].encode(), payload)
+                    self.assertNotIn(b"OMIT_TOKEN", payload)
+                    self.assertNotIn(b"+3.000001", payload)
+                rows.locator('[data-clock-marker="current"]').press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("Entry 3", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                page.press("#clockLinux", "Enter")
+                page.wait_for_selector('#clockJSON[href*="scope=wtmp"]')
+                self.assertTrue(page.locator("#clockBoot").is_hidden())
+                self.assertNotIn("boot=", page.get_attribute("#clockJSON", "href"))
+                page.press("#clockJournal", "Enter")
+                rows.locator("[data-clock-interval]").nth(1).press("Enter")
+                page.wait_for_selector("#chronology")
+                start, end = [page.input_value("#filters [name="+key+"]") for key in ("start", "end")]
+                self.assertTrue(start and start < end)
+
     def test_linux_clock_markers_and_interval(self):
         from strata.sample_unix import CLOCK_PAIR, put, wtmp
 

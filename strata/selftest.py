@@ -58,12 +58,16 @@ def _unix_folders(root):
     for folder in sample_unix.fixtures(root):
         if folder.name == "linux":
             sample_unix.put(folder, "var/log/wtmp.1", sample_unix.CLOCK_PAIR)
+            sample_unix.put(folder, "time.journal-export", sample_unix.JOURNAL_CLOCKS)
         sample_unix.put(folder, "unrecognized/scan.tracev3", b"")
         output = root / (folder.name + ".sqlite")
         scan = case.build(folder, output)["folder_coverage"]
         check(scan["tracev3"] == 1 and scan["unrecognized"] >= 1, "Folder scan exclusions")
         paths.append(output)
     with closing(readonly(paths[0])) as db:
+        pairs = clock.page(db, {"scope": "journal", "boot": sample_unix.JOURNAL_BOOT})
+        check([r["delta_seconds"] for r in pairs["records"]] == ["+3.000001", "-2.000002", None]
+              and pairs["counts"]["paired"] == 3, "Adjacent journal clock differences")
         change, = clock.page(db, {"scope": "wtmp"})["records"]
         check(change["delta_seconds"] == "-300.000001" and change["current_id"] != change["previous_id"],
               "Linux wtmp clock readings")
