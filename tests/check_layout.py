@@ -1463,12 +1463,30 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("bitmap byte offset 8249", panel.inner_text())
                 self.assertIn("Start bit 2", panel.inner_text())
                 self.assertIn("45056 bytes", panel.inner_text())
-                panel.get_by_role("button", name="Back to segments").press("Enter")
+                # Both views contain Start bit 0. Hold the return to segments
+                # until keyboard focus has moved to the persistent lookup form.
+                from threading import Event
+                resume = Event()
+                query = web.query
+
+                def delayed(db, route, args):
+                    if route == "memory-map" and args.get("offset") == "0":
+                        resume.wait(10)
+                    return query(db, route, args)
+
+                with patch.object(web, "query", delayed):
+                    try:
+                        panel.get_by_role("button", name="Back to segments").press("Enter")
+                        panel.locator("input[name=byte]").fill("0x2fff")
+                        length = panel.get_by_role("textbox", name="Byte count")
+                        length.fill("16386")
+                        self.assertEqual(panel.get_attribute("aria-busy"), "true")
+                    finally:
+                        resume.set()
+                    panel.get_by_role("button", name="Review address gaps").wait_for()
                 panel.get_by_text("Start bit 0", exact=False).wait_for()
-                panel.locator("input[name=byte]").fill("0x2fff")
-                length = panel.get_by_role("textbox", name="Byte count")
-                length.fill("16386")
-                length.press("Enter")
+                self.assertTrue(length.evaluate("e=>e===document.activeElement"))
+                page.keyboard.press("Enter")
                 result = panel.locator(".mapSelection")
                 result.filter(has_text="Start bit 7").wait_for()
                 self.assertIn("Part 2 · Unbacked", result.inner_text())

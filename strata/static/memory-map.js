@@ -34,6 +34,7 @@ $("families").addEventListener("click",async event=>{
     rows.hidden=true;
     return;
   }
+  const initialFocus=document.activeElement;
   panel.setAttribute("aria-busy","true");
   try {
     if(button.dataset.fileScope){
@@ -85,8 +86,12 @@ $("families").addEventListener("click",async event=>{
     toggle.setAttribute("aria-expanded","true");
     rows.hidden=false;
     form.hidden=!!rows.querySelector('[role="alert"]');
-    if(button===toggle && !form.hidden) form.elements.byte.focus();
-    else rows.querySelector("[tabindex]").focus();
+    // Replacing a focused navigation button leaves focus on the body. If the
+    // analyst moved to another control during the request, keep them there.
+    if(document.activeElement===initialFocus || document.activeElement===document.body){
+      if(button===toggle && !form.hidden) form.elements.byte.focus();
+      else rows.querySelector("[tabindex]").focus();
+    }
   }
 });
 
