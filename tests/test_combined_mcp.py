@@ -87,6 +87,49 @@ class CombinedMCP(unittest.TestCase):
                        dict(inode="1"), dict(source_sha256=digest)):
             self.assertEqual(self.call(token, **hidden)["total"], 0)
 
+    def test_clock_coverage_reuses_only_the_frozen_selection(self):
+        snap = self.preview(self.review())
+        with patch.object(assistant.time, "monotonic", return_value=0):
+            ticket = self.app.remember("local", snap)["ticket"]
+        query = dict(ticket=ticket, offset=0)
+        with patch.object(assistant.time, "monotonic", return_value=assistant.TTL-1):
+            for change in ({"ticket": []}, {"view": "other"}, {"offset": -1}, {"offset": False},
+                           {"limit": 100}, {"fields": ["action"]}, {"config": {}}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    self.action("clocks", **{**query, **change})
+            with patch.object(assistant, "readonly", side_effect=AssertionError("Reopened case")), \
+                    patch.object(assistant.providers, "complete", side_effect=AssertionError("Contacted provider")):
+                result = self.action("clocks", **query)
+            self.assertEqual(self.action("status"), {"active": False})
+        with patch.object(assistant.time, "monotonic", return_value=assistant.TTL):
+            with self.assertRaises(ValueError):
+                self.action("clocks", **query)
+        self.assertEqual((result["cross_case_ties"], result["tied_instants"]), (1, 1))
+        self.assertEqual(result["tie_example"], dict(case="A", id=1, time=snap["records"][0]["time"], count=2))
+        for letter, group in zip("AB", result["groups"], strict=True):
+            self.assertEqual(group["first"], group["last"])
+            self.assertEqual(group["first"]["case"], letter)
+            self.assertEqual(group["unresolved_example"], dict(case=letter, id=2))
+        for hidden in ("labhost", "auth.log", "OMIT", "source_group", "host_group", "S1", "H1"):
+            self.assertNotIn(hidden, json.dumps(result))
+        query["ticket"] = self.app.remember("local", snap)["ticket"]
+        token = self.action("attach", client="mcp", acknowledged=True, ticket=query["ticket"])["token"]
+        self.assertEqual(self.call(token, "strata_clock_coverage"), result)
+        self.action("disconnect")
+        with self.assertRaises(ValueError):
+            self.action("clocks", **query)
+        with self.assertRaises(PermissionError):
+            self.app.access(token)
+
+    def test_clock_example_prioritizes_cross_case_ties(self):
+        snap = self.preview(self.review())
+        early = dict(snap["records"][0], time="1970-01-01T00:00:00.0000000Z", id=3)
+        snap["records"].extend([early, dict(early, id=4)])
+        result = bridge.preview_clocks(snap, 0)
+        self.assertEqual((result["tied_instants"], result["cross_case_ties"]), (2, 1))
+        self.assertEqual(result["tie_example"]["id"], 1)
+        self.assertEqual(result["groups"][0]["first"]["id"], 3)
+
     def test_nearby_local_and_shared_views_keep_approval_boundaries(self):
         snap = self.preview(self.review())
         ticket = self.app.remember("local", snap)["ticket"]

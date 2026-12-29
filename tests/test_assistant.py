@@ -44,6 +44,12 @@ class AssistantTests(unittest.TestCase):
     def act(self, operation, view="first", **args):
         return self.ai.action(view, self.path, self.book, operation, args)
 
+    def test_preview_does_not_promote_malformed_clock_text(self):
+        for invalid in ("OMIT", "2025-02-29T00:00:00Z", "2025-01-01T12:00:00", 17, None):
+            row = dict(self.download, time=invalid)
+            self.assertIsNone(assistant._record(row, {})["time"])
+            self.assertEqual(row["time"], invalid)
+
     def test_default_projection_excludes_paths_urls_notes_and_case_metadata(self):
         row = self.download
         self.book.save(self.path, row["id"], "Analyst private note")
@@ -330,15 +336,21 @@ class AssistantTests(unittest.TestCase):
         post(another + "nearby", local, 400)
         post(view + "nearby", local, 403, Origin="https://example.invalid")
         post(view + "nearby", local, 403, **{"X-STRATA": ""})
+        clocks = dict(ticket=selection["ticket"], offset=0)
+        post(another + "clocks", clocks, 400)
+        post(view + "clocks", clocks, 403, Origin="https://example.invalid")
+        post(view + "clocks", clocks, 403, **{"X-STRATA": ""})
+        coverage = post(view + "clocks", clocks)
+        self.assertEqual(coverage["dated"], len(selection["snapshot"]["records"]))
         expected = post(view + "nearby", local)
         self.assertGreater(expected["total"], 0)
         self.assertFalse(post(view + "status", {})["active"])
         approved = post(view + "attach", dict(ticket=selection["ticket"], client="mcp", acknowledged=True))
 
-        def nearby(status, **headers):
-            args = {"id": expected["anchor"]["id"], "radius_seconds": local["radius"]}
+        def tool(status, name="strata_nearby", **headers):
+            args = {"id": expected["anchor"]["id"], "radius_seconds": local["radius"]} if name == "strata_nearby" else {}
             payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                       "params": {"name": "strata_nearby", "arguments": args}}
+                       "params": {"name": name, "arguments": args}}
             with closing(HTTPConnection("127.0.0.1", http.server_port, timeout=5)) as conn:
                 conn.request("POST", urlsplit(approved["url"]).path, json.dumps(payload),
                              {"Content-Type": "application/json", **headers})
@@ -346,14 +358,18 @@ class AssistantTests(unittest.TestCase):
                 self.assertEqual(response.status, status)
                 return json.loads(response.read())
 
-        nearby(403, Origin="https://example.invalid")
+        tool(403, Origin="https://example.invalid")
         with patch.object(assistant, "readonly", side_effect=AssertionError("Reopened case")):
-            result = nearby(200)["result"]
+            result = tool(200)["result"]
+            shared = tool(200, "strata_clock_coverage")["result"]
+            self.assertEqual(json.loads(shared["content"][0]["text"]), coverage)
         self.assertFalse(result["isError"])
         self.assertEqual(json.loads(result["content"][0]["text"]), expected)
-        self.assertEqual(post(view + "status", {})["calls"], 1)
+        self.assertEqual(post(view + "status", {})["calls"], 2)
         post("api/assistant-disconnect", {})
-        nearby(404)
+        tool(404)
+        tool(404, "strata_clock_coverage")
+        post(view + "clocks", clocks, 400)
         post(view + "nearby", local, 400)
         self.complete.assert_not_called()
         self.models.assert_not_called()

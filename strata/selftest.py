@@ -48,6 +48,9 @@ def _transcript_zone(root):
               "offline transcript timezone rules")
         # The masked preview has no need for source fields or access to a model.
         preview = {"records": [{k: row[k] for k in ("id", "kind", "time")} for row in records]}
+        clocks = bridge.preview_clocks(preview, 0)
+        check(clocks["dated"] == clocks["unresolved"] == 2 and clocks["distinct_instants"] == 2
+              and clocks["total_groups"] == 1, "preview clock coverage excludes unresolved candidates")
         nearby = bridge.preview_nearby(preview, 0, 60, 0)
         check(nearby["unresolved"] == 2 and nearby["total"] == 0 and nearby["included"] == 4,
               "preview keeps ambiguous and skipped clocks out of proximity results")

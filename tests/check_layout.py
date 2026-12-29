@@ -408,6 +408,81 @@ class WorkbenchLayout(unittest.TestCase):
                 page.wait_for_selector("#endLink", state="hidden")
                 self.assertEqual(page.input_value("#aiURL"), "")
 
+    def test_preview_clock_coverage(self):
+        from tests.test_combined_mcp import DATED, UNDATED
+
+        root = self.case_file.parent
+        paths = []
+        for name in ("west", "east"):
+            folder = root / name
+            folder.mkdir()
+            (folder / "auth.log").write_bytes(DATED + UNDATED)
+            paths.append(root / (name+".sqlite"))
+            case.build(folder, paths[-1], title=name)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                page.set_default_timeout(9000)
+                remote, errors, requests = [], [], []
+
+                def offline(route):
+                    if route.request.url.startswith(self.base):
+                        route.continue_()
+                    else:
+                        remote.append(route.request.resource_type)
+                        route.abort()
+
+                page.route("**/*", offline)
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.press("#combinedRecent+.ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                page.fill("#combinedPath", str(paths[1]))
+                page.press("#combinedAdd", "Enter")
+                page.press("#combinedRun:enabled", "Enter")
+                page.wait_for_selector("#combinedReview")
+                page.press("#combinedReview", "Enter")
+                page.wait_for_selector("#aiClocks > summary")
+                raw = page.locator("#aiJSON").text_content()
+                page.on("request", lambda r: requests.append(r) if r.method == "POST" else None)
+                page.press("#aiClocks > summary", "Enter")
+                report = page.locator("#aiClockStatus")
+                report.filter(has_text="2 dated · 2 unresolved").wait_for()
+                self.assertIn("1 distinct UTC time · 1 with ties · 1 across cases", report.inner_text())
+                self.assertTrue(report.evaluate("e=>document.activeElement===e"))
+                groups = page.locator("#aiClockRows article")
+                self.assertEqual(groups.count(), 2)
+                self.assertIn("Case B · R1", groups.last.inner_text())
+                self.assertIn("18:30:01.123456789Z", groups.first.inner_text())
+                self.assertIn("Unresolved example", groups.first.inner_text())
+                self.assertNotIn("auth.log", page.inner_text("#aiClocks"))
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertTrue(groups.last.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#aiTie", "Enter")
+                page.locator("#aiNearStatus").filter(has_text="1–1 of 1").wait_for()
+                self.assertIn("Case B · R1", page.inner_text("#aiNearRows"))
+                self.assertEqual(page.input_value("#aiRadius"), "0")
+                self.assertEqual(page.locator("#aiJSON").text_content(), raw)
+                self.assertTrue(page.is_hidden("#endLink"))
+                checks = [r for r in requests if r.url.endswith("/assistant/clocks")]
+                self.assertEqual(len(checks), 1)
+                self.assertEqual(set(checks[0].post_data_json), {"ticket", "offset"})
+                groups.last.get_by_role("button", name="Unresolved example", exact=False).press("Enter")
+                opened = page.locator("#combinedRows details[open]")
+                opened.locator("button[data-open]").wait_for()
+                self.assertIn("Open record in case B", opened.inner_text())
+                self.assertIn("R2", opened.locator("summary").inner_text())
+                page.press("#combinedControls > summary", "Enter")
+                page.fill("#combinedForm input[name=q]", "other")
+                self.assertEqual(groups.count(), 0)
+                self.assertEqual(page.locator("#aiTie").text_content(), "")
+                self.assertFalse(remote)
+                self.assertFalse(errors)
+
     def test_local_nearby_preview_and_paging(self):
         root = self.case_file.parent
         collection = root / "nearby"
@@ -425,10 +500,22 @@ class WorkbenchLayout(unittest.TestCase):
                 page.goto(url)
                 self.navigate(page, "timeline")
                 page.wait_for_selector("#results button.event")
+                page.wait_for_selector("#reviewPage")
                 page.press("#reviewPage", "Enter")
                 # The controls are attached while the local preview is still
                 # loading. Only send keys once the reference list is visible.
                 page.wait_for_selector("#aiNearby > summary")
+                page.press("#aiClocks > summary", "Enter")
+                page.locator("#aiClockStatus").filter(has_text="13 distinct UTC times").wait_for()
+                self.assertTrue(page.is_hidden("#aiTie"))
+                bounds = page.locator("#aiClockRows button")
+                self.assertEqual(bounds.count(), 2)
+                self.assertIn("08:00:00.", bounds.first.inner_text())
+                bounds.last.press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("08:00:12.", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                page.press("#aiClocks > summary", "Enter")
                 page.press("#aiNearby > summary", "Enter")
                 page.wait_for_selector("#aiNearForm button[type=submit]")
                 page.on("request", lambda r: requests.append(r) if r.method == "POST" else None)

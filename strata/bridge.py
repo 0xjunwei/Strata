@@ -84,6 +84,11 @@ _TOOLS = {
                                "description": "Inclusive whole seconds on either side. Zero finds exact ties."},
             **_PAGE,
         }, ("id", "radius_seconds")),
+    "strata_clock_coverage": _tool(
+        "Count dated, unresolved and tied UTC readings in the approved preview only. "
+        "Page through case and artifact groups in first appearance order. First and last cite one record "
+        "at each bound. Use strata_nearby with radius_seconds 0 on tie_example to inspect an exact tie. "
+        "Follow next_offset until null. Counts cover this preview across all pages of groups.", _PAGE),
 }
 
 
@@ -152,7 +157,7 @@ def _search(records, args):
             continue
         if "kind" in args and row["kind"] != args["kind"]:
             continue
-        if "time_scope" in args and bool(row["time"]) != (args["time_scope"] == "dated"):
+        if "time_scope" in args and (_reading(row["time"]) is not None) != (args["time_scope"] == "dated"):
             continue
         if digest and (not isinstance(row.get("sha256"), str) or row["sha256"].lower() != digest):
             continue
@@ -170,7 +175,7 @@ def _search(records, args):
         if query and not any(query in row.get(k, "").casefold() for k in ("path", "action")):
             continue
         if start or end:
-            if not row["time"]:
+            if _reading(row["time"]) is None:
                 continue
             stamp = _utc(row["time"])
             if (start and stamp < start) or (end and stamp > end):
@@ -192,6 +197,60 @@ def _reading(stamp):
         return None
     span = datetime.fromisoformat(utc[:19]) - datetime(1970, 1, 1)
     return (span.days * 86400 + span.seconds) * 10**9 + int(utc[20:])
+
+
+def _clock_coverage(records, args):
+    """Group the frozen projection only. Never consult the optional case inventory."""
+    groups, readings = {}, {}
+    unresolved = 0
+    for row in records:
+        case = row.get("case")
+        group = groups.setdefault((case, row["kind"]), [[], []])
+        tick = _reading(row["time"])
+        if tick is None:
+            group[1].append(row)
+            unresolved += 1
+        else:
+            group[0].append((tick, row))
+            readings.setdefault(tick, []).append(row)
+
+    def ref(row):
+        # Do not promote any unparsed clock text or optional fields into a citation.
+        return {k: row[k] for k in ("case", "id") if k in row}
+
+    totals = []
+    for (case, kind), (dated, missing) in groups.items():
+        entry = dict(kind=kind, dated=len(dated), unresolved=len(missing))
+        if case is not None:
+            entry["case"] = case
+        if dated:
+            for label, choose in (("first", min), ("last", max)):
+                _, row = choose(dated, key=lambda pair: pair[0])
+                entry[label] = dict(ref(row), time=row["time"])
+        if missing:
+            entry["unresolved_example"] = ref(missing[0])
+        totals.append(entry)
+
+    # Prefer an example shared across cases. Within either category, use the earliest tie.
+    ties = [tick for tick, rows in readings.items() if len(rows) > 1]
+    shared = [tick for tick in ties if len({r.get("case") for r in readings[tick]}) > 1]
+    example = None
+    if ties:
+        rows = readings[min(shared or ties)]
+        example = dict(ref(rows[0]), time=rows[0]["time"], count=len(rows))
+    offset = args.get("offset", 0)
+    stop = offset + args.get("limit", 10)
+    return dict(included=len(records), dated=len(records)-unresolved, unresolved=unresolved,
+                distinct_instants=len(readings), tied_instants=len(ties), cross_case_ties=len(shared),
+                tie_example=example, total_groups=len(totals), offset=offset, groups=totals[offset:stop],
+                next_offset=stop if stop < len(totals) else None,
+                limits="Preview records only. Bounds use indexed UTC and cannot establish continuous coverage. "
+                       "Equal instants may reflect clock precision or repeated evidence. "
+                       "Ties cannot establish order, host identity or independent corroboration.")
+
+
+def preview_clocks(snapshot, offset):
+    return _call("strata_clock_coverage", {"offset": offset}, snapshot)
 
 
 def _nearby(records, anchor, args):
@@ -250,6 +309,8 @@ def _call(name, args, snapshot):
                 **({"combined": snapshot["combined"]} if "combined" in snapshot else {})}
     if name == "strata_search":
         return _search(records, args)
+    if name == "strata_clock_coverage":
+        return _clock_coverage(records, args)
     if "combined" in snapshot and "case" not in args:
         raise _InputError("Include both the case letter and record ID for this page.")
     matches = [row for row in records if row["id"] == args["id"] and row.get("case") == args.get("case")]

@@ -48,6 +48,63 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(content["type"], "text")
         return json.loads(content["text"])
 
+    def test_clock_coverage_matches_search_and_nearby_without_disclosure(self):
+        epoch = "1970-01-01T00:00:00.0000000Z"
+        base = dict(self.snapshot["records"][0], time=epoch, locator="OMIT", sha256="a"*64)
+        self.snapshot["records"] = [
+            base, dict(base, id=6, time="1970-01-01T00:00:00.000000001Z"),
+            dict(base, id=7, time="1969-12-31T23:59:59.999999999Z"),
+            dict(base, id=8, time="1970-01-01T00:00:00.000000000Z"),
+            dict(base, id=9, time="OMIT"), dict(base, id=10, time=None, kind="MFT")]
+        before = deepcopy(self.snapshot)
+        result = self.call("strata_clock_coverage")
+        self.assertEqual((result["included"], result["dated"], result["unresolved"]), (6, 4, 2))
+        self.assertEqual((result["distinct_instants"], result["tied_instants"], result["cross_case_ties"]),
+                         (3, 1, 0))
+        self.assertEqual(result["tie_example"], dict(id=5, time=epoch, count=2))
+        self.assertEqual(result["groups"], [
+            dict(kind="USN Journal", dated=4, unresolved=1, unresolved_example=dict(id=9),
+                 first=dict(id=7, time=before["records"][2]["time"]),
+                 last=dict(id=6, time=before["records"][1]["time"])),
+            dict(kind="MFT", dated=0, unresolved=1, unresolved_example=dict(id=10))])
+        for hidden in ("OMIT", "Ignore", "sha256", "action", "path", '"entity"', "locator", "details", "a"*64):
+            self.assertNotIn(hidden, json.dumps(result))
+        for params, ids in ((dict(time_scope="dated"), [5, 6, 7, 8]), (dict(time_scope="undated"), [9, 10]),
+                            (dict(start=epoch, end=epoch), [5, 8])):
+            self.assertEqual([r["id"] for r in self.call("strata_search", **params)["records"]], ids)
+        nearby = self.call("strata_nearby", id=5, radius_seconds=0)
+        self.assertEqual((nearby["unresolved"], nearby["total"]), (2, 1))
+        self.assertEqual(before, self.snapshot)
+
+    def test_clock_coverage_paging_and_empty_inventory(self):
+        name = "strata_clock_coverage"
+        base = self.snapshot["records"][0]
+        self.snapshot["records"] = [dict(base, id=i+1, kind=f"Type {75-i}") for i in range(75)]
+        page, kinds = self.call(name), []
+        while True:
+            self.assertEqual((page["included"], page["total_groups"], page["tied_instants"]), (75, 75, 1))
+            self.assertEqual(page["tie_example"]["count"], 75)
+            self.assertEqual(page["offset"], len(kinds))
+            self.assertLessEqual(len(page["groups"]), 10)
+            kinds.extend(group["kind"] for group in page["groups"])
+            if page["next_offset"] is None:
+                break
+            page = self.call(name, offset=page["next_offset"])
+        self.assertEqual(kinds, [r["kind"] for r in self.snapshot["records"]])
+        self.assertEqual(self.call(name, offset=75)["groups"], [])
+        for change in (dict(offset=True), dict(offset=-1), dict(offset=76), dict(limit=0), dict(limit=11),
+                       dict(limit=False), dict(case="A"), dict(id=1), dict(citations=True)):
+            self.call(name, failed=True, **change)
+        payload, headers = modern("tools/call", name=name, arguments=dict(limit=1))
+        status, body = bridge.dispatch(payload, self.snapshot, headers)
+        self.assertEqual(status, 200)
+        self.assertFalse(body["result"]["isError"])
+        self.snapshot["records"] = []
+        empty = self.call(name)
+        self.assertEqual((empty["included"], empty["total_groups"], empty["groups"]), (0, 0, []))
+        self.assertIsNone(empty["tie_example"])
+        self.assertIsNone(empty["next_offset"])
+
     def test_nearby_signed_nanoseconds_ties_and_projection(self):
         center, later, undated = self.snapshot["records"]
         center["time"] = "1970-01-01T00:00:00.0000000Z"
@@ -116,7 +173,8 @@ class TestBridge(unittest.TestCase):
         before = deepcopy(self.snapshot)
         _, body = bridge.dispatch(request("tools/list"), self.snapshot)
         tools = body["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["strata_summary", "strata_search", "strata_record", "strata_nearby"])
+        self.assertEqual([t["name"] for t in tools], ["strata_summary", "strata_search", "strata_record", "strata_nearby",
+                                                        "strata_clock_coverage"])
         for tool in tools:
             self.assertTrue(tool["annotations"]["readOnlyHint"])
             self.assertFalse(tool["inputSchema"]["additionalProperties"])

@@ -80,6 +80,8 @@ def _plan(config, args):
 
 def _record(row, args):
     result = {key: row[key] for key in ("id", "time", "kind", "action", "path_status")}
+    if bridge._reading(result["time"]) is None:
+        result["time"] = None
     if args.get("citations") is True:
         result.update({k: row[k] for k in ("sha256", "locator")})
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
@@ -354,15 +356,18 @@ class Assistant:
                         **({"combined": True} if "combined" in link["snapshot"] else {}),
                         "seconds": max(0, int(link["deadline"] - time.monotonic())),
                         "calls": link["calls"], "records": len(link["snapshot"]["records"])}
-        if action == "nearby":
+        if action in ("nearby", "clocks"):
             # Local inspection only. No client, provider, link creation or lifetime extension.
-            if set(args) != {"ticket", "index", "radius", "offset"} or not isinstance(args["ticket"], str):
-                raise ValueError("Check the nearby preview controls.")
+            expected = {"ticket", "offset"} if action == "clocks" else {"ticket", "index", "radius", "offset"}
+            if set(args) != expected or not isinstance(args["ticket"], str):
+                raise ValueError("Check the preview controls.")
             with self.lock:
                 self._expire()
                 item = self.selections.get(args["ticket"])
                 if not item or item[1] != view:
                     raise ValueError("Evidence preview expired. Review the selection again.")
+                if action == "clocks":
+                    return bridge.preview_clocks(item[2], args["offset"])
                 return bridge.preview_nearby(item[2], args["index"], args["radius"], args["offset"])
         if args.get("acknowledged") is not True:
             raise ValueError("Review the data retention warning and confirm permission to share.")

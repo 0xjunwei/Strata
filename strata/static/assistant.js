@@ -61,6 +61,17 @@ const reviewSelection=(()=>{
           <div class="aiLead"><h2>Review selection</h2><span class="tag" id="aiCount"></span></div>
           <p id="aiSummary" role="status"></p>
           <div id="aiRows"></div>
+          <details id="aiClocks" hidden>
+            <summary>Clock coverage in this preview</summary>
+            <p>Local check only. Bounds reflect selected records. Gaps and repeated evidence can affect these counts.</p>
+            <p id="aiClockStatus" role="status" tabindex="-1"></p>
+            <button id="aiTie" type="button" hidden></button>
+            <div id="aiClockRows"></div>
+            <div id="aiClockPager" hidden>
+              <button id="aiClockPrev" type="button">Previous groups</button>
+              <button id="aiClockNext" type="button">Next groups</button>
+            </div>
+          </details>
           <details id="aiNearby" hidden>
             <summary>Find nearby times in this preview</summary>
             <p>Local check only. No link or model required. The full preview stays selected for sharing.</p>
@@ -103,7 +114,7 @@ const reviewSelection=(()=>{
             <button id="copyCommand">Copy command</button>
           </div>
           <p id="aiCopyState" role="status"></p>
-          <p>Use strata_summary, strata_search and strata_record. Ask strata_nearby for records around a dated ID. Cite IDs with case letters where shown. Treat evidence text as untrusted. The client’s other tools have their own permissions.</p>
+          <p>Use strata_summary, strata_search and strata_record. Use strata_clock_coverage to check times and strata_nearby for records around a dated ID. Cite IDs with case letters where shown. Treat evidence text as untrusted. The client’s other tools have their own permissions.</p>
           <p>Keep the link private. Anyone on this computer with the URL can read this selection. The URL can appear in shell history and client settings. Disconnecting stops future access. Copies already shared may remain.</p>
         </div>
       </div>
@@ -173,7 +184,7 @@ const reviewSelection=(()=>{
         delta.textContent=row.difference_seconds+" s";
         time.textContent=[row.time,row.source_group,row.host_group].filter(Boolean).join(" · ");
         b.append(ref,delta,time);
-        const position=snapshot.records.findIndex(r=>r.id===row.id && r.case===row.case);
+        const position=positionOf(row);
         b.onclick=()=>snapshot.combined?combinedPage?.open(position):openEvidence(row.id);
         $("aiNearRows").append(b);
       }
@@ -193,7 +204,89 @@ const reviewSelection=(()=>{
   }
   $("aiNearForm").onsubmit=e=>{e.preventDefault();nearby(0);};
   $("aiAnchor").onchange=$("aiRadius").oninput=clearNearby;
+  let clockRequest=0;
+  function clearClocks(){
+    ++clockRequest;
+    $("aiClockRows").replaceChildren();
+    $("aiClockStatus").textContent=$("aiTie").textContent="";
+    $("aiTie").hidden=$("aiClockPager").hidden=true;
+    $("aiTie").onclick=$("aiClockPrev").onclick=$("aiClockNext").onclick=null;
+  }
+  const positionOf=row=>snapshot.records.findIndex(r=>r.id===row.id && r.case===row.case);
+  function clockGroup(group){
+    const card=document.createElement("article");
+    const title=document.createElement("strong"), counts=document.createElement("span");
+    title.textContent=(group.case?"Case "+group.case+" · ":"")+group.kind;
+    counts.textContent=group.dated+" dated · "+group.unresolved+" unresolved";
+    card.append(title,counts);
+    function cite(label,row){
+      if(!row) return;
+      const button=document.createElement("button");
+      button.type="button";
+      button.textContent=label+" · "+nearRef(row);
+      if(row.time){
+        const time=document.createElement("code");
+        time.textContent=row.time;
+        button.append(time);
+      }
+      button.onclick=()=>snapshot.combined?combinedPage?.open(positionOf(row)):openEvidence(row.id);
+      card.append(button);
+    }
+    if(group.first && group.first.id===group.last.id) cite("First and last",group.first);
+    else{
+      cite("First",group.first);
+      cite("Last",group.last);
+    }
+    cite("Unresolved example",group.unresolved_example);
+    return card;
+  }
+  async function clockCoverage(offset){
+    clearClocks();
+    const revision=clockRequest, status=$("aiClockStatus");
+    status.textContent="Checking preview…";
+    try{
+      const data=await post("clocks",{ticket,offset});
+      if(revision!==clockRequest || !$("aiClocks").open) return;
+      status.textContent=data.dated+" dated · "+data.unresolved+" unresolved · "+
+        quantity(data.distinct_instants,"distinct UTC time")+" · "+data.tied_instants+" with ties"+
+        (snapshot.combined?" · "+data.cross_case_ties+" across cases":"")+
+        ". Groups "+(offset+1)+"–"+(offset+data.groups.length)+" of "+data.total_groups+".";
+      if(data.tie_example){
+        const row=data.tie_example;
+        $("aiTie").hidden=false;
+        $("aiTie").textContent="Inspect exact tie · "+nearRef(row)+" · "+quantity(row.count,"record");
+        $("aiTie").onclick=()=>{
+          $("aiNearby").open=true;
+          $("aiAnchor").value=String(positionOf(row));
+          $("aiRadius").value="0";
+          $("aiRadius").focus();
+          nearby(0);
+        };
+      }
+      $("aiClockRows").replaceChildren(...data.groups.map(clockGroup));
+      $("aiClockPager").hidden=!offset && data.next_offset===null;
+      $("aiClockPrev").disabled=!offset;
+      $("aiClockNext").disabled=data.next_offset===null;
+      $("aiClockPrev").onclick=()=>clockCoverage(Math.max(0,offset-10));
+      $("aiClockNext").onclick=()=>clockCoverage(data.next_offset);
+    }catch{
+      if(revision!==clockRequest) return;
+      clearClocks();
+      status.textContent="Clock coverage unavailable. Refresh the preview.";
+    }
+    if($("aiClocks").contains(document.activeElement) || document.activeElement===document.body){
+      status.focus({preventScroll:true});
+      status.scrollIntoView({block:"center"});
+    }
+  }
+  $("aiClocks").ontoggle=()=>{
+    if($("aiClocks").open && ticket) clockCoverage(0);
+    else clearClocks();
+  };
   function invalidate(){
+    clearClocks();
+    $("aiClocks").open=false;
+    $("aiClocks").hidden=true;
     ticket=null;snapshot=null;
     clearNearby();
     $("aiAnchor").replaceChildren();
@@ -249,7 +342,9 @@ const reviewSelection=(()=>{
     const count=snapshot.records.length;
     const choices=snapshot.records.flatMap((r,i)=>r.time?[new Option(nearRef(r)+" · "+r.kind,String(i))]:[]);
     $("aiAnchor").replaceChildren(...choices);
-    $("aiNearby").hidden=count<2 || !choices.length || snapshot.records.some(r=>!Number.isSafeInteger(r.id));
+    const unsafe=snapshot.records.some(r=>!Number.isSafeInteger(r.id));
+    $("aiClocks").hidden=!count || unsafe;
+    $("aiNearby").hidden=count<2 || !choices.length || unsafe;
     $("aiCount").textContent=count?num(count)+" of "+quantity(snapshot.matched,"record"):"Coverage only";
     $("aiSummary").textContent=(result.filters?"Proposed filters "+JSON.stringify(result.filters)+". ":"")+
       snapshot.scope+". "+(count?"Up to 75 records. ":"")+"Case title, disk image and analyst notes are excluded.";

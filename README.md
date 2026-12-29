@@ -1204,6 +1204,16 @@ The local `strata_search` tool can combine these optional arguments with existin
 | `inode` | Match a decimal inode string in approved filesystem details. Verify generation, volume and hard links. |
 | `memory_pid` | Match the primary numeric PID in approved memory details. Corroborate each lifetime independently. |
 
+### Check clock coverage in a preview
+
+Open **Clock coverage in this preview** from a timeline, finding or record preview. This local check uses only the selected records (up to 75). It needs no model or client and leaves the selection unchanged. Counts apply to this preview, even when the case inventory or timeline includes more records.
+
+Each case and artifact group links to its earliest and latest indexed UTC readings and an example of any unresolved records. Missing or invalid UTC readings stay outside time ranges. A group’s bounds can span gaps. Check source clocks, precision and conversion basis on the original records.
+
+**Inspect exact tie** shows other records at the same indexed instant. It selects the earliest tie across cases when available, otherwise the earliest tie in the preview. Equal times can reflect rounding or copies of the same evidence. They cannot establish order, identity or independent corroboration.
+
+An approved MCP client can call `strata_clock_coverage` with `{}` and page through groups in first appearance order with `offset` and `limit` (up to ten). Follow `next_offset` until null. Counts cover all preview records. A coverage-only selection contains no individual readings. Use the ID and any case letter from `tie_example` with `strata_nearby` and `radius_seconds` set to zero. The summary omits paths, hashes, locators, notes and parser details. Even masked times can reveal sensitive patterns. Check retention before connecting a client. Disconnecting or expiry after 15 minutes ends access but cannot recall data already shared.
+
 ### Find nearby times within a preview
 
 Open **Case timeline → Review with AI** or **Combined timeline → Preview masked page for MCP**. Expand **Find nearby times in this preview**. Choose a dated reference record and 0 to 86,400 whole seconds on either side, then choose **Find nearby**. Zero finds other records at the same indexed instant. Select a result to verify its source. This local check works without an AI link or provider. It leaves the full preview selected for sharing. Narrow the original timeline first if you want to share fewer records.
