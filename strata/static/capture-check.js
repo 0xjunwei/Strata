@@ -1,6 +1,6 @@
 "use strict";
 
-function captureCheckControls(role="Address",elfNotes=false,dumpThreads=false){
+function captureCheckControls(role="Address",coverage={}){
   if(!/\/view\/[\w-]+\/$/.test(location.pathname)) return "";
   const flat=role===null;
   return '<section class="captureCheck" aria-label="Capture verification">'+
@@ -25,16 +25,19 @@ function captureCheckControls(role="Address",elfNotes=false,dumpThreads=false){
     'depending on your selection. STRATA may reread mapped bytes to preserve that order.</p>'+
     '<p>Each mapped part gets its own SHA-256. Gaps stay unhashed. Limit 256 parts. '+
     'Protect hashes, especially for short ranges.</p></fieldset>')+
-    (elfNotes && !flat?'<div class="signalOpt"><label class="hashOpt"><input name="elfSignal" type="checkbox" '+
+    (coverage["PT_NOTE index SHA-256"] && !flat?'<div class="signalOpt"><label class="hashOpt"><input name="elfSignal" type="checkbox" '+
       'aria-describedby="signalHelp"> Review Linux signal note</label></div>'+
       '<p id="signalHelp">After a match, check CORE / NT_SIGINFO. The report can include a sensitive fault address.</p>'+
       '<div class="signalOpt"><label class="hashOpt"><input name="elfThreads" type="checkbox" '+
       'aria-describedby="threadHelp"> Review Linux thread notes</label></div>'+
       '<p id="threadHelp">Include thread IDs and signal fields in this report. Use only with a known Linux process core.</p>':"")+
-    (dumpThreads && !flat?'<div class="signalOpt"><label class="hashOpt"><input name="dumpThreads" type="checkbox" '+
+    (coverage["Minidump directory SHA-256"] && !flat?'<div class="signalOpt"><label class="hashOpt"><input name="dumpThreads" type="checkbox" '+
       'aria-describedby="dumpThreadHelp"> Review minidump threads</label></div>'+
       '<p id="dumpThreadHelp">Compare thread IDs with the exception and stack locations with the memory map. '+
       'Reports include IDs and addresses.</p>':"")+
+    (coverage["Mach-O command index SHA-256"] && !flat?'<div class="signalOpt"><label class="hashOpt">'+
+      '<input name="machThreads" type="checkbox" aria-describedby="machThreadHelp"> Review Mach-O thread commands</label></div>'+
+      '<p id="machThreadHelp">Check state types and sizes against the core architecture. Register values stay excluded.</p>':"")+
     '<div><button type="submit" name="run">Start verification</button>'+
     '<button type="button" name="cancel" hidden>Cancel</button>'+
     '<button type="button" name="clear">Clear</button></div>'+
@@ -92,8 +95,8 @@ function elfSignalResult(s){
     '<p>Program header indexes and file offsets start at zero.</p></details></section>';
 }
 
-function threadControls(){
-  return '<div class="threadTools"><label>Exact TID<input type="search" inputmode="numeric" maxlength="10" spellcheck="false"></label>'+
+function threadControls(label="Exact TID"){
+  return '<div class="threadTools"><label>'+esc(label)+'<input type="search" inputmode="numeric" maxlength="10" spellcheck="false"></label>'+
     '<label><input type="checkbox"> Flagged only</label></div>'+
     '<div class="threadNav"><span aria-live="polite"></span>'+
     '<button type="button" hidden>Previous</button><button type="button" hidden>Next</button></div>'+
@@ -145,6 +148,23 @@ function dumpThreadResult(t){
     '<h4>Minidump threads</h4>'+body+coverage+'</section>';
 }
 
+function machThreadResult(t){
+  if(!t) return "";
+  if(t.status==="Withheld") return '<p class="warning">Thread review withheld. Verify the capture and map first.</p>';
+  const stop=t.stopped_command!=null?'<code>Limit '+esc(t.limit)+' · Stopped at command '+esc(t.stopped_command)+
+    ' · File offset '+esc(t.stopped_offset)+'</code>':"";
+  const body=t.records?.length?'<p>'+esc(t.complete_commands)+' of '+esc(t.thread_commands)+' commands fully checked · '+
+    '<strong'+(t.flagged_commands?' class="threadFlag"':'')+'>'+esc(t.flagged_commands)+' flagged</strong></p>'+
+    '<p>Each row shows one state block. A flag stops that command’s review. Counts use 32-bit words.</p>'+
+    threadControls("Command index"):'<p class="warning">'+esc(t.status)+'. No rows shown.</p>';
+  return '<section class="dumpException threadReview" aria-label="Mach-O thread review">'+
+    '<h4>Mach-O thread commands <code>'+esc(t.architecture)+'</code></h4>'+body+
+    '<details><summary>Thread command coverage</summary><code>Thread commands '+esc(t.thread_commands)+'</code>'+stop+
+    '<code>Command index SHA-256 '+coverageValue(t.command_index_sha256)+'</code>'+
+    '<p>Command indexes and file offsets start at zero. An index is not a thread ID. '+
+    'These checks cannot establish register values, execution or crash cause.</p></details></section>';
+}
+
 function threadRows(rows,labels,values,citation){
   const cell=(value,i)=>'<span><small>'+labels[i]+'</small>'+esc(value??"—")+'</span>';
   const heading='<div class="threadHead" aria-hidden="true">'+labels.map(s=>'<span>'+s+'</span>').join("")+'</div>';
@@ -177,25 +197,40 @@ function dumpThreadRows(rows){
       ' · Descriptor offset '+esc(r.end_descriptor_offset)+'</code>':""));
 }
 
-function setupThreadReview(output,threads,dump){
+function machThreadRows(rows){
+  function flavor(r){
+    if(!r.flavor_name) return r.flavor;
+    const name=r.flavor_name.includes("EXCEPTION")?"Exception":r.flavor_name.includes("FLOAT")?"Float":"General";
+    return name+" ("+r.flavor+")";
+  }
+  return threadRows(rows,["Command","Header offset","State type","Words / expected"],
+    r=>[r.command_index,r.header_offset,flavor(r),r.words==null?null:r.words+" / "+(r.expected_words??"—")],r=>
+    '<code>'+esc(r.command_name)+' · File offset '+esc(r.command_offset)+' · '+esc(r.command_bytes)+' bytes</code>'+
+    (r.flavor_name?'<code>'+esc(r.flavor_name)+'</code>':"")+
+    (r.state_offset!=null?'<code>State offset '+esc(r.state_offset)+' · '+esc(r.state_bytes)+' bytes excluded</code>':
+      '<code>Stopped at offset '+esc(r.header_offset)+' · '+esc(r.remaining_bytes)+' bytes from here to command end</code>'));
+}
+
+function setupThreadReview(output,threads,render){
   if(!threads?.records?.length) return;
-  const panel=output.querySelector(".threadReview"), [tid,flags]=panel.querySelectorAll("input");
+  const panel=output.querySelector(".threadReview"), [filter,flags]=panel.querySelectorAll("input");
+  const field=render===machThreadRows?"command_index":"tid";
   const [prev,next]=panel.querySelectorAll("button"), size=10;
   let start=0;
   function show(offset){
-    const key=tid.value.trim();
-    const rows=threads.records.filter(r=>(!key || r.tid!=null && String(r.tid)===key) && (!flags.checked || r.review));
+    const key=filter.value.trim();
+    const rows=threads.records.filter(r=>(!key || r[field]!=null && String(r[field])===key) && (!flags.checked || r.review));
     start=offset;
     const end=Math.min(start+size,rows.length);
     panel.querySelector(".threadNav span").textContent=rows.length?(start+1)+"–"+end+" of "+rows.length:
-      dump?"No matching threads":"No matching notes";
+      render===machThreadRows?"No matching blocks":render===dumpThreadRows?"No matching threads":"No matching notes";
     prev.hidden=next.hidden=rows.length<=size;
     prev.disabled=start===0;
     next.disabled=end===rows.length;
-    panel.querySelector(".threadList").innerHTML=(dump?dumpThreadRows:elfThreadRows)(rows.slice(start,end));
+    panel.querySelector(".threadList").innerHTML=render(rows.slice(start,end));
   }
-  tid.onkeydown=e=>{if(e.key==="Enter") e.preventDefault();};
-  tid.oninput=flags.onchange=()=>show(0);
+  filter.onkeydown=e=>{if(e.key==="Enter") e.preventDefault();};
+  filter.oninput=flags.onchange=()=>show(0);
   prev.onclick=()=>{show(start-size); if(prev.disabled) next.focus();};
   next.onclick=()=>{show(start+size); if(next.disabled) prev.focus();};
   show(0);
@@ -222,7 +257,7 @@ function captureCheckResult(data,job){
       'Segment headers · '+esc(data.segment_check))+'</p>'+
     '<p>This check cannot establish acquisition completeness or case authenticity.</p>'+
     elfSignalResult(data.elf_signal)+elfThreadResult(data.elf_threads)+dumpThreadResult(data.minidump_threads)+
-    captureRangeResult(data.range)+
+    machThreadResult(data.mach_threads)+captureRangeResult(data.range)+
     '<div class="mapExports"><span>Export check</span>'+link("csv")+link("json")+'</div>'+
     (flat?'<p>Reports include the saved hash and omit file paths.</p>':
       '<p>Reports include hashes and any selected coordinates. The file path is omitted.</p>');
@@ -269,6 +304,7 @@ function setupCaptureCheck(){
     if(fields.elfSignal) fields.elfSignal.disabled=value;
     if(fields.elfThreads) fields.elfThreads.disabled=value;
     if(fields.dumpThreads) fields.dumpThreads.disabled=value;
+    if(fields.machThreads) fields.machThreads.disabled=value;
     busy=toggle.disabled=input.disabled=fields.run.disabled=fields.clear.disabled=fields.browse.disabled=value;
     fields.cancel.hidden=!value;
     fields.cancel.disabled=false;
@@ -315,6 +351,7 @@ function setupCaptureCheck(){
     if(fields.elfSignal?.checked) request.elf_signal=true;
     if(fields.elfThreads?.checked) request.elf_threads=true;
     if(fields.dumpThreads?.checked) request.minidump_threads=true;
+    if(fields.machThreads?.checked) request.mach_threads=true;
     if(fields.hashRange?.checked){
       try{
         const start=memoryNumber(fields.startByte.value), count=memoryNumber(fields.bytes.value);
@@ -349,13 +386,14 @@ function setupCaptureCheck(){
           (state.result.segments===null?"File size and SHA-256 matched.":"Capture and map matched."):state.result.result+".";
         const signal=state.result.elf_signal;
         if(signal) status.textContent+=signal.status==="Recorded"?" Signal fields available.":" Signal review · "+signal.status+".";
-        const threads=state.result.elf_threads || state.result.minidump_threads;
+        const threads=state.result.elf_threads || state.result.minidump_threads || state.result.mach_threads;
         if(threads) status.textContent+=" Thread review · "+threads.status+".";
         const coverage=state.result.range?.coverage;
         if(coverage) status.textContent+=" Range coverage · "+coverage+".";
         status.classList.toggle("warning",state.result.result!=="Matched" || !!coverage && coverage!=="Complete");
         output.innerHTML=captureCheckResult(state.result,job);
-        setupThreadReview(output,threads,!!state.result.minidump_threads);
+        setupThreadReview(output,threads,state.result.mach_threads?machThreadRows:
+          state.result.minidump_threads?dumpThreadRows:elfThreadRows);
         output.hidden=false;
       }else throw new Error("Incomplete");
     }catch(error){

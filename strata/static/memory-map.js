@@ -219,7 +219,8 @@ function memoryGapHTML(data){
       '</article>').join("");
 }
 
-function memoryMapControls(role,exception,elfNotes=false,dumpThreads=false){
+function memoryMapControls(coverage){
+  const role=coverage["Address role"], exception=coverage.ExceptionStream;
   const locate=exception?.status==="Recorded" && /^0x[0-9a-f]{1,16}$/.test(exception.address)?
     '<button type="button" data-map="0" data-exception="'+esc(exception.address)+'">Locate exception byte</button>':"";
   return '<section class="memoryMap"><button type="button" aria-expanded="false" data-map="0">Review segments</button>'+locate+
@@ -230,7 +231,7 @@ function memoryMapControls(role,exception,elfNotes=false,dumpThreads=false){
     '<label>Byte count<input name="count" maxlength="20" spellcheck="false" placeholder="1"></label>'+
     '<button type="submit">Locate</button></div><p>Leave the count blank for a single byte. Ends are inclusive.</p>'+
     '<output role="status"></output><section class="mapSelection" hidden aria-label="Range coverage"></section>'+
-    '</form><div hidden></div></section>'+captureCheckControls(role,elfNotes,dumpThreads);
+    '</form><div hidden></div></section>'+captureCheckControls(role,coverage);
 }
 
 function memoryNumber(raw){

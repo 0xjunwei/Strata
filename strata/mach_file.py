@@ -9,6 +9,10 @@ from . import core_file
 SEGMENT, NOTE = 0x19, 0x31
 COMMANDS = {SEGMENT: "LC_SEGMENT_64", NOTE: "LC_NOTE", 4: "LC_THREAD", 5: "LC_UNIXTHREAD"}
 MARKER = "Mach-O command index SHA-256"
+# XNU bsd/kern/kern_core.c writes the three x86 wrappers consecutively,
+# with no alignment gap after the floating-point state. Counts are 32-bit words.
+X86_WRAPPERS = {7: ("x86_THREAD_STATE", 44), 8: ("x86_FLOAT_STATE", 133), 9: ("x86_EXCEPTION_STATE", 6)}
+X86_PACKED_BYTES = 8 + sum(8 + count * 4 for _, count in X86_WRAPPERS.values())
 _KINDS = ("Mach-O header", *COMMANDS.values(), "Note data", "Segment data", "Unclassified")
 _FILTERS = {"all": _KINDS, "outside": tuple(k for k in _KINDS if k != "Segment data"),
             "commands": tuple(COMMANDS.values()), "notes": ("Note data",),
@@ -19,6 +23,19 @@ COLUMNS = ("kind", "file_offset", "file_end", "bytes", "command_index", "command
            "mapped_start", "mapped_end")
 SCOPE = ("File and virtual ends are inclusive. Only segment data has a virtual mapping. "
          "Thread state and note contents are excluded. Unclassified bytes have no established purpose.")
+
+
+def packed_thread(arch, code, width):
+    return arch == "x86_64" and code == 4 and width == X86_PACKED_BYTES
+
+
+def check_packed_headers(read, pos):
+    """Admit the 4-byte aligned XNU exception only for this exact header sequence."""
+    cursor = pos + 8
+    for flavor, (_, count) in X86_WRAPPERS.items():
+        if struct.unpack("<II", read(cursor, 8)) != (flavor, count):
+            raise ValueError("Unexpected packed Mach-O thread framing.")
+        cursor += 8 + count * 4
 
 
 class Command(NamedTuple):
@@ -83,8 +100,10 @@ def validate(db, sid, coverage, size, ranges):
     pos = MACH.size
     segments = iter(ranges)
     spans = []
+    arch = coverage["Layout"].split(" · ")[-1]
     for c in commands:
-        if (c.code not in COMMANDS or c.width < 16 or c.width % 8
+        if (c.code not in COMMANDS or c.width < 16
+                or (c.width % 8 and not packed_thread(arch, c.code, c.width))
                 or pos + c.width > min(size, MACH.size + MAX_COMMAND_BYTES)
                 or min(c.file, c.length, c.flags) < 0 or c.file + c.length > size):
             raise ValueError("Invalid Mach-O command bounds.")

@@ -291,8 +291,12 @@ def _mach(stream, size, check):
         if limit - pos < 8:
             raise ValueError("Missing Mach-O load command.")
         cmd, width = struct.unpack("<II", _read(stream, pos, 8))
-        if width < 8 or width % 8 or width > limit - pos:
+        if width < 8 or width > limit - pos:
             raise ValueError("Invalid Mach-O command size or alignment.")
+        if width % 8:
+            if not mach_file.packed_thread(arch, cmd, width):
+                raise ValueError("Invalid Mach-O command size or alignment.")
+            mach_file.check_packed_headers(lambda start, n: _read(stream, start, n), pos)
         file = backed = flags = 0
         if cmd == mach_file.SEGMENT:  # LC_SEGMENT_64
             if width != SEGMENT.size:
@@ -802,7 +806,11 @@ def _check_coordinates(regions, coverage, size):
         commands = len(regions)
         for r in regions:
             gap = r.header - end
-            if gap < 0 or gap % 8 or gap == 8 or r.size >= 1 << 64:
+            # Only a complete inventory can justify packed x86 LC_THREAD gaps.
+            # mach_file.validate reconstructs the exact intervening commands below.
+            packed = (name == "Mach-O core · x86_64" and mach_file.MARKER in coverage
+                      and gap >= mach_file.X86_PACKED_BYTES and gap % 8 == 4)
+            if gap < 0 or (gap % 8 and not packed) or gap == 8 or r.size >= 1 << 64:
                 raise ValueError("Inconsistent Mach-O command positions.")
             commands += int(gap > 0)
             end = r.header + SEGMENT.size

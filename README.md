@@ -735,7 +735,7 @@ The bitmap is limited to 16 MiB and 4096 runs including omitted runs. At least o
 
 ### Linux and macOS memory captures
 
-Only file-backed bytes are scanned. Header bytes, notes, padding outside segments and thread state are excluded. The scan never joins a banner across segments or fills gaps. Segment metadata describes declared coverage, even if the banner scan hits its limit. Unsupported flags, overlapping mappings, malformed tables and short data reject the import. Mach-O support allows ordinary, SG_HIGHVM and SG_NORELOC segments plus bounded opaque thread and note commands. Limits are 4,096 LiME ranges or Mach-O commands and a 16 MiB command table. Validate architecture, address role and acquisition scope separately.
+Only file-backed bytes are scanned. Header bytes, notes, padding outside segments and thread state are excluded. The scan never joins a banner across segments or fills gaps. Segment metadata describes declared coverage, even if the banner scan hits its limit. Unsupported flags, overlapping mappings, malformed tables and short data reject the import. Mach-O support allows ordinary, SG_HIGHVM and SG_NORELOC segments plus bounded thread and note commands. Thread-state payloads and note contents remain opaque. Limits are 4,096 LiME ranges or Mach-O commands and a 16 MiB command table. Validate architecture, address role and acquisition scope separately.
 
 For ELF32, virtual addresses run from 0x0 through 0xffffffff. A range may end at the last byte. Crossing the limit is rejected, including in a lookup. The reader supports program tables and stored segments within the first 4 GiB of the file. File offset queries remain independent of address width. Segment numbers count loads only. Use **Header offset** to find the original program header, including when a note comes first.
 
@@ -763,6 +763,22 @@ python -m strata memory-map ./mac.sqlite --mach-file notes
 - **Commands** lists zero-based command indexes and decimal offsets. Follow an `LC_NOTE` reference to **Note data** for its file range. An empty note has a command row only. STRATA excludes note contents, owner strings, segment names and thread states from the index.
 - **Segment data** (`loads`) alone has virtual addresses. With `SG_HIGHVM`, stored bytes occupy the high end of the segment. All ends are inclusive. A thread command or an executable permission alone cannot establish execution.
 - CSV and JSON cover every matching page. Use the capture, map and command index hashes to compare results. The command digest covers structural fields only. **Verify capture** checks the original file and compares its structure with the saved index. Older cases stay unchanged. Import into a new case to add missing command coverage.
+
+### Check Mach-O thread commands
+
+With an indexed arm64 or x86_64 core, open **Evidence coverage → Memory observations → Verify capture…**. Select a local copy, choose **Review Mach-O thread commands** and start verification. Use a new case for an older import without the command index.
+
+```sh
+python -m strata verify-memory ./mac.sqlite ./process.core --mach-threads
+python -m strata verify-memory ./mac.sqlite ./process.core --mach-threads --format csv
+```
+
+- After file size, SHA-256 and map verification, STRATA reads the [state headers](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h) in `LC_THREAD` and `LC_UNIXTHREAD`. A command may contain several state blocks. **Command index** filters by the zero-based position in the full load-command table. It cannot identify a thread or establish execution.
+- Compare recorded and expected counts in 32-bit words. STRATA checks [arm64](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/arm/thread_status.h) general and exception blocks and [x86_64](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/i386/thread_status.h) general, floating-point and exception blocks, including x86 wrappers. A size match says nothing about the validity of the register values. STRATA skips the payloads.
+- **Flagged only** shows where a check stopped. Unknown types, zero or inconsistent counts, overlong blocks and trailing bytes stop that command. Review continues at the next command. Expand the row for decimal file offsets. Exceeding 4,096 blocks withholds all rows and reports the stopping point.
+- At import, the reader normally requires command sizes divisible by eight. For the [XNU x86_64 core writer](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_core.c), it also accepts a packed 764-byte `LC_THREAD` only after checking the three outer wrapper headers in order, with counts of 44, 133 and 6 words. It stores no state values.
+
+**Thread command coverage** shows the structural index hash. The full capture hash covers the actual bytes. JSON uses `mach_threads.records`. CSV separates `Mach-O block` rows from range hashes. Both exports include every reviewed row regardless of filtering. The review adds nothing to the saved case, timeline, findings or AI preview.
 
 ### Account for the bytes in an ELF core
 

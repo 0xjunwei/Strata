@@ -119,6 +119,24 @@ def mach_commands(cpu=0x0100000C):
     return (header+commands).ljust(400, b"\0")+b"OMIT_NOTE".ljust(112, b"\0")+raw[512:]
 
 
+def mach_states(cpu=0x0100000C, *, commands=None):
+    """A synthetic core with thread commands between two segment commands."""
+    import struct
+
+    if commands is None:
+        flavors = ((6, 68), (7, 4)) if cpu == 0x0100000C else ((7, 44), (8, 133), (9, 6))
+        blocks = b"".join(struct.pack("<II", k, n) + b"OMIT_REGISTERS".ljust(n*4, b"\0") for k, n in flavors)
+        commands = [struct.pack("<II", 4, 8+len(blocks)) + blocks]
+    raw = core(cpu)
+    table = bytearray(raw[32:248])
+    delta = sum(map(len, commands))
+    for pos in (72, 144):
+        file, = struct.unpack_from("<Q", table, pos + 40)
+        struct.pack_into("<Q", table, pos + 40, file + delta)
+    header = struct.pack("<8I", 0xFEEDFACF, cpu, 0, 4, 3+len(commands), 216+delta, 0, 0)
+    return header + table[:72] + b"".join(commands) + table[72:] + raw[248:]
+
+
 def signal_note(bits=64, *, number=11, code=2, address=None):
     """One Linux CORE/NT_SIGINFO entry. Other union bytes stay out of reports."""
     import struct
