@@ -649,6 +649,23 @@ test("profile event labels escape stored text and retain code zero and exact rec
   assert.equal(page.profileEventLabels({...details, Category:"Service"}).length,0);
 });
 
+test("Windows physical page runs preserve descriptor offsets, page zero and gaps", () => {
+  const map={file_size:"16384",coverage:{"Address role":"Physical address",Layout:"Windows complete dump · x64"},
+    segments:[{segment:1,header_offset:"152",address_start:"0x0",address_end:"0xfff",file_offset:"8192",
+      file_bytes:"4096",mapped_start:"0x0",base_page:"0",page_count:"1"},
+      {segment:2,header_offset:"168",address_start:"0x3000",address_end:"0x3fff",file_offset:"12288",
+      file_bytes:"4096",mapped_start:"0x3000",base_page:"3",page_count:"1"}]};
+  const [first,gap,last]=page.memoryRange(map,"address","0xfff","8194").parts;
+  assert.equal(first.base_page,"0");
+  assert.equal(gap.base_page,null);
+  assert.equal(gap.file_offset,null);
+  assert.equal(last.header_offset,"168");
+  assert.equal(last.file_offset,"12288");
+  assert.equal(page.dumpRunLines(gap),"");
+  assert.match(page.dumpRunLines(first),/base page 0/);
+  assert.doesNotMatch(page.dumpRunLines({...last,page_count:"<bad>"}),/<bad>/);
+});
+
 test("ELF load citations keep slot zero, exact alignment and an unmapped p_offset separate", () => {
   const map={file_size:"8192",coverage:{Layout:"ELF64 core · x86_64","ELF table offset":"64"},segments:[
     {segment:1,program_header_index:0,header_offset:"64",address_start:"0x1000",address_end:"0x1fff",

@@ -40,7 +40,7 @@ class _RangeHashes:
         stats = span["selection"]
         coverage = ("Complete" if stats["file_backed_bytes"] == stats["requested_bytes"] else
                     "Partial" if int(stats["file_backed_bytes"]) else "No mapped bytes")
-        offset_kind = "Descriptor offset" if "Directory entry offset" in data["coverage"] else "Header offset"
+        offset_kind = memory_layout.offset_kind(data["coverage"]).capitalize() + " offset"
         self.report = dict(**stats, address_role=data["coverage"]["Address role"], offset_kind=offset_kind,
                            coverage=coverage, parts=parts)
         self.whole = None

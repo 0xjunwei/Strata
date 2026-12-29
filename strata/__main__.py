@@ -80,7 +80,7 @@ def main():
                              "read only the main database (main). Recovery uses private copies.")
     ingest.add_argument("--shadow", help="Import one in-volume shadow store by UUID using libvshadow-python")
     ingest.add_argument("--memory-os", choices=("windows", "linux", "macos"),
-                        help="Capture platform for --format memory. Windows (default) maps minidump ranges "
+                        help="Capture platform for --format memory. Windows (default) maps minidumps and x64 type 1 complete dumps "
                              "or scans flat RAM and logs for firewall text. "
                              "Scan flat RAM, Linux LiME v1, ELF32 or ELF64 cores or macOS Mach-O cores for kernel banners.")
     ingest.add_argument("--volatility", action="store_true",

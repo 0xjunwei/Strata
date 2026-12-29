@@ -46,7 +46,7 @@ function captureRangeResult(range){
     line(axis,range.start,range.end)+whole+'<p>Parts in selection order. End positions are inclusive.</p>'+
     range.parts.map(p=>'<article><strong>'+esc(p.status)+'</strong> · '+esc(p.bytes)+(p.bytes==="1"?" byte":" bytes")+
       (p.segment?'<p>Segment '+esc(p.segment)+' · '+esc(range.offset_kind)+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+
-      line(range.address_role,p.address_start,p.address_end)+line("File offset",p.file_offset,p.file_end)+
+      dumpRunLines(p)+line(range.address_role,p.address_start,p.address_end)+line("File offset",p.file_offset,p.file_end)+
       (p.part_sha256?'<code>Part SHA-256 '+coverageValue(p.part_sha256)+'</code>':'<p>No hash</p>')+
       '</article>').join("")+'</section>';
 }

@@ -154,7 +154,7 @@ function selectCapture(){
   const windows=captureOS()==="windows", linux=captureOS()==="linux";
   const layout=inspected?.layout;
   firewall.reset(windows && !layout);
-  $("captureHelp").textContent=windows?"Map minidump ranges or scan flat RAM and logs for Windows Firewall text.":
+  $("captureHelp").textContent=windows?"Map minidumps and x64 type 1 complete dumps, or scan flat RAM and logs for Windows Firewall text.":
     "Scan flat RAM for "+(linux?"Linux":"Darwin")+" kernel banners without symbols. Matches are undated. Cached copies can differ from the active kernel.";
   $("volHint").textContent=(windows?"For flat RAM only. Leave off for firewall logs.":
     "Also review "+(linux?"Linux tasks":"macOS processes")+" and kernel modules. Requires a supported capture layer. "+(linux?"Check the kernel build.":"Apple silicon support is unverified."))+
@@ -165,7 +165,9 @@ function selectCapture(){
     const reported=info?.status==="Recorded"?
       "Reported "+info.architecture+" · OS "+info.major+"."+info.minor+" build "+info.build+". ":
       info?"System info unavailable ("+info.status.toLowerCase()+"). ":"";
-    const scope=windows?reported+"No payload scan or timeline events.":
+    const physical=layout["Dump signature"]==="PAGEDU64"?
+      layout["Physical pages"]+" physical pages. Gaps are unknown. ":"";
+    const scope=windows?physical+reported+"No payload scan or timeline events.":
       "Scan each segment separately for undated kernel banners.";
     $("captureHelp").textContent=layout.Layout+" · "+layout.Segments+" segments · "+
       layout["File-backed bytes"]+" file-backed bytes. "+
@@ -239,7 +241,7 @@ function clearSelection(){
   $("sourceName").textContent=kind==="image"?"Choose a disk image":
     kind==="memory"?"Choose a memory capture or firewall log":"Choose a folder";
   $("sourceHint").textContent=kind==="image"?"E01, raw (.dd, .img, .raw), VMDK or ZIP":
-    kind==="memory"?"Flat RAM, minidump, LiME v1, ELF32 or ELF64 core, Mach-O core or pfirewall.log":"Extracted artifacts or packet captures";
+    kind==="memory"?"Flat RAM, minidump, x64 complete dump, LiME v1, ELF32 or ELF64 core, Mach-O core or pfirewall.log":"Extracted artifacts or packet captures";
   $("chooseText").textContent="Browse…";
   $("choose").removeAttribute("title");
   buttons();

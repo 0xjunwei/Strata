@@ -1,4 +1,4 @@
-"""File-backed ranges for Windows minidumps, Linux LiME v1, ELF and Mach-O cores."""
+"""File-backed ranges for Windows memory dumps, Linux LiME v1, ELF and Mach-O cores."""
 import csv
 import hashlib
 from dataclasses import dataclass
@@ -391,6 +391,79 @@ def _minidump(stream, size, check):
                     entry, pos, count, version, timestamp, flags, table, info)
 
 
+# Conventional AMD64 DUMP_HEADER64. Match the descriptor bounds in
+# QEMU include/qemu/win_dump_defs.h and the type 1 run order in Volatility 3.
+DUMP_NAME = "Windows complete dump · x64"
+_DUMP_HEADER = 8192
+_PAGE_BYTES = 4096
+_RUNS = 0x98
+_RUN_SIZE = 16
+_MAX_RUNS = (0x348 - _RUNS) // _RUN_SIZE  # ContextRecord begins at 0x348.
+_RUN_FIELDS = ("base_page", "page_count")
+
+
+@dataclass(frozen=True)
+class PhysicalRun(Range):
+    def row(self):
+        return {**super().row(), "base_page": str(self.base // _PAGE_BYTES),
+                "page_count": str(self.length // _PAGE_BYTES)}
+
+
+@dataclass(frozen=True)
+class CompleteDump(Layout):
+    def summary(self):
+        return {**super().summary(), "Dump signature": "PAGEDU64", "Machine type": "0x8664",
+                "Dump type": 1, "Header bytes": _DUMP_HEADER, "Page bytes": _PAGE_BYTES,
+                "Physical pages": str((self.size - _DUMP_HEADER) // _PAGE_BYTES),
+                "Required dump space": str(self.size), "Run table offset": str(_RUNS),
+                "Run descriptor bytes": _RUN_SIZE, "Writer status": "0x00000000"}
+
+
+def _check_dump(ranges, size):
+    cursor = _DUMP_HEADER
+    end = 0
+    if not 1 <= len(ranges) <= _MAX_RUNS:
+        raise ValueError("Invalid Windows crash dump run count.")
+    for index, r in enumerate(ranges):
+        if (r.header != _RUNS + _RUN_SIZE * index or r.file != cursor or r.base < end
+                or not r.length or r.length != r.size or r.length % _PAGE_BYTES or r.base % _PAGE_BYTES
+                or r.base + r.size > 1 << 64):
+            raise ValueError("Inconsistent Windows crash dump physical range or descriptor.")
+        end = r.base + r.size
+        cursor += r.length
+    if cursor != size:
+        raise ValueError("Windows crash dump runs disagree with the captured page count.")
+
+
+def _complete_dump(stream, size, check):
+    # Read numeric metadata only. Skip the register context, comments, pointers and page contents.
+    check()
+    if size < _DUMP_HEADER:
+        raise ValueError("Incomplete Windows crash dump header. Expected 8192 bytes for x64.")
+    machine, = struct.unpack("<I", _read(stream, 0x30, 4))
+    kind, required = struct.unpack("<I4xQ", _read(stream, 0xf98, 16))
+    if machine != 0x8664 or kind != 1:
+        raise ValueError("Unsupported Windows crash dump. Only conventional x64 type 1 dumps are mapped.")
+    if _read(stream, 0x1048, 4) != bytes(4):
+        raise ValueError("Windows crash dump writer status is nonzero. Verify the original capture.")
+    count, pages = struct.unpack("<I4xQ", _read(stream, 0x88, 16))
+    if not 1 <= count <= _MAX_RUNS or not pages:
+        raise ValueError("Invalid Windows crash dump run or page count.")
+    if required != size or size != _DUMP_HEADER + pages * _PAGE_BYTES:
+        raise ValueError("Windows crash dump size mismatch. Truncated or extended dumps are unsupported.")
+    regions = []
+    cursor = _DUMP_HEADER
+    for i in range(count):
+        check()
+        pos = _RUNS + _RUN_SIZE * i
+        page, length = struct.unpack("<QQ", _read(stream, pos, _RUN_SIZE))
+        length *= _PAGE_BYTES
+        regions.append(PhysicalRun(i+1, pos, cursor, length, page * _PAGE_BYTES, length))
+        cursor += length
+    _check_dump(regions, size)
+    return CompleteDump("windows", DUMP_NAME, "Physical address", tuple(regions), size)
+
+
 # Input signatures, independent of the platform selected by the examiner.
 # Matching one prevents a flat scan. Failing to match does not prove flat RAM.
 _ARCHIVES = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ", b"PK\x03\x04", b"PK\x05\x06",
@@ -409,7 +482,9 @@ def inspect(stream, check=lambda: None):
     header = stream.read(8)
     if not header:
         raise ValueError("Choose a nonempty flat RAM file, supported memory capture or firewall log.")
-    if header in (b"PAGEDUMP", b"PAGEDU64"):
+    if header == b"PAGEDU64":
+        return _complete_dump(stream, stream.seek(0, 2), check)
+    if header == b"PAGEDUMP":
         raise ValueError("Windows crash dump signature detected. This layout is unsupported. "
                          "Choose a supported minidump or uncompressed flat RAM.")
     if header.startswith(_ARCHIVES):
@@ -484,6 +559,8 @@ def _stored_range(raw, index, size, name, *, mach=False):
         if max(protections) >= 1 << 32:
             raise ValueError("Invalid Mach-O protection value in segment map.")
     region = Range(index, header, file, length, base, last - base + 1, high, physical, permissions, protections)
+    if name == DUMP_NAME:
+        region = PhysicalRun(index, header, file, length, base, last - base + 1)
     if name in ELF_LAYOUTS and any(k in row for k in _ELF_LOAD_FIELDS):
         slot = row.get("program_header_index")
         if type(slot) is not int or not 0 <= slot < LIMIT:
@@ -666,8 +743,8 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None):
     source, digest, size, report = source_row
     coverage = unique_metadata(report) or {}
     name = coverage.get("Layout")
-    role = "Physical address" if name == "LiME v1" else "Virtual address"
-    if (name not in ("LiME v1", "Mach-O core · arm64", "Mach-O core · x86_64",
+    role = "Physical address" if name in ("LiME v1", DUMP_NAME) else "Virtual address"
+    if (name not in ("LiME v1", DUMP_NAME, "Mach-O core · arm64", "Mach-O core · x86_64",
                      *ELF_LAYOUTS,
                      "Minidump · MemoryListStream", "Minidump · Memory64ListStream")
             or not isinstance(source, str) or coverage.get("Address role") != role
@@ -700,7 +777,13 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None):
     _disjoint((r.base, r.size) for r in regions)
     _disjoint((r.file, r.length) for r in regions if r.length)
     _validate_system_info(coverage, regions, size)
-    summary = Layout("", name, role, tuple(regions), size).summary()
+    if name == DUMP_NAME:
+        _check_dump(regions, size)
+        if coverage.get("Platform selected") != "Windows" or coverage.get("Map checksum version") != 1:
+            raise ValueError("Incomplete Windows crash dump metadata.")
+        summary = CompleteDump("windows", name, role, tuple(regions), size).summary()
+    else:
+        summary = Layout("", name, role, tuple(regions), size).summary()
     if any(type(coverage.get(k)) is not type(v) or coverage[k] != v for k, v in summary.items()):
         raise ValueError("Inconsistent memory coverage. Verify the case.")
     coverage.update(_check_index(db, sid, source, digest, size, coverage, regions))
@@ -812,6 +895,8 @@ def export(db, fmt):
         fields += _MACH_FIELDS
     if "program_header_index" in data["segments"][0]:
         fields += _ELF_LOAD_FIELDS
+    if "base_page" in data["segments"][0]:
+        fields += _RUN_FIELDS
     writer.writerow(["source", "sha256", "file_size", "layout", "address_role", *fields, "coverage_json"])
     report = data["coverage"]
     context = [data["source"], data["sha256"], data["file_size"], report["Layout"], report["Address role"]]
@@ -848,6 +933,8 @@ def _parts(rows, address, size, start, stop):
 
     if "program_header_index" in rows[0]:
         keys += _ELF_LOAD_FIELDS
+    if "base_page" in rows[0]:
+        keys += _RUN_FIELDS
 
     def part(lo, hi, status, row=None):
         count = hi - lo
@@ -995,6 +1082,11 @@ def _gaps(rows):
         previous, end = row, hi
 
 
+def offset_kind(coverage):
+    name = coverage["Layout"]
+    return "descriptor" if name == DUMP_NAME or name.startswith("Minidump") else "header"
+
+
 def gaps(db, args, *, full=False):
     """Review only the span of declared addresses, without reading capture bytes."""
     scope = args.get("scope")
@@ -1012,7 +1104,7 @@ def gaps(db, args, *, full=False):
     if offset and (offset % GAP_PAGE or offset >= len(matched)):
         raise ValueError("Invalid gap page.")
     return dict(source=data["source"], sha256=data["sha256"], file_size=data["file_size"],
-                coverage=coverage, offset_kind="descriptor" if coverage["Layout"].startswith("Minidump") else "header",
+                coverage=coverage, offset_kind=offset_kind(coverage),
                 scope=scope, total=len(matched), total_bytes=str(sum(int(r["bytes"]) for r in matched)),
                 offset=offset, intervals=matched if full else matched[offset:offset+GAP_PAGE])
 
