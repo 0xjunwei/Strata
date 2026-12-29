@@ -46,6 +46,9 @@
   color:#294a67;line-height:1.55;font-size:13px;overflow-wrap:anywhere}
 #sourceMatchSummary strong {display:block;font-size:14px;color:#14385b}
 #sourceMatchSummary p {margin:4px 0 0}
+.mergeClock {display:block;margin-top:7px;padding:7px 10px;background:#eff5fb;color:#294a67;
+  border-left:3px solid #547797;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.mergeClock span {display:block;font-size:12px}
 .mergeShared {display:block;width:fit-content;max-width:100%;margin-top:6px;padding:3px 7px;border-radius:4px;
   font-size:12px;line-height:1.5;font-weight:600;color:#72460e;background:#fff2dc;overflow-wrap:anywhere}
 #combinedRows h2 {margin:12px 0 0;padding:8px 13px;background:var(--soft);font-weight:590;letter-spacing:normal;font-size:13px;color:#364e64;border-radius:6px}

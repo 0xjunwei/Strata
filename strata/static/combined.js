@@ -46,11 +46,12 @@
             <label class="sourceMatchChoice">Source SHA-256<select name="source_match" aria-describedby="sourceMatchHelp">
               <option value="">No comparison</option>
               <option value="mark">Mark shared hashes</option>
+              <option value="clocks">Transcript clock differences</option>
               <option value="shared">Shared hashes only</option>
             </select></label>
             <label>Details contain<input name="detail" spellcheck="false" placeholder="Hash, URL or logon ID"></label>
           </div>
-          <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept.</p>
+          <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept. For clock differences, compare up to 25,000 PowerShell transcript rows.</p>
           <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. Search details to compare a value across sources.</p>
         </details>
         <div class="mergeRun">
@@ -281,6 +282,16 @@
   function overlapSummary(match){
     const box=$("sourceMatchSummary");
     if(!match) return;
+    if(match.clocks){
+      const c=match.clocks;
+      box.innerHTML='<strong>Transcript clock differences · '+num(c.differing_markers)+' of '+num(c.shared_markers)+
+        ' shared markers</strong><span>'+num(match.checked)+' filtered rows · '+num(c.differing_rows)+' with differences · '+
+        num(match.unavailable)+' without a usable hash · '+num(c.skipped_rows)+' with unverified marker fields</span>'+
+        '<p>Both readings must pass the filters. Clear UTC bounds to include undated markers. '+
+        'Same UTC with a different basis is included. A difference cannot establish the correct clock or host.</p>';
+      box.hidden=false;
+      return;
+    }
     const count=match.shared_hashes;
     box.innerHTML='<strong>'+num(count)+(count===1?" shared source hash":" shared source hashes")+'</strong>'+
       '<span>'+num(match.checked)+' checked · '+num(match.shared_records)+' with a shared source hash · '+
@@ -291,6 +302,15 @@
   }
   function sourceLabel(row){
     if(!row.source_hash_status) return "";
+    if(row.clock_peers){
+      return row.clock_peers.map(peer=>{
+        const letter=String.fromCharCode(65+peer.case_index);
+        const label="Case "+letter+" · R"+peer.id+(peer.count>1?" (first of "+peer.count+")":"");
+        const value=[peer.utc || "Undated",peer.status,peer.zone,peer.offset,peer.database].filter(Boolean);
+        return '<span class="mergeClock"><strong>'+esc(peer.difference)+'</strong>'+esc(label)+
+          '<span>'+value.map(esc).join(" · ")+'</span></span>';
+      }).join("");
+    }
     const peers=row.source_hash_peer_indexes;
     if(peers.length){
       const letters=peers.map(i=>String.fromCharCode(65+i)).join(", ");
@@ -407,7 +427,8 @@
       const count=data.records.length;
       overlapSummary(data.source_match);
       if(!count){
-        status.textContent=data.source_match?.mode==="shared"?
+        status.textContent=data.source_match?.clocks?
+          "No differing interpretations of shared transcript markers in this selection.":data.source_match?.mode==="shared"?
           "No shared source hashes in the filtered selection.":data.scope==="findings"?
           "No findings match. Save records in each case or broaden the filters.":"No records match. Try a wider period or fewer filters.";
         controls.open=true;

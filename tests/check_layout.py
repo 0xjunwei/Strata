@@ -2144,6 +2144,72 @@ class WorkbenchLayout(unittest.TestCase):
                 field = row.locator("dt").get_by_text("USN", exact=True).locator("../..")
                 self.assertEqual(field.locator("dd").inner_text(), str(self.usn))
 
+    def test_combined_transcript_interpretations(self):
+        from tests.test_transcript_zones import FILENAME, ZONE, transitions
+
+        folder = self.case_file.parent / "transcripts"
+        folder.mkdir()
+        (folder / FILENAME).write_bytes(transitions())
+        zoned, fixed = [folder.with_suffix(s) for s in (".zoned.sqlite", ".fixed.sqlite")]
+        case.build(folder, zoned, title="Regional clock", transcript_zone=ZONE)
+        case.build(folder, fixed, title="Fixed clock", transcript_offset="-05:00")
+        url = self.base + self.app.register(zoned)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                errors, remote = [], []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+
+                def offline(route):
+                    if route.request.url.startswith(self.base):
+                        route.continue_()
+                    else:
+                        remote.append(route.request.resource_type)
+                        route.abort()
+
+                page.route("**/*", offline)
+                page.set_default_timeout(9500)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.press("#combinedRecent+.ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                page.fill("#combinedPath", str(fixed))
+                page.press("#combinedAdd", "Enter")
+                page.press("#combinedMore summary", "Enter")
+                choice = page.locator("#combinedMore [name=source_match]+.ftChoice")
+                choice.press("Enter")
+                page.keyboard.press("t")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("[name=source_match]"), "clocks")
+                page.press("#combinedRun:enabled", "Enter")
+                box = page.locator("#sourceMatchSummary")
+                box.wait_for()
+                self.assertIn("6 of 6 shared markers", box.inner_text())
+                rows = page.locator("#combinedRows details")
+                self.assertEqual(rows.count(), 12)
+                self.assertIn("Same UTC, different basis", rows.first.inner_text())
+                self.assertIn("Case B · R1", rows.first.inner_text())
+                self.assertIn("UTC differs", page.locator("#combinedRows").inner_text())
+                self.assertIn("Dated and undated", rows.last.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.last.locator("summary").press("Enter")
+                rows.last.locator(".mergeEvidence").wait_for()
+                for value in ("UTC candidates", "05:30:00", "06:30:00", "Session offset", "SHA-256"):
+                    self.assertIn(value, rows.last.inner_text())
+                self.assertTrue(rows.last.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("Json", "Csv"):
+                    with page.expect_download() as event:
+                        page.press("#combined"+fmt, "Enter")
+                    data = event.value.path().read_bytes()
+                    self.assertIn(b"clock_peers", data)
+                    self.assertNotIn(b"DO-NOT-RETAIN", data)
+                page.press("#combinedControls > summary", "Enter")
+                page.press("#combinedClear", "Enter")
+                self.assertTrue(box.is_hidden())
+                self.assertEqual(rows.count(), 0)
+                self.assertFalse(errors)
+                self.assertFalse(remote)
+
     def test_combined_hash_review(self):
         for width in (320, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:

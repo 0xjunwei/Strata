@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__, case, instants, notebook, report, review, timeline
+from . import transcript_comparison, transcripts
 from .manager import readonly
 
 
@@ -37,7 +38,7 @@ _CHANGED = "The selection changed. Run the combined timeline again before contin
 def _options(args):
     if not isinstance(args, dict) or set(args) - FILTERS - {"offset", "scope", "reviewed", "source_match"}:
         raise ValueError("Unknown combined timeline option.")
-    if "source_match" in args and args["source_match"] not in ("mark", "shared"):
+    if "source_match" in args and args["source_match"] not in ("mark", "shared", "clocks"):
         raise ValueError("Choose whether to mark or restrict results to shared source hashes.")
     scope = args.get("scope", "events")
     if scope not in ("events", "findings"):
@@ -56,6 +57,10 @@ def _options(args):
             if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?", value):
                 raise ValueError("Use a UTC date and time to whole seconds.")
             filters[key] = timeline._second(value)
+    if args.get("source_match") == "clocks":
+        if filters.get("kind", transcripts.KIND) != transcripts.KIND or filters.get("activity", "transcript") != "transcript":
+            raise ValueError("Choose PowerShell transcripts or clear the artifact and activity filters.")
+        filters["kind"] = transcripts.KIND
     return scope, offset, filters
 
 
@@ -82,29 +87,33 @@ class _SourceMatches:
     def __init__(self, mode):
         self.mode = mode
         self.groups = {}
+        self.clocks = transcript_comparison.Comparison() if mode == "clocks" else None
         self.total = self.missing = 0
 
     def include(self, db, tables, params, index, saved):
-        # Reuse the same timeline joins and conditions without sorting or projecting
-        # any paths, raw metadata, analyst notes or nonmatching source inventory.
+        # Reuse timeline conditions. Only the opt-in transcript mode reads bounded clock metadata.
+        extra = transcript_comparison.PROJECTION if self.clocks else ""
         query = """SELECT e.id AS id, CASE WHEN typeof(s.sha256)='text'
-                   AND length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END AS digest""" + tables
+                   AND length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END AS digest""" + extra + tables
         if saved is not None:
             if not saved:
                 return
             slots = ",".join("?" for _ in saved)
             query = f"SELECT * FROM ({query}) WHERE id IN ({slots})"
             params = [*params, *saved]
-        remaining = HASH_REVIEW_LIMIT - self.total
-        for _, value in db.execute(query + " LIMIT ?", [*params, remaining + 1]):
-            if self.total == HASH_REVIEW_LIMIT:
-                raise ValueError(f"Source comparison supports up to {HASH_REVIEW_LIMIT:,} matching records. "
+        limit = transcript_comparison.LIMIT if self.clocks else HASH_REVIEW_LIMIT
+        remaining = limit - self.total
+        for row in db.execute(query + " LIMIT ?", [*params, remaining + 1]):
+            if self.total == limit:
+                raise ValueError(f"Source comparison supports up to {limit:,} matching records. "
                                  "Narrow the filters or turn off source comparison.")
             self.total += 1
-            digest = _digest(value)
+            digest = _digest(row[1])
             if digest is None:
                 self.missing += 1
                 continue
+            if self.clocks:
+                self.clocks.add(index, row[0], digest, row[2:])
             # One bit per selected case, regardless of repeated rows or multiple sources.
             group = self.groups.setdefault(digest, [0, 0])
             group[0] |= 1 << index
@@ -116,8 +125,11 @@ class _SourceMatches:
             if mask.bit_count() > 1:
                 shared += 1
                 records += count
-        return dict(mode=self.mode, checked=self.total, unavailable=self.missing,
-                    shared_hashes=shared, shared_records=records, limits=_HASH_LIMITS)
+        summary = dict(mode=self.mode, checked=self.total, unavailable=self.missing,
+                       shared_hashes=shared, shared_records=records, limits=_HASH_LIMITS)
+        if self.clocks:
+            summary["clocks"] = self.clocks.finish()
+        return summary
 
     def peers(self, value, index):
         digest = _digest(value)
@@ -172,7 +184,16 @@ def _selection(paths, args, book):
 
 def _stream(db, filters, index, saved, limit, matches):
     select, _, params, _ = timeline._filter(db, filters)
-    if saved is not None:
+    if matches and matches.clocks:
+        # Membership was computed after all filters, including saved findings. Exclude
+        # skipped rows in SQLite before loading any oversized details for display.
+        links = matches.clocks.links
+        if not links:
+            return
+        db.create_function("compared_marker", 1, lambda key: (index, key) in links, deterministic=True)
+        tick = instants.order(db, "time")
+        select = f"SELECT * FROM ({select}) WHERE compared_marker(id) ORDER BY time IS NULL, {tick}, id"
+    elif saved is not None:
         if not saved:
             return
         slots = ",".join("?" for _ in saved)
@@ -215,6 +236,8 @@ def _rows(context, paths, stamps, notes, filters, matches, *, limit=None, offset
                 result["source_hash_status"] = ("Unavailable" if peers is None else
                                                 "Shared" if peers else "No other case match")
                 result["source_hash_peer_indexes"] = peers or []
+                if matches.clocks:
+                    result["clock_peers"] = matches.clocks.links[i, key]
             if context["scope"] == "findings":
                 result.update(notes[i][key])
             yield result
@@ -292,6 +315,8 @@ def _csv(context, rows):
     fields = ("case_index", "case_title", *timeline.FIELDS)
     if "source_match" in context:
         fields += ("source_hash_status", "source_hash_peer_indexes")
+        if "clocks" in context["source_match"]:
+            fields += ("clock_peers",)
     if context["scope"] == "findings":
         fields += ("note", "saved_utc")
     out = io.StringIO(newline="")
@@ -301,6 +326,8 @@ def _csv(context, rows):
     for row in rows:
         if "source_match" in context:
             row["source_hash_peer_indexes"] = json.dumps(row["source_hash_peer_indexes"])
+            if "clock_peers" in row:
+                row["clock_peers"] = json.dumps(row["clock_peers"])
         writer.writerow(timeline._spreadsheet(row[k]) for k in fields)
         if out.tell() >= 65536:
             yield out.getvalue().encode()

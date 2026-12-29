@@ -51,6 +51,13 @@ def _transcript_zone(root):
         nearby = bridge.preview_nearby(preview, 0, 60, 0)
         check(nearby["unresolved"] == 2 and nearby["total"] == 0 and nearby["included"] == 4,
               "preview keeps ambiguous and skipped clocks out of proximity results")
+    from . import combined
+    fixed = root / "fixed-transcript.sqlite"
+    case.build(source, fixed, transcript_offset="-05:00")
+    diff = combined.page([output, fixed], {"source_match": "clocks"}, None)
+    check(diff["source_match"]["clocks"]["differing_markers"] == 4 and len(diff["records"]) == 8
+          and sum(row["time"] is None for row in diff["records"]) == 2,
+          "compare transcript clock interpretations without resolving skipped or repeated times")
 
 
 def _unix_folders(root):
