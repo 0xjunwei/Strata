@@ -696,7 +696,7 @@ For an ELF core, compare the **segment** number with the **program header index*
 
 An omitted load can share its p_offset with a stored segment. Use **File offset** for translated bytes. It stays empty for unbacked addresses, even when the header lists a p_offset. New imports include these citations in the segment map, range exports and banner details. Existing cases keep their original fields. Reimport separately if you need the additional header values.
 
-For ELF, verify Linux provenance separately. STRATA uses p_vaddr for virtual addresses and preserves p_paddr as recorded. The [Linux process core writer](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c) sets p_paddr to zero. Permission flags alone cannot establish execution. STRATA skips note contents, including registers and process arguments. A user process core may have no matching Linux kernel banner. Support for these layouts does not establish support for arbitrary kernel crash dumps.
+For ELF, verify Linux provenance separately. STRATA uses p_vaddr for virtual addresses and preserves p_paddr as recorded. The [Linux process core writer](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c) sets p_paddr to zero. Permission flags alone cannot establish execution. Normal imports skip note contents, including registers and process arguments. [Signal review](#review-a-linux-elf-signal-note) requires a separate, explicit capture check. A user process core may have no matching Linux kernel banner. Support for these layouts does not establish support for arbitrary kernel crash dumps.
 
 **Mach-O segment protections.** For new macOS core imports, **Review segments** shows the initial (`initprot`) and maximum (`maxprot`) protections declared in each [LC_SEGMENT_64 header](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h). Compare the raw hexadecimal words with the [XNU read, write and execute flags](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_prot.h). For example, `rw-` initially and `rwx` at maximum do not establish that code ran or that any page was accessed.
 
@@ -758,6 +758,23 @@ python -m strata verify-memory ./dump.sqlite ./dump.dmp --format csv
 ```
 
 Use a closed case. Older maps are compared using the fields they recorded. The case and capture are read only.
+
+#### Review a Linux ELF signal note
+
+With a supported little-endian i386, ARM, x86-64 or AArch64 process core, open **Evidence coverage → Memory observations → Verify capture…**. Choose the local capture, select **Review Linux signal note** and start verification. This option requires a case with a saved PT_NOTE index. For an older map without the index, import the original into a separate case.
+
+```sh
+python -m strata verify-memory ./core.sqlite ./process.core --elf-signal
+python -m strata verify-memory ./core.sqlite ./process.core --elf-signal --format csv
+```
+
+STRATA checks the complete SHA-256 and segment map before examining individual [ELF notes](https://man7.org/linux/man-pages/man5/elf.5.html) through the same read-only handle. **Matched** describes the capture check. The signal review has a separate status. Inspect **Signal note coverage** for zero-based program header indexes, decimal offsets and the number of records examined.
+
+- The reader looks for exactly one [CORE / NT_SIGINFO](https://codebrowser.dev/linux/linux/include/uapi/linux/elf.h.html) entry. It supports four-byte note boundaries, PT_NOTE alignment values of 0, 1 or 4, a 128-byte descriptor and up to 4,096 notes across all segments. Malformed framing, incomplete scans and multiple matches leave the signal unresolved.
+- Check the recorded [signal number](https://man7.org/linux/man-pages/man7/signal.7.html), `si_errno` and signed [signal code](https://man7.org/linux/man-pages/man2/sigaction.2.html). The [Linux signal structure](https://codebrowser.dev/linux/linux/include/uapi/asm-generic/siginfo.h.html) reuses the same bytes for different purposes. STRATA reads `si_addr` only for SIGSEGV codes 1–2 and SIGBUS codes 1–3. For example, a user-sent SIGSEGV supplies no fault address here.
+- A fault address can differ from the instruction address. **File-backed** supplies a file offset. **Unbacked** falls within a declared load without stored bytes. **Outside declared ranges** has no matching load. Check **Review segments** before drawing conclusions. The report cannot establish the cause or a UTC time.
+
+Export the check before clearing it. JSON uses `elf_signal` and CSV uses `elf_signal_` columns. With a range selection, the same capture-level signal fields accompany each part. Keep fault addresses and hashes private. The review excludes register sets, arguments, sender identifiers and unrelated note contents. It adds no timeline entries or findings and leaves the case unchanged.
 
 #### Verify a flat memory input
 

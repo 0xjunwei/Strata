@@ -119,13 +119,25 @@ def mach_commands(cpu=0x0100000C):
     return (header+commands).ljust(400, b"\0")+b"OMIT_NOTE".ljust(112, b"\0")+raw[512:]
 
 
-def elf32(machine=3):
+def signal_note(bits=64, *, number=11, code=2, address=None):
+    """One Linux CORE/NT_SIGINFO entry. Other union bytes stay out of reports."""
+    import struct
+
+    if address is None:
+        address = 0xfffff003 if bits == 32 else 0xffff800000001003
+    prefix = struct.pack("<iii", number, 0, code)
+    field = struct.pack("<I", address) if bits == 32 else struct.pack("<4xQ", address)
+    descriptor = (prefix + field + b"OMIT_PRIVATE").ljust(128, b"\0")
+    return struct.pack("<III8s", 5, len(descriptor), 0x53494749, b"CORE\0") + descriptor
+
+
+def elf32(machine=3, *, notes=None):
     """ELF32 note, omitted load and partial load ending at the last virtual byte."""
     import struct
 
     header = struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\x01\x01\x01", 4, machine, 1,
                          0, 52, 0, 0, 52, 32, 3, 0, 0, 0)
-    note = b"OMIT_NOTE\0" + BANNERS["linux"] + b"\0"
+    note = b"OMIT_NOTE\0" + BANNERS["linux"] + b"\0" if notes is None else notes
     data = b"abc" + BANNERS["linux"] + b"\0"
     entries = (struct.pack("<8I", 4, 256, 0, 0, len(note), 0, 0, 4)
                + struct.pack("<8I", 1, 4096, 0x8000, 0, 0, 4096, 6, 4096)
@@ -133,13 +145,13 @@ def elf32(machine=3):
     return ((header+entries).ljust(256, b"\0")+note).ljust(4096, b"\0")+data
 
 
-def elf(machine=62):
+def elf(machine=62, *, notes=None):
     """Sectionless ELF64 with one skipped note, one omitted mapping and a partial mapping."""
     import struct
 
     ident = b"\x7fELF\x02\x01\x01\x03"
     header = struct.pack("<16sHHIQQQIHHHHHH", ident, 4, machine, 1, 0, 64, 0, 0, 64, 56, 3, 0, 0, 0)
-    note = b"OMIT_NOTE\0" + BANNERS["linux"] + b"\0"
+    note = b"OMIT_NOTE\0" + BANNERS["linux"] + b"\0" if notes is None else notes
     payload = b"abc" + BANNERS["linux"] + b"\0"
     entries = (struct.pack("<II6Q", 4, 0, 256, 0, 0, len(note), 0, 4)
                + struct.pack("<II6Q", 1, 6, 4096, 0x400000, 0, 0, 4096, 4096)

@@ -525,14 +525,15 @@ def server(path=None, port=0, *, manager=None):
                             return self.respond(searches.action(view, args["job"], args["action"]))
                         if operation == "capture-check":
                             from . import capture_check
-                            if (set(args) not in ({"action", "capture"}, {"action", "capture", "selection"})
+                            if (set(args) - {"elf_signal"} not in ({"action", "capture"}, {"action", "capture", "selection"})
+                                    or type(args.get("elf_signal", False)) is not bool
                                     or not isinstance(args["capture"], str)
                                     or not Path(args["capture"]).is_absolute()):
                                 raise ValueError("Choose a local capture with a full path.")
                             if "selection" in args:
                                 capture_check.validate_selection(args["selection"])
                             return self.respond(searches.start(view, capture_check.verify, source, args["capture"],
-                                                               args.get("selection")))
+                                                               args.get("selection"), args.get("elf_signal", False)))
                         if operation == "disk-check":
                             from . import disk_check
                             if (set(args) != {"action", "file", "part", "expected"}
