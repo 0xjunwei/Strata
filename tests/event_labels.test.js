@@ -70,6 +70,16 @@ test("timeline clocks keep each tick, including trailing zeroes", () => {
   assert.doesNotMatch(page.eventTime('"><img>'),/<img>/);
 });
 
+test("Lastlog2 labels keep the remote host separate and escape stored text", () => {
+  const details={"PAM service":"<test>",Terminal:"pts&2","Remote host":"node.example",
+    "Time status":"Nonpositive or out of range","Other":"OMIT_TOKEN"};
+  const html=page.eventLabel({kind:"Linux lastlog2",action:"Last login entry recorded",path:"Vale",
+    name:"Vale",details:JSON.stringify(details)});
+  for(const literal of ["PAM · &lt;test&gt;","pts&amp;2","Remote · node.example",
+                        "Nonpositive or out of range","Main database only"]) assert.ok(html.includes(literal));
+  assert.doesNotMatch(html,/<test>|OMIT_TOKEN/);
+});
+
 function logon(fields = {}, action = "Logon succeeded") {
   const data = {
     Provider: "Microsoft-Windows-Security-Auditing", "Event ID": 4624, "Record ID": 9,

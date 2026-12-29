@@ -1058,6 +1058,53 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 self.assertEqual(remote, [])
 
+    def test_lastlog2_account_and_remote_host(self):
+        from strata.sample_unix import lastlog2
+
+        folder = self.case_file.parent / "login-input"
+        lastlog2(folder / "var/lib/lastlog/lastlog2.db")
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest, title="Synthetic Linux")
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 890})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#eventFilters > summary", "Enter")
+                page.fill("#filters [name=principal]", "Vale")
+                page.fill("#filters [name=ip]", "2001:db8::27")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="principal=Vale"]')
+                row = page.locator("#results button.event")
+                for marker in ("Vale", "sshd", "pts/9", "2001:db8::27", "Main database only"):
+                    self.assertIn(marker, row.inner_text())
+                row.press("Enter")
+                record = page.locator("#record[open]")
+                for marker in ("Lastlog2 · rowid 23", "WAL excluded", "2147483648", "PAM service", "Source SHA-256"):
+                    self.assertIn(marker, record.inner_text())
+                self.assertTrue(record.locator("#pivot").is_hidden())
+                self.assertTrue(record.locator("#programPivot").is_hidden())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.press("l")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "linux")
+                page.fill("#traceValue", "Vale")
+                page.press("#traceRun", "Enter")
+                hit = page.locator("#traceRows article")
+                hit.locator("summary").press("Enter")
+                for marker in ("Source computer unrecorded", "Remote · 2001:db8::27", "WAL excluded",
+                               "Lastlog2 · rowid 23", "Source SHA-256"):
+                    self.assertIn(marker, hit.inner_text())
+                self.assertEqual(hit.locator("dd").filter(has_text="Vale").count(), 1)
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_linux_and_mac_trace(self):
         from strata.sample_unix import fixtures
 

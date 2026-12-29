@@ -105,6 +105,7 @@ const hints = {
   "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
   "Linux login accounting":"Selected Linux 384-byte little-endian wtmp and btmp records. Verify the layout. Compare adjacent wtmp clock markers in Clock changes.",
   "Linux lastlog":"Latest recorded slot per numeric UID, using the 292-byte little-endian layout. Verify the account and session independently.",
+  "Linux lastlog2":"One editable last-login entry per account in the main database. WAL changes are excluded. Check account reuse, session logs and the remote host separately.",
   "Linux systemd services":"Service file metadata only. Drop-ins, enabled state and execution are not inferred.",
   "Linux cron":"System cron entries. A configured schedule does not prove a run.",
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
@@ -424,12 +425,17 @@ function srumContext(raw,action){
   return parts;
 }
 function browserExportWarning(filters){
+  if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Main database only.";
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
   if(filters.kind==="macOS Safari history") return " Host names can be sensitive. Main database only.";
   if(filters.activity==="visit" || filters.kind==="Browser visits" || filters.kind==="Firefox Places")
     return " Browser records may include sensitive hosts, URLs and titles.";
   return "";
+}
+function lastlog2Labels(data){
+  return [data["PAM service"] && "PAM · "+data["PAM service"],data.Terminal,
+    data["Remote host"] && "Remote · "+data["Remote host"],data["Time status"],"Main database only"].filter(Boolean);
 }
 function browserLabels(kind,data){
   const labels=[];
@@ -488,6 +494,7 @@ function eventLabel(e, related) {
     if(data["Attribute list SHA-256"]) context.push("Attribute list");
   }
   if(browserKind(e.kind) || e.kind==="macOS Safari history") context.push(...browserLabels(e.kind,JSON.parse(e.details)));
+  if(e.kind==="Linux lastlog2") context.push(...lastlog2Labels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows events"){
     const a=JSON.parse(e.details);
     isLogon=securityLogon(a);
@@ -959,8 +966,9 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const declaration=versionKind(e.kind) || ["Windows computer names","Linux hostname","macOS computer names"].includes(e.kind);
-  let program=e.action==="Shortcut icon reference" || declaration?null:e.path;
+  const nonFile=versionKind(e.kind) || ["Windows computer names","Linux hostname","macOS computer names",
+    "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication"].includes(e.kind);
+  let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
     program=details.NewProcessName || details.Image;
   else if(e.kind==="Windows events" && e.action==="Task process created" && details["Event ID"]===129 &&
@@ -1037,7 +1045,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     $("record").close();
     openWindow(...bounds);
   }:null;
-  $("pivot").hidden=declaration || e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
+  $("pivot").hidden=nonFile || e.kind==="macOS Safari history" || (!$("explorer").hidden && mode==="history");
   $("pivot").textContent=e.kind==="PowerShell transcripts" ? "View transcript markers" : e.entity?.startsWith("registry:") ? "See possible matches" :
     e.action==="Shortcut icon reference" ? "Open reference history" :
     e.kind==="Browser visits" ? "Visits to this URL" : e.kind==="Windows events" ? "Open event group" : "Open file history";

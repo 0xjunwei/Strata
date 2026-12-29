@@ -221,6 +221,10 @@
     return esc(value);
   }
   function eventLabel(r){
+    if(r.kind==="Linux lastlog2"){
+      try{return '<span class="mergeContext">'+lastlog2Labels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
+      catch{return "";}
+    }
     if(r.kind==="Memory observations" || r.kind==="Cloud transfers" || r.kind==="Firewall records"){
       try{
         const format=r.kind==="Firewall records"?firewallContext:

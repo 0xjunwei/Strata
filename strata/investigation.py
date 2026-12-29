@@ -116,8 +116,8 @@ def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
-    safari_host = kind == case.unix_artifacts.SAFARI and mode in ("ip", "domain")
-    if not safari_host and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
+    host_search = kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2) and mode in ("ip", "domain")
+    if not host_search and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
                             or kind in (case.configured_names.WINDOWS, case.registry_version.KIND)):
         if mode != "packages" and kind not in case.unix_artifacts.PLATFORMS.get(mode, ()):
             return {}
@@ -134,6 +134,9 @@ def _match(mode, key, row, data):
             return {role: path}
         if not key:
             return {"Observation": action}
+        if kind == case.unix_artifacts.LASTLOG2:
+            values = {"User": data.get("User"), "Remote host": data.get("Remote host"), "Source": row[10]}
+            return {role: value for role, value in values.items() if value == key}
         if kind in case.unix_artifacts.RELEASES:
             return {label: value for label, value in data.items()
                     if label in case.unix_artifacts.os_release.FIELDS and value == key}
@@ -482,6 +485,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if any(r["kind"] == case.unix_artifacts.SAFARI for r in results):
         limits += (" Safari history uses the main database only. A URL host is a mention. "
                    "Verify load flags, synchronization and device of origin separately.")
+    if any(r["kind"] == case.unix_artifacts.LASTLOG2 for r in results):
+        limits += (" Lastlog2 shows editable account entries from the main database only. "
+                   "Check WAL changes and verify the remote host and session separately.")
     if mode in DIRECTORY_MODES:
         stages = ["Authentication", "Privileges", "Accounts", "Groups", "Directory objects"]
         limits += (" Compare the recorded computer and domain on each row. Account events can be local. "

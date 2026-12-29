@@ -15,6 +15,8 @@ SESSIONS = "Linux login accounting"
 CLOCK_READING = "Linux clock reading recorded"
 CLOCK_TYPES = {4: "OLD_TIME", 3: "NEW_TIME"}
 LASTLOG = "Linux lastlog"
+LASTLOG2 = "Linux lastlog2"
+LASTLOG2_ACTION = "Last login entry recorded"
 SERVICE = "Linux systemd services"
 CRON = "Linux cron"
 DPKG = "Linux dpkg history"
@@ -28,7 +30,7 @@ SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, SESSIONS, LASTLOG, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
+LINUX = (AUTH, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX)
 MACOS = (LAUNCH, QUARANTINE, INSTALL, SYSTEM_VERSION, SAFARI, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
@@ -41,7 +43,7 @@ FIELDS = frozenset((
     "Computer", "User", "Program", "SourceIp", "SourcePort", "Method", "Invalid user reported",
     "Log PID", "Session ID", "UID", "Time status", "Time basis", "Recorded timestamp", "UTC offset",
     "Record type", "Layout", "Terminal", "Remote host", "Unix seconds", "Microseconds", "Context",
-    "Clock marker", "Record number", "Byte offset",
+    "Clock marker", "Record number", "Byte offset", "PAM service",
     "ExecStart present", "Type", "Group", "Restart", "Schedule", "Label", "Encoding", "RunAtLoad",
     "Disabled", "KeepAlive", "StartInterval present", "StartCalendarInterval present", "Program present",
     "ProgramArguments present", "Database view", "Agent", "Agent bundle ID", "Quarantine type", "Event identifier",
@@ -70,6 +72,8 @@ def identify(parts):
         return SYSTEM_VERSION
     if tuple(parts[-3:]) == ("var", "log", "lastlog"):
         return LASTLOG
+    if tuple(parts[-4:]) == ("var", "lib", "lastlog", "lastlog2.db"):
+        return LASTLOG2
     if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", name):
         return AUTH
     if re.fullmatch(r"dpkg\.log(?:\.[0-9]+)?", name):
@@ -308,6 +312,56 @@ def lastlog(stream, emit, warn, *, check):
         emit(f"UID {uid}", "Last login slot recorded", loc, meta, time=when)
     if count > _MAX:
         warn("Lastlog slot limit reached. Higher UID slots omitted.")
+
+
+def _lastlog2_rows(db, warn, check):
+    """util-linux liblastlog2, one replaceable entry keyed by account name."""
+    columns = downloads._columns(db, "Lastlog2")
+    required = {"name": "TEXT", "time": "INTEGER", "tty": "TEXT", "remotehost": "TEXT", "service": "TEXT"}
+    schema = {name.lower(): (kind.upper(), pk) for _, name, kind, _, _, pk, _ in
+              db.execute("PRAGMA main.table_xinfo(Lastlog2)") if isinstance(kind, str)}
+    if columns != required.keys() or any(schema.get(k) != (t, int(k == "name")) for k, t in required.items()):
+        raise ValueError("Unsupported Lastlog2 schema or ambiguous primary key")
+    # Limit each field before returning it to Python. Keep NULL and empty
+    # optional values distinct from invalid storage classes or oversized data.
+    text = ", ".join(f"CASE WHEN {col} IS NULL THEN NULL "
+                     f"WHEN typeof({col})='text' AND length(CAST({col} AS BLOB))<=1024 THEN {col} ELSE 0 END"
+                     for col in ("Name", "TTY", "RemoteHost", "Service"))
+    query = f"""SELECT rowid, CASE WHEN typeof(Time)='integer' THEN Time END, {text}
+                FROM main.Lastlog2 NOT INDEXED ORDER BY rowid LIMIT ?"""
+    for index, (rid, seconds, user, *optional) in enumerate(db.execute(query, (_MAX+1,))):
+        check()
+        if index == _MAX:
+            warn("Lastlog2 row limit reached. Remaining rows omitted.")
+            break
+        loc = f"Lastlog2 · rowid {rid}"
+        if not _text(user) or user.strip() != user:
+            warn(loc + " · missing or invalid account name. Row omitted.")
+            continue
+        meta = {"User": user, "Time basis": "Lastlog2.Time · Unix UTC", "Precision": "seconds",
+                "Database view": "Main database only · WAL excluded",
+                "Context": "Account snapshot only. Entries can be imported or edited. "
+                           "Verify the account, session and remote host separately."}
+        for label, value in zip(("Terminal", "Remote host", "PAM service"), optional):
+            if value is None or value == "":
+                continue
+            if _text(value, 256):
+                meta[label] = value
+            else:
+                warn(loc + " · invalid or oversized " + label.lower() + " omitted")
+        when = None
+        if seconds is not None:
+            meta["Unix seconds"] = seconds
+            if 0 < seconds < 253402300800:
+                when = _utc(datetime(1970, 1, 1) + timedelta(seconds=seconds))
+        if when is None:
+            meta["Time status"] = "Missing or non-integer time" if seconds is None else "Nonpositive or out of range"
+            warn(loc + " · unresolved lastlog2 time")
+        yield user, LASTLOG2_ACTION, loc, meta, when
+
+
+def lastlog2(stream, emit, warn, *, check):
+    artifact_databases._database(stream, emit, warn, check, _lastlog2_rows)
 
 
 _CONFIG = {"Time basis": "Undated configuration snapshot",
@@ -571,6 +625,6 @@ def safari(stream, emit, warn, *, check):
 
 READERS = {AUTH: auth, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
-           SAFARI: safari,
+           SAFARI: safari, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

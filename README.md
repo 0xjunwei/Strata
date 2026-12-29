@@ -33,6 +33,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
+| `var/lib/lastlog/lastlog2.db` | [lastlog2 account entries](#review-linux-lastlog2-entries), Unix seconds, terminal, remote host and PAM service | Current main database only. No WAL replay, account mapping or session inference. |
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | macOS `Library/Preferences/SystemConfiguration/preferences.plist` | [Configured names](#compare-configured-names) and their individual plist keys | Binary or XML plist up to 2 MiB. Network service settings are excluded. |
@@ -47,6 +48,14 @@ python -m strata ingest ./mac-collection ./mac.sqlite
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
+
+### Review Linux lastlog2 entries
+
+Choose **New case → Artifact folder** with the relative path above, or select a supported ext4 volume. In **Case timeline**, select **Artifact → Linux lastlog2**. Use **Account or SID** with the exact account spelling. An **IP address** filter checks the recorded remote host. Open a record to verify the main database SHA-256, table rowid and raw Unix seconds. Clear UTC bounds to include missing, non-integer, nonpositive or out-of-range times.
+
+**Combined timeline → Investigation → Linux** searches exact account and remote host text. **Host or domain** and **IP address** look for host mentions. A remote host does not identify the computer that recorded the row. Check authentication logs, login accounting and account reuse independently. Treat these names and addresses as sensitive in exports and explicit AI details.
+
+The reader supports the [util-linux lastlog2](https://man7.org/linux/man-pages/man3/lastlog2.3.html) five-column table with a text account key. Entries can be replaced or [updated](https://man7.org/linux/man-pages/man3/ll2_update_login_time.3.html). A single entry cannot establish login history, session duration or who used the account. The main database can lag recent WAL changes. STRATA reads up to 250,000 rows and 1 GiB per database, subject to the smaller ext4 file limit. Check **Evidence coverage** for rejected schemas, omitted accounts and invalid fields.
 
 ### Review Safari visits
 

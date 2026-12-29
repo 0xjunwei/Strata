@@ -62,6 +62,9 @@ def _unix_folders(root):
               "Linux wtmp clock readings")
         check(change["sha256"] and change["current_locator"] == "Record 2 · byte offset 384",
               "Linux wtmp provenance")
+        entry, = timeline.page(db, {"kind": unix_artifacts.LASTLOG2, "principal": "Vale", "ip": "2001:db8::27"})["records"]
+        check(entry["time"] == "2038-01-19T03:14:08.0000000Z" and entry["locator"] == "Lastlog2 · rowid 23"
+              and json.loads(entry["details"])["PAM service"] == "sshd", "64-bit Linux lastlog2 entry")
     for mode, kinds in unix_artifacts.PLATFORMS.items():
         if mode in ("ext4", "apfs", "releases", "hostnames"):
             continue

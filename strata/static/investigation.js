@@ -118,6 +118,7 @@ function investigationPanel(cases){
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
       d["Name role"]?[d["Name role"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
       release?versionLabels(r.kind,d):
+      r.kind==="Linux lastlog2"?lastlog2Labels(d):
       r.kind==="macOS Safari history"?
       ["Visit "+d["Visit ID"],d.Scheme,d["Host status"],
        d["Load successful flag"]==="0" && "Load flagged unsuccessful",
@@ -144,7 +145,7 @@ function investigationPanel(cases){
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(" · ")+'</p>':"")+
       (release || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
-      reviewSource({...r,observed:r.path,event})+'</article>';
+      reviewSource({...r,observed:r.kind==="Linux lastlog2"?null:r.path,event})+'</article>';
   }
   function renderPage(n,focus=false){
     offset=n;

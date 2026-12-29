@@ -35,6 +35,19 @@ def put(root, name, data):
     return path
 
 
+def lastlog2(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            PRAGMA page_size=512;
+            CREATE TABLE Lastlog2(Name TEXT PRIMARY KEY, Time INTEGER, TTY TEXT, RemoteHost TEXT, Service TEXT);
+            INSERT INTO Lastlog2(rowid, Name, Time, TTY, RemoteHost, Service) VALUES
+                (23, 'Vale', 2147483648, 'pts/9', '2001:db8::27', 'sshd');
+            CREATE TABLE unrelated(data TEXT);
+            INSERT INTO unrelated VALUES('OMIT_TOKEN');
+        """)
+
+
 def safari(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:
@@ -80,6 +93,7 @@ def fixtures(root):
     struct.pack_into("<ii", raw, 340, 1735756204, 456)
     put(linux, "var/log/wtmp", raw)
     put(linux, "var/log/lastlog", bytes(292*42) + struct.pack("<I32s256s", 1735756204, b"pts/1", b"192.0.2.25"))
+    lastlog2(linux / "var/lib/lastlog/lastlog2.db")
     put(mac, "Library/LaunchAgents/org.example.demo.plist", plistlib.dumps(
         {"Label": "org.example.demo", "RunAtLoad": True, "UserName": "River",
          "ProgramArguments": ["/opt/demo", "OMIT_TOKEN"], "EnvironmentVariables": {"X": "OMIT_TOKEN"}},

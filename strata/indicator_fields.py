@@ -490,6 +490,12 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
     if source_kind in (*case.configured_names.KINDS, *case.unix_artifacts.RELEASES):
         # Names and version labels cannot establish a file or network observation.
         return
+    if source_kind == case.unix_artifacts.LASTLOG2:
+        # Only RemoteHost is a host mention. The user, terminal and PAM
+        # service may resemble indicators but have different meanings.
+        if action == case.unix_artifacts.LASTLOG2_ACTION and path == details.get("User"):
+            yield from _host(kinds, _text(details, "Remote host"), "Remote host")
+        return
     if source_kind == case.unix_artifacts.SAFARI:
         host = _text(details, "Web host")
         if (action == case.unix_artifacts.SAFARI_VISIT and details.get("Scheme") in ("http", "https")

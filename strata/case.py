@@ -666,7 +666,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = (host or "Browser visit")[:255]
             title = meta.get("Title", "")
             path = name + (" · " + title[:300] if title else "")
-        elif kind in (*unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS):
+        elif kind in (unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
             name = (path.rsplit("/", 1)[-1] or "/") if kind in unix_artifacts.DISKS else readers.target_name(path)
