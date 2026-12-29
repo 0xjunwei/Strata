@@ -289,6 +289,29 @@
   #diskComparison {padding-inline:10px}
 }
 
+/* Native memory inputs have case-local source citations, even with no timeline rows. */
+#investigation #captureShared:not([hidden]) {display:flex;align-items:center;gap:7px;flex:0 0 auto;min-height:38px}
+#combinedView #captureShared input {width:17px;height:17px;min-height:0;flex:none;padding:0;accent-color:#194973;margin:0}
+.captureScope {margin:0;padding:0;list-style:none}
+.captureScope li {display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap;padding:9px 4px;border-top:1px solid var(--line)}
+.captureScope li>span:last-child {margin-left:auto}
+#traceRows .interfaceLine.captureLine {grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(100px,.85fr) 126px 102px 14px;font-variant-numeric:tabular-nums}
+#traceRows .captureLine>span {min-width:0}
+#traceRows .captureLine>span:first-child {display:flex;align-items:baseline;gap:8px}
+#traceRows .captureLine>span:nth-child(2) bdi {font:inherit}
+#traceRows .captureLine>span:nth-child(4) bdi {font:13px/1.6 var(--mono);color:#183b60}
+#traceRows .captureLine small {grid-column:1/-1;font-size:13px;font-weight:600;color:#834410}
+#traceRows .captureLine+dl {display:flex;flex-wrap:wrap;gap:12px 16px}
+#traceRows .captureLine+dl>div {min-width:0;flex:1 1 28%}
+#traceRows .captureLine+dl .captureHash {flex-basis:100%;border-bottom:1px solid #d6e1ec;padding-bottom:9px}
+#traceRows .captureLine+dl dd {margin:1px 0 0}
+#traceRows .captureLine+dl dd bdi {font:13px/1.55 var(--mono);user-select:text}
+@container (max-width:660px){
+  #traceRows .interfaceRow .captureLine+dl {gap:7px;padding:10px}
+  #traceRows .captureLine+dl>div {flex-basis:100%;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:1px 8px}
+  #traceRows .captureLine+dl dd {min-width:0}
+}
+
 /* Configuration inventories share keyboard-accessible citations and responsive columns. */
 .interfaceInventory .inventoryScope .interfaceCase {display:inline-flex;align-items:baseline;flex-wrap:wrap;max-width:100%;gap:5px;margin-left:6px}
 .interfaceInventory .inventoryScope summary>span {min-width:0;overflow-wrap:anywhere}
@@ -342,13 +365,13 @@
 .dhcpLine small {grid-column:2/-1;font-size:12px}
 #traceRows .dhcpLine small bdi {color:#794a05}
 @container (max-width:790px){
-  .crashLine bdi,.launchdLine bdi,.timerLine bdi {max-width:100%;text-align:right;margin-left:auto}
+  .captureLine>span:not(:first-child) bdi,.crashLine bdi,.launchdLine bdi,.timerLine bdi {max-width:100%;text-align:right;margin-left:auto}
   .dhcpLine small {grid-column:1/-1}
   #traceRows .interfaceHead {display:none}
-  #traceRows .interfaceRow summary {grid-template-columns:minmax(0,1fr) 14px;gap:5px 10px;padding:12px 6px}
+  #traceRows .interfaceRow summary,#traceRows .interfaceRow .captureLine {grid-template-columns:minmax(0,1fr) 14px;gap:5px 10px;padding:12px 6px}
   .interfaceLine>span {grid-column:1}
   .interfaceLine>span:not(:first-child) {display:grid;grid-column:1/-1;grid-template-columns:86px minmax(0,1fr);align-items:baseline;gap:9px}
-  .crashLine>span:not(:first-child),.launchdLine>span:not(:first-child),.timerLine>span:not(:first-child),.mappingLine>span:not(:first-child) {grid-column:1 / span 2;display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 10px}
+  .captureLine>span:not(:first-child),.crashLine>span:not(:first-child),.launchdLine>span:not(:first-child),.timerLine>span:not(:first-child),.mappingLine>span:not(:first-child) {grid-column:1 / span 2;display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 10px}
   .interfaceLine>span:not(:first-child)>span {position:static;clip-path:none;width:auto;height:auto;overflow:visible;color:#50657a;font-size:12px}
   #traceRows .interfaceRow summary::after {grid-area:1/2}
 }

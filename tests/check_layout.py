@@ -2550,6 +2550,79 @@ class WorkbenchLayout(unittest.TestCase):
         page.keyboard.press("Enter")
         self.assertEqual(page.input_value("#traceMode"), mode)
 
+    def test_native_capture_comparison_without_events(self):
+        from hashlib import sha256
+        from strata import sample_tasks
+
+        raw = sample_tasks.minidump()
+        paths = []
+        for name in ("Intake", "Analysis", "Other"):
+            source = self.case_file.parent / f"OMIT_{name}.raw"
+            source.write_bytes(sample_tasks.minidump(wide=False) if name == "Other" else raw)
+            db = source.with_suffix(".sqlite")
+            case.build(source, db, fmt="memory", memory_os="windows", title=name)
+            source.rename(source.with_suffix(".moved"))
+            paths.append(db)
+        digest = sha256(raw).hexdigest()
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                for index, path in enumerate(paths[1:], 1):
+                    page.fill("#combinedPath", str(path))
+                    page.press("#combinedPath", "Enter")
+                    page.locator("#combinedCases [role=listitem]").nth(index).wait_for()
+                    page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "memory-captures")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                self.assertIn("3 captures · 2 shared", page.inner_text("#inventoryTitle"))
+                self.assertIn("No match", rows.last.inner_text())
+                rows.first.locator("summary").press("Enter")
+                for match in ("Source ID", digest, "Same range coordinates", "Map SHA-256", "Checksum matched"):
+                    self.assertIn(match, rows.first.inner_text())
+                self.assertNotIn("OMIT_", page.inner_text("#traceReport"))
+                for elem in [rows.first, *rows.locator("summary").all(), page.locator("#investigation form")]:
+                    self.assertTrue(elem.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(rows.first.locator(".captureHash").first.evaluate("e=>e.clientWidth>140"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                shared = page.locator("#investigation").get_by_role("checkbox", name="Shared only", exact=True)
+                shared.press("Space")
+                self.assertTrue(page.is_hidden("#traceReport"))
+                self.assertTrue(page.is_disabled("#traceValue"))
+                page.press("#traceRun", "Enter")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertIn(digest.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                    if fmt == "CSV":
+                        records = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+                        self.assertEqual(json.loads(records[0]["peer_indexes"]), [1])
+                    else:
+                        records = json.loads(data)["records"]
+                        self.assertEqual(records[1]["same_map_indexes"], [0])
+                    self.assertEqual(len(records), 2)
+                shared.press("Space")
+                page.fill("#traceValue", sha256(sample_tasks.minidump(wide=False)).hexdigest().upper())
+                page.press("#traceValue", "Enter")
+                rows.first.wait_for()
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("Other", rows.first.inner_text())
+                self.choose_trace_mode(page, "memory-process")
+                self.assertTrue(page.is_hidden("#captureShared"))
+                self.assertTrue(page.is_enabled("#traceValue"))
+
     def test_memory_descriptor_reviewer(self):
         from strata import sample_tasks
 

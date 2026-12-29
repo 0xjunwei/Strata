@@ -18,6 +18,38 @@ function inventoryGroups(records){
   return groups;
 }
 
+// Native captures can have no events. Keep source IDs distinct from case record IDs.
+function captureInventory(report){
+  const labels=["Case","Input layout","File bytes","SHA-256 prefix","Shared with"];
+  const line="interfaceLine captureLine";
+  const head='<div class="'+line+' interfaceHead" aria-hidden="true">'+labels.map(v=>'<span>'+v+'</span>').join("")+'</div>';
+  const key=i=>String.fromCharCode(65+i);
+  const peers=items=>items.map(key).join(", ");
+  const field=(name,v)=>v==null?"":'<div'+(name.endsWith("SHA-256")?' class="captureHash"':'')+'>'+
+    '<dt>'+name+'</dt><dd><bdi>'+esc(String(v))+'</bdi></dd></div>';
+  const linked=(name,items)=>items.length?field(name,peers(items)):"";
+  const cell=(i,v)=>'<span><span>'+labels[i]+' </span><bdi>'+esc(String(v))+'</bdi></span>';
+  return !report.records.length?"":head+report.records.map(r=>{
+    const title=report.cases[r.case_index].title;
+    const caution=[r.status==="Size conflict" && "Same hash with conflicting sizes. Check the original inputs.",
+      r.different_map_indexes.length && "Range coordinates differ",r.different_reader_indexes.length && "Reader or layout differs",
+      r.map_check==="Structure only" && "No saved map checksum",r.import_issues && "Check import warnings"].filter(Boolean);
+    const status=r.peer_indexes.length?peers(r.peer_indexes):r.status;
+    const info=field("Capture SHA-256",r.sha256)+field("Source ID",r.source_id)+
+      field("Reader",r.reader)+field("Import issues",r.import_issues)+
+      linked("Hash and size match",r.peer_indexes)+linked("Size conflict group",r.conflict_indexes)+
+      linked("Different reader or layout",r.different_reader_indexes)+linked("Same range coordinates",r.same_map_indexes)+
+      linked("Different range coordinates",r.different_map_indexes)+linked("No comparable map",r.no_map_indexes)+
+      field("Map SHA-256",r.map_sha256)+field("Map check",r.map_check)+field("Address role",r.address_role)+
+      field("Segments",r.segments)+field("File-backed bytes",r.backed_bytes)+
+      field("Unbacked segment bytes",r.unbacked_bytes)+field("Bytes outside segments",r.outside_bytes);
+    return '<details class="reviewSource interfaceRow"><summary class="'+line+'">'+
+      '<span><span class="mergeKey">'+key(r.case_index)+'</span> <bdi>'+esc(title)+'</bdi></span>'+
+      cell(1,r.layout)+cell(2,r.file_bytes)+cell(3,r.sha256.slice(0,12))+cell(4,status)+
+      (caution.length?'<small>'+esc(caution.join(" · "))+'</small>':"")+'</summary><dl>'+info+'</dl></details>';
+  }).join("");
+}
+
 // Use the existing case picker. Keep search values out of URLs and browser history.
 function investigationPanel(cases){
   const root=$("investigation");
@@ -57,6 +89,7 @@ function investigationPanel(cases){
     ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)"],
     ["directory-auth","Directory · authentication","Host, account, SID or IP (optional)"],
     ["memory-process","Memory · processes","PID (optional)"],["memory-region","Memory · flagged regions","PID (optional)"],
+    ["memory-captures","Memory · capture comparison","Full capture SHA-256 (optional)"],
     ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
     ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
     ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)"],
@@ -66,6 +99,7 @@ function investigationPanel(cases){
     '<p>Use the cases above, including the current case. Timeline filters below apply separately.</p>'+
     '<form autocomplete="off"><label>Review<select id="traceMode"></select></label>'+
     '<label><span id="traceLabel"></span><input type="search" id="traceValue" maxlength="4096" spellcheck="false"></label>'+
+    '<label id="captureShared" hidden><input type="checkbox"> Shared only</label>'+
     '<details><summary>UTC range</summary><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
     '<label>To (UTC)<input id="traceEnd" type="datetime-local" step="1"></label>'+
     '<p>Bounds include both whole seconds and exclude undated observations.</p></details>'+
@@ -82,6 +116,7 @@ function investigationPanel(cases){
     '<span id="traceRange"></span><button type="button" id="traceNext">Next →</button></div>'+
     '<div id="traceRows"></div></div></details>';
   const mode=$("traceMode"), value=$("traceValue"), status=$("traceStatus"), stop=$("traceStop");
+  const shared=$("captureShared").querySelector("input");
   const run=$("traceRun"), report=$("traceReport"), pageSize=25;
   let job=null, revision=0, result=null, groups=null, offset=0;
   mode.replaceChildren(...modes.map(([id,label])=>new Option(label,id)));
@@ -107,6 +142,7 @@ function investigationPanel(cases){
     for(const fmt of ["CSV","JSON"]) $("trace"+fmt).removeAttribute("href");
   }
   const inventories={
+    "memory-captures":{action:"Compare captures",noun:"capture",empty:"No matching captures. Check case coverage and filters."},
     "linux-coredumps":{action:"Review reports",title:"Linux core dump reports",dated:true,style:"crashLine coreLine",
       labels:["Process","Signal","Received (UTC)","Crash (UTC)"],
       values:(d,r)=>[d.COREDUMP_COMM||"Unavailable",d.COREDUMP_SIGNAL_NAME||"—",
@@ -137,6 +173,8 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
+    value.disabled=shared.checked=false;
+    $("captureShared").hidden=mode.value!=="memory-captures";
     value.required=mode.value.endsWith("-owner") || !/^(wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
@@ -147,12 +185,22 @@ function investigationPanel(cases){
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
+  shared.onchange=()=>{
+    reset();
+    value.disabled=shared.checked;
+    if(shared.checked) value.value="";
+  };
   $("traceStart").oninput=$("traceEnd").oninput=value.oninput=reset;
   change();
   const letter=i=>'<span class="mergeKey">'+String.fromCharCode(65+i)+'</span>';
   const literal=v=>'<bdi>'+esc(String(v))+'</bdi>';
   const tally=(n,label)=>num(n)+" "+label+(n===1?"":"s");
   function coverage(c,i){
+    if(result.mode==="memory-captures"){
+      const state=c.coverage==="Indexed" && !c.direct?"Excluded by filter":c.coverage;
+      return '<li>'+letter(i)+literal(c.title)+'<span'+(c.coverage!=="Indexed"?' class="warning"':'')+'>'+
+        esc(state)+'</span></li>';
+    }
     const stages=result.stages.map(s=>'<span class="'+(c.stages[s]?"observed":"missing")+'">'+
       esc(s)+' · '+num(c.stages[s] || 0)+'</span>').join("");
     const countLabel=c.inode_count!=null?(c.direct===1?" inode clock":" inode clocks"):(c.direct===1?" match":" matches");
@@ -381,7 +429,7 @@ function investigationPanel(cases){
     const records=groups || result.records, end=Math.min(records.length,n+pageSize);
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
-      inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
+      result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
     if(["wer","linux-coredumps"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const button=el.querySelector(".werCompare,.bootCompare");
       if(button) button.onclick=()=>{
@@ -426,7 +474,7 @@ function investigationPanel(cases){
     stop.hidden=false;
     status.textContent="Opening selected cases…";
     try{
-      let state=await post({action:"start",mode:mode.value,value:value.value,start:undated?"":$("traceStart").value,
+      let state=await post({action:"start",mode:mode.value,value:shared.checked?"shared":value.value,start:undated?"":$("traceStart").value,
         end:undated?"":$("traceEnd").value,peers:cases.slice(1).map(c=>c.token)});
       if(current!==revision){post({action:"clear",job:state.job}).catch(()=>{});return;}
       job=state.job;
@@ -463,6 +511,13 @@ function investigationPanel(cases){
           '<summary>Coverage · '+tally(total,"distinct inode")+' across '+tally(result.cases.length,"case")+
           (issues?' · Check exclusions and warnings':'')+'</summary><p>'+esc(result.limits)+'</p>'+
           '<div class="caseScope">'+casesHTML+'</div></details>';
+      }else if(result.mode==="memory-captures"){
+        const excluded=result.cases.filter(c=>c.coverage!=="Indexed").length;
+        const matching=result.records.filter(r=>r.status==="Shared").length;
+        $("inventoryTitle").textContent=tally(count,"capture")+" · "+matching+" shared";
+        $("traceCoverage").innerHTML='<details class="inventoryScope"'+(excluded || !count?' open':'')+'>'+
+          '<summary>Case coverage · '+result.cases.length+' selected'+(excluded?' · Check exclusions or conflicts':'')+
+          '</summary><ul class="captureScope">'+casesHTML+'</ul></details>';
       }else if(view){
         const warnings=result.cases.some(c=>c.warnings || c.ambiguous);
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+

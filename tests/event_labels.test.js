@@ -1259,6 +1259,26 @@ test("Minidump thread review is separate from ELF and shows conflicting map coor
   assert.match(page.dumpThreadRows([{...row,exception_tid_match:null}]),/Exception TID<\/small>—/);
 });
 
+test("Capture inventory cites source IDs and exact hashes independently of event rows", () => {
+  const record={case_index:0,source_id:4,reader:"Windows",layout:"<input>",file_bytes:"9007199254740993",
+    sha256:"a".repeat(64),import_issues:1,address_role:"Virtual address",segments:2,backed_bytes:"101",
+    unbacked_bytes:"0",outside_bytes:"20",map_check:"Checksum matched",map_sha256:"b".repeat(64),
+    status:"Shared",peer_indexes:[2],conflict_indexes:[],same_map_indexes:[],different_map_indexes:[2],
+    no_map_indexes:[],different_reader_indexes:[]};
+  const render=r=>page.captureInventory({cases:[{title:"<svg>"}],records:[r]});
+  const html=render(record);
+  assert.match(html,/Source ID.*4/);
+  assert.match(html,/9007199254740993/);
+  assert.match(html,/Range coordinates differ/);
+  assert.match(html,/Hash and size match.*>C</);
+  assert.ok(html.includes(record.sha256) && html.includes(record.map_sha256));
+  assert.doesNotMatch(html,/<input>|<svg>|undefined|Case record|R4/);
+  assert.match(html,/&lt;svg&gt;/);
+  assert.match(render({...record,status:"Size conflict",peer_indexes:[],conflict_indexes:[1,2]}),
+    /Same hash with conflicting sizes/);
+  assert.equal(page.captureInventory({records:[]}),"");
+});
+
 test("Mach-O review compares words by command index without implying thread identity", () => {
   const coverage={"Address role":"Virtual address","Mach-O command index SHA-256":"a"};
   assert.equal(page.captureCheckControls("Virtual address",coverage),"");

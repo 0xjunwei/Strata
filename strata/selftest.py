@@ -513,6 +513,11 @@ def _task_exports(root):
                   "Minidump range coverage with two gaps")
         check(byte["file_offset"] == ("270" if wide else "209") and summary["sources"][0]["n"] == 0,
               "Windows minidump address mapping without payload observations")
+    second = root / "reimport.sqlite"
+    case.build(source, second, fmt="memory", memory_os="windows")
+    compared = investigation.scan([root / "list.sqlite", dest, second], "memory-captures", "shared")
+    check([r["case_index"] for r in compared["records"]] == [1, 2]
+          and compared["records"][0]["same_map_indexes"] == [2], "Capture comparison without timeline rows")
     source = root / "complete.dmp"
     source.write_bytes(sample_tasks.complete_dump())
     dest = root / "complete.sqlite"
