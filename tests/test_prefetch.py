@@ -84,7 +84,11 @@ class PrefetchTests(unittest.TestCase):
         self.assertTrue(any("Multiple" in s for s in self.warnings))
 
     def test_bad_slot_and_suffix(self):
-        row, = self.parse(sample(runs=(2**64 - 1, 116444736000000000)), filename="trial.exe-12345678.PF")
+        bad, row = self.parse(sample(runs=(2**64 - 1, 116444736000000000)), filename="trial.exe-12345678.PF")
+        self.assertEqual(bad[1:3], ("Prefetch record", "SCCA run 1 · decoded offset 128"))
+        self.assertEqual(bad[3]["FILETIME"], str(2**64-1))
+        self.assertEqual(bad[3]["FILETIME status"], "Outside supported UTC range")
+        self.assertIsNone(bad[4])
         self.assertEqual(row[3]["Run slot"], 2)
         self.assertEqual(row[3]["Filename hash suffix"], "12345678")
         self.assertEqual(len(self.warnings), 2)
@@ -108,3 +112,37 @@ class PrefetchTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "cancel import"):
             self.parse(sample(), check=stop)
+
+    def test_no_false_run_count_or_extra_placeholders(self):
+        for version, metrics in ((17, 152), (23, 240), (26, 304), (30, 304), (30, 296), (31, 296)):
+            with self.subTest(version=version, metrics=metrics):
+                count, = self.parse(sample(version, metrics, runs=()))
+                self.assertEqual(count[3]["FILETIME status"], "No populated run slots")
+                self.assertNotIn("FILETIME", count[3])
+                row, = self.parse(sample(version, metrics, count=0, runs=(2**64-1,)))
+                self.assertEqual(row[1], "Prefetch record")
+                self.assertIsNone(row[4])
+                self.assertEqual(row[3]["Run count"], 0)
+                self.assertEqual(row[3]["Decoded run count offset"], {152:144, 240:152, 304:208, 296:200}[metrics])
+                self.assertEqual(row[3]["Decoded slot offset"], 120 if version == 17 else 128)
+                self.assertIn(row[2], self.warnings[0])
+                self.assertEqual(len(self.warnings), 1)
+
+    def test_boundary_ticks_independent_slots_and_bounded_citations(self):
+        last = 2650467743999999999
+        rows = self.parse(compressed(sample(runs=(1, 0, last, last+1, 0, 0, 0, 2**64-1))))
+        self.assertEqual([r[3]["Run slot"] for r in rows], [1, 3, 4, 8])
+        self.assertEqual([r[4] for r in rows], ["1601-01-01T00:00:00.0000001Z",
+                         "9999-12-31T23:59:59.9999999Z", None, None])
+        self.assertEqual(len(self.warnings), 2)
+        data = rows[-1][3]
+        self.assertEqual(data["Decoded slot offset"], 184)
+        fields = prefetch.citation("Prefetch", {**data, "Candidate executable path": "OMIT_PRIVATE"})
+        self.assertNotIn("OMIT_PRIVATE", str(fields))
+        self.assertEqual(fields["FILETIME"], str(2**64-1))
+        self.assertEqual(fields["FILETIME status"], "Outside supported UTC range")
+        self.assertEqual(fields["Format"], "MAM XPRESS Huffman")
+        for key, value in (("FILETIME", str(2**64)), ("FILETIME", "0"), ("Run slot", True),
+                           ("Version", []), ("Run count", -1), ("Run slot", 9), ("FILETIME", "OMIT_PRIVATE")):
+            self.assertFalse(prefetch.citation("Prefetch", {**data, key: value}))
+        self.assertFalse(prefetch.citation("Other", data))

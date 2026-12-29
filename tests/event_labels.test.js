@@ -492,3 +492,11 @@ test("ELF32 lookup bounds apply to virtual addresses and preserve the final byte
   map.coverage.Layout="ELF64 core · x86_64";
   assert.equal(at("0xffffffff","2").parts[1].status,"Outside declared ranges");
 });
+
+test("Prefetch separates retained slots from recorded counts and keeps untrusted labels inert", () => {
+  const labels=page.prefetchLabels({"Run slot":8, "Run count":0, "FILETIME status":"<untrusted>"}).join(" ");
+  assert.match(labels,/Slot 8/);
+  assert.match(labels,/Recorded count 0/);
+  assert.match(labels,/&lt;untrusted&gt;/);
+  assert.doesNotMatch(labels,/<untrusted>/);
+});

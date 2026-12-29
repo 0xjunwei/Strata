@@ -97,7 +97,7 @@ const hints = {
   "Registry services":"Service and driver settings in the control set selected by SYSTEM. Start mode describes configuration. Look for separate evidence of installation and execution.",
   "Registry profiles":"ProfileList links a SID to a recorded directory. A folder name alone cannot identify the signed-in user. The key timestamp does not date a logon.",
   "SRUM network usage":"Traffic totals for one application and account over a reporting interval. These bytes cannot identify files, a destination or a successful transfer. ESE logs were not replayed.",
-  "Prefetch":"Each dated slot supports a run. The run count can exceed the retained timestamps. Check the candidate executable path against process records. The Prefetch hash is not a content hash.",
+  "Prefetch":"Undated slots and counts cannot establish a run time. Offsets refer to decoded SCCA bytes. Check candidate paths against process records. The Prefetch hash is not a content hash.",
   "PCA launches":"Windows 11 compatibility activity for a path. Check the last recorded launch against Prefetch and process creation events. The path alone does not identify the user.",
   "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
   "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
@@ -265,7 +265,7 @@ function reviewSource(row){
   const clock=row.kind==="PowerShell transcripts"?Object.entries(row.clock || {}).map(([key,value])=>
     [key,evidenceValue(row.kind,key,value)]):[];
   const extra=row.kind==="Firewall records"?row.firewall:row.kind==="Memory observations"?row.memory:
-    row.kind==="Zone.Identifier"?row.zone:null;
+    row.kind==="Prefetch"?row.prefetch:row.kind==="Zone.Identifier"?row.zone:null;
   const transfer=row.kind==="Cloud transfers"?Object.entries(row.transfer || {}).flatMap(([key,value])=>
     key==="Year evidence" && Array.isArray(value)?value.map((v,i)=>[key+" "+(i+1),v]):[[key,value]]):[];
   const module=row.kind==="Memory observations" && row.action==="Memory module observed";
@@ -467,6 +467,11 @@ function privacyLabels(d){
     d["Client form"]!=="Bundle identifier" && d["Client form"],
     d["Time status"]==="Row modified"?"Row modified":"Undated"].filter(Boolean);
 }
+function prefetchLabels(data){
+  return [data["Run slot"]!=null && "Slot "+data["Run slot"],
+    data["FILETIME status"]!=="Recorded UTC" && data["FILETIME status"],
+    data["Run count"]!=null && "Recorded count "+data["Run count"]].filter(Boolean).map(esc);
+}
 function versionKind(kind){
   return ["Windows OS version","Linux OS release","macOS system version"].includes(kind);
 }
@@ -547,7 +552,9 @@ function eventLabel(e, related) {
   }
   if(e.kind==="Prefetch" || e.kind==="UserAssist"){
     const a=JSON.parse(e.details);
-    context.push("Count "+esc(a["Run count"]??a["Recorded count"]),esc(e.source));
+    if(e.kind==="Prefetch") context.push(...prefetchLabels(a));
+    else context.push("Count "+esc(a["Recorded count"]??a["Run count"]));
+    context.push(esc(e.source));
   }
   if(e.kind==="Memory observations"){
     const a=JSON.parse(e.details);
@@ -1199,7 +1206,7 @@ function minidumpSystem(report){
       "Product type "+field(info.product_type),"Platform ID "+field(info.platform_id))+locator);
 }
 function coverageSource(s){
-  if(s.memory_run || ["macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  if(s.memory_run || ["Prefetch","macOS privacy settings","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";

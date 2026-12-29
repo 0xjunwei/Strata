@@ -2501,6 +2501,71 @@ class WorkbenchLayout(unittest.TestCase):
             page.wait_for_selector("#processComparison [data-candidate]:focus")
             self.assertTrue(candidate.evaluate("e => e === document.activeElement"))
 
+    def test_prefetch_slot_review(self):
+        from tests.test_prefetch import compressed, sample as prefetch
+
+        folder = self.case_file.parent / "slots"
+        folder.mkdir()
+        (folder / "Trial.exe-01020304.pf").write_bytes(compressed(prefetch(runs=(2**64-1, 0, 116444736001234567))))
+        dest = folder.with_suffix(".sqlite")
+        source, = case.build(folder, dest)["sources"]
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Prefetch").press("Enter")
+                card = page.locator(".clockSource").filter(has_text=source["sha256"])
+                card.wait_for()
+                self.assertIn("1 dated · 1 undated", card.inner_text())
+                self.assertIn("decoded offset 128", card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                rows.nth(1).wait_for()
+                self.assertIn("Slot 3", rows.first.inner_text())
+                self.assertIn("Slot 1", rows.last.inner_text())
+                self.assertIn("Outside supported UTC range", rows.last.inner_text())
+                self.navigate(page, "programs")
+                page.locator("#programRows button[data-item]").filter(has_text="Trial.exe").press("Enter")
+                page.locator(".programObservation").nth(1).wait_for()
+                page.press("#programClass + .ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#programClass"), "Metadata")
+                page.wait_for_selector('#programJson[href*="category=Metadata"]', state="attached")
+                hit = page.locator(".programObservation")
+                hit.locator("summary").press("Enter")
+                for text in ("No UTC", "18446744073709551615", "decoded offset 128", "Decoded run count offset",
+                             "MAM XPRESS Huffman", source["sha256"]):
+                    self.assertIn(text, hit.inner_text())
+                self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(hit.locator(".reviewSource dl").evaluate("""(dl, narrow) =>
+                    [...dl.querySelectorAll('dt')].every(dt => {
+                      const label=dt.getBoundingClientRect(), value=dt.nextElementSibling.getBoundingClientRect();
+                      return narrow ? value.top >= label.bottom : Math.abs(label.top-value.top) <= 3;
+                    })""", width == 320))
+                hit.locator("button[data-observation]").press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                self.assertIn("18446744073709551615", record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.fill("#combinedForm [name=q]", "Trial.exe")
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details")
+                merged.nth(1).wait_for()
+                self.assertEqual(merged.count(), 2)
+                self.assertIn("Slot 3", merged.first.inner_text())
+                self.assertIn("Outside supported UTC range", merged.last.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_program_observations_and_counts(self):
         with closing(manager.readonly(self.case_file)) as db:
             name, when, locator, digest = db.execute(

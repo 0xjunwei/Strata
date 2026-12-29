@@ -232,6 +232,11 @@ def run():
         sample.generate(root / "input")
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)
+        with closing(readonly(out)) as db:
+            pf, = programs.page(db, {"program": "EXAMPLE.EXE", "source": "Prefetch"})["records"]
+            check(pf["event"]["FILETIME"] == str(sample.stamp("09:10:00"))
+                  and pf["event"]["Decoded slot offset"] == 128 and pf["event"]["Decoded run count offset"] == 200,
+                  "Prefetch run slot clock and offsets")
         versions = investigation.scan([out], "releases", "26100")["records"]
         check(len(versions) == 1 and versions[0]["time"] is None and versions[0]["details"]["UBR"] == 1234
               and versions[0]["locator"] == case.registry_version.KEY, "Windows SOFTWARE version declaration")

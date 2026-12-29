@@ -4,6 +4,8 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
+from . import prefetch
+
 
 _LIMITS = {
     "Windows OS version": "A Windows product label can be stale. Check the build values and hive view. "
@@ -18,7 +20,7 @@ _LIMITS = {
     "Amcache": "Inventory supports recorded file presence. The key time cannot date a launch. Large-file hashes may cover only a prefix.",
     "SRUM network usage": "Intervals aggregate traffic. They cannot identify the files or prove receipt. ESE logs were not replayed.",
     "UserAssist": "Explorer activity in a profile. Check for corroborating process creation records.",
-    "Prefetch": "Limited execution slots. A referenced path requires corroboration. A Prefetch hash is not a file digest.",
+    "Prefetch": "Undated metadata cannot establish a run time. A run count can exceed the retained slots. A referenced path requires corroboration. A Prefetch hash is not a file digest.",
     "PCA launches": "Compatibility assistant path and time. Corroborate user context independently.",
     "Memory observations": "A kernel banner may be a cached copy. Check Volatility symbols, capture time, host and PID reuse. "
                            "An endpoint alone cannot establish direction or completion.",
@@ -295,7 +297,8 @@ def source_citations(kind, details):
     citations = {}
     for name, select in (("event", event_citation), ("history", history_citation), ("clock", transcript_clock),
                          ("firewall", firewall_citation), ("memory", memory_citation), ("zone", zone_citation),
-                         ("transfer", transfer_citation), ("service", service_configuration)):
+                         ("transfer", transfer_citation), ("service", service_configuration),
+                         ("prefetch", prefetch.citation)):
         if fields := select(kind, details):
             citations[name] = fields
     return citations
@@ -340,6 +343,9 @@ def citation_fields(record):
         yield from firewall.items()
         yield "Interpretation", _LIMITS[kind]
     yield from zone_citation(kind, record.get("zone")).items()
+    if fields := prefetch.citation(kind, record.get("prefetch")):
+        yield from fields.items()
+        yield "Interpretation", _LIMITS[kind]
 
 
 def zone_citation(kind, details):
