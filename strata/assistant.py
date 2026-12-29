@@ -90,6 +90,10 @@ def _record(row, args):
     if row["kind"] == "USN Journal" and row["entity"].startswith("usn3:"):
         result["entity"] = "Journal-local USN v3 observation"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
+    if row["kind"] == case.unix_artifacts.mac_interfaces.KIND:
+        # Interface names and link-layer addresses stay local even with paths or details enabled.
+        result.update(path="[network interface]", entity="source observation")
+        return result
     if row["kind"] == case.network_profiles.KIND or (
             row["kind"] == case.EVENTS and row["action"] in case.network_profiles.EVENTS.values()):
         # A profile label can contain a personal or location name. A paths

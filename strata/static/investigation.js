@@ -37,6 +37,7 @@ function investigationPanel(cases){
     ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501"],
     ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
     ["macos","macOS · FSEvents, Safari, privacy and system records","Exact user, UID 501, path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)"],
+    ["network-interfaces","macOS · network interfaces","BSD name or MAC address (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
     ["host-label","Recorded host label · logs and settings","Full host name, including any suffix"],
@@ -102,11 +103,11 @@ function investigationPanel(cases){
     reset();
     value.value="";
     value.required=mode.value.endsWith("-owner") || !/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
-    const inventory=mode.value==="disk-uids";
+    const inventory=mode.value==="disk-uids" || mode.value==="network-interfaces";
     if(inventory) value.required=false;
     $("traceStart").closest("details").hidden=inventory;
     $("traceStart").disabled=$("traceEnd").disabled=inventory;
-    run.textContent=inventory?"Build inventory":"Trace evidence";
+    run.textContent=mode.value==="network-interfaces"?"Compare interfaces":inventory?"Build inventory":"Trace evidence";
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -190,6 +191,19 @@ function investigationPanel(cases){
       };
     });
   }
+  function interfacePage(records){
+    if(!records.length) return "";
+    const head='<div class="interfaceLine interfaceHead" aria-hidden="true"><span>Case · record</span>'+
+      '<span>BSD name</span><span>MAC address</span><span>Address type</span><span>Also in case</span></div>';
+    return head+records.map(r=>{
+      const d=r.details, peers=d["Same address in cases"];
+      const cell=(label,value)=>'<span><span>'+label+' </span>'+literal(value??"—")+'</span>';
+      return '<details class="reviewSource interfaceRow"><summary class="interfaceLine">'+
+        '<span>'+letter(r.case_index)+' R'+r.id+'</span>'+cell("BSD name",d["BSD Name"])+
+        cell("MAC address",d["MAC address"])+cell("Address type",d["Address type"])+cell("Also in case",peers)+
+        '</summary>'+reviewFields({...r,event:{"Case record":r.id,...d}})+'</details>';
+    }).join("");
+  }
   function item(r){
     const d=r.details, fields=Object.keys(r.matches).map(k=>esc(k)).join(" · ");
     const task=["Linux memory task observed","macOS memory process observed"].includes(r.action);
@@ -226,6 +240,7 @@ function investigationPanel(cases){
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
       (r.kind==="Linux journal export" || r.kind==="Linux native journal")?
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
+      r.kind==="macOS network interfaces"?interfaceLabels(d):
       r.kind==="macOS privacy settings"?privacyLabels(d):
       r.kind==="macOS quarantine"?[...quarantineLabels(d),"Main database only"]:
       r.kind==="macOS FSEvents"?[...fsEventLabels(d),d.Flags]:
@@ -271,7 +286,8 @@ function investigationPanel(cases){
     offset=n;
     const records=groups || result.records, end=Math.min(records.length,n+pageSize);
     const slice=records.slice(n,end);
-    $("traceRows").innerHTML=groups?inventoryPage(slice):slice.map(item).join("");
+    $("traceRows").innerHTML=groups?inventoryPage(slice):
+      result.mode==="network-interfaces"?interfacePage(slice):slice.map(item).join("");
     if(groups) $("traceRows").querySelectorAll(".ownerGroup").forEach((el,i)=>{
       el.ontoggle=()=>{
         const target=el.querySelector(".ownerEvidence");
@@ -291,7 +307,8 @@ function investigationPanel(cases){
     e.preventDefault();
     if(run.disabled || !cases.length) return;
     reset();
-    const inventory=mode.value==="disk-uids";
+    const inventory=mode.value==="disk-uids", interfaces=mode.value==="network-interfaces";
+    const undated=inventory || interfaces;
     if((mode.value==="unix-uid" || (inventory && value.value)) && !validUnixUid(value.value)){
       status.textContent=uidError;
       value.focus();
@@ -307,8 +324,8 @@ function investigationPanel(cases){
     stop.hidden=false;
     status.textContent="Opening selected cases…";
     try{
-      let state=await post({action:"start",mode:mode.value,value:value.value,start:inventory?"":$("traceStart").value,
-        end:inventory?"":$("traceEnd").value,peers:cases.slice(1).map(c=>c.token)});
+      let state=await post({action:"start",mode:mode.value,value:value.value,start:undated?"":$("traceStart").value,
+        end:undated?"":$("traceEnd").value,peers:cases.slice(1).map(c=>c.token)});
       if(current!==revision){post({action:"clear",job:state.job}).catch(()=>{});return;}
       job=state.job;
       while(state.status==="running"){
@@ -322,11 +339,14 @@ function investigationPanel(cases){
       result=state.result;
       const count=result.records.length;
       groups=inventory?inventoryGroups(result.records):null;
-      status.classList.toggle("inventoryReady",inventory && count>0);
+      status.classList.toggle("inventoryReady",undated && count>0);
       report.classList.toggle("diskInventory",inventory);
-      $("inventoryTitle").hidden=!inventory;
-      $("inventoryTitle").textContent=inventory?"Stored ownership · "+tally(groups.length,"UID group"):"";
-      status.textContent=inventory?(count?"Inventory ready. "+tally(groups.length,"UID group")+".":
+      report.classList.toggle("interfaceInventory",interfaces);
+      $("inventoryTitle").hidden=!undated;
+      $("inventoryTitle").textContent=inventory?"Stored ownership · "+tally(groups.length,"UID group"):
+        interfaces?tally(count,"interface record")+" · undated":"";
+      status.textContent=interfaces?(count?tally(count,"interface record")+" · undated":
+        "No matching interfaces. Check NetworkInterfaces.plist coverage and the filter."):inventory?(count?"Inventory ready. "+tally(groups.length,"UID group")+".":
         "No matching stored UIDs. Check the selected disk cases and coverage."):count?num(count)+(count===1?" observation":" observations")+" · UTC first, undated last":
         "No matching observations. Check the spelling, case inputs and warnings.";
       const dates=result.start || result.end?"UTC · "+(result.start || "Earliest")+" to "+(result.end || "Latest")+". ":"";
@@ -339,6 +359,13 @@ function investigationPanel(cases){
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(issues || !count?' open':'')+'>'+
           '<summary>Coverage · '+tally(total,"distinct inode")+' across '+tally(result.cases.length,"case")+
           (issues?' · Check exclusions and warnings':'')+'</summary><p>'+esc(result.limits)+'</p>'+
+          '<div class="caseScope">'+casesHTML+'</div></details>';
+      }else if(interfaces){
+        const warnings=result.cases.some(c=>c.warnings || c.ambiguous);
+        const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
+          ' · '+num(c.direct)+'</span>').join(" ");
+        $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+
+          '<summary><span>Matches by case '+scope+(warnings?" · Check warnings":"")+'</span></summary>'+
           '<div class="caseScope">'+casesHTML+'</div></details>';
       }else $("traceCoverage").innerHTML=casesHTML;
       $("traceFlows").hidden=!result.flows.length;

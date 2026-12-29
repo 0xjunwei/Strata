@@ -126,6 +126,9 @@ def fixtures(root):
     put(mac, "private/var/db/dslocal/nodes/Default/users/Creek.plist", account)
     put(linux, "etc/timezone", b"Asia/Kathmandu\n")
     put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")
+    put(mac, "Library/Preferences/SystemConfiguration/NetworkInterfaces.plist", plistlib.dumps({
+        "Interfaces": [{"BSD Name": "en0", "IOMACAddress": bytes.fromhex("0200000012ab"),
+                        "IOPathMatch": "OMIT_TOKEN"}]}, fmt=plistlib.FMT_BINARY))
     put(mac, "Library/Preferences/SystemConfiguration/preferences.plist", plistlib.dumps({
         "System": {"System": {"ComputerName": "Lab Desk", "HostName": "lab-node.example"},
                    "Network": {"HostNames": {"LocalHostName": "Lab-Desk"}}},

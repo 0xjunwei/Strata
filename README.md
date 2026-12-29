@@ -41,6 +41,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | `var/lib/lastlog/lastlog2.db` | [lastlog2 account entries](#review-linux-lastlog2-entries), Unix seconds, terminal, remote host and PAM service | Current main database only. No WAL replay, account mapping or session inference. |
 | `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML launchd job labels, settings and trigger presence | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
+| `Library/Preferences/SystemConfiguration/NetworkInterfaces.plist` | [macOS network interfaces](#compare-macos-network-interfaces), BSD names and six-byte MAC addresses | Undated configuration. Check addresses against independent sources. |
 | macOS `Library/Preferences/SystemConfiguration/preferences.plist` | [Configured names](#compare-configured-names) and their individual plist keys | Binary or XML plist up to 2 MiB. Network service settings are excluded. |
 | `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid, timestamp and separate origin and data hosts from LSQuarantineEvent | Main database only. No WAL recovery, full URLs or inferred execution. |
 | `Library/Application Support/com.apple.TCC/TCC.db` | [Privacy settings](#review-macos-privacy-settings), service, bundle ID where available, stored decision and row modification time |
@@ -80,6 +81,21 @@ Keep the .fseventsd directory when extracting a volume, select that directory di
 STRATA reads gzip logs with [1SLD, 2SLD and 3SLD pages](https://www.fseventsparser.com/en/blog/fsevents-file-format-1sld-2sld-3sld). It preserves the [on-disk flag word](https://www.fseventsparser.com/en/blog/fsevents-flags-explained), unknown bits and the uninterpreted 3SLD extra word. On-disk flags differ from the live API. These layouts are based on third-party documentation and synthetic tests. Each entry carries the original compressed source hash, decoded SHA-256 and zero-based offset from the start of the concatenated decoded log. An invalid gzip member rejects the whole log. An invalid page header stops the scan. A malformed entry skips the remaining page. Inspect **Evidence coverage** for limits and warnings.
 
 Each input is limited to 64 MiB compressed, 96 MiB decoded, 1,024 gzip members, 65,536 pages of up to 8 MiB each and 250,000 records. Paths are limited to 4,096 bytes. The 512 MiB total decoded budget is shared with supported compressed Linux logs. Uncompressed pages and carved fragments are outside this reader.
+
+### Compare macOS network interfaces
+
+Import a folder containing `Library/Preferences/SystemConfiguration/NetworkInterfaces.plist` or a supported APFS volume. In **Case timeline → Activity → macOS network interfaces**, clear UTC bounds. Inspect the case record to save a finding. Each row cites the source SHA-256 and a zero-based `Interfaces[index]` locator. APFS imports retain volume and inode context.
+
+In **Combined timeline → Investigation → macOS · network interfaces**, add the cases to compare. Leave the field empty or enter an exact BSD name such as `en0` or a MAC address in colon, hyphen or compact hexadecimal notation. Select **Compare interfaces**. Expand a row to inspect the source, then export all matching rows as CSV or JSON. The same inventory is available offline from the CLI.
+
+```sh
+python -m strata trace ./first.sqlite ./second.sqlite --mode network-interfaces
+python -m strata trace ./first.sqlite --mode network-interfaces --value en0 --format csv
+```
+
+**Also in case** lists other selected cases with that unicast address in the filtered results. All-zero, broadcast and group addresses never generate leads. Case letters refer to the current case order. Copies, cloned systems and reused adapters can share values. The local bit alone cannot establish randomization. [Apple documents the controller address](https://developer.apple.com/documentation/kernel/kiomacaddress) and how [private Wi-Fi addresses can vary by network and rotate](https://support.apple.com/en-us/102509). The inventory cannot establish identity, network use or connection time.
+
+XML and binary plists are limited to 2 MiB and 1,024 interfaces. Only supported BSD names and six-byte `IOMACAddress` data are selected. A usable name or address can survive a missing or invalid counterpart with a warning. Ambiguous dictionaries are skipped. Display names, device paths and other settings are excluded. Treat exported addresses as sensitive. Interface names and addresses stay out of AI record previews, even when paths and details are enabled.
 
 ### Review macOS privacy settings
 

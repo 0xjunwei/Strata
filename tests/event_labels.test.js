@@ -32,6 +32,17 @@ test("Timeline summaries preserve whole UTC seconds, exact IDs and original filt
   assert.equal(label("time_scope","undated",{selectedOptions:[{textContent:"Undated only"}]}),"Undated only");
 });
 
+test("Interface labels keep unusable addresses distinct and escape displayed fields", () => {
+  const row={kind:"macOS network interfaces",action:"Network interface listed",path:"en0 <x>",
+    details:JSON.stringify({"Address type":"Unsupported"})};
+  const label=page.eventLabel(row,true);
+  assert.match(label,/MAC address · Unsupported/);
+  assert.match(label,/Undated configuration/);
+  assert.match(label,/en0 &lt;x&gt;/);
+  assert.doesNotMatch(label,/file reference|<x>/i);
+  assert.equal(page.interfaceLabels({"Same address in cases":"A, C"})[0],"Same address in A, C");
+});
+
 test("Disk UID pages preserve listing context and reject mixed groups", () => {
   const make=(uid,i=0,source="1",kind="Linux ext4 metadata")=>({
     case_index:i,kind,details:{"Compared UID":String(uid),"Disk source ID":source}});

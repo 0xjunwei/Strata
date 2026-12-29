@@ -2307,6 +2307,80 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(marker, hits.inner_text())
                 self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_interface_inventory(self):
+        from tests.test_mac_interfaces import fixtures, MAC
+        first, second = fixtures(self.case_file.parent / "interfaces")
+        with closing(manager.readonly(first)) as db:
+            sha, = db.execute("SELECT sha256 FROM sources").fetchone()
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="macOS network interfaces").press("Enter")
+                self.assertIn(sha, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("m")
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "network-interfaces")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=network-interfaces"]')
+                target = page.locator("#results button.event").filter(has_text=MAC)
+                self.assertIn("Locally administered", target.inner_text())
+                target.press("Enter")
+                page.wait_for_selector("#record[open]")
+                for text in (sha, MAC, "Interfaces[0]", "Undated interface configuration"):
+                    self.assertIn(text, page.inner_text("#record"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.locator("#record").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation form details summary").press("Enter")
+                page.fill("#traceStart", "2025-01-01T00:00:00")
+                self.choose_trace_mode(page, "network-interfaces")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(4).wait_for()
+                self.assertIn("5 interface records", page.inner_text("#traceStatus"))
+                self.assertIn("Matches are leads", page.inner_text("#traceLimits"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                summary = rows.filter(has_text=MAC).first.locator("summary")
+                self.assertEqual(summary.locator(":scope > span").last.locator("bdi").inner_text(), "B")
+                if width == 320:
+                    self.assertTrue(summary.evaluate("""e=>Array.from(e.querySelectorAll(":scope>span>bdi")).every(
+                        v=>v.getBoundingClientRect().left-v.previousElementSibling.getBoundingClientRect().right>=6)"""))
+                    self.assertTrue(summary.locator("span:nth-child(3) bdi").evaluate("e=>e.getClientRects().length===1 && e.clientHeight<30"))
+                summary.press("Enter")
+                details = page.locator(".interfaceRow[open]")
+                for text in (sha, "Interfaces[0]", "NetworkInterfaces.plist", "Same address in cases"):
+                    self.assertIn(text, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#traceValue", MAC.upper().replace(":", "-"))
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.press("#traceValue", "Enter")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for value in (sha, MAC, "Interfaces[0]", "Same address in cases"):
+                        self.assertIn(value.encode(), data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+                    self.assertNotIn(b"bridge0", data)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+
     def test_macos_privacy(self):
         from strata.sample_unix import tcc
 

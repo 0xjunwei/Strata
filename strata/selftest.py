@@ -147,6 +147,10 @@ def _unix_folders(root):
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    interface, = investigation.scan(paths, "network-interfaces", "02-00-00-00-12-AB")["records"]
+    check(interface["locator"] == "Interfaces[0]" and interface["time"] is None
+          and interface["details"]["BSD Name"] == "en0"
+          and interface["details"]["MAC address"] == "02:00:00:00:12:ab", "macOS interface snapshot")
     change, = investigation.scan(paths, "macos", "9007199254740993")["records"]
     check(change["details"]["Node ID"] == "42" and change["time"] is None and
           change["locator"] == "Gzip · decoded log · Page 1 · byte offset 12", "FSEvents provenance")
