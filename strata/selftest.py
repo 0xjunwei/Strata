@@ -104,6 +104,9 @@ def _unix_folders(root):
         check(auth["time"] == "2025-01-01T00:00:00.0170000Z" and auth["action"] == "Audit authentication failed"
               and json.loads(auth["details"])["Audit serial"] == "72" and "OMIT_TOKEN" not in auth["details"],
               "Audit result, clock and excluded payloads")
+        check(timeline.page(db, {"uid": "42", "kind": unix_artifacts.LASTLOG})["total"] == 1 and
+              timeline.page(db, {"uid": "1001", "kind": unix_artifacts.AUTH})["total"] == 1,
+              "Linux lastlog and PAM user IDs")
         change, = clock.page(db, {"scope": "wtmp"})["records"]
         check(change["delta_seconds"] == "-300.000001" and change["current_id"] != change["previous_id"],
               "Linux wtmp clock readings")
@@ -224,6 +227,10 @@ def _task_exports(root):
         dest = folder.with_suffix(".sqlite")
         case.build(folder, dest)
         paths.append(dest)
+    for path, uid in zip(paths, ("1001", "501")):
+        with closing(readonly(path)) as db:
+            check(timeline.page(db, {"uid": uid, "pid": "73"})["total"] == 1 and
+                  not timeline.page(db, {"uid": "0"})["total"], "Unix process UID field roles")
     rows = investigation.scan(paths, "memory-process", "73")["records"]
     check(len(rows) == 2 and rows[0]["details"]["TID"] == "81" and rows[1]["time"] is None,
           "Linux and macOS memory task clocks")

@@ -200,7 +200,7 @@
       </div>
       <p id="linkHint" hidden>Keep the UTC range empty to include undated links. Dated entries use the DestList modification time. Open a Shell Link to compare tracker IDs, machines, volumes or shares.</p>
       <details id="eventFilters">
-        <summary>Time coverage, host labels, Windows events, PID, account, IP address and record details</summary>
+        <summary>Time coverage, host labels, Windows events, PID, Unix UID, account, IP address and record details</summary>
         <div>
           <label>Time coverage<select name="time_scope" id="timeScope">
             <option value="">Dated and undated</option><option value="dated">Dated only</option>
@@ -224,11 +224,13 @@
           <label>Computer<input type="text" name="computer" id="computer" placeholder="Exact recorded name" spellcheck="false" autocapitalize="none" autocomplete="off"></label>
           <label>Host label<input name="host_label" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="Full name across sources" aria-describedby="hostHint"></label>
           <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
+          <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="uidScope"></label>
           <label>Account or SID<input name="principal" placeholder="Exact name or SID" spellcheck="false"></label>
           <label>IP address<input name="ip" placeholder="IPv4 or IPv6" spellcheck="false"></label>
           <label>Details contain<input name="detail" placeholder="Hash, URL or logon ID" spellcheck="false"></label>
         </div>
         <p id="hostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
+        <p id="uidScope">Unix UID matches PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
         <p id="familyHint">Family, event IDs and Computer apply to Windows logs. PID also checks memory, firewall lines and transcript headers. Compare the host, time and field role before linking matches.</p>
       </details>
     </form>

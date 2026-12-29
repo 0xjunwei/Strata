@@ -76,6 +76,13 @@ async function timelinePage(offset=0){
     }
     filters.zone_id=String(Number(id));
   }
+  if(filters.uid && !validUnixUid(filters.uid)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline(uidError);
+    $("filters").elements.uid.focus();
+    return;
+  }
   if(filters.pid && (!/^(?:[0-9]{1,10}|0x[0-9a-f]{1,8})$/i.test(filters.pid) ||
       Number(filters.pid)<1 || Number(filters.pid)>4294967295)){
     filterChanged();
@@ -133,7 +140,8 @@ async function timelinePage(offset=0){
     timelineResult={...result,filters:{...filters,offset}};
     const {records,total,page_size:size}=result;
     activity.draw(filters,total,request);
-    if(filters.pid) warnTimeline("PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. Sysmon 8 and 10 can match either source or target PID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.");
+    if(filters.uid || filters.pid) warnTimeline((filters.uid?uidNotice(filters.uid):"")+
+      (filters.pid?"PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. Sysmon 8 and 10 can match either source or target PID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.":""));
     const range=num(offset+1)+"–"+num(offset+records.length);
     $("matches").textContent=num(total)+" matching record"+(total===1?"":"s")+
       (total>size?" · Showing "+range:"")+

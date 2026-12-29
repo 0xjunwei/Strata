@@ -42,6 +42,7 @@
             <label>Host label<input name="host_label" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="Full name across sources" aria-describedby="combinedHostHint"></label>
             <label>Provider<input name="provider" spellcheck="false" placeholder="Exact provider"></label>
             <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
+            <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="combinedUidScope"></label>
             <label>Account or SID<input name="principal" spellcheck="false" placeholder="Exact name or SID"></label>
             <label>IP address<input name="ip" spellcheck="false" placeholder="IPv4 or IPv6"></label>
             <label class="sourceMatchChoice">Source SHA-256<select name="source_match" aria-describedby="sourceMatchHelp">
@@ -54,6 +55,7 @@
           </div>
           <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept. For clock differences, compare up to 25,000 PowerShell transcript rows.</p>
           <p id="combinedHostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
+          <p id="combinedUidScope">Unix UID matches PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
           <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. Search details to compare a value across sources.</p>
         </details>
         <div class="mergeRun">
@@ -233,6 +235,10 @@
     return esc(value);
   }
   function eventLabel(r){
+    if(r.kind==="Linux authentication" || r.kind==="Linux lastlog"){
+      const labels=uidContext(r);
+      return labels.length?'<span class="mergeContext">'+labels.join(" · ")+'</span>':"";
+    }
     if(r.kind==="RecentDocs"){
       try{
         const labels=recentDocsLabels(JSON.parse(r.details));
@@ -251,7 +257,8 @@
         const data=JSON.parse(r.details);
         const clock=format(data);
         if(r.kind==="Memory observations"){
-          if(data.PID!=null) clock.unshift("PID "+esc(data.PID));
+          clock.push(...uidContext(r,data));
+          if(data.PID!=null && !pidInTaskLabel(r,data)) clock.unshift("PID "+esc(data.PID));
           if(data.Owner) clock.push("Owner "+esc(data.Owner));
           if(data.State) clock.push(esc(data.State));
         }
@@ -413,6 +420,13 @@
       form.elements.host_label.focus();
       return;
     }
+    if(form.elements.uid.value && !validUnixUid(form.elements.uid.value)){
+      clear(uidError);
+      controls.open=true;
+      $("combinedMore").open=true;
+      form.elements.uid.focus();
+      return;
+    }
     if(form.elements.time_scope.value==="undated" && (form.elements.start.value || form.elements.end.value)){
       clear("Clear both UTC bounds to review undated records.");
       controls.open=true;
@@ -479,7 +493,7 @@
       if(!controls.contains(document.activeElement)) controls.open=false;
       status.textContent="Records "+num(offset+1)+"–"+num(offset+count)+" · "+cases.length+" cases";
       $("combinedNotice").textContent=(data.filters.host_label?"Names can be reused. Confirm host identity separately. ":"")+
-        (data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"Expand two records to compare times. Check converted clocks and time bases. Ties follow case order. "+
+        (data.filters.uid?uidNotice(data.filters.uid):"")+(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"Expand two records to compare times. Check converted clocks and time bases. Ties follow case order. "+
         "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.")+
         browserExportWarning(data.filters);
       $("combinedNotice").hidden=false;

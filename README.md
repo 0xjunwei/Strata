@@ -97,6 +97,16 @@ Import an artifact folder containing `Library/Safari/Downloads.plist` or select 
 * **IP address** and **Host or domain** use the host field only. Verify a transfer against other artifacts. The list cannot establish request origin, successful transfer, file contents, execution or user intent. Progress and expected byte counts are separate recorded values. A value of `-1` is shown as unknown.
 * Limits are 8 MiB per plist, 20,000 entries, 64 fields per dictionary and 250,000 plist objects or XML elements. Binary reference traversal has a 16 MiB budget. Review source warnings for partial coverage.
 
+### Compare recorded Unix user IDs
+
+In **Case timeline**, expand **Time coverage** and enter a decimal **Unix UID**. In **Combined timeline**, use **More filters** to compare cases or saved findings. Enter 0 through 4294967294. Leading zeros match numerically. The reserved all-ones value is excluded. Rows with unreadable or duplicate metadata fields or more than 256 KiB of parser details are skipped by this filter.
+
+- Linux PAM session messages match the UID recorded beside the session user. The caller's UID and numeric account names are separate.
+- Linux lastlog matches the numeric slot. An unset clock stays undated. A slot can be overwritten or reused.
+- Linux and macOS memory process observations match the recorded UID. A Linux effective UID (EUID) can differ and is displayed separately. PIDs, group IDs and other ID roles do not match.
+
+A shared number is a lead. Confirm the host, user namespace, account history and clock independently. Combining **Account or SID** with **Unix UID** requires both fields on the same observation. STRATA performs no account lookup or automatic join. Timeline exports retain original field values and source citations. JSON also records the normalized filter. Existing cases need no reimport.
+
 ### Review Safari visits
 
 Import a folder that contains the Safari directory, or a supported APFS image. In **Case timeline**, select **Activity → Browser visits** to review Safari, Chromium and Firefox visits together. Firefox download transitions remain separate. Select **Artifact → macOS Safari history** to isolate Safari. Open a record to check its source SHA-256, visit ID and matching history item ID. Clear UTC bounds to include unresolved clocks.

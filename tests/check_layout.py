@@ -2297,6 +2297,52 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(merged.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_unix_uid_scope(self):
+        from tests.test_unix_uid import build
+
+        first, second = build(self.case_file.parent / "uid")
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(6500)
+                page.goto(url)
+                for tab, form, more, rows, link, expected in (
+                        ("timeline", "#filters", "#eventFilters", "#results", "#json", 4),
+                        ("combined", "#combinedForm", "#combinedMore", "#combinedRows", "#combinedJson", 5)):
+                    self.navigate(page, tab)
+                    if tab == "combined":
+                        page.fill("#combinedPath", str(second))
+                        page.press("#combinedPath", "Enter")
+                        page.wait_for_selector("#combinedRun:enabled")
+                    page.press(more + " > summary", "Enter")
+                    field = page.locator(form).get_by_label("Unix UID", exact=True)
+                    field.fill("4294967295")
+                    field.press("Enter")
+                    page.get_by_text("Enter a decimal Unix UID", exact=False).first.wait_for()
+                    self.assertTrue(field.evaluate("e=>document.activeElement===e"))
+                    self.assertTrue(page.locator(link).is_hidden())
+                    field.fill("00042")
+                    self.assertTrue(page.locator(form).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    field.press("Enter")
+                    page.locator(link + '[href*="uid=00042"]').wait_for()
+                    result = page.locator(rows)
+                    for label in ("Slot 42 · byte offset 12264", "PAM session UID 00042", "Host example",
+                                  "Task UID 42", "EUID 0"):
+                        self.assertIn(label, result.inner_text())
+                    if tab == "combined":
+                        self.assertIn("Process UID 42", result.inner_text())
+                    self.assertIn("UID 42 can be reused", page.locator(
+                        "#combinedNotice" if tab == "combined" else "#filterWarning").inner_text())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                    with page.expect_download() as event:
+                        page.press(link, "Enter")
+                    data = json.loads(event.value.path().read_bytes())
+                    self.assertEqual(data["filters"]["uid"], "42")
+                    self.assertEqual(len(data["records"]), expected)
+                    self.assertTrue(all(r["locator"] and r["sha256"] for r in data["records"]))
+
     def test_linux_and_mac_trace(self):
         from strata.sample_unix import fixtures
 

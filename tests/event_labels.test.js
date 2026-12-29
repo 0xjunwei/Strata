@@ -750,3 +750,21 @@ test("Range continuity requires consecutive addresses and offsets even across se
   assert.match(page.memoryRangeCSV(missing),/outside_capture_bytes,/);
   assert.match(page.memoryRangeCSV(missing),/part_number,status/);
 });
+
+test("Unix UID labels distinguish the recorded role and preserve PAM digits", () => {
+  const labels=(kind,action,data)=>page.uidContext({kind,action},data).join(" / ");
+  const pam=data=>labels("Linux authentication","PAM session opened",data);
+  assert.equal(pam({UID:"00042"}),"PAM session UID 00042");
+  assert.equal(pam({UID:"0"}),"PAM session UID 0");
+  for(const uid of ["4294967295","-1","٠","1.2",false,"<i>",["23"]])
+    assert.equal(pam({UID:uid}),"");
+  assert.equal(page.uidContext({kind:"Linux lastlog",action:"Last login slot recorded",
+    locator:"Slot 42 · byte offset 12264"},{UID:42})[0],"Slot 42 · byte offset 12264");
+  assert.equal(pam({UID:"42",Computer:"<example>"}),"PAM session UID 42 / Host &lt;example&gt;");
+  assert.equal(page.uidContext({kind:"Linux authentication",details:"{"}).length,0);
+  const task=data=>labels("Memory observations","Linux memory task observed",data);
+  assert.equal(task({Platform:"Linux",UID:42,EUID:0}),"Task UID 42 / EUID 0");
+  assert.equal(task({Platform:"Linux",EUID:42}),"");
+  assert.equal(task({Platform:"macOS",UID:42}),"");
+  assert.equal(task({Platform:"Linux",UID:42,EUID:"<script>"}),"Task UID 42");
+});

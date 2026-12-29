@@ -11,7 +11,7 @@ from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"host_label", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+SOURCE_FILTERS = EVENT_FILTERS | {"host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
                                  "link_anchor", "link_key"}
 
 PAGE_SIZE = 75
@@ -167,6 +167,31 @@ def _log_match(raw, source, key, needle, path, action):
     return 0
 
 
+def _uid_match(source, action, raw, uid):
+    """Match only the recorded UID role. Do not infer owners from names or other numeric IDs."""
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+    fields = review.unique_metadata(raw)
+    if not fields:
+        return False
+    value = fields.get("UID")
+    if source == case.unix_artifacts.AUTH:
+        return (action in ("PAM session opened", "PAM session closed")
+                and isinstance(value, str) and bool(re.fullmatch(r"[0-9]{1,10}", value))
+                and int(value) == uid)
+    if type(value) is not int or value != uid:
+        return False
+    if source == case.unix_artifacts.LASTLOG:
+        return action == "Last login slot recorded"
+    if source == case.MEMORY:
+        return ((action == case.memory.UNIX_ACTIONS["linux"] and fields.get("Platform") == "Linux")
+                or (action == case.memory.UNIX_ACTIONS["mac"] and fields.get("Platform") == "macOS"))
+    return False
+
+
 def _registry(db, args, clauses, params, conditions):
     """Use exactly the same Registry selection for review, paging and export."""
     kind = args.get("kind")
@@ -244,6 +269,17 @@ def _filter(db, args, *, times_only=False):
                        + host_labels.METADATA_SQL + ",?)")
         params.extend((host_labels.MAX_METADATA, needle))
         conditions["host_label"] = args["host_label"]
+    if "uid" in args:
+        value = args["uid"]
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}", value) or int(value) >= 2**32 - 1:
+            raise ValueError("Enter a decimal Unix UID from 0 to 4294967294.")
+        db.create_function("matches_uid", 4, _uid_match, deterministic=True)
+        # Bound untrusted case metadata before passing it to the Python callback.
+        clauses.append("s.kind IN (?,?,?)")
+        clauses.append("""CASE WHEN typeof(e.details)='text' AND length(CAST(e.details AS BLOB))<=?
+                          THEN matches_uid(s.kind,e.action,CAST(e.details AS BLOB),?) END""")
+        params.extend((case.unix_artifacts.AUTH, case.unix_artifacts.LASTLOG, case.MEMORY, 256 * 1024, int(value)))
+        conditions["uid"] = str(int(value))
     if "pid" in args:
         from . import timeline_pid
         pid = timeline_pid.number(args["pid"])

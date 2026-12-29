@@ -559,6 +559,36 @@ function auditLabels(data,target){
     data["Audit node"] && "Node "+data["Audit node"],data.SourceIp && "Address "+data.SourceIp,
     data["Account ID"] && "Account ID "+data["Account ID"],data["Time status"]].filter(Boolean);
 }
+function validUnixUid(text){
+  return typeof text==="string" && /^[0-9]{1,10}$/.test(text) && Number(text)<4294967295;
+}
+const uidError="Enter a decimal Unix UID from 0 to 4294967294.";
+function uidNotice(uid){
+  return "UID "+Number(uid)+" can be reused. Check the host, namespace and time before attributing activity. ";
+}
+function pidInTaskLabel(row,fields){
+  const label=row.historical_path || row.path;
+  return (row.action==="Linux memory task observed" && label==="Linux PID "+fields.PID+" · TID "+fields.TID) ||
+    (row.action==="macOS memory process observed" && label==="macOS PID "+fields.PID);
+}
+function uidContext(row,fields){
+  if(fields===undefined){
+    try{fields=JSON.parse(row.details);}catch{return [];}
+  }
+  const value=fields?.UID;
+  if(row.kind==="Linux authentication" && ["PAM session opened","PAM session closed"].includes(row.action))
+    return validUnixUid(value)?["PAM session UID "+value,
+      ...(typeof fields.Computer==="string" && fields.Computer.length<=255?["Host "+esc(fields.Computer)]:[])]:[];
+  if(!Number.isInteger(value) || value<0 || value>=4294967295) return [];
+  if(row.kind==="Linux lastlog" && row.action==="Last login slot recorded") return [esc(row.locator)];
+  if(row.kind!=="Memory observations") return [];
+  if(row.action==="macOS memory process observed" && fields.Platform==="macOS") return ["Process UID "+value];
+  if(row.action!=="Linux memory task observed" || fields.Platform!=="Linux") return [];
+  const labels=["Task UID "+value], effective=fields.EUID;
+  if(Number.isInteger(effective) && effective>=0 && effective<4294967295) labels.push("EUID "+effective);
+  return labels;
+}
+
 function eventLabel(e, related) {
   const status = pathLabels.get(e.path_status);
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
@@ -573,6 +603,8 @@ function eventLabel(e, related) {
   }
   if(e.kind==="Linux Audit authentication") context.push(...auditLabels(JSON.parse(e.details),e.path).map(esc));
   if(timezoneKind(e.kind)) context.push(...timezoneLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="Linux authentication" || e.kind==="Linux lastlog")
+    context.push(...uidContext(e));
   if(versionKind(e.kind)) context.push(...versionLabels(e.kind,JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux journal export") context.push(...journalContext(JSON.parse(e.details)));
   if(e.kind==="Linux ext4 metadata") context.push(...ext4ClockContext(JSON.parse(e.details)));
@@ -646,14 +678,14 @@ function eventLabel(e, related) {
   }
   if(e.kind==="Memory observations"){
     const a=JSON.parse(e.details);
-    if(a.PID!=null) context.push("PID "+esc(a.PID));
+    if(a.PID!=null && !pidInTaskLabel(e,a)) context.push("PID "+esc(a.PID));
     if(a.PPID!=null) context.push("Parent PID "+esc(a.PPID));
     if(a["Session ID"]!=null) context.push("Session "+esc(a["Session ID"]));
     if(a["User name"]) context.push("Account context "+esc(a["User name"]));
     if(a.Owner) context.push("Owner "+esc(a.Owner));
     if(a.State) context.push(esc(a.State));
     if(a["File offset"]!=null) context.push("File offset "+esc(a["File offset"]));
-    context.push(...memoryClockContext(a));
+    context.push(...uidContext(e,a),...memoryClockContext(a));
     context.push(esc(e.source));
   }
   // A rename pair can also record a move. Keep the observed parent IDs visible
