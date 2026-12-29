@@ -215,6 +215,35 @@ function memoryNumber(raw){
   return value;
 }
 
+// Walk two ordered lists once. A command referring to a segment is itself unmapped.
+function splitCoreSelection(parts,regions){
+  const selected=[];
+  let i=0;
+  for(const part of parts){
+    let start=BigInt(part.file_offset);
+    const end=BigInt(part.file_end);
+    while(start<=end){
+      while(i<regions.length && BigInt(regions[i].file_end)<start) i++;
+      const r=part.status==="Outside capture"?null:regions[i];
+      let last=end;
+      if(part.status!=="Outside capture"){
+        if(!r || BigInt(r.file_offset)>start) throw new RangeError("Incomplete file region coverage.");
+        if(BigInt(r.file_end)<end) last=BigInt(r.file_end);
+        if(r.mapped_start!=null){
+          if(r.segment!==part.segment || last!==end || start!==BigInt(part.file_offset))
+            throw new RangeError("Inconsistent mapped file region.");
+        } else if(part.segment!=null) throw new RangeError("Unexpected mapping outside segment data.");
+      }
+      selected.push({...part,file_offset:String(start),file_end:String(last),bytes:String(last-start+1n),
+        region_kind:r?.kind??null,region_offset:r?.file_offset??null,region_end:r?.file_end??null,
+        region_command_index:r?.command_index??null,region_program_header_index:r?.program_header_index??null,
+        region_header_offset:r?.command_offset??r?.header_offset??null});
+      start=last+1n;
+    }
+  }
+  return selected;
+}
+
 // Mirror memory_layout.lookup locally. Split at boundaries without visiting individual bytes.
 function memoryRange(map,by,raw,count){
   const address=by==="address", start=memoryNumber(raw), stop=start+memoryNumber(count);
@@ -274,10 +303,11 @@ function memoryRange(map,by,raw,count){
     append(hi,status,row);
   }
   if(cursor<stop) append(stop,gap);
+  const selected=!address && map.file_regions?.length?splitCoreSelection(parts,map.file_regions):parts;
   const format=address?hex:String;
   return {source:map.source,sha256:map.sha256,file_size:map.file_size,coverage:map.coverage,total:map.total,
     selection:{axis:address?"address":"file_offset",start:format(start),end:format(stop-1n),
-      requested_bytes:String(stop-start),file_backed_bytes:String(stored)},continuity:memoryContinuity(parts),parts};
+      requested_bytes:String(stop-start),file_backed_bytes:String(stored)},continuity:memoryContinuity(selected),parts:selected};
 }
 
 function memoryContinuity(parts){
@@ -339,7 +369,7 @@ function memoryContinuityHTML(data){
 
 function memoryByte(map,by,raw){
   try {
-    const [p]=memoryRange(map,by,raw,"1").parts, label="Segment "+p.segment+" · "+
+    const [p]=memoryRange({...map,file_regions:null},by,raw,"1").parts, label="Segment "+p.segment+" · "+
       (p.program_header_index!=null?"Header index "+p.program_header_index+" · ":"");
     const extra=machProtectionLines(p);
     if(p.protection_warning) extra.push(p.protection_warning);
@@ -376,6 +406,30 @@ function downloadMemoryRange(data,format,controls){
   downloadLocal("memory-range",format,text,controls);
 }
 
+function coreRegionCitation(p){
+  if(!p.region_kind) return "";
+  const index=p.region_command_index??p.region_program_header_index;
+  const ref=index==null?"":(p.region_command_index!=null?"Command ":"Program header ")+esc(String(index))+
+    " at offset "+esc(p.region_header_offset);
+  const bounds=p.region_offset===p.file_offset && p.region_end===p.file_end?"":
+    "Full region "+esc(p.region_offset)+"–"+esc(p.region_end);
+  const citation=[ref,bounds].filter(Boolean).join(" · ");
+  return citation?'<span class="regionCitation">'+citation+'</span>':"";
+}
+
+function coreRangePart(p,number){
+  const offsets=esc(p.file_offset)+(p.file_offset===p.file_end?"":"–"+esc(p.file_end));
+  const mapped=p.address_start!=null;
+  const description=mapped?"Segment "+esc(p.segment)+(p.high_vm?" · SG_HIGHVM":""):
+    p.region_kind?"No virtual address":"Beyond end of file";
+  return '<article class="corePart"><div><strong>Part '+num(number)+' · '+esc(p.region_kind||p.status)+'</strong>'+
+    '<code>File offset '+offsets+'</code><bdi>'+esc(p.bytes)+(p.bytes==="1"?" byte":" bytes")+'</bdi></div>'+
+    '<div>'+coreRegionCitation(p)+'<span>'+description+'</span></div>'+
+    (mapped?'<code>Virtual address '+esc(p.address_start)+(p.address_start===p.address_end?"":" – "+esc(p.address_end))+'</code>'+
+      (p.program_header_index==null?"":'<code>Recorded p_offset '+esc(p.p_offset)+' · p_align '+esc(p.p_align)+'</code>')+
+      segmentProtection(p):"")+'</article>';
+}
+
 function showMemoryRange(panel,data,offset=0){
   const {parts,coverage}=data, end=Math.min(offset+10,parts.length);
   const header=memoryOffsetLabel(coverage);
@@ -389,7 +443,7 @@ function showMemoryRange(panel,data,offset=0){
     machProtectionNote(coverage)+
     (offset?button("Previous parts",offset-10):"")+(end<parts.length?button("Next parts",end):"")+
     elfLoadNote(coverage)+
-    parts.slice(offset,end).map((p,i)=>'<article><strong>Part '+num(offset+i+1)+' · '+esc(p.status)+'</strong> · '+esc(p.bytes)+
+    parts.slice(offset,end).map((p,i)=>"region_kind" in p?coreRangePart(p,offset+i+1):'<article><strong>Part '+num(offset+i+1)+' · '+esc(p.status)+'</strong> · '+esc(p.bytes)+
       (p.bytes==="1"?" byte":" bytes")+line(coverage["Address role"],p.address_start,p.address_end)+
       line("File offset",p.file_offset,p.file_end)+
       (p.segment?'<p>Segment '+esc(p.segment)+' · '+header+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+

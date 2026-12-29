@@ -1037,3 +1037,33 @@ test("Mach-O file view cites commands separately from mapped bytes and escapes f
   assert.match(html,/File offset &lt;input&gt; · 1 byte</);
   assert.doesNotMatch(html,/<script>|<input>|PT_LOAD|undefined/);
 });
+
+test("Core selection clips exact file bounds without mapping commands or leaking unselected rows", () => {
+  const offset=2n**53n+5n;
+  const map={file_size:String(offset+8n),coverage:{Layout:"Mach-O core · x86_64"},segments:[
+    {segment:1,address_start:"0x1000",address_end:"0x1003",mapped_start:"0x1000",file_offset:String(offset+4n),file_bytes:"4"}
+  ],file_regions:[
+    {kind:"LC_THREAD",command_index:0,command_offset:"32",file_offset:"32",file_end:String(offset-1n)},
+    {kind:"Note data",command_index:1,command_offset:"64",file_offset:String(offset),file_end:String(offset+3n)},
+    {kind:"Segment data",command_index:2,command_offset:"104",file_offset:String(offset+4n),
+     file_end:String(offset+7n),mapped_start:"0x1000",segment:1}
+  ]};
+  const result=page.memoryRange(map,"offset",String(offset+2n),"7");
+  const [note,load,beyond]=result.parts;
+  assert.equal(note.bytes,"2");
+  assert.equal(note.region_offset,String(offset));
+  assert.equal(note.address_start,null);
+  assert.equal(load.address_start,"0x1000");
+  assert.equal(beyond.region_kind,null);
+  assert.equal(result.continuity.longest_start_part,2);
+  assert.match(page.memoryRangeCSV(result),/region_command_index,region_program_header_index,region_header_offset/);
+  assert.doesNotMatch(JSON.stringify(result),/LC_THREAD|file_regions/);
+  assert.match(page.coreRangePart(note,1),/Command 1 at offset 64 · Full region/);
+  assert.match(page.coreRegionCitation({...note,region_command_index:null,region_program_header_index:0}),/Program header 0/);
+  assert.doesNotMatch(page.coreRangePart({...note,region_kind:"<tag>",region_header_offset:"<bad>"},1),/<tag>|<bad>/);
+  assert.match(page.captureRangeResult({parts:[note],axis:"file_offset",start:"1",end:"2",requested_bytes:"2",
+    file_backed_bytes:"0",coverage:"No mapped bytes"}),/Note data.*Command 1 at offset 64.*No hash/);
+  assert.throws(()=>page.memoryRange(map,"offset","1","1"),/Incomplete file region/);
+  map.file_regions[2].segment=3;
+  assert.throws(()=>page.memoryRange(map,"offset",String(offset+4n),"1"),/Inconsistent mapped/);
+});

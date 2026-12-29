@@ -67,6 +67,61 @@ class MemoryRanges(unittest.TestCase):
             self.assertEqual(row["header_offset"], report["parts"][number-1]["header_offset"] or "")
         return summary
 
+    def test_mach_file_parts_keep_selected_and_full_bounds_separate(self):
+        raw = sample_tasks.mach_commands()
+        db = self.build("macos", raw)
+        initial = self.path.read_bytes()
+        args = dict(file_offset="0x67", length="412")  # offsets 103 through 514
+        summary = self.check_span(db, "Partial", 1, 3, **args)
+        self.assertEqual(summary["outside_segments_bytes"], "409")
+        self.assertEqual(summary["longest_start_part"], 11)
+        data = layout.lookup(db, **args)
+        parts = data["parts"]
+        self.assertEqual([r["region_kind"] for r in parts], [
+            "LC_SEGMENT_64", "LC_NOTE", "LC_THREAD", "LC_SEGMENT_64", "LC_SEGMENT_64",
+            "LC_UNIXTHREAD", "LC_NOTE", "Unclassified", "Note data", "Unclassified", "Segment data"])
+        self.assertEqual([r["region_command_index"] for r in parts], [0, 1, 2, 3, 4, 5, 6, None, 1, None, 3])
+        self.assertEqual(parts[0]["region_offset"], "32")
+        self.assertEqual(parts[0]["bytes"], "1")
+        self.assertEqual(parts[8]["region_header_offset"], "104")
+        self.assertEqual(parts[-1]["address_start"], "0xffff800000000040")
+        self.assertEqual(parts[-1]["file_end"], "514")
+        self.assertEqual(parts[-1]["region_end"], str(len(raw)-2))
+        self.assertTrue(all(p["segment"] is p["address_start"] is p["header_offset"] is None for p in parts[:-1]))
+        self.assertNotIn("file_regions", data)
+        command = [sys.executable, "-m", "strata", "memory-map", self.path, "--file-offset", "0x67", "--length", "412"]
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, check=True)
+        self.assertEqual(json.loads(result.stdout), data)
+        csv_data = layout.export_range(data, "csv").decode("utf-8-sig")
+        self.assertNotIn("OMIT_", csv_data)
+        for row, part in zip(csv.DictReader(StringIO(csv_data)), parts, strict=True):
+            for key in (k for k in part if k.startswith("region_")):
+                self.assertEqual(row[key], "" if part[key] is None else str(part[key]))
+        self.assertEqual(self.path.read_bytes(), initial)
+
+    def test_elf_range_cites_note_header_zero_without_assigning_load_metadata(self):
+        for index, raw in enumerate((sample_tasks.elf32(), sample_tasks.elf())):
+            self.path = self.root / f"elf{index}.sqlite"
+            db = self.build("linux", raw, f"elf{index}.mem")
+            query = dict(file_offset="257", length=str((1 << 64) - 257))
+            summary = self.check_span(db, "Partial", 1, len(raw)-4096, **query)
+            self.assertEqual(summary["outside_capture_bytes"], str((1 << 64)-len(raw)))
+            note, gap, load, beyond = layout.lookup(db, **query)["parts"]
+            self.assertEqual(note["region_kind"], "PT_NOTE")
+            self.assertEqual(note["region_header_offset"], "64" if index else "52")
+            self.assertEqual(note["region_program_header_index"], 0)
+            self.assertEqual(note["region_offset"], "256")
+            self.assertEqual(note["file_offset"], "257")
+            self.assertIsNone(note["program_header_index"])
+            self.assertIsNone(note["permissions"])
+            self.assertEqual(gap["region_kind"], "Unclassified")
+            self.assertEqual(load["region_program_header_index"], 2)
+            self.assertEqual(load["region_header_offset"], load["header_offset"])
+            self.assertEqual(beyond["file_end"], str((1 << 64)-1))
+            self.assertIsNone(beyond["region_kind"])
+            self.assertNotIn("region_kind", layout.lookup(db, address=load["address_start"], length="2")["parts"][0])
+            self.assertNotIn("parts", layout.lookup(db, file_offset="257"))
+
     def test_lime_adjacent_addresses_skip_headers_and_ties_choose_first(self):
         db = self.build("linux", sample_tasks.lime([(0, b"ab"), (2, b"cd"), (5, b"ef")]))
         summary = self.check_span(db, "Split", 2, 2, address="0", length="4")
@@ -223,7 +278,9 @@ class MemoryRanges(unittest.TestCase):
             self.assertNotIn("initprot", old["segment"])
             for fmt in ("csv", "json"):
                 self.assertNotIn(b"initprot", layout.export(legacy, fmt))
-                self.assertNotIn(b"initprot", layout.export_range(layout.lookup(legacy, file_offset="511", length="2"), fmt))
+                exported = layout.export_range(layout.lookup(legacy, file_offset="511", length="2"), fmt)
+                self.assertNotIn(b"initprot", exported)
+                self.assertNotIn(b"region_kind", exported)
         self.assertEqual(self.path.read_bytes(), original)
 
     def test_reject_inconsistent_mach_protection_citations(self):
