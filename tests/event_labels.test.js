@@ -1002,3 +1002,23 @@ test("DHCP settings distinguish lease clocks from scheduled expiry and escape me
   assert.match(unresolved,/DHCP disabled &lt;test&gt;/);
   assert.doesNotMatch(unresolved,/registry:|<input>|Scheduled expiry/);
 });
+
+test("ELF file regions retain exact offsets, header zero and local-only exclusions", () => {
+  const region={kind:"PT_NOTE",program_header_index:0,header_offset:"64",
+    file_offset:"9007199254740993",file_end:"9007199254740995",bytes:"3"};
+  const map={file_size:"9007199254741000",coverage:{Layout:"ELF64 core · x86_64"},segments:[
+    {segment:1,address_start:"0x1000",address_end:"0x1003",mapped_start:"0x1000",file_offset:"4096",file_bytes:"4"}
+  ],file_regions:[region]};
+  assert.match(page.memoryByte(map,"offset",region.file_offset),/PT_NOTE.*Header index 0 at offset 64.*No virtual address/);
+  assert.match(page.memoryByte(map,"offset",region.file_end),/No virtual address/);
+  assert.match(page.memoryByte(map,"offset","9007199254740992"),/Outside file-backed/);
+  assert.match(page.memoryByte(map,"address","0x1000"),/File offset 4096/);
+  assert.doesNotMatch(JSON.stringify(page.memoryRange(map,"address","0x1000","2")),/file_regions/);
+  const html=page.elfFileHTML({...map,scope:"notes",total:1,offset:0,total_bytes:"3",
+    intervals:[{...region,kind:"<bad>",bytes:"<script>"}]});
+  assert.match(html,/&lt;bad&gt;/);
+  assert.match(html,/&lt;script&gt;/);
+  assert.match(html,/0 · 64/);
+  assert.match(html,/elf-file.csv\?scope=notes/);
+  assert.doesNotMatch(html,/<script>|<bad>/);
+});

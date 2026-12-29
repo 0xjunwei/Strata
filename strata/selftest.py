@@ -373,6 +373,12 @@ def _task_exports(root):
     with closing(readonly(dest)) as db:
         byte = case.memory_layout.lookup(db, file_offset="4099")
         end = case.memory_layout.lookup(db, address="0xffffffff")
+        from . import elf_file
+        inventory = elf_file.review(db, {"scope": "outside"})
+        note = case.memory_layout.lookup(db, file_offset="256")
+        check(note["file_region"]["kind"] == "PT_NOTE" and note["lookup"]["address"] is None
+              and inventory["total_bytes"] == inventory["coverage"]["Outside segments (bytes)"]
+              and "OMIT_NOTE" not in str(inventory), "ELF note exclusion and file coverage")
     check(hit["details"]["Recorded address"] == byte["lookup"]["address"] == "0xfffff003"
           and hit["details"]["ELF program header index"] == "2" and byte["segment"]["p_align"] == "4096"
           and end["segment"]["program_header_index"] == 2 and end["lookup"]["file_offset"] is None

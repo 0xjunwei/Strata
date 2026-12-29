@@ -35,6 +35,10 @@ $("families").addEventListener("click",async event=>{
   }
   panel.setAttribute("aria-busy","true");
   try {
+    if(button.dataset.elf){
+      rows.innerHTML=elfFileHTML(await api("elf-file",{scope:button.dataset.elf,offset:button.dataset.map}));
+      return;
+    }
     if(button.dataset.gaps){
       rows.innerHTML=memoryGapHTML(await api("memory-gaps",{scope:button.dataset.gaps,offset:button.dataset.map}));
       return;
@@ -57,6 +61,7 @@ $("families").addEventListener("click",async event=>{
       '<a download href="memory-map.csv" aria-label="Export all segments as CSV">CSV</a>'+
       '<a download href="memory-map.json" aria-label="Export all segments as JSON">JSON</a></div>'+
       '<button type="button" data-map="0" data-gaps="all">Review address gaps</button>'+
+      (coverage["PT_NOTE index SHA-256"]?'<button type="button" data-map="0" data-elf="all">Review ELF file coverage</button>':"")+
       (offset?page("Previous",Math.max(0,offset-25)):"")+(end<total?page("Next",end):"")+
       elfLoadNote(coverage)+
       segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
@@ -95,9 +100,43 @@ function dumpRunLines(row){
 
 function elfLoadNote(coverage){
   if(!/^ELF(32|64) core/.test(coverage.Layout)) return "";
-  if(coverage["ELF table offset"]==null) return "<p>Program header indices and alignment were not indexed in this case.</p>";
+  if(coverage["ELF table offset"]==null) return "<p>Program header indices and alignment were not indexed in this case. Note locations are unavailable.</p>";
   return "<p>ELF header indices start at 0 and include non-load entries. Segment numbers start at 1 and count loads only. "+
-    "A recorded p_offset alone does not establish file backing.</p>";
+    "A recorded p_offset alone does not establish file backing.</p>"+
+    (coverage["PT_NOTE index SHA-256"]?"":"<p>Note locations were not indexed. Import into a new case for file coverage.</p>");
+}
+
+function elfFileHTML(data){
+  const {coverage,scope,total,offset,intervals}=data, end=offset+intervals.length;
+  const filters={all:"All bytes",outside:"Outside loads",notes:"Notes",loads:"Loads",unclassified:"Unclassified"};
+  const btn=(key,label,start,filter=false)=>'<button type="button" data-map="'+start+'" data-elf="'+esc(key)+
+    '"'+(filter?' aria-pressed="'+(key===scope)+'"':'')+'>'+label+'</button>';
+  const download=fmt=>'<a download href="elf-file.'+fmt+'?scope='+encodeURIComponent(scope)+
+    '" aria-label="Export matching file regions as '+fmt.toUpperCase()+'">'+fmt.toUpperCase()+'</a>';
+  const headers=["File region","First offset","Last offset","Bytes","Header index · offset"];
+  const cell=(i,value)=>'<td><span aria-hidden="true">'+headers[i]+'</span><bdi>'+esc(value)+'</bdi></td>';
+  const rows=intervals.map(r=>{
+    const citation=r.program_header_index==null?"—":r.program_header_index+" · "+r.header_offset;
+    const label=r.segment!=null?"Segment "+r.segment:"";
+    return '<tr><th scope="row">'+esc(r.kind)+(label?'<small>'+esc(label)+'</small>':"")+'</th>'+
+      cell(1,r.file_offset)+cell(2,r.file_end)+cell(3,r.bytes)+cell(4,citation)+'</tr>';
+  }).join("");
+  const empty=coverage["Empty PT_NOTE headers"];
+  const range=intervals.length===1?"Region "+num(end):"Regions "+num(offset+1)+"–"+num(end);
+  const count=total===intervals.length?num(total)+(total===1?" region":" regions"):range+" of "+num(total);
+  const amount=scope==="all"?esc(data.file_size)+" bytes":esc(data.total_bytes)+" of "+esc(data.file_size)+" bytes across all matches";
+  return '<section class="elfFile" aria-label="ELF file coverage">'+
+    '<div class="elfToolbar"><button type="button" data-map="0">Back to segments</button>'+
+    '<div class="mapExports"><span>Export matches</span>'+download("csv")+download("json")+'</div></div>'+
+    '<p tabindex="-1" role="status"><strong>ELF file coverage · '+esc(filters[scope])+'</strong> · '+
+    (total?count+" · "+amount:"No matching file regions")+'</p>'+
+    '<div role="group" aria-label="File region filter">'+Object.entries(filters).map(([k,label])=>btn(k,label,0,true)).join("")+'</div>'+
+    '<p>Decimal file offsets are inclusive. Only PT_LOAD bytes map to virtual memory. Note contents are excluded.'+
+    (empty?" Empty PT_NOTE headers · "+num(empty)+".":"")+'</p>'+
+    (rows?'<table aria-label="ELF file regions in file order"><thead><tr>'+
+      headers.map(h=>'<th scope="col">'+h+'</th>').join("")+'</tr></thead><tbody>'+rows+'</tbody></table>':"")+
+    (offset?btn(scope,"Previous regions",Math.max(0,offset-data.page_size)):"")+(end<total?btn(scope,"Next regions",end):"")+
+    '</section>';
 }
 
 function elfLoadLines(row){
@@ -293,6 +332,13 @@ function memoryByte(map,by,raw){
     const suffix=extra.length?" · "+extra.join(" · "):"";
     if(p.status==="File-backed")
       return label+map.coverage["Address role"]+" "+p.address_start+" · File offset "+p.file_offset+suffix;
+    if(by==="offset" && p.status==="Outside file-backed segments" && map.file_regions){
+      const pos=BigInt(p.file_offset);
+      const r=map.file_regions.find(row=>BigInt(row.file_offset)<=pos && pos<=BigInt(row.file_end));
+      if(r) return r.kind+" · File offsets "+r.file_offset+"–"+r.file_end+
+        (r.program_header_index==null?"":" · Header index "+r.program_header_index+" at offset "+r.header_offset)+
+        " · No virtual address.";
+    }
     return p.status==="Unbacked"?label+"Unbacked. No file offset for this address."+suffix:p.status+".";
   } catch(error){
     if(error instanceof RangeError) return error.message;
