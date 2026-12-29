@@ -18,6 +18,20 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("Timeline summaries preserve whole UTC seconds, exact IDs and original filter text", () => {
+  const timeline={pathLabels:[], $:()=>({addEventListener(){}})};
+  runInNewContext(readFileSync(join(__dirname, "../strata/static/timeline.js"), "utf8"),timeline);
+  const label=timeline.timelineFieldValue;
+  assert.equal(label("start","2026-03-12T07:58",{}),"2026-03-12 07:58:00");
+  assert.equal(label("end","2026-03-12T09:01:42",{}),"2026-03-12 09:01:42");
+  assert.equal(label("uid","00042",{}),"00042");
+  assert.equal(label("q","<img>   α",{}),"<img>   α");
+  const choice={selectedOptions:[{textContent:"Other IDs"}]};
+  assert.equal(label("zone_id","4294967295",choice),"4294967295");
+  assert.equal(label("zone_id","other",choice),"Other IDs");
+  assert.equal(label("time_scope","undated",{selectedOptions:[{textContent:"Undated only"}]}),"Undated only");
+});
+
 test("Disk UID pages preserve listing context and reject mixed groups", () => {
   const make=(uid,i=0,source="1",kind="Linux ext4 metadata")=>({
     case_index:i,kind,details:{"Compared UID":String(uid),"Disk source ID":source}});

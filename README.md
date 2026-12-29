@@ -110,7 +110,7 @@ Import an artifact folder containing `Library/Safari/Downloads.plist` or select 
 
 ### Compare recorded Unix user IDs
 
-In **Case timeline**, expand **Time coverage** and enter a decimal **Unix UID**. In **Combined timeline**, use **More filters** to compare cases or saved findings. Enter 0 through 4294967294. Leading zeros match numerically. The reserved all-ones value is excluded. Rows with unreadable or duplicate metadata fields or more than 256 KiB of parser details are skipped by this filter.
+In **Case timeline**, expand **Time & advanced filters** and enter a decimal **Unix UID**. In **Combined timeline**, use **More filters** to compare cases or saved findings. Enter 0 through 4294967294. Leading zeros match numerically. The reserved all-ones value is excluded. Rows with unreadable or duplicate metadata fields or more than 256 KiB of parser details are skipped by this filter.
 
 - Local account listings match the listed UID. A primary GID with the same digits is a separate field. Each declaration retains its own source hash and locator.
 - Linux PAM session messages match the UID recorded beside the session user. The caller's UID and numeric account names are separate.
@@ -255,7 +255,7 @@ python -m strata trace ./linux.sqlite ./mac.sqlite --mode disk-uids
 python -m strata trace ./linux.sqlite --mode disk-uids --value 42 --format csv
 ```
 
-Open **Case timeline → Time coverage** and enter `UID 501` or `GID 20` under **Inode ownership**. Use **Combined timeline → More filters** to compare cases or saved findings. Limit the artifact type to one filesystem if needed.
+Open **Case timeline → Time & advanced filters** and enter `UID 501` or `GID 20` under **Inode ownership**. Use **Combined timeline → More filters** to compare cases or saved findings. Limit the artifact type to one filesystem if needed.
 
 For counts by case, choose **Investigation → Disk · ext4 and APFS ownership**. Each case shows the number of matching inode clocks, distinct inodes and paths within the selected rows. To review one filesystem, choose **Linux · ext4 ownership** or **macOS · APFS ownership**. JSON includes the per-case counts. CSV retains each matching clock row.
 
@@ -443,13 +443,19 @@ Select **Explore demo case** in the case manager. A fresh demo contains 86 synth
 2. Click a row to inspect it. In **Find a field or value**, type `sha-256` to locate the source digest or `time` to compare timestamps. Clear the search to restore every field. The Mac app has zoom controls under **View**. On Windows and Linux use browser zoom.
 3. Open **Possible matches** to review three separate references from a shortcut, Jump List and RecentDocs. STRATA checks current and former names after the broad text search. For example, it keeps `ß` distinct from `ss`. These comparisons are leads. The original volume’s case mapping may differ.
 4. Under **Evidence coverage**, enter 12 March 2026 from 08:00 to 10:00 UTC. Both boundaries exceed the observed journal range. Expand a source to see hashes, warnings and counts. Click **View in timeline** to review dated records in that window.
-5. In **Case timeline**, choose **Renamed or moved** and apply the filter. The four records show both sides of two renames. Enter `8:3` in **NTFS reference** and apply again to isolate the two spreadsheet records.
+5. In **Case timeline**, choose **Renamed or moved** and apply the filter. The four records show both sides of two renames. Expand **Time & advanced filters**, enter `8:3` in **NTFS reference** and apply again to isolate the two spreadsheet records.
 
 File history, Case timeline and Combined timeline show the full fractional second stored in the index. The digits after the decimal point may wrap below the whole seconds. Compare the source clock and time basis in the record details. Trailing zeroes in a normalized UTC timestamp do not establish the precision of the original clock.
 
+### Check the case timeline before exporting
+
+Use **Time & advanced filters** for UTC bounds, dated or undated records, file references, account and host fields, and Windows event IDs. Both bounds include the whole second. Setting either bound excludes undated records. **Apply filters and close** returns to the results.
+
+**Applied filters** shows the conditions behind the displayed rows. Select one condition to remove it and refresh the timeline. Removing the last Zone.Identifier selector also clears its Zone ID. Source and file restrictions have their own controls. **Reset** clears those restrictions too. Editing a field hides the prior results and download links until you apply the new filters. CSV and JSON include matches across all pages. Check the source scope and UTC bounds before sharing either export.
+
 ### Follow a Windows USN v3 file ID
 
-Import a raw, page-aligned `$J` as an extracted artifact. Open a change in **Case timeline**. Copy **File ID bytes** from the record, expand **Time coverage** and paste the 32 hexadecimal digits into **USN v3 file ID**. Keep the UTC range empty to include undated changes. **Open file history** follows that ID through different recorded names in the same journal. A filename investigation also checks these references within each case.
+Import a raw, page-aligned `$J` as an extracted artifact. Open a change in **Case timeline**. Copy **File ID bytes** from the record, expand **Time & advanced filters** and paste the 32 hexadecimal digits into **USN v3 file ID**. Keep the UTC range empty to include undated changes. **Open file history** follows that ID through different recorded names in the same journal. A filename investigation also checks these references within each case.
 
 STRATA reads [Microsoft’s USN_RECORD_V3](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-usn_record_v3) using the stored filename offset and length. The two 16-byte identifiers are shown in stored byte order. The filter matches the file ID only. A parent ID, an NTFS record and sequence, or the first eight bytes alone cannot establish a match. All-zero and all-ones file IDs remain separate observations with warnings. The recorded name stays visible with unresolved path status. An opaque record interrupts reconstruction of older v2 parent chains.
 
@@ -912,7 +918,7 @@ Cases created before 0.10 can review existing records using a temporary in-memor
 
 ## Follow a process across sources
 
-Expand **Windows events, PID, account, IP address and record details** in **Case timeline** or **More filters** in **Combined timeline**. Enter a **Process ID**. In the demo, try `3280` or `0xcd0`. Open a record to inspect the source field. On supported records, **Find PID** returns to the case timeline. Compare the computer, boot, time window and process start before linking records. A PID can be reused even during one boot.
+Expand **Time & advanced filters** in **Case timeline** or **More filters** in **Combined timeline**. Enter a **Process ID**. In the demo, try `3280` or `0xcd0`. Open a record to inspect the source field. On supported records, **Find PID** returns to the case timeline. Compare the computer, boot, time window and process start before linking records. A PID can be reused even during one boot.
 
 - The filter checks specific fields including the child in Security 4688, the process in supported Sysmon events, the event writer in PowerShell 4103/4104, a recorded Defender resource PID and the transcript host. For Sysmon events 8 and 10, either the source or target PID can match. A row matching both roles appears once. Open the record to search for either number in the case. The filter also checks supported memory observations and firewall lines. It does not search arbitrary numbers in text. Windows-only filters can hide the other sources.
 - Choose **PowerShell transcript markers** to inspect framed session headers and recorded command and end times. The transcript reader omits arguments, command text and output even when process command lines are enabled for event logs. An unframed English start or end title followed by the matching time label breaks the current session association. STRATA warns and ignores later markers until a valid header appears. Printed output could imitate a marker or interrupt a session. Confirm details in the original file and compare the log records.
@@ -932,7 +938,7 @@ In **New case**, inspect an artifact folder or choose an NTFS volume from a disk
 python -m strata ingest ./collection ./seasonal.sqlite --transcript-zone America/New_York
 ```
 
-To review unresolved clocks without paging through dated rows, choose **PowerShell transcript markers** in **Activity**. Expand **Time coverage** on the case timeline or **More filters** on the combined timeline. Choose **Undated only** and clear both UTC bounds. This also works with saved findings on the combined timeline. **Dated only** keeps rows with an indexed UTC instant, including conversions. Both exports follow the selection. A possible UTC candidate never satisfies a time bound on its own.
+To review unresolved clocks without paging through dated rows, choose **PowerShell transcript markers** in **Activity**. Expand **Time & advanced filters** on the case timeline or **More filters** on the combined timeline. Choose **Undated only** and clear both UTC bounds. This also works with saved findings on the combined timeline. **Dated only** keeps rows with an indexed UTC instant, including conversions. Both exports follow the selection. A possible UTC candidate never satisfies a time bound on its own.
 
 Each row keeps the recorded second, session and frame offsets, line, source SHA-256 and time basis. Zeros after the second in UTC timestamps are storage padding. Open **Local clock and frame** for the selected zone, rule version and applied offset. A repeated local time has two possible UTC instants, each with its offset. A skipped time has none. Both stay as single undated observations with warnings in **Evidence coverage**. New imports show the clock basis and totals by status for each source with markers, even when only the first few warnings are shown. These source totals in coverage and case JSON describe the whole import. Clear UTC bounds to include undated records in timelines and exports. Check linked records independently before drawing conclusions about a host or process.
 

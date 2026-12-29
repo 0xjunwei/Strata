@@ -310,6 +310,11 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertNotIn("source_id", preview)
                 self.assertTrue(page.is_disabled("#aiSubmit"))
                 self.navigate(page, "timeline")
+                self.assertEqual(page.locator("#selectedFilters button").count(), 1)
+                page.press('[data-remove-filter="q"]', "Enter")
+                page.wait_for_selector(f'#json[href*="source_id={sid}"]:not([href*="q="])')
+                self.assertTrue(page.is_disabled("#kind"))
+                self.assertTrue(page.is_hidden("#timelineSelection"))
                 page.press("#backToInput", "Enter")
                 self.assertTrue(action.evaluate("e=>document.activeElement===e"))
                 action.press("Enter")
@@ -4099,12 +4104,92 @@ class WorkbenchLayout(unittest.TestCase):
                                 r.left+r.width/2, r.top+r.height/2));
                         }"""))
 
+    def test_timeline_filter_summary_and_drafts(self):
+        for width in (320, 768, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7500)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.locator(".chartPlot button").first.wait_for()
+                first = page.locator("#results button.event").first
+                self.assertTrue(first.evaluate("e=>e.getBoundingClientRect().bottom <= innerHeight"))
+                if width == 1366:
+                    self.assertTrue(first.locator("time").evaluate("""e=>
+                        Math.abs(e.getBoundingClientRect().top-e.querySelector('small').getBoundingClientRect().top)<5
+                        && e.scrollWidth<=e.clientWidth+1"""))
+                    self.assertTrue(page.locator("#results .day").first.get_by_text("Activity & path").is_visible())
+                self.assertTrue(page.is_hidden("#timelineSelection"))
+                panel = page.locator("#eventFilters")
+                summary = panel.locator("summary")
+                summary.press("Enter")
+                page.fill("#start", "2026-03-12T07:58:00")
+                page.fill("#end", "2026-03-12T07:57:00")
+                page.press("#applyDetails", "Enter")
+                self.assertTrue(page.locator("#end").evaluate("e=>e===document.activeElement"))
+                self.assertIn("end time", page.inner_text("#filterWarning"))
+                self.assertTrue(page.is_hidden("#exports"))
+                page.fill("#end", "2026-03-12T08:00:00")
+                page.press("#applyDetails", "Enter")
+                page.wait_for_selector("#eventFilters:not([open]) > summary:focus")
+                self.assertTrue(summary.evaluate("e=>e.getBoundingClientRect().top>=40"))
+                active = page.locator("#selectedFilters")
+                self.assertIn("2026-03-12 07:58:00", active.inner_text())
+                self.assertIn("2026-03-12 08:00:00", active.inner_text())
+                self.assertIn("4 matching records", page.inner_text("#matches"))
+                self.assertIn("exclude undated", page.inner_text("#exportNote"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        page.press("#"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    if fmt == "csv":
+                        csvrows = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+                    else:
+                        export = json.loads(data)
+                        self.assertEqual(export["filters"], {"start": "2026-03-12T07:58:00", "end": "2026-03-12T08:00:00"})
+                        self.assertEqual(len(export["records"]), 4)
+                        self.assertEqual([(r["locator"], r["sha256"]) for r in export["records"]],
+                                         [(r["locator"], r["sha256"]) for r in csvrows])
+                page.press('[data-remove-filter="end"]', "Enter")
+                page.wait_for_selector('#json[href*="start="]:not([href*="end="])')
+                self.assertEqual(page.input_value("#end"), "")
+                self.assertEqual(active.locator("button").count(), 1)
+                self.assertTrue(summary.evaluate("e=>e===document.activeElement"))
+                page.fill("#match", "Travel")
+                self.assertTrue(page.is_hidden("#timelineSelection"))
+                self.assertIsNone(page.get_attribute("#csv", "href"))
+                self.assertIsNone(page.get_attribute("#json", "href"))
+                self.navigate(page, "coverage")
+                self.navigate(page, "timeline")
+                self.assertIn("1 advanced condition set", page.inner_text("#matches"))
+                self.assertTrue(page.is_hidden("#exports"))
+                page.press("#match", "Enter")
+                page.wait_for_selector('#json[href*="q=Travel"]')
+                self.assertEqual(active.locator("button").count(), 2)
+                page.press("#resetFilters", "Enter")
+                page.wait_for_selector('#json[href]:not([href*="start="])')
+                self.assertTrue(page.is_hidden("#timelineSelection"))
+                text = "<img src=x>   " + "Ω" * 150
+                page.fill("#match", text)
+                page.press("#match", "Enter")
+                active.locator("button").wait_for()
+                self.assertEqual(active.locator("bdi").text_content(), text)
+                self.assertEqual(active.locator("img").count(), 0)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                self.assertTrue(page.is_hidden("#exports"))
+                page.press('[data-remove-filter="q"]', "Enter")
+                page.wait_for_selector("#json:visible")
+                self.assertTrue(page.is_hidden("#timelineSelection"))
+
     def test_chart_bounds_keyboard_and_focus_during_reload(self):
         with closing(self.browser.new_page(viewport={"width": 390, "height": 640})) as page:
             page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
             page.set_default_timeout(5000)
             page.goto(self.url)
             self.navigate(page, "timeline")
+            page.press("#eventFilters > summary", "Enter")
             for selector, value in zip(("#start", "#end"), self.bounds):
                 page.fill(selector, value[:19].removesuffix(":00"))
             page.press("#filters button[type=submit]", "Enter")
@@ -4118,6 +4203,8 @@ class WorkbenchLayout(unittest.TestCase):
             label = bars.last.get_attribute("aria-label")
             page.keyboard.press("Enter")
             page.wait_for_selector("#chartBack:focus")
+            self.assertEqual(page.locator("#selectedFilters button").count(), 2)
+            self.assertIn(page.input_value("#start").replace("T", " "), page.inner_text("#selectedFilters"))
             page.keyboard.press("Enter")
             page.wait_for_selector(".chartPlot button:focus")
             self.assertTrue(bars.last.evaluate("e=>e===document.activeElement"))
