@@ -238,7 +238,11 @@ def _apfs(root):
               and entry["time"] == "2024-07-03T09:46:40.0000000Z", "APFS directory entry clock")
 
 
-def _network_profiles(output):
+def _network_settings(output):
+    lease, = investigation.scan([output], "dhcp", "192.0.2.14")["records"]
+    check(lease["time"] == "2026-03-12T08:00:00.0000000Z"
+          and lease["details"]["Scheduled expiry (UTC)"] == "2026-03-12T09:00:00.0000000Z"
+          and "OMIT_TOKEN" not in str(lease), "SYSTEM DHCP lease clocks")
     with closing(readonly(output)) as db:
         row, = timeline.page(db, {"activity": "network-profiles", "time_scope": "undated"})["records"]
         fields = json.loads(row["details"])
@@ -480,7 +484,7 @@ def run():
             check(pf["event"]["FILETIME"] == str(sample.stamp("09:10:00"))
                   and pf["event"]["Decoded slot offset"] == 128 and pf["event"]["Decoded run count offset"] == 200,
                   "Prefetch run slot clock and offsets")
-        _network_profiles(out)
+        _network_settings(out)
         _profile_events(root)
         from .assistant import Assistant
         review = Assistant()

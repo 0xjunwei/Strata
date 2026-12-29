@@ -1032,6 +1032,22 @@ Open **Registry** in the demo. For a real investigation, import a disk or an ext
 
 A zero key timestamp means the clock is unavailable. If the key FILETIME falls outside the supported UTC range, STRATA preserves its unsigned decimal value in record details and exports, warns in coverage and withholds comparison for that reader. Check any separate activity time on its own merits.
 
+### Compare Windows DHCP settings
+
+Open a **fresh demo** or import an extracted `SYSTEM` hive with its matching logs, or a supported NTFS image. In **Case timeline → Activity → Windows DHCP settings**, open a row to inspect the interface GUID, selected control set, recorded DWORDs, key clock and hive citations. Existing cases stay unchanged. Import into a new case to index the settings.
+
+In **Combined timeline → Cases and filters → Investigation**, choose **Windows · DHCP settings**. Leave the field empty for all snapshots or enter an exact client or server IPv4 address or full interface GUID. Expand a row for its source. Use **Export CSV** or **Export JSON** for the entire selection. Addresses and interface IDs can be sensitive.
+
+```sh
+python -m strata trace ./host-a.sqlite ./host-b.sqlite --mode dhcp
+python -m strata trace ./host-a.sqlite --mode dhcp --value 192.0.2.14 --format csv
+```
+
+- Each row describes one interface key under `Services\Tcpip\Parameters\Interfaces` in the control set selected by `Select\Current`. The reader accepts only `DhcpIPAddress` and `DhcpServer` as literal IPv4 strings, plus `EnableDHCP`, `Lease` (seconds), `LeaseObtainedTime` and `LeaseTerminatesTime` as DWORDs. An interface GUID and a NetworkList profile GUID identify different objects.
+- Following [Microsoft's TCP/IP value definitions](https://learn.microsoft.com/en-us/troubleshoot/windows-client/networking/tcpip-and-nbt-configuration-parameters), the two clocks use unsigned seconds since 1970-01-01 UTC. Only the obtained time dates the observation. STRATA keeps zero and all-ones clocks unresolved as a precaution, retains their raw values and flags reversed clocks or discrepancies with the duration. Clear UTC bounds for undated rows. The whole-key write time and scheduled expiry remain separate.
+- Verify actual use against other evidence. Stored settings may be disabled, stale or overridden. Addresses can be reused. Exact IP matches distinguish the client and server roles and exclude 0/8, multicast and reserved high addresses. A shared address or GUID cannot establish identity, traffic or a disconnect.
+- Each inventory checks up to 4,096 interface subkeys, 4,096 values per interface and 65,536 values in total. Review coverage for omissions or malformed data. This is a settings snapshot, with no IPv6 lease history or static IP inventory.
+
 ### Review Windows network profiles
 
 Open a fresh demo or import a supported NTFS image or an extracted `SOFTWARE` hive. Keep its matching transaction logs together. Under **Case timeline → Activity → Windows network profiles**, clear UTC bounds. Open a row to inspect the key, profile GUID, recorded label, category code and both clock fields. **Combined timeline → Investigation → Windows · network profiles** compares exact, case-sensitive names or dashed GUIDs with or without braces. Leave the search blank for all profiles. Use a new case for older imports.

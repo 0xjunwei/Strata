@@ -118,6 +118,7 @@ const hints = {
   "Linux cron":"System cron entries. A configured schedule does not prove a run.",
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
   "Windows network profiles":"Both profile clocks lack a UTC offset. A key last write can reflect other changes. Verify host and network independently. The profile name alone cannot identify a network or a user.",
+  "Windows DHCP settings":"Only lease obtained time places a row in UTC. Stored addresses can be stale. Check the host and traffic independently. Expiry is a scheduled boundary.",
   "Windows shutdown clock":"ShutdownTime is a stored SYSTEM value. Check the hive view, host and nearby events. A shared key write can reflect other changes. The value alone cannot prove a clean shutdown.",
   "Windows timezone settings":"Check the selected SYSTEM control set and hive view. A key last write cannot date a change. No timestamps were converted using this setting.",
   "Linux timezone declaration":"The text setting can differ from the active timezone. No timestamps were converted using this declaration.",
@@ -274,10 +275,11 @@ function reviewSource(row){
 }
 function reviewFields(row){
   const label=row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
-    ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":
+    ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":
     row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
   const fields={...row.event,...(row.kind==="Registry services"?row.service:{})};
   const details=Object.entries(fields).flatMap(([key,value])=>
+    row.kind==="Windows DHCP settings" && (key==="Lease" || key==="Value names")?[[key,evidenceValue(row.kind,key,value)]]:
     key==="Applied Registry logs" && Array.isArray(value)?registryLogFields(value):[[key,value]]);
   const clock=row.kind==="PowerShell transcripts"?Object.entries(row.clock || {}).map(([key,value])=>
     [key,evidenceValue(row.kind,key,value)]):[];
@@ -513,6 +515,7 @@ function browserExportWarning(filters){
   if(filters.kind==="macOS Safari downloads") return " Safari hosts and destination names can be sensitive.";
   if(filters.activity==="download" || filters.kind==="Browser downloads")
     return " Download details may include sensitive URLs and local paths.";
+  if(filters.kind==="Windows DHCP settings" || filters.activity==="dhcp") return " Addresses and interface identifiers can be sensitive. Verify network use separately.";
   if(filters.kind==="macOS network interfaces" || filters.activity==="network-interfaces") return " MAC addresses can be sensitive. Interface settings alone cannot establish identity or use.";
   if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
   if(["macOS Safari history","macOS quarantine"].includes(filters.kind)) return " Host names can be sensitive. Main database only.";
@@ -561,6 +564,15 @@ function browserLabels(kind,data){
 function packetLabels(d){
   return [d["Capture block"],d.Interface && "Interface "+d.Interface,
     d["Time status"] || (d["Ticks per second"]==="1000000000" && "Nanosecond clock")].filter(Boolean);
+}
+function dhcpClock(value){
+  return typeof value==="string"?value.replace("T"," ").replace(/\.0000000Z$/,""):"";
+}
+function dhcpLabels(d){
+  return [d["Lease obtained (UTC)"]?"Lease obtained":"Obtained time unavailable",
+    d.DhcpServer && "Server "+d.DhcpServer,
+    d["Scheduled expiry (UTC)"] && "Scheduled expiry "+dhcpClock(d["Scheduled expiry (UTC)"])+" UTC",
+    d.Review].filter(Boolean);
 }
 function interfaceLabels(d){
   const type=d["Address type"];
@@ -668,6 +680,7 @@ function eventLabel(e, related) {
   let logon = "", isLogon = false;
   if(e.kind==="macOS network interfaces") context.push(...interfaceLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS privacy settings") context.push(...privacyLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="Windows DHCP settings") context.push(...dhcpLabels(JSON.parse(e.details)).map(esc));
   const profile=e.kind==="Windows network profiles";
   if(profile) context.push(...networkProfileLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows shutdown clock"){
@@ -781,7 +794,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -955,6 +968,10 @@ function eventHTML(records,related,hostLabel=false){
 // Render trusted case metadata separately from fields named by an artifact.
 // Use the same clock references in record dialogs and the combined timeline.
 function evidenceValue(kind,key,value) {
+  if(kind==="Windows DHCP settings"){
+    if(key==="Lease") return String(value)+" seconds";
+    if(key==="Value names" && Array.isArray(value)) return value.join(", ");
+  }
   if(kind==="PowerShell transcripts" && key==="UTC candidates" && Array.isArray(value)){
     return value.map(item=>String(item?.UTC)+"  (offset "+String(item?.["UTC offset"])+")").join("\n");
   }
@@ -1022,6 +1039,13 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["Inode clock",["Time status","Recorded timestamp","Precision","Time basis","Unix seconds","Nanoseconds"]],
                  ["On-disk clock words",["Inode byte offset","i_extra_isize","Seconds offset in inode","Seconds word",
                                          "Extra offset in inode","Extra word","Epoch bits"]]);
+  }
+  if(row.kind==="Windows DHCP settings"){
+    hint="Stored settings can be stale. Verify the host and traffic separately. Expiry is scheduled. A key write can reflect other changes.";
+    special.push(["DHCP configuration",["EnableDHCP","Interface GUID"]],
+                 ["Lease clocks",["Time status","Precision","LeaseObtainedTime",
+                                  "LeaseTerminatesTime","Lease","Time basis"]],
+                 ["SYSTEM selection",["Select Current","Control set","Registry key","Value names","Key last write (UTC)","Key last write FILETIME"]]);
   }
   if(row.kind==="Windows network profiles"){
     special.push(["Recorded profile clocks",["Time basis","DateCreated","DateCreated status","DateCreated SYSTEMTIME",
@@ -1138,6 +1162,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["Quarantine clock",["Time basis","Recorded timestamp","Clock storage","Date bits","Time status"]]);
   }
   const shown=new Set(special.flatMap(([,keys])=>keys));
+  if(row.kind==="Windows DHCP settings") shown.add("Lease obtained (UTC)");
   const registry = row.entity?.startsWith("registry:");
   const browser = browserKind(row.kind);
   const zone = row.kind==="Zone.Identifier";
@@ -1196,7 +1221,8 @@ function evidenceDetails(container, row, data, caseLabel) {
     }
   }
   const subject = transcript || row.kind==="macOS Safari downloads" || row.kind==="Linux Audit authentication" ? [] : row.kind==="Windows network profiles" ?
-    ["ProfileName","Profile GUID","Category code"].map(key=>[key,data[key]]) : row.kind==="Windows shutdown clock" ?
+    ["ProfileName","Profile GUID","Category code"].map(key=>[key,data[key]]) : row.kind==="Windows DHCP settings" ?
+    ["DhcpIPAddress","DhcpServer","Scheduled expiry (UTC)","Review"].map(key=>[key,data[key]]) : row.kind==="Windows shutdown clock" ?
     ["Time status","FILETIME","Value bytes (hex)","Time basis","Data offset in hive view","Registry key",
       "Value name","Select Current","Control set","Key last write (UTC)","Key last write FILETIME"].map(key=>[key,data[key]]) :
     timezoneKind(row.kind) ?
@@ -1236,12 +1262,12 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
-  if(timezoneKind(row.kind) || ["Windows OS version","Windows network profiles","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
+  if(timezoneKind(row.kind) || ["Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
   const combined=row.case_index!=null;
   const groups=[
     ["Main hive and replay",differences],
     ["Observation",[
-      ["Activity",row.action], [shortcut && row.time && data["DestList last modified"]?"Entry modified (UTC)":"Time (UTC)",
+      ["Activity",row.action], [row.kind==="Windows DHCP settings"?"Lease obtained (UTC)":shortcut && row.time && data["DestList last modified"]?"Entry modified (UTC)":"Time (UTC)",
         row.time || (registry?"Undated snapshot":"Undated")],
       ...(recovered?[["Registry view",data["Registry view"]],["Caution",data["Registry recovery note"]]]:[]),
       ...subject,
@@ -1251,7 +1277,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       ["Analyst note",row.note], ["Saved UTC",row.saved_utc]
     ]],
     ["Path evidence",[
-      ["Observed path",combined && !subject.some(([,v])=>v===row.path)?row.path:null],
+      ["Observed path",combined && row.kind!=="Windows DHCP settings" && !subject.some(([,v])=>v===row.path)?row.path:null],
       ["Path status",combined?row.path_status:pathLabels.get(row.path_status)],
       ["Volume path",row.historical_path],
       ["Explanation",row.path_explanation]
@@ -1273,7 +1299,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       ["Case source ID",typeof row.source_id==="string" || Number.isSafeInteger(row.source_id)?row.source_id:null],
       ["Source",row.source], ["Record locator",row.locator],
       [browser?"Main database SHA-256":zone?"Stream SHA-256":
-        ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
+        ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":"Source SHA-256",row.sha256 || "Unavailable"]
     ]]
   ];
   container.innerHTML='<p class="notice">'+esc(hint || "Check this observation against the original source.")+'</p>'+
@@ -1317,7 +1343,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

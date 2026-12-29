@@ -128,6 +128,11 @@ def _record(row, args):
                     if row["kind"] == case.configured_names.WINDOWS:
                         result["details"].update(report.hive_fields(data, "SYSTEM"))
         return result
+    if row["kind"] == case.registry_dhcp.KIND:
+        # The Registry locator contains the interface GUID.
+        result.pop("locator", None)
+        result.update(path="[DHCP settings]", entity="source observation")
+        return result
     if row["kind"] == case.registry_shutdown.KIND:
         # Keep the case-local clock and opt-in citation. Do not project Registry data.
         result.update(path="[Windows shutdown clock]", entity="source observation")

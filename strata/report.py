@@ -12,6 +12,8 @@ _LIMITS = {
     **dict.fromkeys(unix_accounts.KINDS, unix_accounts.CONTEXT),
     "Windows network profiles": "Local profile clocks have no UTC offset. The key last write can reflect other changes. "
                                 "Matching labels alone cannot identify a network, computer or user.",
+    "Windows DHCP settings": "Stored DHCP settings can be stale. Verify the host independently. "
+                             "Scheduled expiry cannot establish a disconnect.",
     "Windows shutdown clock": "One stored SYSTEM value. Verify the hive view and computer independently. "
                               "The clock cannot establish a clean shutdown or identify the next boot.",
     "macOS quarantine": "Launch Services main database only. Verify file receipt, network activity and execution "
@@ -63,7 +65,7 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
-    if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles", "Windows shutdown clock", "Windows timezone settings"):
+    if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles", "Windows DHCP settings", "Windows shutdown clock", "Windows timezone settings"):
         return "Main hive SHA-256"
     return "Zone.Identifier stream SHA-256" if kind == "Zone.Identifier" else "Source SHA-256"
 

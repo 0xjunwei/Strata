@@ -16,6 +16,18 @@ COUNT = r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5C
 EXAMPLE = r"C:\Tools\example.exe"
 
 
+INTERFACE = "{a021fc5b-1910-46b2-9c18-89d40b0bda61}"
+TCPIP = r"ControlSet001\Services\Tcpip\Parameters\Interfaces"
+
+
+def dhcp_values():
+    return {
+        "EnableDHCP": 1, "DhcpIPAddress": "192.0.2.14", "DhcpServer": "192.0.2.254",
+        "LeaseObtainedTime": 1773302400, "LeaseTerminatesTime": 1773306000, "Lease": 3600,
+        "DhcpDomain": "OMIT_TOKEN",
+    }
+
+
 def _time(hour, minute, second):
     moment = datetime(2026, 3, 12, hour, minute, second, tzinfo=timezone.utc)
     return int((moment - EPOCH).total_seconds()) * 10_000_000
@@ -98,7 +110,7 @@ def hive(keys, *, timestamp=None, key_times=None):
     return bytes(header + page)
 
 
-def system(start=2, *, activity=False, shutdown=False):
+def system(start=2, *, activity=False, shutdown=False, dhcp=False):
     keys = {
         "Select": {"Current": 1},
         SERVICE: {"DisplayName": "Example Service", "ImagePath": EXAMPLE,
@@ -114,6 +126,8 @@ def system(start=2, *, activity=False, shutdown=False):
             r"\Device\HarddiskVolume3\Tools\example.exe": pack("<Q16x", _time(9, 10, 4)),
         }
     times = {}
+    if dhcp:
+        keys[TCPIP + "\\" + INTERFACE] = dhcp_values()
     if shutdown:
         key = r"ControlSet001\Control\Windows"
         keys[key] = {"ShutdownTime": pack("<Q", _time(11, 30, 2)+2345678)}
@@ -195,10 +209,10 @@ def transaction_log(name, before, after, sequence):
     return transaction_header(after, name, sequence, sequence, log=True) + head + pack("<Q", marvin32(head)) + body
 
 
-def pending_service(*, shutdown=False):
+def pending_service(*, shutdown=False, dhcp=False):
     """One synthetic service switches from manual to automatic start."""
-    before = system(start=3, activity=True, shutdown=shutdown)
-    after = system(activity=True, shutdown=shutdown)
+    before = system(start=3, activity=True, shutdown=shutdown, dhcp=dhcp)
+    after = system(activity=True, shutdown=shutdown, dhcp=dhcp)
     main = transaction_header(before, "SYSTEM", 61, 60) + before[512:]
     return main, transaction_log("SYSTEM", before, after, 60)
 

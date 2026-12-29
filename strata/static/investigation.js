@@ -45,6 +45,7 @@ function investigationPanel(cases){
     ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
     ["network-profiles","Windows · network profiles","Exact profile name or GUID (optional)"],
+    ["dhcp","Windows · DHCP settings","IPv4 address or interface GUID (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
     ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)"],
@@ -102,12 +103,12 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.required=mode.value.endsWith("-owner") || !/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
+    value.required=mode.value.endsWith("-owner") || !/^(dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const inventory=mode.value==="disk-uids" || mode.value==="network-interfaces";
     if(inventory) value.required=false;
     $("traceStart").closest("details").hidden=inventory;
     $("traceStart").disabled=$("traceEnd").disabled=inventory;
-    run.textContent=mode.value==="network-interfaces"?"Compare interfaces":inventory?"Build inventory":"Trace evidence";
+    run.textContent=mode.value==="dhcp"?"Compare settings":mode.value==="network-interfaces"?"Compare interfaces":inventory?"Build inventory":"Trace evidence";
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -191,16 +192,21 @@ function investigationPanel(cases){
       };
     });
   }
-  function interfacePage(records){
+  function interfacePage(records,dhcp){
     if(!records.length) return "";
-    const head='<div class="interfaceLine interfaceHead" aria-hidden="true"><span>Case · record</span>'+
-      '<span>BSD name</span><span>MAC address</span><span>Address type</span><span>Also in case</span></div>';
+    const labels=dhcp?["Client IPv4","DHCP server","Obtained UTC","Scheduled expiry UTC"]:
+      ["BSD name","MAC address","Address type","Also in case"];
+    const style="interfaceLine"+(dhcp?" dhcpLine":"");
+    const head='<div class="'+style+' interfaceHead" aria-hidden="true"><span>Case · record</span>'+
+      labels.map(label=>'<span>'+label+'</span>').join("")+'</div>';
     return head+records.map(r=>{
-      const d=r.details, peers=d["Same address in cases"];
-      const cell=(label,value)=>'<span><span>'+label+' </span>'+literal(value??"—")+'</span>';
-      return '<details class="reviewSource interfaceRow"><summary class="interfaceLine">'+
-        '<span>'+letter(r.case_index)+' R'+r.id+'</span>'+cell("BSD name",d["BSD Name"])+
-        cell("MAC address",d["MAC address"])+cell("Address type",d["Address type"])+cell("Also in case",peers)+
+      const d=r.details;
+      const values=dhcp?[d.DhcpIPAddress,d.DhcpServer,dhcpClock(r.time)||"Undated",dhcpClock(d["Scheduled expiry (UTC)"])||"—"]:
+        [d["BSD Name"],d["MAC address"],d["Address type"],d["Same address in cases"]];
+      const cells=values.map((v,i)=>'<span><span>'+labels[i]+' </span>'+literal(v??"—")+'</span>').join("");
+      const warning=dhcp && d.Review?'<small>'+literal(d.Review)+'</small>':"";
+      return '<details class="reviewSource interfaceRow"><summary class="'+style+'">'+
+        '<span>'+letter(r.case_index)+' R'+r.id+'</span>'+cells+warning+
         '</summary>'+reviewFields({...r,event:{"Case record":r.id,...d}})+'</details>';
     }).join("");
   }
@@ -234,6 +240,7 @@ function investigationPanel(cases){
       d["Name role"]?[d["Name role"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
       result.mode==="network-profiles" && r.kind==="Windows events"?
       [...profileEventLabels(d),d["Registry lead"],d["Label comparison"]]:
+      r.kind==="Windows DHCP settings"?dhcpLabels(d):
       r.kind==="Windows network profiles"?[...networkProfileLabels(d),d["Registry view"],d["Hive comparison"]]:
       release?versionLabels(r.kind,d):
       accountListing(r.kind)?accountLabels(d):
@@ -287,7 +294,7 @@ function investigationPanel(cases){
     const records=groups || result.records, end=Math.min(records.length,n+pageSize);
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
-      result.mode==="network-interfaces"?interfacePage(slice):slice.map(item).join("");
+      ["network-interfaces","dhcp"].includes(result.mode)?interfacePage(slice,result.mode==="dhcp"):slice.map(item).join("");
     if(groups) $("traceRows").querySelectorAll(".ownerGroup").forEach((el,i)=>{
       el.ontoggle=()=>{
         const target=el.querySelector(".ownerEvidence");
@@ -308,7 +315,7 @@ function investigationPanel(cases){
     if(run.disabled || !cases.length) return;
     reset();
     const inventory=mode.value==="disk-uids", interfaces=mode.value==="network-interfaces";
-    const undated=inventory || interfaces;
+    const undated=inventory || interfaces, dhcp=mode.value==="dhcp";
     if((mode.value==="unix-uid" || (inventory && value.value)) && !validUnixUid(value.value)){
       status.textContent=uidError;
       value.focus();
@@ -339,11 +346,11 @@ function investigationPanel(cases){
       result=state.result;
       const count=result.records.length;
       groups=inventory?inventoryGroups(result.records):null;
-      status.classList.toggle("inventoryReady",undated && count>0);
+      status.classList.toggle("inventoryReady",(undated || dhcp) && count>0);
       report.classList.toggle("diskInventory",inventory);
-      report.classList.toggle("interfaceInventory",interfaces);
-      $("inventoryTitle").hidden=!undated;
-      $("inventoryTitle").textContent=inventory?"Stored ownership · "+tally(groups.length,"UID group"):
+      report.classList.toggle("interfaceInventory",interfaces || dhcp);
+      $("inventoryTitle").hidden=!undated && !dhcp;
+      $("inventoryTitle").textContent=dhcp?"DHCP settings · "+tally(count,"record"):inventory?"Stored ownership · "+tally(groups.length,"UID group"):
         interfaces?tally(count,"interface record")+" · undated":"";
       status.textContent=interfaces?(count?tally(count,"interface record")+" · undated":
         "No matching interfaces. Check NetworkInterfaces.plist coverage and the filter."):inventory?(count?"Inventory ready. "+tally(groups.length,"UID group")+".":
@@ -360,7 +367,7 @@ function investigationPanel(cases){
           '<summary>Coverage · '+tally(total,"distinct inode")+' across '+tally(result.cases.length,"case")+
           (issues?' · Check exclusions and warnings':'')+'</summary><p>'+esc(result.limits)+'</p>'+
           '<div class="caseScope">'+casesHTML+'</div></details>';
-      }else if(interfaces){
+      }else if(interfaces || dhcp){
         const warnings=result.cases.some(c=>c.warnings || c.ambiguous);
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
           ' · '+num(c.direct)+'</span>').join(" ");

@@ -18,7 +18,7 @@ from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, me
 from . import clock_settings, configured_names, network_profiles, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_accounts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
-from . import folder_coverage, gzip_logs, instants, memory_layout, raw_memory, registry_shutdown
+from . import folder_coverage, gzip_logs, instants, memory_layout, raw_memory, registry_dhcp, registry_shutdown
 from .paths import build_paths, _valid as valid_reference
 
 ZONE = zone.KIND
@@ -44,10 +44,10 @@ SERVICES = "Registry services"
 STARTUP = "Registry startup"
 PROFILES = "Registry profiles"
 REGISTRY = (STARTUP, SERVICES, PROFILES)
-REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE, TASK_CACHE, configured_names.WINDOWS, registry_version.KIND, network_profiles.KIND, registry_shutdown.KIND, clock_settings.WINDOWS)
+REGISTRY_SOURCES = (*REGISTRY, BAM, AMCACHE, TASK_CACHE, configured_names.WINDOWS, registry_version.KIND, network_profiles.KIND, registry_shutdown.KIND, clock_settings.WINDOWS, registry_dhcp.KIND)
 # One physical hive can support several independent artifact inventories.
 HIVE_READERS = {"RecentDocs": (USERASSIST, STARTUP), PROFILES: (STARTUP, TASK_CACHE, registry_version.KIND, network_profiles.KIND),
-                SERVICES: (BAM, configured_names.WINDOWS, registry_shutdown.KIND, clock_settings.WINDOWS)}
+                SERVICES: (BAM, configured_names.WINDOWS, registry_shutdown.KIND, clock_settings.WINDOWS, registry_dhcp.KIND)}
 HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
@@ -65,6 +65,7 @@ READERS = {**EXTRA, "MFT": readers.mft, "USN Journal": readers.usn, "Recycle Bin
            SRUM: srum.read, PCA: pca.read, PREFETCH: prefetch.read, USERASSIST: userassist.read,
            SERVICES: registry_services.read, STARTUP: registry_startup.read_machine,
            registry_shutdown.KIND: registry_shutdown.read,
+           registry_dhcp.KIND: registry_dhcp.read,
            clock_settings.WINDOWS: clock_settings.windows,
            configured_names.WINDOWS: registry_names.read, registry_version.KIND: registry_version.read,
            network_profiles.KIND: network_profiles.read,

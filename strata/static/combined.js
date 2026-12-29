@@ -376,8 +376,9 @@
       }
       catch{return "";}
     }
-    if(r.kind==="Windows network profiles"){
-      try{return '<span class="mergeContext">'+networkProfileLabels(JSON.parse(r.details)).map(esc).join("<br>")+'</span>';}
+    if(r.kind==="Windows network profiles" || r.kind==="Windows DHCP settings"){
+      const labels=r.kind==="Windows DHCP settings"?dhcpLabels:networkProfileLabels;
+      try{return '<span class="mergeContext">'+labels(JSON.parse(r.details)).map(esc).join("<br>")+'</span>';}
       catch{return "";}
     }
     if(r.kind!=="Windows events") return "";

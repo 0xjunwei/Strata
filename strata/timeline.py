@@ -43,6 +43,7 @@ ACTIONS = {
     "references": ("Shortcut reference", "Jump List reference", "DestList reference",
                    "Shortcut icon reference", "RecentDocs reference"),
     "snapshot": ("File record snapshot",),
+    "dhcp": (case.registry_dhcp.ACTION,),
     "network-profiles": (case.network_profiles.ACTION,),
     "profile-events": tuple(case.network_profiles.EVENTS.values()),
     "registry": ("Run entry", "RunOnce entry", "Profile mapping", "Service configuration snapshot"),
@@ -53,7 +54,7 @@ _ACTIVITY_SOURCES = {"apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIN
                      "network-interfaces": case.unix_artifacts.mac_interfaces.KIND,
                      "privacy": case.unix_artifacts.PRIVACY,
                      "uploaded": case.transfers.KIND, "transcript": case.TRANSCRIPTS,
-                     "network-profiles": case.network_profiles.KIND, "profile-events": case.EVENTS}
+                     "dhcp": case.registry_dhcp.KIND, "network-profiles": case.network_profiles.KIND, "profile-events": case.EVENTS}
 STATUSES = ("snapshot", "reconstructed", "partial", "unresolved")
 USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "UserName", "ParentUser",
                "MemberName", "ServiceAccount", "TargetAccount", "SubjectUserSid", "TargetUserSid",
@@ -122,6 +123,9 @@ def _log_match(raw, source, key, needle, path, action, time=None, locator=None):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
+    if source == case.registry_dhcp.KIND:
+        return int(key == "ip" and case.registry_dhcp.verified(action, time, locator, path, fields)
+                   and any(value == needle for _, value in case.registry_dhcp.addresses(fields)))
     if source in unix_accounts.KINDS:
         return int(key == "principal" and path == needle and
                    unix_accounts.verified(source, action, time, locator, path, fields))
@@ -326,7 +330,7 @@ def _filter(db, args, *, times_only=False):
         kinds = [case.EVENTS, case.MEMORY, case.SRUM, case.SERVICES, case.PROFILES, case.BAM, case.TASK_XML, case.TRANSCRIPTS]
         kinds.extend(case.unix_artifacts.READERS)
         if args.get("ip") and not args.get("principal"):
-            kinds.extend((case.firewall.KIND, case.ZONE, case.VISITS, case.BROWSER, case.artifact_databases.FIREFOX,
+            kinds.extend((case.registry_dhcp.KIND, case.firewall.KIND, case.ZONE, case.VISITS, case.BROWSER, case.artifact_databases.FIREFOX,
                           case.packets.KIND, *indicator_fields.LINK_SOURCES))
         clauses.append("s.kind IN (" + ",".join("?" for _ in kinds) + ")")
         params.extend(kinds)

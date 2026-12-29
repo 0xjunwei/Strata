@@ -139,6 +139,16 @@ def _match(mode, key, row, data):
         if mode not in ("macos", mac_interfaces.MODE) or kind != mac_interfaces.KIND:
             return {}
         return mac_interfaces.match(data, key)
+    if mode == "dhcp" or kind == case.registry_dhcp.KIND:
+        dhcp = case.registry_dhcp
+        if kind != dhcp.KIND or mode not in ("dhcp", "ip", "registry"):
+            return {}
+        if mode == "registry":
+            full = "HKLM\\SYSTEM\\" + row[6]
+            return {"Registry key": full} if observables.key(mode, full) == key else {}
+        if mode == "dhcp" and (not key or key == data["Interface GUID"].lower()):
+            return {"Interface GUID": data["Interface GUID"]}
+        return {role: value for role, value in dhcp.addresses(data) if value == key}
     if mode == "network-profiles" or kind == case.network_profiles.KIND:
         if mode == "network-profiles" and kind == case.EVENTS:
             return case.network_profiles.event_match(action, row[6], path, data, key)
@@ -303,6 +313,9 @@ def _record(index, row, data, roles, mode):
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
     if mode == "network-profiles" and kind == case.EVENTS:
         details = {k: str(v) for k, v in report.event_citation(kind, data).items()}
+    if kind == case.registry_dhcp.KIND:
+        details = case.registry_dhcp.citation(data)
+        details.update(report.hive_fields(data, "SYSTEM"))
     if kind == case.network_profiles.KIND:
         details = case.network_profiles.fields(data)
         details.update(report.hive_fields(data, "SOFTWARE"))
@@ -461,6 +474,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if start or end:
             raise ValueError("Disk UID inventory is undated. Clear the UTC range.")
         key = timeline.uid_number(value) if value else None
+    elif mode == "dhcp":
+        key = case.registry_dhcp.query(value)
     elif mode == mac_interfaces.MODE:
         if start or end:
             raise ValueError("Interface settings are undated. Clear the UTC range.")
@@ -542,8 +557,13 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     if data is None:
                         stats["ambiguous"] += 1
                         continue
+                    validator = None
                     if row[1] == mac_interfaces.KIND and mode in ("macos", mac_interfaces.MODE):
-                        if (not mac_interfaces.verified(row[4], row[5], row[6], row[3], data)
+                        validator = mac_interfaces.verified
+                    elif row[1] == case.registry_dhcp.KIND and mode in ("dhcp", "ip", "registry"):
+                        validator = case.registry_dhcp.verified
+                    if validator:
+                        if (not validator(row[4], row[5], row[6], row[3], data)
                                 or row[2] != row[3] or not isinstance(row[10], str) or not row[10]
                                 or not isinstance(row[11], str) or not re.fullmatch("[0-9a-fA-F]{64}", row[11])):
                             stats["ambiguous"] += 1
@@ -598,12 +618,14 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["undated"] += 1
                 elif mode == "host-label":
                     consume(host_labels.rows(db))
-                elif mode == mac_interfaces.MODE:
+                elif mode in (mac_interfaces.MODE, "dhcp"):
+                    source = mac_interfaces.KIND if mode == mac_interfaces.MODE else case.registry_dhcp.KIND
                     consume(db.execute("""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
-                                         CASE WHEN length(CAST(e.details AS BLOB))<=8192 THEN e.details END,
+                                         CASE WHEN length(CAST(e.details AS BLOB))<=? THEN e.details END,
                                          NULL,NULL,s.path,s.sha256,e.entity
                                          FROM sources s CROSS JOIN events e ON e.source_id=s.id
-                                         WHERE s.kind=? ORDER BY s.id,e.id""", (mac_interfaces.KIND,)))
+                                         WHERE s.kind=? ORDER BY s.id,e.id""",
+                                       (8192 if source == mac_interfaces.KIND else 65536, source)))
                 elif mode == "unix-uid":
                     marks = ",".join("?" for _ in timeline.UID_KINDS)
                     consume(db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
@@ -681,6 +703,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
         limits = (limits + " " if mode == "macos" else "") + mac_interfaces.CONTEXT
+    if mode == "dhcp":
+        limits = ("UTC bounds filter by lease obtained time and exclude undated rows. "
+                  + case.registry_dhcp.CONTEXT)
+    elif any(r["kind"] == case.registry_dhcp.KIND for r in results):
+        limits += " " + case.registry_dhcp.CONTEXT
     if mode == "network-profiles":
         case.network_profiles.annotate(results)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:

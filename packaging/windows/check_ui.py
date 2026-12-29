@@ -179,7 +179,7 @@ def check(exe, root, manager, url):
         if (shutdown["time"] != "2026-03-12T11:30:02.2345678Z"
                 or shutdown["details"]["Key last write (UTC)"] != "2026-03-12T11:30:03.0000000Z"):
             raise RuntimeError("Incorrect ShutdownTime value or SYSTEM key last write.")
-    expected_records = 87
+    expected_records = 88
     anchor = check_links(client, base)
     target = base + "#record="
     render(exe, root / "process-inspector", target + str(child["id"]),

@@ -72,8 +72,18 @@
     $("relStart").hidden=false;
     $("relSeeds").textContent="Reading timeline…";
     $("relID").value="";
-    const data=await api("timeline");
-    $("relSeeds").innerHTML=data.records.slice(0,12).map(r=>row(r,true)).join("") || '<p>No indexed records.</p>';
+    // Opening a row while the initial request is busy would silently drop Enter.
+    const submit=$("relForm").querySelector('[type="submit"]');
+    $("relID").disabled=submit.disabled=true;
+    try{
+      const data=await api("timeline");
+      $("relSeeds").innerHTML=data.records.slice(0,12).map(r=>row(r,true)).join("") || '<p>No indexed records.</p>';
+    }catch(error){
+      $("relSeeds").textContent="Enter a case row ID to try opening a row directly.";
+      throw error;
+    }finally{
+      $("relID").disabled=submit.disabled=false;
+    }
   }
   function display(out){
     review=out;

@@ -1,11 +1,10 @@
 """Offline NetworkList profile declarations and NetworkProfile event comparisons."""
 from datetime import datetime
-import re
 import struct
 
-from dissect.regf.regf import KEY, REG_BINARY, REG_DWORD
+from dissect.regf.regf import REG_BINARY, REG_DWORD
 
-from .registry_common import MALFORMED, key_time_fields, literal_sz, open_hive, selected_entries
+from .registry_common import GUID, MALFORMED, guid_keys, key_time_fields, literal_sz, open_hive, selected_entries
 
 KIND = "Windows network profiles"
 PROVIDER = "microsoft-windows-networkprofile"
@@ -16,7 +15,6 @@ EVENT_FIELDS = {"Name": "Network name", "Guid": "Profile GUID", "Category": "Cat
                 "Type": "Type code", "State": "State code"}
 ACTION = "Network profile recorded"
 KEY_PATH = r"Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles"
-GUID = re.compile(r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}")
 DATES = ("DateCreated", "DateLastConnected")
 NAMES = ("ProfileName", "Category", *DATES)
 LIMIT = 4096
@@ -24,33 +22,6 @@ VALUE_LIMIT = 65536
 BASIS = "NetworkList SYSTEMTIME · local clock · no UTC offset"
 CONTEXT = ("Profile labels can repeat or change. Local clocks do not establish UTC. The key last write "
            "can reflect other changes. Verify the network, host and any user activity independently.")
-
-
-def _keys(parent, check, warn):
-    """Collect unique GUID keys before trusting any of their values."""
-    count = parent.cell.SubKeyCounts[0]
-    if count > LIMIT:
-        raise ValueError
-    profiles = {}
-    n = 0
-    for n, child in enumerate(parent.subkeys(), 1):
-        check()
-        if n > count:
-            raise ValueError
-        guid = child.name
-        if not isinstance(guid, str) or not GUID.fullmatch(guid):
-            warn("Unsupported NetworkList profile key omitted")
-            continue
-        key = guid.lower()
-        width = 1 if KEY.COMP_NAME in child.cell.Flags else 2
-        if child.cell.NameLength != width*len(guid) or key in profiles:
-            profiles[key] = None
-            warn("Malformed or duplicate NetworkList profile GUID omitted")
-        else:
-            profiles[key] = child
-    if n != count:
-        raise ValueError
-    return [child for child in profiles.values() if child is not None]
 
 
 def _date(field, item, fields, location, warn):
@@ -127,7 +98,7 @@ def read(stream, emit, warn, *, check):
             if parent is None:
                 return
             parts.append(parent.name)
-        profiles = _keys(parent, check, warn)
+        profiles = guid_keys(parent, check, warn, "NetworkList profile", LIMIT)
     except MALFORMED:
         warn(f"Incomplete or ambiguous NetworkList key tree or more than {LIMIT:,} profiles. Profiles omitted.")
         return
