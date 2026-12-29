@@ -1,7 +1,7 @@
 """Read indexed ENTRY metadata from the systemd on-disk Journal File Format."""
 import struct
 
-from . import journal_export as journal
+from . import core_report, journal_export as journal
 
 KIND = "Linux native journal"
 BASIS = "ENTRY realtime · journal reception · Unix microseconds UTC"
@@ -113,7 +113,7 @@ def _metadata(raw, starts, compact, pos, length, meta, check):
         raise Invalid("Invalid or oversized entry item list")
     labels = {b"_SYSTEMD_UNIT": "Unit data offset", b"_TRANSPORT": "Transport data offset",
               b"_SOURCE_REALTIME_TIMESTAMP": "Source data offset"}
-    counts, values = {}, {}
+    counts, values, report = {}, {}, core_report.Fields()
     compressed = 0
     for item in range(pos + 64, pos + length, width):
         check()
@@ -131,6 +131,9 @@ def _metadata(raw, starts, compact, pos, length, meta, check):
         if delimiter < 0:
             continue
         key = raw[start:delimiter]
+        if key in core_report.KEYS:
+            report.note(key, raw[delimiter+1:end] if end - delimiter <= 33 else None, at)
+            continue
         if key not in labels:
             continue
         counts[key] = counts.get(key, 0) + 1
@@ -142,7 +145,7 @@ def _metadata(raw, starts, compact, pos, length, meta, check):
             value = raw[delimiter+1:end] if end - delimiter <= 256 else None
             values.setdefault(key, []).append(value)
     meta.update({"Data references": (length-64)//width, "Compressed fields": compressed})
-    return values, counts
+    return values, counts, report
 
 
 def read(stream, emit, warn, *, check):
@@ -183,7 +186,7 @@ def read(stream, emit, warn, *, check):
             return
         meta = dict(common)
         try:
-            values, counts = _metadata(raw, starts, compact, pos, length, meta, check)
+            values, counts, report = _metadata(raw, starts, compact, pos, length, meta, check)
         except Invalid as exc:
             warn(f"{loc} · {exc}. Entry omitted.")
             continue
@@ -199,6 +202,7 @@ def read(stream, emit, warn, *, check):
         meta["Time status"] = status
         if not when:
             warn(f"{loc} · {status} reception time. Entry undated.")
+        action = journal.ACTION
         if meta["Compressed fields"]:
             # A compressed field can conceal a duplicate of a selected key.
             meta["Source timestamp status"] = "Compressed fields"
@@ -207,4 +211,7 @@ def read(stream, emit, warn, *, check):
             warn(f"{loc} · compressed field present. Only ENTRY metadata indexed.")
         else:
             journal.add_fields(meta, values, counts, loc, warn)
-        emit(meta.get("System unit", f"Journal entry {number}"), journal.ACTION, loc, meta, time=when)
+            if report.selected(loc, warn):
+                report.apply(meta, when, loc, warn, native=True)
+                action = core_report.ACTION
+        emit(meta.get("System unit", f"Journal entry {number}"), action, loc, meta, time=when)

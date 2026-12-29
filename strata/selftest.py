@@ -114,6 +114,10 @@ def _unix_folders(root):
         if folder.name == "linux":
             sample_unix.put(folder, "var/log/wtmp.1", sample_unix.CLOCK_PAIR)
             sample_unix.put(folder, "time.journal-export", sample_unix.JOURNAL_CLOCKS)
+            sample_unix.put(folder, "crash.journal-export", (
+                b"__REALTIME_TIMESTAMP=1735689601123456\nMESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1\n"
+                b"COREDUMP_TIMESTAMP=1735689600123456\nCOREDUMP_PID=6382\nCOREDUMP_SIGNAL=11\n"
+                b"COREDUMP_CMDLINE=OMIT_TOKEN\n\n"))
             failed = sample_unix.wtmp(6, 120).replace(b"OMIT_TOKEN", bytes(10))
             sample_unix.put(folder, "var/log/btmp.2.gz", gzip.compress(failed, mtime=0))
         if folder.name == "linux":
@@ -129,6 +133,11 @@ def _unix_folders(root):
         check(scan["tracev3"] == 1 and scan["unrecognized"] >= 1, "Folder scan exclusions")
         paths.append(output)
     with closing(readonly(paths[0])) as db:
+        entry, = timeline.page(db, {"activity": "linux-coredumps", "pid": "6382"})["records"]
+        crash, = investigation.scan(paths, "linux-coredumps", "Signal 11")["records"]
+        check(entry["time"] == "2025-01-01T00:00:01.1234560Z" and crash["time"] == entry["time"]
+              and crash["details"]["Crash UTC"] == "2025-01-01T00:00:00.1234560Z"
+              and "OMIT_TOKEN" not in str(crash), "Linux journal crash and reception clocks")
         source = clock.page(db, {"scope": "journal-source", "boot": "00112233445566778899aabbccddeeff"})
         check(source["counts"]["comparable"] == 1 and source["records"][0]["delta_seconds"] == "+0.000006",
               "Journal reception minus source time")

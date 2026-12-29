@@ -2839,6 +2839,79 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(value.encode(), data)
                     self.assertNotIn(b"OMIT_TOKEN", data)
 
+    def test_core_report_clock_review(self):
+        from tests.test_core_report import fixtures, NATIVE, EXPORT, BOOT
+        from hashlib import sha256
+
+        first, second = fixtures(self.case_file.parent / "core-review")
+        digest = sha256(NATIVE).hexdigest()
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Linux native journal").press("Enter")
+                self.assertIn(digest, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                choices = page.locator("#filters [name=activity] option").evaluate_all("opts=>opts.map(o=>o.value)")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("End")
+                for _ in range(choices[::-1].index("linux-coredumps")):
+                    page.keyboard.press("ArrowUp")
+                page.keyboard.press("Enter")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=linux-coredumps"]')
+                event = page.locator("#results button.event").filter(has_text="SIGSEGV")
+                for text in ("PID 7351", "Truncated dump", "Reception UTC", "Crash 2025-01-01T00:00:00.1234560Z"):
+                    self.assertIn(text, event.inner_text())
+                event.press("Enter")
+                page.wait_for_selector("#record[open]")
+                for text in (digest, "COREDUMP_PID", "COREDUMP_TIMESTAMP", "1735689600123456", "index slot"):
+                    self.assertIn(text, page.inner_text("#record"))
+                self.assertIn("7351", page.inner_text("#timelinePid"))
+                self.assertTrue(page.is_hidden("#pidPivot"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "linux-coredumps")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(3).wait_for()
+                self.assertIn("1 undated", page.inner_text("#traceCoverage"))
+                summaries = rows.locator("summary.coreLine")
+                for item in summaries.all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for text in ("Editor Worker", "Truncated dump", "00:00:01.1234560", "00:00:00.1234560"):
+                    self.assertIn(text, summaries.first.inner_text())
+                self.assertIn("Crash after reception", summaries.nth(1).inner_text())
+                self.assertTrue(summaries.nth(1).locator(".coreOrder").evaluate("e=>e.clientWidth>100 && e.clientHeight<44"))
+                self.assertIn("Repeated", summaries.nth(2).inner_text())
+                self.assertIn("Undated", summaries.last.inner_text())
+                summaries.first.press("Enter")
+                details = page.locator("#traceRows .interfaceRow[open]")
+                for text in (digest, "COREDUMP_TIMESTAMP offset", "Native DATA object", BOOT):
+                    self.assertIn(text, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                details.locator(".bootCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="Linux core dump reports · 3 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), BOOT)
+                self.assertEqual(rows.count(), 3)
+                self.assertEqual(rows.locator(".bootCompare").count(), 0)
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in (digest, sha256(EXPORT).hexdigest(), "COREDUMP_TIMESTAMP offset", "Repeated"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+
     def test_windows_error_report_comparison(self):
         from tests.test_wer import fixtures, CRASH, VARIANT, GUID
         from hashlib import sha256

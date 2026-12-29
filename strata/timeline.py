@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, evtx, indicator_fields, inode_owners, instants, review, srum, unix_accounts, zone
+from . import __version__, case, core_report, evtx, indicator_fields, inode_owners, instants, review, srum, unix_accounts, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
@@ -24,6 +24,7 @@ ACTIONS = {
     "bin": ("Sent to Recycle Bin",),
     "download": ("Browser download", *case.unix_artifacts.safari_downloads.ACTIONS.values()),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
+    core_report.MODE: (core_report.ACTION,),
     case.wer.MODE: tuple(case.wer.ACTIONS.values()),
     case.unix_artifacts.mac_crashes.MODE: tuple(case.unix_artifacts.mac_crashes.ACTIONS.values()),
     case.unix_artifacts.launchd.MODE: (case.unix_artifacts.launchd.ACTION,),
@@ -134,7 +135,7 @@ def _log_match(raw, source, key, needle, path, action, time=None, locator=None):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
-    if source in (case.wer.KIND, case.unix_artifacts.mac_crashes.KIND, case.unix_artifacts.systemd_timers.KIND) or (
+    if action == core_report.ACTION or source in (case.wer.KIND, case.unix_artifacts.mac_crashes.KIND, case.unix_artifacts.systemd_timers.KIND) or (
             source == case.unix_artifacts.LAUNCH and action == case.unix_artifacts.launchd.ACTION):
         return 0
     if source == case.hosts_file.KIND:
@@ -309,6 +310,9 @@ def _filter(db, args, *, times_only=False):
     if network:
         clauses.append("((s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?) OR s.kind=?)")
         params.extend((case.SRUM, srum.ACTION, case.EVENTS, evtx.SYSMON[3][1], case.packets.KIND))
+    if args.get("activity") == core_report.MODE:
+        clauses.append("s.kind IN (?,?)")
+        params.extend((case.unix_artifacts.JOURNAL, case.unix_artifacts.NATIVE_JOURNAL))
     if activity_source:
         clauses.append("s.kind=?")
         params.append(activity_source)

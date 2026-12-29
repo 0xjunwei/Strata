@@ -30,6 +30,7 @@ function investigationPanel(cases){
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
     ["unix-uid","Unix UID · accounts, logins and memory","Decimal UID, e.g. 501"],
     ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)"],
+    ["linux-coredumps","Linux · core dump reports","Process, boot ID, PID 42, SIGSEGV or Signal 11 (optional)"],
     ["systemd-timers","Linux · systemd timers","Timer, target unit or directive (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)"],
@@ -106,6 +107,10 @@ function investigationPanel(cases){
     for(const fmt of ["CSV","JSON"]) $("trace"+fmt).removeAttribute("href");
   }
   const inventories={
+    "linux-coredumps":{action:"Review reports",title:"Linux core dump reports",dated:true,style:"crashLine coreLine",
+      labels:["Process","Signal","Received (UTC)","Crash (UTC)"],
+      values:(d,r)=>[d.COREDUMP_COMM||"Unavailable",d.COREDUMP_SIGNAL_NAME||"—",
+        r.time?r.time.slice(0,10):"Undated",d["Crash UTC"]?d["Crash UTC"].slice(0,10):"Unresolved"]},
     wer:{action:"Compare reports",title:"Windows error reports",dated:true,style:"crashLine werLine",
       labels:["Application","Report type","Event (UTC)","Fault module"],
       values:(d,r)=>[d.Application,d.EventType,r.time?r.time.slice(0,10):"Undated",d["Fault Module Name"]||"—"]},
@@ -232,7 +237,13 @@ function investigationPanel(cases){
       const d=r.details;
       const values=view.values(d,r);
       const notes=[];
-      const crash=result.mode==="macos-crashes", wer=result.mode==="wer";
+      const crash=result.mode==="macos-crashes", wer=result.mode==="wer", core=result.mode==="linux-coredumps";
+      if(core){
+        notes[0]=[d.COREDUMP_PID && "PID "+d.COREDUMP_PID,d.COREDUMP_TRUNCATED==="1" && "Truncated dump"].filter(Boolean).join(" · ");
+        notes[1]=[d.COREDUMP_SIGNAL && "Signal "+d.COREDUMP_SIGNAL,d.COREDUMP_CODE && "Code "+d.COREDUMP_CODE].filter(Boolean).join(" · ");
+        notes[2]=r.time?r.time.slice(11,-1):d["Time status"];
+        notes[3]=d["Crash UTC"]?d["Crash UTC"].slice(11,-1):d["Crash clock"];
+      }
       if(wer){
         const same=d["Rows with same SHA-256"], variants=d["Distinct hashes for report ID"];
         if(same>1) notes[0]=same+" rows · same hash";
@@ -256,17 +267,26 @@ function investigationPanel(cases){
         notes[3]=[basis,d["Service record"]?"Service lead R"+d["Service record"]:""].filter(Boolean).join(" · ");
       }
       const cells=values.map((v,i)=>'<span><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+
-        (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+'</bdi></span>').join("");
+        (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
+        (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=(crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
+      const review=core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
+        (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
       const extra=crash || wer?{"Time (UTC)":r.time || "Undated"}:{};
+      if(core){
+        extra["Reception UTC"]=r.time || "Undated";
+        for(const key of ["Crash UTC","Crash clock","Clock review","COREDUMP_TIMESTAMP","Boot ID"])
+          if(d[key]) extra[key]=d[key];
+      }
       if(wer){
         if(result.value) extra["Matched fields"]=Object.keys(r.matches).join(", ");
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
       const compare=wer && d.ReportIdentifier && !r.matches.ReportIdentifier?
-        '<button type="button" class="werCompare">Compare this report ID</button>':"";
+        '<button type="button" class="werCompare">Compare this report ID</button>':
+        core && d["Boot ID"] && !r.matches["Boot ID"]?
+        '<button type="button" class="bootCompare">Compare this boot ID</button>':"";
       return '<details class="reviewSource interfaceRow"><summary class="'+style+review+'">'+
         '<span>'+letter(r.case_index)+' R'+r.id+'</span>'+cells+warning+
         '</summary>'+compare+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
@@ -307,6 +327,7 @@ function investigationPanel(cases){
       release?versionLabels(r.kind,d):
       accountListing(r.kind)?accountLabels(d):
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
+      r.action==="Core dump reported"?coreLabels(d):
       (r.kind==="Linux journal export" || r.kind==="Linux native journal")?
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
       r.kind==="macOS crash reports"?crashLabels(d):
@@ -361,10 +382,10 @@ function investigationPanel(cases){
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
       inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
-    if(result.mode==="wer") $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
-      const button=el.querySelector(".werCompare");
+    if(["wer","linux-coredumps"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+      const button=el.querySelector(".werCompare,.bootCompare");
       if(button) button.onclick=()=>{
-        value.value=slice[i].details.ReportIdentifier;
+        value.value=result.mode==="wer"?slice[i].details.ReportIdentifier:slice[i].details["Boot ID"];
         value.focus();
         value.form.requestSubmit();
       };
