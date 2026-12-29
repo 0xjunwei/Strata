@@ -8,6 +8,7 @@ import re
 import sqlite3
 import struct
 
+from . import windows_bitmap as bitmap
 from .review import unique_metadata
 
 LIMIT = 4096
@@ -394,8 +395,8 @@ def _minidump(stream, size, check):
 # Conventional AMD64 DUMP_HEADER64. Match the descriptor bounds in
 # QEMU include/qemu/win_dump_defs.h and the type 1 run order in Volatility 3.
 DUMP_NAME = "Windows complete dump · x64"
-_DUMP_HEADER = 8192
-_PAGE_BYTES = 4096
+_DUMP_HEADER = bitmap.HEADER
+_PAGE_BYTES = bitmap.PAGE
 _RUNS = 0x98
 _RUN_SIZE = 16
 _MAX_RUNS = (0x348 - _RUNS) // _RUN_SIZE  # ContextRecord begins at 0x348.
@@ -406,7 +407,21 @@ _RUN_FIELDS = ("base_page", "page_count")
 class PhysicalRun(Range):
     def row(self):
         return {**super().row(), "base_page": str(self.base // _PAGE_BYTES),
-                "page_count": str(self.length // _PAGE_BYTES)}
+                "page_count": str(self.size // _PAGE_BYTES)}
+
+
+@dataclass(frozen=True)
+class BitmapRun(PhysicalRun):
+    def row(self):
+        return {**super().row(), "bitmap_bit": str(self.base // _PAGE_BYTES % 8)}
+
+
+@dataclass(frozen=True)
+class BitmapDump(Layout):
+    kind: int
+
+    def summary(self):
+        return {**super().summary(), **bitmap.summary(self.kind, self.ranges, self.size)}
 
 
 @dataclass(frozen=True)
@@ -435,21 +450,30 @@ def _check_dump(ranges, size):
         raise ValueError("Windows crash dump runs disagree with the captured page count.")
 
 
-def _complete_dump(stream, size, check):
+def _windows_dump(stream, size, check):
     # Read numeric metadata only. Skip the register context, comments, pointers and page contents.
     check()
     if size < _DUMP_HEADER:
         raise ValueError("Incomplete Windows crash dump header. Expected 8192 bytes for x64.")
     machine, = struct.unpack("<I", _read(stream, 0x30, 4))
     kind, required = struct.unpack("<I4xQ", _read(stream, 0xf98, 16))
-    if machine != 0x8664 or kind != 1:
-        raise ValueError("Unsupported Windows crash dump. Only conventional x64 type 1 dumps are mapped.")
+    if machine != 0x8664 or kind not in (1, *bitmap.SIGNATURES):
+        raise ValueError("Unsupported Windows crash dump. Expected x64 type 1, 5 or 6.")
     if _read(stream, 0x1048, 4) != bytes(4):
         raise ValueError("Windows crash dump writer status is nonzero. Verify the original capture.")
+    if required != size:
+        raise ValueError("Windows crash dump required space differs from the file size.")
+    if kind in bitmap.SIGNATURES:
+        runs = bitmap.decode(lambda at, n: _read(stream, at, n), kind, size, LIMIT, check)
+        ranges = tuple(BitmapRun(i, bitmap.START + page // 8, pos or 0,
+                                 count * _PAGE_BYTES if pos is not None else 0,
+                                 page * _PAGE_BYTES, count * _PAGE_BYTES)
+                       for i, (page, count, pos) in enumerate(runs, 1))
+        return BitmapDump("windows", bitmap.NAME, "Physical address", ranges, size, kind)
     count, pages = struct.unpack("<I4xQ", _read(stream, 0x88, 16))
     if not 1 <= count <= _MAX_RUNS or not pages:
         raise ValueError("Invalid Windows crash dump run or page count.")
-    if required != size or size != _DUMP_HEADER + pages * _PAGE_BYTES:
+    if size != _DUMP_HEADER + pages * _PAGE_BYTES:
         raise ValueError("Windows crash dump size mismatch. Truncated or extended dumps are unsupported.")
     regions = []
     cursor = _DUMP_HEADER
@@ -483,7 +507,7 @@ def inspect(stream, check=lambda: None):
     if not header:
         raise ValueError("Choose a nonempty flat RAM file, supported memory capture or firewall log.")
     if header == b"PAGEDU64":
-        return _complete_dump(stream, stream.seek(0, 2), check)
+        return _windows_dump(stream, stream.seek(0, 2), check)
     if header == b"PAGEDUMP":
         raise ValueError("Windows crash dump signature detected. This layout is unsupported. "
                          "Choose a supported minidump or uncompressed flat RAM.")
@@ -559,8 +583,9 @@ def _stored_range(raw, index, size, name, *, mach=False):
         if max(protections) >= 1 << 32:
             raise ValueError("Invalid Mach-O protection value in segment map.")
     region = Range(index, header, file, length, base, last - base + 1, high, physical, permissions, protections)
-    if name == DUMP_NAME:
-        region = PhysicalRun(index, header, file, length, base, last - base + 1)
+    if name in (DUMP_NAME, bitmap.NAME):
+        run = BitmapRun if name == bitmap.NAME else PhysicalRun
+        region = run(index, header, file, length, base, last - base + 1)
     if name in ELF_LAYOUTS and any(k in row for k in _ELF_LOAD_FIELDS):
         slot = row.get("program_header_index")
         if type(slot) is not int or not 0 <= slot < LIMIT:
@@ -743,8 +768,8 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None):
     source, digest, size, report = source_row
     coverage = unique_metadata(report) or {}
     name = coverage.get("Layout")
-    role = "Physical address" if name in ("LiME v1", DUMP_NAME) else "Virtual address"
-    if (name not in ("LiME v1", DUMP_NAME, "Mach-O core · arm64", "Mach-O core · x86_64",
+    role = "Physical address" if name in ("LiME v1", DUMP_NAME, bitmap.NAME) else "Virtual address"
+    if (name not in ("LiME v1", DUMP_NAME, bitmap.NAME, "Mach-O core · arm64", "Mach-O core · x86_64",
                      *ELF_LAYOUTS,
                      "Minidump · MemoryListStream", "Minidump · Memory64ListStream")
             or not isinstance(source, str) or coverage.get("Address role") != role
@@ -777,11 +802,14 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None):
     _disjoint((r.base, r.size) for r in regions)
     _disjoint((r.file, r.length) for r in regions if r.length)
     _validate_system_info(coverage, regions, size)
-    if name == DUMP_NAME:
-        _check_dump(regions, size)
+    if name in (DUMP_NAME, bitmap.NAME):
         if coverage.get("Platform selected") != "Windows" or coverage.get("Map checksum version") != 1:
             raise ValueError("Incomplete Windows crash dump metadata.")
-        summary = CompleteDump("windows", name, role, tuple(regions), size).summary()
+        if name == bitmap.NAME:
+            summary = BitmapDump("windows", name, role, tuple(regions), size, coverage.get("Dump type")).summary()
+        else:
+            _check_dump(regions, size)
+            summary = CompleteDump("windows", name, role, tuple(regions), size).summary()
     else:
         summary = Layout("", name, role, tuple(regions), size).summary()
     if any(type(coverage.get(k)) is not type(v) or coverage[k] != v for k, v in summary.items()):
@@ -897,6 +925,8 @@ def export(db, fmt):
         fields += _ELF_LOAD_FIELDS
     if "base_page" in data["segments"][0]:
         fields += _RUN_FIELDS
+    if "bitmap_bit" in data["segments"][0]:
+        fields += ("bitmap_bit",)
     writer.writerow(["source", "sha256", "file_size", "layout", "address_role", *fields, "coverage_json"])
     report = data["coverage"]
     context = [data["source"], data["sha256"], data["file_size"], report["Layout"], report["Address role"]]
@@ -935,6 +965,8 @@ def _parts(rows, address, size, start, stop):
         keys += _ELF_LOAD_FIELDS
     if "base_page" in rows[0]:
         keys += _RUN_FIELDS
+    if "bitmap_bit" in rows[0]:
+        keys += ("bitmap_bit",)
 
     def part(lo, hi, status, row=None):
         count = hi - lo
@@ -1078,12 +1110,15 @@ def _gaps(rows):
                        next_segment=row["segment"], next_header_offset=row["header_offset"])
         if status == "Unbacked":
             yield dict(kind="unbacked", address_start=hex(lo), address_end=hex(hi-1), bytes=str(hi-lo),
-                       segment=row["segment"], header_offset=row["header_offset"])
+                       segment=row["segment"], header_offset=row["header_offset"],
+                       **({k: row[k] for k in (*_RUN_FIELDS, "bitmap_bit")} if "bitmap_bit" in row else {}))
         previous, end = row, hi
 
 
 def offset_kind(coverage):
     name = coverage["Layout"]
+    if name == bitmap.NAME:
+        return "bitmap byte"
     return "descriptor" if name == DUMP_NAME or name.startswith("Minidump") else "header"
 
 
@@ -1124,7 +1159,10 @@ def export_gaps(db, args, fmt):
                   map_check=coverage.get("Map check"), map_sha256=coverage.get("Map SHA-256"))
     out = StringIO(newline="")
     writer = csv.writer(out)
-    writer.writerow([*common, *_GAP_FIELDS])
+    fields = _GAP_FIELDS
+    if coverage["Layout"] == bitmap.NAME:
+        fields += (*_RUN_FIELDS, "bitmap_bit")
+    writer.writerow([*common, *fields])
     for row in result["intervals"]:
-        writer.writerow(_spreadsheet(v) for v in (*common.values(), *(row.get(k) for k in _GAP_FIELDS)))
+        writer.writerow(_spreadsheet(v) for v in (*common.values(), *(row.get(k) for k in fields)))
     return out.getvalue().encode("utf-8-sig")

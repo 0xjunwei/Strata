@@ -410,6 +410,15 @@ def _task_exports(root):
         check([r["file_offset"] for r in span["parts"]] == ["12287", None, "12288"]
               and span["coverage"]["Address role"] == "Physical address"
               and summary["sources"][0]["n"] == 0, "Windows complete dump physical gap")
+    source = root / "bitmap.dmp"
+    source.write_bytes(sample_tasks.bitmap_dump(kind=6))
+    dest = root / "bitmap.sqlite"
+    case.build(source, dest, fmt="memory")
+    with closing(readonly(dest)) as db:
+        span = case.memory_layout.lookup(db, address="0x2fff", length="16386")
+        check([r["file_offset"] for r in span["parts"]] == ["20479", None, "20480"]
+              and span["parts"][-1]["bitmap_bit"] == "7"
+              and span["coverage"]["Omitted pages"] == "11", "Windows bitmap clear pages and file offsets")
 
 
 def _report_clocks(root):

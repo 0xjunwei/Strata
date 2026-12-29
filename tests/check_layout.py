@@ -1161,6 +1161,63 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.is_enabled("#create"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_bitmap_dump_omissions_and_citations(self):
+        from hashlib import sha256
+        from strata import sample_tasks
+
+        source = self.case_file.parent / "bitmap.dmp"
+        for width, kind in ((320, 6), (1366, 5)):
+            raw = sample_tasks.bitmap_dump(kind=kind)
+            source.write_bytes(raw)
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base)
+                self.enter_memory_path(page, source)
+                page.press("#inspect", "Enter")
+                page.wait_for_selector("#capturePanel")
+                self.assertIn(f"Type {kind} · 5 pages stored · 11 omitted", page.inner_text("#captureHelp"))
+                self.assertTrue(page.is_disabled("#firewallOffset"))
+                self.assertTrue(page.is_disabled("#runVol"))
+                page.fill("#name", "Bitmap dump " + str(width))
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                self.assertIn("5 pages stored · 11 omitted", page.inner_text("#jobMessage"))
+                page.press("#view", "Enter")
+                panel = page.locator(".memoryMap")
+                panel.wait_for()
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                panel.get_by_text("Start bit 0", exact=False).wait_for()
+                self.assertIn("Bitmap byte offset 8248", panel.inner_text())
+                self.assertIn("No bytes in file", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                panel.get_by_role("button", name="Review address gaps").press("Enter")
+                panel.get_by_role("button", name="Unbacked", exact=True).press("Enter")
+                panel.locator('[aria-pressed=true]').filter(has_text="Unbacked").wait_for()
+                self.assertIn("bitmap byte offset 8249", panel.inner_text())
+                self.assertIn("Start bit 2", panel.inner_text())
+                self.assertIn("45056 bytes", panel.inner_text())
+                panel.get_by_role("button", name="Back to segments").press("Enter")
+                panel.get_by_text("Start bit 0", exact=False).wait_for()
+                panel.locator("input[name=byte]").fill("0x2fff")
+                length = panel.get_by_role("textbox", name="Byte count")
+                length.fill("16386")
+                length.press("Enter")
+                result = panel.locator(".mapSelection")
+                result.filter(has_text="Start bit 7").wait_for()
+                self.assertIn("Part 2 · Unbacked", result.inner_text())
+                self.assertIn("Start bit 3", result.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        panel.get_by_role("button", name="Export selected range as "+fmt).press("Enter")
+                    payload = event.value.path().read_text(encoding="utf-8-sig")
+                    parts = list(csv.DictReader(payload.splitlines())) if fmt == "CSV" else json.loads(payload)["parts"]
+                    self.assertEqual([row["bitmap_bit"] for row in parts], ["1", "3", "7"])
+                    self.assertFalse(parts[1]["file_offset"])
+                    self.assertIn(sha256(raw).hexdigest(), payload)
+
     def test_complete_dump_review_and_export(self):
         from strata import sample_tasks
         from hashlib import sha256

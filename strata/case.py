@@ -1289,7 +1289,11 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                         # Record the input route, without claiming it contains RAM.
                         info = memory_layout.WINDOWS_INPUT
                     else:
-                        if isinstance(layout, memory_layout.CompleteDump):
+                        if isinstance(layout, memory_layout.BitmapDump):
+                            info = {"Platform selected": "Windows", "Mode": "Bitmap dump · metadata only",
+                                    "Scope": "Clear bits have no file bytes. They cannot establish whether RAM "
+                                             "was installed. No payload scan or timeline events."}
+                        elif isinstance(layout, memory_layout.CompleteDump):
                             info = {"Platform selected": "Windows", "Mode": "Complete dump · metadata only",
                                     "Scope": "Physical page runs only. No payload scan or timeline events. "
                                              "Declared ranges cannot establish full RAM coverage."}

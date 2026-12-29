@@ -429,6 +429,10 @@ class Manager:
             for source in result["sources"]:
                 if segments := source.get("memory_run", {}).get("Segments"):
                     outcome["segments"] = segments
+                    report = source["memory_run"]
+                    if "Bitmap bits" in report:
+                        outcome["stored_pages"] = report["Stored pages"]
+                        outcome["omitted_pages"] = report["Omitted pages"]
         except case.ImportCancelled:
             outcome = {"state": "cancelled", "message": "Import cancelled."}
         except Exception as exc:

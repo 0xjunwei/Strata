@@ -40,14 +40,17 @@ $("families").addEventListener("click",async event=>{
       return;
     }
     const {segments,total,offset,coverage}=await api("memory-map",{offset:button.dataset.map});
-    const header=coverage["Directory entry offset"]!=null || coverage["Run table offset"]!=null?"Descriptor offset":"Header offset";
+    const header=memoryOffsetLabel(coverage);
     const end=offset+segments.length;
     const page=(label,start)=>'<button type="button" data-map="'+start+'">'+label+'</button>';
     const count=segments.length===1?"Segment "+num(end):"Segments "+num(offset+1)+"–"+num(end);
     rows.innerHTML=memoryMapCheck(coverage)+'<p tabindex="-1" role="status">'+count+" of "+num(total)+
       ' · Address ends are inclusive. File offsets are decimal.'+
       (coverage.Layout.startsWith("ELF32 core")?' ELF32 virtual addresses end at 0xffffffff.':'')+'</p>'+
-      (coverage["Dump signature"]==="PAGEDU64"?
+      (coverage["Bitmap bits"]!=null?
+       '<p>One bit per 4096-byte page. Bit 0 is the least significant. Clear bits have no stored bytes. '+
+       'Offsets and start bits cite the first page in each run.</p>':
+       coverage["Dump signature"]==="PAGEDU64"?
        '<p>Physical page runs in descriptor order · 4096 bytes per page. Gaps have no captured bytes.</p>':'')+
       machProtectionNote(coverage)+
       '<div class="mapExports"><span>Export all segments</span>'+
@@ -79,9 +82,15 @@ $("families").addEventListener("click",async event=>{
   }
 });
 
+function memoryOffsetLabel(coverage){
+  if(coverage["Bitmap bits"]!=null) return "Bitmap byte offset";
+  return coverage["Directory entry offset"]!=null || coverage["Run table offset"]!=null?"Descriptor offset":"Header offset";
+}
+
 function dumpRunLines(row){
   if(row.base_page==null) return "";
-  return "<code>Run base page "+esc(row.base_page)+" · Pages "+esc(row.page_count)+"</code>";
+  const bit=row.bitmap_bit==null?"":"<code>Start bit "+esc(row.bitmap_bit)+"</code>";
+  return "<code>Run base page "+esc(row.base_page)+" · Pages "+esc(row.page_count)+"</code>"+bit;
 }
 
 function elfLoadNote(coverage){
@@ -109,15 +118,18 @@ function memoryGapHTML(data){
   const labels={all:"All gaps",between:"Between segments",unbacked:"Unbacked"};
   const button=(kind,label,index,filter=false)=>'<button type="button" data-map="'+index+
     '" data-gaps="'+esc(kind)+'"'+(filter?' aria-pressed="'+(kind===scope)+'"':'')+'>'+label+'</button>';
-  const offsetName=data.offset_kind==="descriptor"?"descriptor":"header";
+  const offsetName=data.offset_kind==="bitmap byte"?"bitmap byte":data.offset_kind==="descriptor"?"descriptor":"header";
   const cite=(n,pos)=>"Segment "+esc(n)+" · "+offsetName+" offset "+esc(pos);
   const link=fmt=>'<a download href="memory-gaps.'+fmt+'?scope='+encodeURIComponent(scope)+
     '" aria-label="Export matching gaps as '+fmt.toUpperCase()+'">'+fmt.toUpperCase()+'</a>';
   return '<p tabindex="-1" role="status"><strong>'+esc(labels[scope])+'</strong> · '+
     (total?num(offset+1)+"–"+num(end)+" of "+num(total)+" · "+esc(data.total_bytes)+(data.total_bytes==="1"?" byte":" bytes")+" across all matches":
       "No matching intervals")+'</p>'+
-    '<p>Address ends are inclusive. Header and descriptor offsets are decimal. '+
-    'Space between segments may be unused. Unbacked addresses are declared but have no stored bytes.</p>'+
+    (data.offset_kind==="bitmap byte"?
+     '<p>Clear bits appear under Unbacked. Every bit belongs to a segment, including omitted pages. '+
+     'Byte offsets are decimal and start bits count from the least significant bit.</p>':
+     '<p>Address ends are inclusive. Header and descriptor offsets are decimal. '+
+     'Space between segments may be unused. Unbacked addresses are declared but have no stored bytes.</p>')+
     '<button type="button" data-map="0">Back to segments</button>'+
     '<div role="group" aria-label="Gap type">'+Object.entries(labels).map(([key,label])=>button(key,label,0,true)).join("")+'</div>'+
     '<div class="mapExports"><span>Export matching gaps</span>'+link("csv")+link("json")+'</div>'+
@@ -126,6 +138,7 @@ function memoryGapHTML(data){
       (row.bytes==="1"?" byte":" bytes")+'<code>'+esc(role)+" "+esc(row.address_start)+" – "+esc(row.address_end)+'</code>'+
       (row.kind==="between"?'<p>After '+cite(row.previous_segment,row.previous_header_offset)+'</p><p>Before '+
        cite(row.next_segment,row.next_header_offset)+'</p>':'<p>'+cite(row.segment,row.header_offset)+'</p>')+
+      dumpRunLines(row)+
       '</article>').join("");
 }
 
@@ -195,6 +208,7 @@ function memoryRange(map,by,raw,count){
         protection_warning:row?.protection_warning??null}:{}),
       ...(map.segments[0]?.base_page!=null?{
         base_page:row?.base_page??null,page_count:row?.page_count??null}:{}),
+      ...(map.segments[0]?.bitmap_bit!=null?{bitmap_bit:row?.bitmap_bit??null}:{}),
       ...(map.segments[0]?.program_header_index!=null?{
         program_header_index:row?.program_header_index??null,p_offset:row?.p_offset??null,p_align:row?.p_align??null
       }:{})});
@@ -304,7 +318,7 @@ function downloadMemoryRange(data,format,controls){
 
 function showMemoryRange(panel,data,offset=0){
   const {parts,coverage}=data, end=Math.min(offset+10,parts.length);
-  const header=coverage["Directory entry offset"]!=null || coverage["Run table offset"]!=null?"Descriptor offset":"Header offset";
+  const header=memoryOffsetLabel(coverage);
   const button=(text,index)=>'<button type="button" data-part="'+index+'">'+text+'</button>';
   const line=(label,start,last)=>start==null?"":'<code>'+esc(label)+" "+esc(start)+(last===start?"":" – "+esc(last))+'</code>';
   panel.hidden=false;

@@ -649,6 +649,27 @@ test("profile event labels escape stored text and retain code zero and exact rec
   assert.equal(page.profileEventLabels({...details, Category:"Service"}).length,0);
 });
 
+test("Bitmap runs preserve clear bits, zero positions and exact page citations", () => {
+  const coverage={"Bitmap bits":"4",Layout:"Windows bitmap dump · x64","Address role":"Physical address"};
+  const map={file_size:"20480",coverage,segments:[
+    {segment:1,address_start:"0x0",address_end:"0xfff",file_bytes:"0",header_offset:"8248",
+     bitmap_bit:"0",base_page:"0",page_count:"1",file_offset:null,mapped_start:null},
+    {segment:2,address_start:"0x1000",address_end:"0x2fff",file_bytes:"8192",header_offset:"8248",
+     bitmap_bit:"1",base_page:"1",page_count:"2",file_offset:"12288",mapped_start:"0x1000"},
+    {segment:3,address_start:"0x3000",address_end:"0x3fff",file_bytes:"0",header_offset:"8248",
+     bitmap_bit:"3",base_page:"3",page_count:"1",file_offset:null,mapped_start:null}]};
+  const result=page.memoryRange(map,"address","0x0","0x4001");
+  const [first,stored,last,outside]=result.parts;
+  assert.equal(page.memoryOffsetLabel(coverage),"Bitmap byte offset");
+  assert.equal(result.continuity.unbacked_bytes,"8192");
+  assert.equal(first.file_offset,null);
+  assert.match(page.dumpRunLines(first),/Start bit 0/);
+  assert.equal(stored.file_offset,"12288");
+  assert.equal(last.bitmap_bit,"3");
+  assert.equal(outside.bitmap_bit,null);
+  assert.doesNotMatch(page.dumpRunLines({...last,bitmap_bit:"<bad>"}),/<bad>/);
+});
+
 test("Windows physical page runs preserve descriptor offsets, page zero and gaps", () => {
   const map={file_size:"16384",coverage:{"Address role":"Physical address",Layout:"Windows complete dump · x64"},
     segments:[{segment:1,header_offset:"152",address_start:"0x0",address_end:"0xfff",file_offset:"8192",

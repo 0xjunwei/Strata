@@ -133,6 +133,24 @@ def elf(machine=62):
     return ((header+entries).ljust(256, b"\0")+note).ljust(4096, b"\0")+payload
 
 
+def bitmap_dump(mask=b"\x86\x03", *, kind=5, bits=None):
+    """Generated AMD64 bitmap dump, one repeated marker per stored page."""
+    import struct
+
+    present = sum(byte.bit_count() for byte in mask)
+    start = (8248 + len(mask) + 4095) // 4096 * 4096
+    buf = bytearray(start)
+    buf[:8] = b"PAGEDU64"
+    struct.pack_into("<I", buf, 48, 0x8664)
+    struct.pack_into("<I4xQ", buf, 3992, kind, start + present * 4096)
+    buf[8192:8200] = b"FDMPDUMP" if kind == 5 else b"SDMPDUMP"
+    struct.pack_into("<QQQ", buf, 8224, start, present, len(mask)*8 if bits is None else bits)
+    buf[8248:8248+len(mask)] = mask
+    for i in range(present):
+        buf.extend(bytes([65 + i % 26]) * 4096)
+    return bytes(buf)
+
+
 def complete_dump(runs=((1, 1), (4, 2))):
     """Tiny synthetic AMD64 type 1 dump. The gap contains no stored bytes."""
     import struct

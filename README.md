@@ -16,7 +16,7 @@ This is an early investigative aid. Validate important findings against the orig
 | --- | --- | --- | --- |
 | Extracted observations | Event logs, Registry, browser and filesystem artifacts | Authentication, login accounting, services, cron and dpkg history | Safari visits, launch agents, daemons, quarantine and install history |
 | Disk volumes | NTFS, optional historical views | Allocated ext4 entries and selected artifacts | Current unencrypted, unsealed APFS trees and selected artifacts |
-| Memory | Minidump and x64 complete dump maps, selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1, ELF32 and ELF64 core banners, optional Linux pslist and lsmod, sockstat CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod, netstat CSVs |
+| Memory | Minidump, x64 complete and bitmap dump maps, selected Volatility 3 CSVs including modules and optional offline runner | Flat RAM, LiME v1, ELF32 and ELF64 core banners, optional Linux pslist and lsmod, sockstat CSVs | Flat RAM and Mach-O core banners, optional Mac pslist and lsmod, netstat CSVs |
 | Review and export | Timeline, findings, CSV and JSON | Same for supported records | Same for supported records |
 
 Tests use generated fixtures. The platform columns describe evidence formats. Running the workbench on a given operating system does not establish support for all its artifacts.
@@ -504,12 +504,13 @@ The flat reader expects contiguous RAM. The development checkout also recognizes
 
 ### Segmented memory in the development checkout
 
-Select **New case → Memory capture** and inspect the file. Choose Windows for a minidump or x64 type 1 complete dump, Linux for LiME v1, ELF32 or ELF64 cores, or macOS for a Mach-O core. Open **Evidence coverage → Memory observations → Review segments** to see ranges in header order, 25 per page. A case with only a map opens in Evidence coverage. Compare the whole capture SHA-256 and decimal file offset against the original bytes. Hex address ends are inclusive. The count of gaps excludes space before and after the declared ranges.
+Select **New case → Memory capture** and inspect the file. Choose Windows for a minidump, x64 complete dump or x64 bitmap dump, Linux for LiME v1, ELF32 or ELF64 cores, or macOS for a Mach-O core. Open **Evidence coverage → Memory observations → Review segments** to see ranges in header order, 25 per page. A case with only a map opens in Evidence coverage. Compare the whole capture SHA-256 and decimal file offset against the original bytes. Hex address ends are inclusive. The count of gaps excludes space before and after the declared ranges.
 
 | Input | Address meaning and coverage |
 | --- | --- |
 | Windows [minidump](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_header) | Little-endian MDMP, format version 42899. Maps virtual ranges from exactly one [MemoryListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_list) or [Memory64ListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory64_list). Optional reported system details. No payload scan. |
 | Windows [complete memory dump](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/complete-memory-dump) | Conventional x64 type 1 layout. Maps physical page runs to file offsets. No page content scan. |
+| Windows x64 bitmap dump | Type 5 or 6 with a supported summary header. Maps set and clear page runs and preserves the starting bitmap byte and bit. |
 | [Linux LiME v1](https://github.com/504ensicsLabs/LiME/blob/master/src/lime.h) | Little-endian, 32-byte headers with zero reserved bytes. The recorded range includes the final physical byte. Ranges must be ordered and disjoint. Gaps are left unknown. |
 | [ELF32 and ELF64 ET_CORE](https://gabi.xinuos.com/elf/07-pheader.html) | Little-endian i386 or ARM (ELF32), x86_64 or AArch64 (ELF64) with System V or Linux OS ABI, standard headers and no section table or extended numbering. Accepts up to 4,096 PT_LOAD, PT_NOTE or PT_NULL headers. Load ranges must be ordered by virtual address and disjoint. Only the first p_filesz bytes of each range are backed. Remaining bytes up to p_memsz are unknown. |
 | [Mach-O MH_CORE](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h) | Little-endian x86_64 or arm64, with sectionless LC_SEGMENT_64 commands. Addresses are declared virtual addresses in this core. SG_HIGHVM places stored bytes at the high end of the range. Unbacked bytes have no file offset. A process core need not include kernel memory. |
@@ -522,11 +523,19 @@ An absent, short or duplicate system stream leaves the reported system unresolve
 
 The reader hashes the entire file and indexes the map without scanning minidump contents for firewall rows, strings or process data. The header field shared by TimeDateStamp and Reserved stays raw. The map contributes no timeline records or findings. Verify the originating system, capture clock and process independently.
 
-**Windows complete dumps.** STRATA supports a limited subset of kernel-mode dump files. The reader checks the [x64 header layout](https://github.com/qemu/qemu/blob/master/include/qemu/win_dump_defs.h) and follows the [type 1 run order](https://volatility3.readthedocs.io/en/latest/_modules/volatility3/framework/layers/crash.html). It requires an 8192-byte `PAGEDU64` header, machine 0x8664, dump type 1, zero writer status and 1–43 ordered, disjoint, nonempty runs. The reported page count, RequiredDumpSpace, total run lengths and actual file size must agree. The reader rejects bitmap dumps, x86 dumps, extra data, truncation and unsupported variants before any flat scan.
+**Windows complete dumps.** STRATA supports a limited subset of kernel-mode dump files. The reader checks the [x64 header layout](https://github.com/qemu/qemu/blob/master/include/qemu/win_dump_defs.h) and follows the [type 1 run order](https://volatility3.readthedocs.io/en/latest/_modules/volatility3/framework/layers/crash.html). It requires an 8192-byte `PAGEDU64` header, machine 0x8664, dump type 1, zero writer status and 1–43 ordered, disjoint, nonempty runs. The reported page count, RequiredDumpSpace, total run lengths and actual file size must agree. The reader rejects x86 dumps, extra data, truncation and unsupported variants before any flat scan.
 
 Each 16-byte descriptor starting at file offset 152 stores the base page and page count. Multiply the base page by 4096 to obtain the first physical address. The first run begins at file offset 8192. Each subsequent run starts immediately after the preceding run’s bytes. Gaps in physical space consume no file bytes. For example, consecutive file offsets 12287 and 12288 can map to addresses 0x1fff and 0x4000, leaving 8192 addresses unmapped. A physical range spanning this gap has no whole-range hash.
 
 Use **Review segments** to check the physical ranges and descriptor offsets. Choose **Review address gaps** to examine omitted intervals. CSV and JSON segment and range exports include the base page and page count of each contributing run. STRATA hashes the entire file but skips interpretation of registers, pointers, comments and page contents. The map cannot establish that every installed RAM page was acquired or that any process ran. It contributes no timeline records.
+
+**Windows bitmap dumps.** Use **New case → Memory capture → Windows**. The [bitmap format definitions](https://github.com/rizinorg/rizin/blob/dev/librz/bin/format/dmp/dmp_specs.h) distinguish type 5 and type 6. STRATA accepts the conventional x64 signatures FDMPDUMP for type 5 and SDMPDUMP for type 6 at byte 8192. It reads the offset of the first stored page, the number of stored pages and the number of bitmap bits from the summary. The type 1 run table is ignored.
+
+Open **Review segments**. A bit at page number *p* covers 4096 bytes starting at physical address *p* × 4096. Its byte offset is 8248 + floor(*p* / 8), with bit *p* modulo 8 counted from the least significant bit. Each segment groups consecutive equal bits. The base page, page count, bitmap byte offset and start bit cite that whole run, even for a selected subrange. Stored pages follow each other in increasing physical address order in the file.
+
+Choose **Review address gaps → Unbacked** to see clear bits, including leading and trailing omissions. An unset bit gives no file offset or hash and cannot tell you whether RAM was installed. The **Between segments** count is zero because the map accounts for every bit. A selection beyond the bitmap is outside the declared ranges. Only the map contributes to coverage. This reader creates no timeline observations and never interprets page contents.
+
+The bitmap is limited to 16 MiB and 4096 runs including omitted runs. At least one page must be stored. STRATA requires zero writer status, zero unused bits in the final bitmap byte, and a payload starting at the next 4096-byte boundary at or after the bitmap end. RequiredDumpSpace and the exact file size must agree with the payload offset and population count. Unsupported variants and inconsistent or excessive maps stop the import. Use **Verify capture** to compare the original bytes with the saved map.
 
 **Linux and macOS.** Only file-backed bytes are scanned. Header bytes, notes, padding outside segments and thread state are excluded. The scan never joins a banner across segments or fills gaps. Segment metadata describes declared coverage, even if the banner scan hits its limit. Unsupported flags, overlapping mappings, malformed tables and short data reject the import. Mach-O support allows ordinary, SG_HIGHVM and SG_NORELOC segments plus bounded opaque thread and note commands. Limits are 4,096 LiME ranges or Mach-O commands and a 16 MiB command table. Validate architecture, address role and acquisition scope separately.
 
@@ -609,10 +618,10 @@ The optional fields `range_order`, `range_read` and `range_sha256` appear under 
 Open **Evidence coverage → Memory observations → Review segments → Review address gaps** for a segmented capture. This review reads the saved map with the original capture offline. It leaves existing cases unchanged. The list follows increasing address order. Segment numbers still follow the original headers or descriptors.
 
 - **Between segments** shows the addresses after one declared segment and before the next. Check both cited headers. This space can be unused, particularly in a process core. Its size cannot establish how much memory was lost.
-- **Unbacked** shows addresses inside a declared segment with no stored bytes there. This includes wholly omitted segments, ELF load tails and the low end of Mach-O high-VM segments. Check the owning header. The contents remain unknown.
+- **Unbacked** shows addresses inside a declared segment with no stored bytes there. This includes clear Windows bitmap runs, wholly omitted segments, ELF load tails and the low end of Mach-O high-VM segments. Check the owning header. The contents remain unknown.
 - **All gaps** combines these categories within the first and last declared addresses. It excludes any space outside those limits. A zero count cannot establish a complete capture.
 
-Addresses are hexadecimal and include the last byte. Header and minidump descriptor offsets are decimal byte positions in the capture. They locate the metadata describing the interval. There is no matching payload offset. Use the address and byte count in **Locate a byte or range** to check the result.
+Addresses are hexadecimal and include the last byte. Header, descriptor and bitmap offsets are decimal byte positions in the capture. They locate the metadata describing the interval. There is no matching payload offset. Use the address and byte count in **Locate a byte or range** to check the result.
 
 **Export matching gaps** includes all pages under the selected filter, with source SHA-256, address role and numeric citations. Treat filenames and coordinates as sensitive. JSON preserves exact addresses and byte counts as strings. Import CSV as text to avoid spreadsheet rounding. With no matches, JSON records the empty result and CSV contains only the column names.
 
@@ -667,7 +676,7 @@ python -m strata ingest ./linux.core ./elf.sqlite --format memory --memory-os li
 python -m strata memory-map ./elf.sqlite --address 0xffff800000001003
 python -m strata memory-map ./elf.sqlite --file-offset 4099 --length 0x100 --format csv
 python -m strata trace ./linux-segments.sqlite ./mac-segments.sqlite --mode memory-banner
-python -m unittest tests.test_memory_layout tests.test_minidump tests.test_complete_dump
+python -m unittest tests.test_memory_layout tests.test_minidump tests.test_complete_dump tests.test_bitmap_dump
 ```
 
 ## Optional offline memory analysis
@@ -1634,6 +1643,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | SRUDB.dat | Network Data Usage application, SID, report time and bytes | Main ESE database up to 512 MiB. No log replay, object names or destination. |
 | MEGAsync.log | File transfer events and supporting dates | Selected plaintext formats only. Verify inferred time and file identity. |
 | Memory capture or firewall log | Complete Windows Firewall TCP and UDP text rows | Explicit memory mode. Fixed offset optional. No process reconstruction from fragments. |
+| Windows x64 bitmap dump | Stored and omitted page ranges with bitmap byte and bit citations | Explicit memory mode. Selected type 5 and 6 dumps only. No payload scan. |
 | Windows x64 complete dump | Physical page runs, descriptor offsets, file offsets and gaps | Explicit memory mode. Type 1 only. No payload scan or timeline records. |
 | Windows minidump | Virtual ranges, descriptor offsets, file offsets and coverage | Explicit memory mode. One supported list. No payload scan or timeline records. |
 | Volatility 3 CSV | pslist, psscan, pstree, handles, svcscan, malfind, dlllist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
