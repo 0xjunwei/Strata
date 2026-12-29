@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from strata import case, memory, sample
+from strata import case, jobs, memory, sample, sample_tasks
 from strata.__main__ import main
 from strata.manager import Manager, case_name, readonly
 from strata.web import query
@@ -52,6 +52,36 @@ class ManagerTests(unittest.TestCase):
         self.gui.worker.join(5)
         self.assertFalse(self.gui.worker.is_alive())
         return self.gui.state()["job"]
+
+    def test_worker_refusal_does_not_publish_an_import_or_consume_the_selection(self):
+        raw = sample_tasks.minidump()
+        source = self.source("synthetic.dmp", raw)
+        inspected = self.gui.inspect(str(source), "memory")
+        args = {"key": inspected["key"], "title": "Retry", "directory": str(self.library), "memory_os": "windows"}
+        for error in (RuntimeError("OMIT_RUNTIME"), OSError("OMIT_OS")):
+            with patch.object(threading.Thread, "start", side_effect=error), patch.object(case, "build") as build:
+                with self.assertRaises(jobs.WorkerUnavailable) as refused:
+                    self.gui.action("create", args)
+                self.assertNotIn("OMIT_", str(refused.exception))
+                build.assert_not_called()
+            self.assertIsNone(self.gui.worker)
+            self.assertIsNone(self.gui.state()["job"])
+            self.assertEqual(list(self.library.iterdir()), [])
+        entry = self.gui.action("create", args)
+        self.assertEqual(entry["state"], "running")
+        self.assertFalse(self.gui.worker.daemon)
+        self.assertEqual(self.result()["state"], "done")
+        self.assertEqual(source.read_bytes(), raw)
+        self.assertTrue((self.library / "Retry.sqlite").is_file())
+
+    def test_close_after_worker_refusal_never_joins_an_unstarted_thread(self):
+        capture = self.source("test.raw", b"unmapped")
+        inspected = self.gui.inspect(str(capture), "memory")
+        with patch.object(threading.Thread, "start", side_effect=RuntimeError):
+            with self.assertRaises(jobs.WorkerUnavailable):
+                self.submit(inspected, "Refused")
+        self.gui.close()
+        self.assertFalse(Path(self.gui.temp.name).exists())
 
     def test_memory_fragment_date_is_opt_in(self):
         raw = (b'\0\r\n2026-06-19 23:40:13 ALLOW TCP 192.0.2.17 198.51.100.2 50320 443 '

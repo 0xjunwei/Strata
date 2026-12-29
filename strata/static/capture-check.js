@@ -85,10 +85,12 @@ function setupCaptureCheck(){
   const status=form.querySelector('[role="status"]'), output=form.querySelector(".captureResult");
   let job=null, busy=false, cancelled=false;
 
+  const unavailable=new Error("Capture verification could not start. Close unused applications and try again.");
   async function post(body,route="capture-check"){
     const response=await fetch(route,{method:"POST",headers:{"X-STRATA":"1","Content-Type":"application/json"},
       body:JSON.stringify(body)});
     const reply=await response.json();
+    if(response.status===503 && reply.code==="worker_unavailable") throw unavailable;
     if(!response.ok) throw new Error("Check unavailable");
     return reply;
   }
@@ -195,10 +197,11 @@ function setupCaptureCheck(){
         output.innerHTML=captureCheckResult(state.result,job);
         output.hidden=false;
       }else throw new Error("Incomplete");
-    }catch{
+    }catch(error){
       clear();
       status.classList.add("warning");
       status.textContent=cancelled?"Verification cancelled. No report saved.":
+        error===unavailable?unavailable.message:
         "Verification unavailable. Check the local file, saved source, range limits and any active verification.";
     }finally{
       working(false);

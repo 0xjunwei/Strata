@@ -532,7 +532,11 @@ $("newCase").onsubmit=async e=>{
     $("cancel").disabled=false;
     renderJob(result);
   } catch(error){message("createError",error.message);}
-  finally{busy=false;buttons();}
+  finally{
+    busy=false;
+    buttons();
+    if(!$("createError").hidden && document.activeElement===document.body) $("create").focus();
+  }
 };
 $("cancel").onclick=async()=>{
   $("cancel").disabled=true;

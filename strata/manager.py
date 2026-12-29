@@ -15,7 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from . import case, folder_coverage, sample
+from . import case, folder_coverage, jobs, sample
 from .images import open_image
 from .library import DEFAULT_RECENT_LIMIT, MAX_RECENT_LIMIT
 
@@ -369,19 +369,19 @@ class Manager:
             if output.exists() or output.is_symlink():
                 raise ValueError("A case with this name already exists here. Choose a different name or folder.")
             self.stop = threading.Event()
-            self.job = {"id": secrets.token_urlsafe(12), "title": title, "path": str(output),
-                        "state": "running", "message": "Checking source files"}
-            self.worker = threading.Thread(target=self._run, args=(path, output, parts, stamp, volume, title, memory_input),
-                                           kwargs={"capture": capture, "volatility": volatility, "memory_os": memory_os,
-                                                   "folder_import": data["format"] == "Folder",
-                                                   "shadow": shadow, "firewall_offset": firewall_offset,
-                                                   "transcript_offset": transcript_offset,
-                                                   "transcript_zone": transcript_zone,
-                                                   "command_lines": command_lines, "registry_replay": registry_replay, "hives": hives, "logs": logs,
-                                                   "history_mode": history_mode, "history_files": history_files},
-                                           name="strata-import", daemon=False)
-            self.worker.start()
-            return dict(self.job)
+            job = {"id": secrets.token_urlsafe(12), "title": title, "path": str(output),
+                   "state": "running", "message": "Checking source files"}
+            worker = jobs.start_worker(
+                target=self._run, args=(path, output, parts, stamp, volume, title, memory_input),
+                kwargs={"capture": capture, "volatility": volatility, "memory_os": memory_os,
+                        "folder_import": data["format"] == "Folder", "shadow": shadow,
+                        "firewall_offset": firewall_offset, "transcript_offset": transcript_offset,
+                        "transcript_zone": transcript_zone, "command_lines": command_lines,
+                        "registry_replay": registry_replay, "hives": hives, "logs": logs,
+                        "history_mode": history_mode, "history_files": history_files},
+                name="strata-import", daemon=False)
+            self.worker, self.job = worker, job
+            return dict(job)
 
     def _run(self, path, output, parts, stamp, volume, title, memory_input, *,
              registry_replay, hives, logs, history_mode, history_files, command_lines=False,
