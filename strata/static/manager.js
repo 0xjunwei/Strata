@@ -161,7 +161,11 @@ function selectCapture(){
     " Requires STRATA_VOL_PYTHON and matching local symbols. Review sensitive fields before sharing.";
   if(layout){
     const platform={windows:"Windows",linux:"Linux",macos:"macOS"}[layout.system];
-    const scope=windows?"Map virtual addresses only. No payload scan or timeline events.":
+    const info=layout.SystemInfoStream;
+    const reported=info?.status==="Recorded"?
+      "Reported "+info.architecture+" · OS "+info.major+"."+info.minor+" build "+info.build+". ":
+      info?"System info unavailable ("+info.status.toLowerCase()+"). ":"";
+    const scope=windows?reported+"No payload scan or timeline events.":
       "Scan each segment separately for undated kernel banners.";
     $("captureHelp").textContent=layout.Layout+" · "+layout.Segments+" segments · "+
       layout["File-backed bytes"]+" file-backed bytes. "+

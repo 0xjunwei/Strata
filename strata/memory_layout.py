@@ -236,6 +236,21 @@ def _mach(stream, size, check):
     return Layout("macos", "Mach-O core · " + arch, "Virtual address", tuple(ranges), size)
 
 
+_SYSTEM_INFO = struct.Struct("<H4xBB4I")
+_SYSTEM_FIELDS = ("architecture_code", "processors", "product_type", "major", "minor", "build", "platform_id")
+_ARCHITECTURES = {0: "x86", 5: "ARM", 6: "IA64", 9: "x64", 12: "ARM64"}
+
+
+def _system_info(count, entry=None, pos=None, width=None, values=None):
+    if count != 1:
+        return dict(count=count, status="Multiple streams" if count else "Absent")
+    citation = dict(count=count, directory_offset=str(entry), stream_offset=str(pos), stream_bytes=str(width))
+    if width < 56:
+        return dict(citation, status="Short stream")
+    return dict(citation, status="Recorded", architecture=_ARCHITECTURES.get(values[0], "Unknown"),
+                **dict(zip(_SYSTEM_FIELDS, values, strict=True)))
+
+
 @dataclass(frozen=True)
 class Minidump(Layout):
     directory_entry: int
@@ -244,21 +259,25 @@ class Minidump(Layout):
     version: int
     timestamp: int
     flags: int
+    directory_start: int
+    system_info: dict
 
     def summary(self):
         return {**super().summary(), "Directory entries": self.stream_count,
+                "Directory start": str(self.directory_start),
                 "Directory entry offset": str(self.directory_entry), "List offset": str(self.stream_offset),
                 "Version field": hex(self.version), "Flags": hex(self.flags),
-                "TimeDateStamp / Reserved (raw)": str(self.timestamp)}
+                "TimeDateStamp / Reserved (raw)": str(self.timestamp), "SystemInfoStream": self.system_info}
 
 
 def _minidump(stream, size, check):
-    """Read just the directory and one explicit memory list. Never traverse nested streams."""
+    """Read one memory list and optional numeric system fields. Never follow nested references."""
     _, version, count, table, _, timestamp, flags = struct.unpack("<6IQ", _read(stream, 0, 32))
     if version & 0xffff != 42899 or not 1 <= count <= LIMIT or table < 32 or table + count * 12 > size:
         raise ValueError("Unsupported minidump version or invalid stream directory.")
     spans = [(0, 32), (table, count * 12)]
     lists = []
+    systems = []
     for i in range(count):
         check()
         entry = table + i * 12
@@ -269,6 +288,8 @@ def _minidump(stream, size, check):
             spans.append((pos, width))
         if tag in (5, 9):
             lists.append((entry, tag, width, pos))
+        elif tag == 7:
+            systems.append((entry, pos, width))
     _disjoint(spans)
     if len(lists) != 1:
         raise ValueError("Expected exactly one MemoryListStream or Memory64ListStream in the minidump.")
@@ -302,8 +323,16 @@ def _minidump(stream, size, check):
         ranges.append(Range(i+1, header, file, length, base, length))
     _disjoint(spans)
     _disjoint((r.base, r.size) for r in ranges)
+    # Validate all spans first. Only the first 24 bytes of a complete MINIDUMP_SYSTEM_INFO
+    # are needed. Ignore the service pack string RVA, CPU details and any extensions.
+    if len(systems) == 1:
+        directory, start, length = systems[0]
+        values = _SYSTEM_INFO.unpack(_read(stream, start, _SYSTEM_INFO.size)) if length >= 56 else None
+        info = _system_info(1, directory, start, length, values)
+    else:
+        info = _system_info(len(systems))
     return Minidump("windows", "Minidump · " + name, "Virtual address", tuple(ranges), size,
-                    entry, pos, count, version, timestamp, flags)
+                    entry, pos, count, version, timestamp, flags, table, info)
 
 
 def inspect(stream, check=lambda: None):
@@ -361,6 +390,47 @@ def _stored_range(raw, index, size, name, *, mach=False):
     return region
 
 
+def _validate_system_info(coverage, regions, size):
+    """Check the saved citation without reopening the capture. Older indexes omit this key."""
+    if "SystemInfoStream" not in coverage and "Directory start" not in coverage:
+        return
+    info = coverage.get("SystemInfoStream")
+    entries = coverage.get("Directory entries")
+    if (not coverage["Layout"].startswith("Minidump") or not isinstance(info, dict)
+            or type(entries) is not int or not 1 <= entries <= LIMIT
+            or type(info.get("count")) is not int or not 0 <= info["count"] < entries):
+        raise ValueError("Invalid minidump system stream count.")
+    table = _number(coverage.get("Directory start"))
+    directory = range(table, table + 12 * entries, 12)
+    other = _number(coverage.get("Directory entry offset"))
+    start = _number(coverage.get("List offset"))
+    prefix = 16 if coverage["Layout"].endswith("Memory64ListStream") else 4
+    list_size = prefix + 16 * len(regions)
+    if (table < 32 or directory.stop > size or max(table, start) >= 1 << 32 or other not in directory
+            or start + list_size > size or any(r.header != start + prefix + 16 * i for i, r in enumerate(regions))):
+        raise ValueError("Invalid minidump directory or descriptor offset.")
+    spans = [(0, 32), (table, entries * 12), (start, list_size)]
+    count = info["count"]
+    if count == 1:
+        entry, pos, width = (_number(info.get(k)) for k in ("directory_offset", "stream_offset", "stream_bytes"))
+        if entry == other or entry not in directory or max(pos, width) >= 1 << 32 or pos + width > size:
+            raise ValueError("Invalid minidump system stream bounds.")
+        if width:
+            spans.append((pos, width))
+        values = None
+        if width >= 56:
+            values = tuple(info.get(k) for k in _SYSTEM_FIELDS)
+            for value, bits in zip(values, (16, 8, 8, 32, 32, 32, 32), strict=True):
+                if type(value) is not int or not 0 <= value < 1 << bits:
+                    raise ValueError("Invalid minidump system field.")
+        expected = _system_info(count, entry, pos, width, values)
+    else:
+        expected = _system_info(count)
+    _disjoint(spans + [(r.file, r.length) for r in regions])
+    if info != expected:
+        raise ValueError("Inconsistent minidump system information.")
+
+
 def page(db, offset=0, limit=PAGE):
     if not 0 <= offset < LIMIT or not 1 <= limit <= LIMIT:
         raise ValueError("Invalid memory map page.")
@@ -406,6 +476,7 @@ def page(db, offset=0, limit=PAGE):
         regions.append(_stored_range(raw, i, size, name, mach=mach))
     _disjoint((r.base, r.size) for r in regions)
     _disjoint((r.file, r.length) for r in regions if r.length)
+    _validate_system_info(coverage, regions, size)
     summary = Layout("", name, role, tuple(regions), size).summary()
     if any(coverage.get(k) != v for k, v in summary.items()):
         raise ValueError("Inconsistent memory coverage. Verify the case.")
@@ -534,6 +605,8 @@ def export_range(result, fmt):
     coverage = result["coverage"]
     common = {k: result[k] for k in ("source", "sha256", "file_size")}
     common.update(layout=coverage["Layout"], address_role=coverage["Address role"], **result["selection"])
+    if "SystemInfoStream" in coverage:
+        common["system_info_json"] = json.dumps(coverage["SystemInfoStream"], separators=(",", ":"))
     out = StringIO(newline="")
     writer = csv.writer(out)
     writer.writerow([*common, *result["parts"][0]])

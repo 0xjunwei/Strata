@@ -1161,6 +1161,25 @@ function sourceClockCoverage(s){
   return '<p class="clockBasis">'+policy+'</p><ul class="clockCounts" aria-label="Records by clock status">'+statuses.map(key=>
     '<li>'+key+' <strong>'+num(counts[key])+'</strong></li>').join("")+'</ul>';
 }
+function minidumpSystem(report){
+  if(typeof report?.Layout!=="string" || !report.Layout.startsWith("Minidump · ")) return "";
+  const info=report.SystemInfoStream;
+  const note=text=>'<p class="dumpSystem">'+text+'</p>';
+  if(!info) return note("System information was not indexed in this case.");
+  if(info.status==="Absent") return note("No SystemInfoStream in the directory.");
+  if(info.status==="Multiple streams") return note('<strong class="warning">'+esc(String(info.count))+
+    ' system streams. No system selected.</strong>');
+  const field=value=>esc(String(value));
+  const line=(...items)=>'<code>'+items.map(text=>'<span>'+text+'</span>').join("")+'</code>';
+  const locator=line("Directory entry offset "+field(info.directory_offset),
+    "Stream offset "+field(info.stream_offset),field(info.stream_bytes)+" bytes");
+  if(info.status==="Short stream") return note('<strong class="warning">Short SystemInfoStream. System unknown.</strong>'+locator);
+  if(info.status!=="Recorded") return note("Unrecognized system information. Verify the source.");
+  return note('<strong>Reported system · '+field(info.architecture)+' · OS '+field(info.major)+'.'+
+    field(info.minor)+' build '+field(info.build)+'</strong>'+
+    line("Architecture code "+field(info.architecture_code),"Processors "+field(info.processors),
+      "Product type "+field(info.product_type),"Platform ID "+field(info.platform_id))+locator);
+}
 function coverageSource(s){
   if(s.memory_run || ["PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
@@ -1169,11 +1188,12 @@ function coverageSource(s){
     const sourceClass=s.memory_run?"clockSource memorySource":
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
-    const report=s.memory_run?Object.entries(s.memory_run).map(([label,value])=>
+    const report=s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream").map(([label,value])=>
       '<code>'+esc(label)+' · '+esc(String(value))+'</code>').join(""):sourceClockCoverage(s);
     return '<div class="'+sourceClass+'"><span><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
-      ' bytes</span><code>SHA-256 &nbsp;'+esc(s.sha256 || "Unavailable")+'</code>'+
-      (map?memoryMapControls(s.memory_run["Address role"])+'<div class="mapMetrics">'+report+'</div>':report)+
+      ' bytes</span><code>SHA-256 <bdi>'+esc(s.sha256 || "Unavailable")+'</bdi></code>'+
+      (map?minidumpSystem(s.memory_run)+memoryMapControls(s.memory_run["Address role"])+
+        '<div class="mapMetrics">'+report+'</div>':report)+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+
         (s.issues>warnings.length?' · first '+num(warnings.length)+' shown':'')+'</p>'+
         '<ul class="warning">'+warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>':"")+'</div>';

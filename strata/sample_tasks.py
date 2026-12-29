@@ -95,7 +95,7 @@ def elf(machine=62):
     return ((header+entries).ljust(256, b"\0")+note).ljust(4096, b"\0")+payload
 
 
-def minidump(*, wide=True):
+def minidump(*, wide=True, system_info=False):
     """Synthetic memory list with two disjoint virtual ranges in descending order."""
     import struct
 
@@ -106,9 +106,15 @@ def minidump(*, wide=True):
         records = struct.pack("<6Q", 2, 256, high, len(first), 0x4000, len(second))
     else:
         records = struct.pack("<IQIIQII", 2, high, len(first), 256, 0x4000, len(second), 208)
-    directory = struct.pack("<9I", 10, 13, 160, 0, 0, 0, 9 if wide else 5, len(records), 96)
+    system = (7, 56, 288) if system_info else (0, 0, 0)
+    directory = struct.pack("<9I", 10, 13, 160, *system, 9 if wide else 5, len(records), 96)
     data = (header + directory).ljust(96, b"\0") + records
     data = data.ljust(160, b"\0") + b"OMIT_COMMENT\0"
     if not wide:
         data = data.ljust(208, b"\0") + second
-    return data.ljust(256, b"\0") + first + (second if wide else b"")
+    data = data.ljust(256, b"\0") + first + (second if wide else b"")
+    if system_info:
+        info = struct.pack("<HHHBB6I", 9 if wide else 12, 6, 4, 8, 1, 10, 0, 22631, 2, 352, 0)
+        data = data.ljust(288, b"\0") + info + b"OMIT_CPU".ljust(24, b"\0")
+        data = data.ljust(352, b"\0") + b"OMIT_SERVICE_PACK"
+    return data

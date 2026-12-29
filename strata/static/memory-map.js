@@ -161,6 +161,7 @@ function memoryByte(map,by,raw){
 function memoryRangeCSV(data){
   const common={source:data.source,sha256:data.sha256,file_size:data.file_size,layout:data.coverage.Layout,
     address_role:data.coverage["Address role"],...data.selection};
+  if(data.coverage.SystemInfoStream) common.system_info_json=JSON.stringify(data.coverage.SystemInfoStream);
   const lines=[Object.keys({...common,...data.parts[0]}).join(",")];
   for(const part of data.parts) lines.push(Object.values({...common,...part}).map(localCSVCell).join(","));
   return "\ufeff"+lines.join("\r\n")+"\r\n";

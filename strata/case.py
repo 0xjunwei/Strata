@@ -1246,9 +1246,9 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                     if kind == MEMORY:
                         db.execute("CREATE TABLE memory_runs(source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)")
                         if isinstance(layout, memory_layout.Minidump):
-                            info = {"Platform selected": "Windows", "Mode": "Minidump · range metadata only",
-                                    "Scope": "Only the declared memory list is mapped. No payload scan or timeline "
-                                             "events. Verify origin and completeness separately."}
+                            info = {"Platform selected": "Windows", "Mode": "Minidump · metadata only",
+                                    "Scope": "Memory list and optional numeric system fields. No payload scan or "
+                                             "timeline events. Verify host, OS and process separately."}
                         else:
                             info = {"Platform selected": raw_memory.PLATFORMS[system],
                                     "Mode": ("Segmented memory" if layout else "Flat RAM") + " · kernel banners",

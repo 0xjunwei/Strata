@@ -344,6 +344,11 @@
 .mapMetrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px 20px;border-top:1px solid #d9e3ed}
 .mapMetrics code{min-width:0}
 .mapMetrics code:nth-child(3){grid-column:1/-1}
+.memorySource .dumpSystem{margin:6px 0 0;padding:10px 12px;border-left:3px solid #87a5c1;background:#f0f5fa;color:#264866;overflow-wrap:anywhere}
+.memorySource .dumpSystem code{display:flex;flex-wrap:wrap;column-gap:18px;padding-top:4px}
+.memorySource .dumpSystem strong{display:block;text-wrap:balance}
+.memorySource>code bdi{display:inline-block;vertical-align:top;max-width:100%}
+@media(max-width:540px){.memorySource>code bdi{max-width:min(100%,32ch)}}
 .mapLookup{background:#f0f5fa;padding:12px;border-radius:6px;margin:6px 0 12px}
 .mapLookup fieldset{border:0;padding:0;min-width:0;margin:0}
 .mapLookup legend{color:#153d65;font-weight:650;font-size:14px;padding:0}

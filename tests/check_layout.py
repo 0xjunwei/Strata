@@ -585,7 +585,7 @@ class WorkbenchLayout(unittest.TestCase):
 
         for wide, width in ((False, 320), (True, 1366)):
             source = self.case_file.parent / "synthetic.dmp"
-            source.write_bytes(sample_tasks.minidump(wide=wide))
+            source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True))
             with closing(self.browser.new_page(viewport={"width": width, "height": 850})) as page:
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.set_default_timeout(10000)
@@ -596,6 +596,8 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#inspect", "Enter")
                 page.wait_for_selector("#capturePanel")
                 self.assertIn("No payload scan", page.inner_text("#captureHelp"))
+                arch = "x64" if wide else "ARM64"
+                self.assertIn("Reported "+arch+" · OS 10.0 build 22631", page.inner_text("#captureHelp"))
                 self.assertTrue(page.is_disabled("#firewallOffset"))
                 self.assertTrue(page.is_disabled("#runVol"))
                 page.fill("#name", "Minidump "+str(width))
@@ -613,6 +615,12 @@ class WorkbenchLayout(unittest.TestCase):
                 summary = page.locator("#families details[open] summary")
                 self.assertIn("Mapped", summary.inner_text())
                 self.assertGreaterEqual(summary.bounding_box()["y"], 47)
+                info = page.locator(".dumpSystem")
+                self.assertIn("Reported system · "+arch+" · OS 10.0 build 22631", info.inner_text())
+                for label in ("Directory entry offset 44", "Stream offset 288", "56 bytes"):
+                    self.assertIn(label, info.inner_text())
+                self.assertTrue(info.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertNotIn("[object Object]", page.inner_text("#families"))
                 self.assertLess(panel.bounding_box()["y"], 800)
                 panel.get_by_role("button", name="Review segments").press("Enter")
                 field = panel.locator("input[name=byte]")
@@ -628,9 +636,22 @@ class WorkbenchLayout(unittest.TestCase):
                     download = event.value
                     self.assertEqual(download.suggested_filename, "STRATA-memory-map."+fmt)
                     data = download.path().read_bytes()
+                    self.assertIn(arch.encode(), data)
+                    self.assertIn(b"SystemInfoStream", data)
                     self.assertIn(b"0xffff800000002000", data)
                     self.assertIn(b"0x4000", data)
                     self.assertNotIn(b"OMIT_", data)
+                length = panel.get_by_role("textbox", name="Byte count")
+                length.fill("6")
+                length.press("Enter")
+                with page.expect_download() as event:
+                    panel.get_by_role("button", name="Export selected range as CSV").press("Enter")
+                with event.value.path().open(encoding="utf-8-sig", newline="") as stream:
+                    mapped, outside = csv.DictReader(stream)
+                self.assertEqual(mapped["status"], "File-backed")
+                self.assertEqual(outside["status"], "Outside declared ranges")
+                self.assertEqual(mapped["system_info_json"], outside["system_info_json"])
+                self.assertEqual(json.loads(mapped["system_info_json"])["architecture"], arch)
 
     def test_segmented_capture_coverage(self):
         from strata import sample_tasks

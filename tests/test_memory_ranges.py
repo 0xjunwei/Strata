@@ -156,7 +156,7 @@ class MemoryRanges(unittest.TestCase):
             self.assertNotIn(b"OMIT_", layout.export_range(result, fmt))
 
     def test_exact_csv_and_cli(self):
-        raw = sample_tasks.minidump()
+        raw = sample_tasks.minidump(system_info=True)
         db = self.build("windows", raw, "=demo,1.dmp")
         result = layout.lookup(db, file_offset="268", length="0x2")
         self.assertEqual([p["address_start"] for p in result["parts"]], ["0xffff80000000200c", "0x4000"])
@@ -174,6 +174,7 @@ class MemoryRanges(unittest.TestCase):
             self.assertEqual(row["sha256"], sha256(raw).hexdigest())
             self.assertEqual(row["address_role"], "Virtual address")
             self.assertEqual(row["requested_bytes"], "2")
+            self.assertEqual(json.loads(row["system_info_json"]), result["coverage"]["SystemInfoStream"])
         self.assertEqual(rows[0]["address_end"], "0xffff80000000200c")
         for bad in (("--length", "3"), ("--length", "0", "--address", "0x5")):
             self.assertNotEqual(command(*bad).returncode, 0)

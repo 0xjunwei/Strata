@@ -16,6 +16,18 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/app.js"), "utf8")
 runInNewContext(readFileSync(join(__dirname, "../strata/static/memory-map.js"), "utf8"), page);
 runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.js"), "utf8"), page);
 
+test("Minidump coverage distinguishes absent, conflicting and unindexed systems", () => {
+  const render=SystemInfoStream=>page.minidumpSystem({Layout:"Minidump · MemoryListStream",SystemInfoStream});
+  assert.match(render(),/not indexed/);
+  assert.match(render({status:"Absent"}),/No SystemInfoStream/);
+  assert.match(render({status:"Multiple streams",count:2}),/2 system streams/);
+  assert.match(render({status:"Short stream",stream_bytes:"24"}),/24 bytes/);
+  assert.equal(page.minidumpSystem({Layout:"LiME v1"}),"");
+  const html=render({status:"Recorded",architecture:"<unsafe>",build:1234});
+  assert.match(html,/&lt;unsafe&gt;/);
+  assert.doesNotMatch(html,/<unsafe>/);
+});
+
 test("SRUM context keeps exact integer digits and the recorded SID", () => {
   const raw='{"UserID":"S-1-5-18","Bytes sent":18446744073709551615,"Bytes received":0}';
   const context=raw=>page.srumContext(raw,"Network usage interval").join(" ");

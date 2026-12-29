@@ -177,12 +177,16 @@ def _task_exports(root):
     check(hit["details"]["File offset"] == byte["file_offset"] == "4099", "ELF64 virtual mapping")
     for wide in (False, True):
         source = root / "synthetic.dmp"
-        source.write_bytes(sample_tasks.minidump(wide=wide))
+        source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True))
         dest = root / ("wide.sqlite" if wide else "list.sqlite")
         summary = case.build(source, dest, fmt="memory", memory_os="windows")
         with closing(readonly(dest)) as db:
             byte = case.memory_layout.lookup(db, address="0x4001")["lookup"]
             span = case.memory_layout.lookup(db, address="0x3fff", length="8")
+            system_info = span["coverage"]["SystemInfoStream"]
+            check(system_info["architecture"] == ("x64" if wide else "ARM64")
+                  and system_info["build"] == 22631 and system_info["stream_offset"] == "288",
+                  "Minidump reported system and stream citation")
             check(span["selection"]["file_backed_bytes"] == "6"
                   and [part["bytes"] for part in span["parts"]] == ["1", "6", "1"],
                   "Minidump range coverage with two gaps")
