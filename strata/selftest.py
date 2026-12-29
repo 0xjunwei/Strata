@@ -457,12 +457,18 @@ def _task_exports(root):
           "Opt-in Linux signal fields and fault address mapping")
     for wide in (False, True):
         source = root / "synthetic.dmp"
-        source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True, exception_address=0xffff80000000200c))
+        threads = sample_tasks.dump_thread_list((1044, 0x4000, 6, 269 if wide else 208), extended=wide)
+        source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True, exception_address=0xffff80000000200c,
+                                                threads=threads, extended=wide))
         dest = root / ("wide.sqlite" if wide else "list.sqlite")
         summary = case.build(source, dest, fmt="memory", memory_os="windows")
         verified = capture_check.verify(dest, source, {"address": "0x3fff", "length": "8", "whole_range": True})
         check(verified["range"]["range_sha256"] is None, "Incomplete memory range has no whole digest")
-        complete = capture_check.verify(dest, source, {"address": "0x4000", "length": "6", "whole_range": True})
+        complete = capture_check.verify(dest, source, {"address": "0x4000", "length": "6", "whole_range": True},
+                                        review_minidump_threads=True)
+        thread, = complete["minidump_threads"]["records"]
+        check(thread["exception_tid_match"] and thread["stack_check"] == "Aligned"
+              and thread["stack_descriptor_offset"] == "604", "Minidump thread and stack citation")
         check(complete["range"]["range_sha256"] == sha256(b"ABC\r\nZ").hexdigest(), "Whole memory range digest")
         hashes = [p["part_sha256"] for p in verified["range"]["parts"]]
         check(hashes == [None, sha256(b"ABC\r\nZ").hexdigest(), None], "Verified minidump range and gaps")

@@ -701,6 +701,22 @@ The JSON map and the full CSV map’s `coverage_json` preserve the exception sum
 python -m strata memory-map ./windows.sqlite --address 0xffff80000000200c --length 1 --format csv
 ```
 
+### Compare Windows minidump threads and stack locations
+
+In **Evidence coverage → Memory observations → Verify capture…**, choose a local copy, select **Review minidump threads** and start verification. The review requires a saved minidump directory. For older cases without one, import into a separate case. The same read-only handle supplies the thread fields after a successful size, SHA-256 and segment check.
+
+```sh
+python -m strata verify-memory ./windows.sqlite ./process.dmp --minidump-threads
+python -m strata verify-memory ./windows.sqlite ./process.dmp --minidump-threads --format csv
+```
+
+STRATA requires a single [thread list](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_thread_list) with a four-byte count and up to 4,096 [48-byte records](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_thread) or [64-byte extended records](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_thread_ex). Absent, competing, empty, truncated or padded lists yield a separate review status. The report reads each ID and [stack descriptor](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_descriptor) without following pointers to stacks, contexts, backing stores or thread environments.
+
+- Use **Exact TID** to compare every occurrence of an exception thread ID. Repeated and zero IDs are flagged. A dash means there is no usable exception ID to compare. Numerical agreement within this capture cannot establish fault, execution or identity across captures.
+- **Aligned** means every declared stack byte has the same virtual-to-file mapping in the memory list. **Different RVA** shows two file locations for the start. **Split file** indicates adjacent addresses with discontinuous storage. **Partial** and **Outside map** distinguish some address coverage from none. Other flags identify empty, overflowing, out-of-file or metadata-overlapping claims. These checks compare coordinates only. A writer may have stored another copy of a stack.
+- Expand a row for the thread ID, stack descriptor and applicable memory descriptor offsets. **Thread list coverage** cites the directory hash, entry, stream and exception ID field. File offsets are decimal and zero-based. Verify suspect locations with **Review segments**.
+- **Flagged only** filters the view. Both exports retain every reviewed row. JSON uses `minidump_threads.records`. CSV distinguishes `Minidump thread` and `Range part` rows. Protect reports containing IDs and addresses. The review leaves the case, timeline, findings and AI preview unchanged.
+
 ### Windows physical memory dumps
 
 **Windows complete dumps.** STRATA supports a limited subset of kernel-mode dump files. The reader checks the [x64 header layout](https://github.com/qemu/qemu/blob/master/include/qemu/win_dump_defs.h) and follows the [type 1 run order](https://volatility3.readthedocs.io/en/latest/_modules/volatility3/framework/layers/crash.html). It requires an 8192-byte `PAGEDU64` header, machine 0x8664, dump type 1, zero writer status and 1–43 ordered, disjoint, nonempty runs. The reported page count, RequiredDumpSpace, total run lengths and actual file size must agree. The reader rejects x86 dumps, extra data, truncation and unsupported variants before any flat scan.

@@ -1971,6 +1971,75 @@ class WorkbenchLayout(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(source.read_bytes(), raw)
 
+    def test_verify_minidump_threads(self):
+        from strata import sample_tasks
+
+        for width in (320, 1366):
+            source = self.case_file.parent / f"OMIT_dump{width}.dmp"
+            extended = width == 320
+            threads = sample_tasks.dump_thread_list((1044, 0x4001, 5, 270), (4294967295, 0xffff800000002000, 5, 269),
+                                                    (1044, 0x4000, 6, 269), (214, 0x4000, 6, 269), extended=extended)
+            raw = sample_tasks.minidump(exception_address=0x4000, threads=threads, extended=extended)
+            source.write_bytes(raw)
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, fmt="memory", memory_os="windows", title="Thread list")
+            before = path.read_bytes()
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base + self.app.register(path))
+                self.navigate(page, "coverage")
+                if not page.locator(".memoryMap").is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                option = form.get_by_role("checkbox", name="Review minidump threads")
+                self.assertFalse(option.is_checked())
+                self.assertEqual(form.locator("[name=elfThreads]").count(), 0)
+                form.get_by_label("Local capture path").fill(str(source))
+                option.press("Space")
+                form.get_by_role("button", name="Start verification").press("Enter")
+                panel = form.get_by_role("region", name="Minidump thread review")
+                panel.wait_for()
+                rows = panel.locator(".threadList summary")
+                self.assertEqual(rows.count(), 4)
+                self.assertIn("Exception TID 1044 · 2 matching records", panel.inner_text())
+                tid = panel.get_by_label("Exact TID")
+                tid.fill("1044")
+                tid.press("Enter")
+                self.assertEqual(rows.count(), 2)
+                tid.fill("")
+                tid.press("Tab")
+                panel.get_by_label("Flagged only").press("Space")
+                self.assertEqual(rows.count(), 3)
+                tid.fill("4294967295")
+                self.assertEqual(rows.count(), 1)
+                rows.first.press("Enter")
+                panel.get_by_text("Thread list coverage", exact=True).press("Enter")
+                for item in ("0xffff800000002000", "Stack RVA 269", "Mapped file offset 256", "Entry offset 80",
+                             "TID field offset 384", "ThreadExListStream" if extended else "ThreadListStream"):
+                    self.assertIn(item, panel.inner_text())
+                for element in (panel, form, rows.first):
+                    self.assertTrue(element.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt).press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertNotIn(b"OMIT_", data)
+                    if fmt == "CSV":
+                        records = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+                        self.assertEqual(records[3]["thread_tid"], "214")
+                    else:
+                        records = json.loads(data)["minidump_threads"]["records"]
+                        self.assertEqual(records[3]["tid"], 214)
+                    self.assertEqual(len(records), 4)
+                option.press("Space")
+                self.assertTrue(panel.is_hidden())
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(source.read_bytes(), raw)
+
     def test_verify_memory_capture(self):
         from hashlib import sha256
         from threading import Event

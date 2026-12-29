@@ -1231,6 +1231,34 @@ test("Thread review is opt-in, escapes citations and keeps zero separate from mi
   assert.doesNotMatch(failed,/Exact TID|undefined/);
 });
 
+test("Minidump thread review is separate from ELF and shows conflicting map coordinates safely", () => {
+  assert.equal(page.captureCheckControls("Virtual address",false,true),"");
+  page.location.pathname="/token/view/case-id/";
+  try{
+    assert.doesNotMatch(page.captureCheckControls("Virtual address",true),/dumpThreads/);
+    assert.doesNotMatch(page.captureCheckControls(null,false,true),/dumpThreads/);
+    const controls=page.memoryMapControls("Virtual address",null,false,true);
+    assert.match(controls,/name="dumpThreads" type="checkbox"/);
+    assert.doesNotMatch(controls,/elfThreads|elfSignal|name="dumpThreads"[^>]*checked/);
+  }finally{page.location.pathname="/";}
+  const row={record_index:0,tid:2314,tid_offset:"580",stack_descriptor_offset:"604",stack_rva:"268",
+    stack_check:"Different RVA",stack_bytes:"5",stack_address:"0xffff800000002000",review:"<img>",
+    start_segment:1,start_descriptor_offset:"112",mapped_start_offset:"256",exception_tid_match:true};
+  const info={status:"Review required",stream_name:"ThreadListStream",directory_index:4,directory_offset:"80",
+    stream_offset:"576",stream_bytes:"52",record_bytes:48,list_streams:1,declared_count:1,exception_status:"Recorded",
+    exception_tid:2314,exception_tid_offset:"384",exception_matches:1,records:[row],distinct_tids:1,flagged_records:1,
+    directory_sha256:"a".repeat(64)};
+  const html=page.dumpThreadResult(info)+page.dumpThreadRows([row]);
+  assert.match(html,/Exception TID 2314 · 1 matching record/);
+  assert.match(html,/Stack RVA 268.*Mapped file offset 256/);
+  assert.match(html,/0xffff800000002000/);
+  assert.match(html,/&lt;img&gt;/);
+  assert.doesNotMatch(html,/<img>|undefined/);
+  assert.doesNotMatch(page.dumpThreadResult({...info,status:"Withheld"}),/2314|Exact TID/);
+  assert.match(page.dumpThreadResult({...info,records:null,status:"List size differs"}),/No thread fields decoded/);
+  assert.match(page.dumpThreadRows([{...row,exception_tid_match:null}]),/Exception TID<\/small>—/);
+});
+
 test("IPS clocks and crash context stay separate from file and process relationships", () => {
   const label=d=>page.eventLabel({kind:"macOS crash reports",action:"Crash reported",path:"ExampleApp",
     details:JSON.stringify(d)},true);
