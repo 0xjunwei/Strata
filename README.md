@@ -239,6 +239,22 @@ Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of director
 
 ### Compare ext4 and APFS ownership
 
+For an overview, open **Combined timeline → Investigation → Disk · UID inventory by volume**. Leave the decimal UID blank for all stored owners or enter a number such as `42`. The inventory counts distinct allocated inodes within each case and disk source. Repeated clocks and hard links increase the clock count, while each inode counts once. APFS directory entry clocks are excluded. The inventory is undated. UTC bounds only apply to the separate clock reviews below.
+
+Expand an owner row to inspect its example and each linked listing. Pages keep all the declarations for a UID with that summary. **Coverage** shows the checked and excluded counts by case.
+
+Each UID summary cites one example clock, including the case row, path, raw time fields, source hash and locator. Use the timeline ownership filter for all clocks. Linked account declarations have their own source citations. Check the source path and namespace before drawing conclusions. Duplicate names or UIDs, mounted filesystems, containers and account reuse can all complicate interpretation. A stored UID cannot prove who accessed a file or when ownership changed.
+
+- An account file must be a regular file at `etc/passwd` or `var/db/dslocal/nodes/Default/users/*.plist` relative to the selected volume root, optionally under `private/`. The file path, filesystem UUID, inode and byte offset must agree. ext4 also requires the inode generation. APFS requires the container UUID, checkpoint and volume transaction IDs. The file's own owner can differ from the accounts it lists.
+- Only listed UIDs present among eligible inode owners are shown. Use **Unix UID · accounts, logins and memory** to review other declarations, including folder imports and nested copies. Older cases or volumes without the relevant account database can lack context. Missing names cannot establish an unknown or deleted account.
+- Check the per-case counts for excluded clock rows and unverified listings. Coverage counts include eligible clocks checked for all UIDs even when selecting one UID. The summary covers indexed rows only. Contradictory ownership citations stop the inventory. Limits per case are 750,000 input rows, 100,001 distinct inodes and 10,000 account file citations. The report is bounded to 2,000 summary and listing rows and 12 MiB, with a separate budget for retained input metadata. Exceeding a limit stops the review.
+- CSV and JSON contain the summary and account rows. JSON also includes the case coverage counts.
+
+```sh
+python -m strata trace ./linux.sqlite ./mac.sqlite --mode disk-uids
+python -m strata trace ./linux.sqlite --mode disk-uids --value 42 --format csv
+```
+
 Open **Case timeline → Time coverage** and enter `UID 501` or `GID 20` under **Inode ownership**. Use **Combined timeline → More filters** to compare cases or saved findings. Limit the artifact type to one filesystem if needed.
 
 For counts by case, choose **Investigation → Disk · ext4 and APFS ownership**. Each case shows the number of matching inode clocks, distinct inodes and paths within the selected rows. To review one filesystem, choose **Linux · ext4 ownership** or **macOS · APFS ownership**. JSON includes the per-case counts. CSV retains each matching clock row.

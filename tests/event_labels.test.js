@@ -16,6 +16,23 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/app.js"), "utf8")
 runInNewContext(readFileSync(join(__dirname, "../strata/static/memory-map.js"), "utf8"), page);
 runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.js"), "utf8"), page);
 
+runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
+
+test("Disk UID pages preserve listing context and reject mixed groups", () => {
+  const make=(uid,i=0,source="1",kind="Linux ext4 metadata")=>({
+    case_index:i,kind,details:{"Compared UID":String(uid),"Disk source ID":source}});
+  const account=(uid,i,source)=>make(uid,i,source,"Unix passwd entries");
+  const records=Array.from({length:25},(_,uid)=>make(uid));
+  records.push(account(24),account(24),make(24,1),account(24,1));
+  const groups=page.inventoryGroups(records);
+  assert.equal(groups.length,26);
+  assert.equal(groups.slice(0,25).at(-1).listings.length,2);
+  assert.equal(groups.slice(25)[0].listings[0].case_index,1);
+  for(const row of [account(1),account(0,1),account(0,0,"2")])
+    assert.throws(()=>page.inventoryGroups([make(0),row]),/Inconsistent/);
+  assert.throws(()=>page.inventoryGroups([account(0)]),/Inconsistent/);
+});
+
 test("Minidump coverage distinguishes absent, conflicting and unindexed systems", () => {
   const render=SystemInfoStream=>page.minidumpSystem({Layout:"Minidump · MemoryListStream",SystemInfoStream});
   assert.match(render(),/not indexed/);

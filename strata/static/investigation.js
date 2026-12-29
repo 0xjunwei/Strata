@@ -1,5 +1,23 @@
 "use strict";
 
+// The server returns a cited summary followed by its listings. Page whole groups
+// so a declaration never loses its disk and UID context at a page boundary.
+function inventoryGroups(records){
+  const groups=[];
+  for(const row of records){
+    if(!accountListing(row.kind)){
+      groups.push({owner:row,listings:[]});
+      continue;
+    }
+    const group=groups.at(-1), owner=group?.owner;
+    if(!owner || owner.case_index!==row.case_index ||
+       ["Disk source ID","Compared UID"].some(k=>owner.details[k]!==row.details[k]))
+      throw new Error("Inconsistent account and disk context. Run the inventory again.");
+    group.listings.push(row);
+  }
+  return groups;
+}
+
 // Use the existing case picker. Keep search values out of URLs and browser history.
 function investigationPanel(cases){
   const root=$("investigation");
@@ -13,6 +31,7 @@ function investigationPanel(cases){
     ["unix-uid","Unix UID · accounts, logins and memory","Decimal UID, e.g. 501"],
     ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
+    ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)"],
     ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42"],
     ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42"],
     ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501"],
@@ -45,8 +64,9 @@ function investigationPanel(cases){
     '<button id="traceRun" type="submit">Trace evidence</button>'+
     '<button type="button" id="traceStop" hidden>Cancel</button></form>'+
     '<p role="status" tabindex="-1" id="traceStatus"></p>'+
-    '<div id="traceReport" hidden><div class="exports"><a id="traceCSV" download>Export CSV</a>'+
-    '<a id="traceJSON" download>Export JSON</a></div>'+
+    '<div id="traceReport" hidden><div class="traceTools"><strong id="inventoryTitle" hidden></strong>'+
+    '<div class="exports"><a id="traceCSV" download>Export CSV</a>'+
+    '<a id="traceJSON" download>Export JSON</a></div></div>'+
     '<p id="traceLimits"></p><div id="traceCoverage"></div>'+
     '<details id="traceFlows" hidden><summary>Packet flows · transport payload bytes</summary>'+
     '<div tabindex="0" role="region" aria-label="Matched packet flows"></div></details>'+
@@ -55,7 +75,7 @@ function investigationPanel(cases){
     '<div id="traceRows"></div></div></details>';
   const mode=$("traceMode"), value=$("traceValue"), status=$("traceStatus"), stop=$("traceStop");
   const run=$("traceRun"), report=$("traceReport"), pageSize=25;
-  let job=null, revision=0, result=null, offset=0;
+  let job=null, revision=0, result=null, groups=null, offset=0;
   mode.replaceChildren(...modes.map(([id,label])=>new Option(label,id)));
   async function post(data){
     const response=await fetch("investigation",{method:"POST",headers:{"X-STRATA":"1","Content-Type":"application/json"},
@@ -67,7 +87,8 @@ function investigationPanel(cases){
   function reset(){
     revision++;
     if(job) post({action:"clear",job}).catch(()=>{});
-    result=job=null;
+    groups=result=job=null;
+    status.classList.remove("inventoryReady");
     report.hidden=stop.hidden=true;
     run.disabled=false;
     status.textContent="";
@@ -81,6 +102,11 @@ function investigationPanel(cases){
     reset();
     value.value="";
     value.required=mode.value.endsWith("-owner") || !/^(memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
+    const inventory=mode.value==="disk-uids";
+    if(inventory) value.required=false;
+    $("traceStart").closest("details").hidden=inventory;
+    $("traceStart").disabled=$("traceEnd").disabled=inventory;
+    run.textContent=inventory?"Build inventory":"Trace evidence";
     $("traceLabel").textContent=modes[mode.selectedIndex][2];
   }
   mode.onchange=change;
@@ -88,14 +114,21 @@ function investigationPanel(cases){
   change();
   const letter=i=>'<span class="mergeKey">'+String.fromCharCode(65+i)+'</span>';
   const literal=v=>'<bdi>'+esc(String(v))+'</bdi>';
+  const tally=(n,label)=>num(n)+" "+label+(n===1?"":"s");
   function coverage(c,i){
     const stages=result.stages.map(s=>'<span class="'+(c.stages[s]?"observed":"missing")+'">'+
       esc(s)+' · '+num(c.stages[s] || 0)+'</span>').join("");
     const countLabel=c.inode_count!=null?(c.direct===1?" inode clock":" inode clocks"):(c.direct===1?" match":" matches");
+    const inventory=c.owner_groups!=null;
     return '<section><strong>'+letter(i)+' '+literal(c.title)+'</strong>'+
       (c.shadow?'<p>Shadow copy · '+reviewTime(c.shadow.created)+'<br>'+literal(c.shadow.id)+'</p>':"")+
-      '<p>'+num(c.direct)+countLabel+
-      (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>'+
+      (inventory?'<p class="inodeTotals">'+tally(c.owner_groups,"UID group")+' · '+tally(c.owner_inodes,"distinct inode")+'</p>'+
+        '<p>'+tally(c.checked_clocks,"eligible clock row")+' checked · '+tally(c.account_rows,"linked listing")+'</p>'+
+        (c.without_listing?'<p>'+tally(c.without_listing,"group")+' without a linked listing</p>':'')+
+        (c.skipped_clocks || c.unverified_listings?'<p class="warning">Excluded from inventory · '+
+          tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
+        '<p>'+num(c.direct)+countLabel+
+        (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>')+
       (c.uid_roles?'<ul class="uidRoles">'+Object.entries(c.uid_roles).map(([role,n])=>
         '<li>'+esc(role)+' <strong>'+num(n)+'</strong></li>').join("")+'</ul>'+
         (c.listed_names>1?'<p class="warning">'+num(c.listed_names)+' listed names for this UID. Check each source.</p>':""):"")+
@@ -114,6 +147,48 @@ function investigationPanel(cases){
     if(f.first===null) return '<p class="flowUnknown">Undated · isolated packet</p>';
     const clock=(label,t)=>'<span>'+label+'</span><time>'+reviewTime(t)+'</time>';
     return f.packets===1?clock("Observed UTC",f.first):clock("First UTC",f.first)+clock("Last UTC",f.last);
+  }
+  function inventoryPage(slice){
+    let previous=null;
+    return slice.map(({owner:r,listings})=>{
+      const d=r.details, volume=r.case_index+"/"+d["Disk source ID"];
+      const first=volume!==previous;
+      previous=volume;
+      const names=[...new Set(listings.map(row=>row.path))];
+      const title='<div class="volumeHeading">'+letter(r.case_index)+'<strong>'+literal(result.cases[r.case_index].title)+
+        '</strong><span>'+literal(r.source)+'</span></div>';
+      const labels='<div class="ownerLine ownerHead" aria-hidden="true"><span>Owner UID</span>'+
+        '<span>Inodes</span><span>Clock rows</span><span>Local short names</span><span>Example path</span></div>';
+      const nameList=names.length?names.slice(0,3).map(literal).join(", ")+
+        (names.length>3?" +"+num(names.length-3):""):'<span class="missingName">No linked listing</span>';
+      const warning=names.length>1?'<span class="ownerWarning">'+num(names.length)+' names · check reuse</span>':"";
+      return (first?title+labels:"")+'<details class="ownerGroup"><summary class="ownerLine">'+
+        '<strong><span>UID </span>'+literal(d["Compared UID"])+'</strong>'+
+        '<span>'+num(d["Distinct inodes"])+'<span>'+(d["Distinct inodes"]===1?' inode':' inodes')+'</span></span>'+
+        '<span>'+num(d["Inode clocks"])+'<span>'+(d["Inode clocks"]===1?' clock':' clocks')+'</span></span>'+
+        '<span class="ownerNames"><span>Short names · </span>'+nameList+warning+'</span>'+
+        '<span class="ownerPath"><span>Example · </span>'+literal(r.path)+'</span></summary>'+
+        '<div class="ownerEvidence"></div></details>';
+    }).join("");
+  }
+  function inventorySources({owner,listings},target){
+    const rows=[owner,...listings];
+    target.innerHTML=rows.map((r,i)=>{
+      const d=r.details;
+      const label=i?'Account · '+literal(r.path)+'<span>UID '+literal(d["Recorded UID"])+' · GID '+
+        literal(d["Recorded GID"])+'</span>':'Example inode '+literal(d.Inode)+'<span>'+literal(d["Example action"])+'</span>';
+      return '<details class="reviewSource"><summary><span>'+label+'</span>'+
+        '<span>'+literal(i?r.source:r.locator)+'</span></summary></details>';
+    }).join("");
+    target.querySelectorAll("details").forEach((el,i)=>{
+      el.ontoggle=()=>{
+        if(!el.open || el.querySelector("dl")) return;
+        const r=rows[i], event={[i?"Case record":"Example case record"]:r.id,...r.matches,...r.details};
+        const fragment=document.createElement("template");
+        fragment.innerHTML=reviewSource({...r,observed:r.path,event});
+        el.append(fragment.content.querySelector("dl"));
+      };
+    });
   }
   function item(r){
     const d=r.details, fields=Object.keys(r.matches).map(k=>esc(k)).join(" · ");
@@ -194,10 +269,17 @@ function investigationPanel(cases){
   }
   function renderPage(n,focus=false){
     offset=n;
-    const records=result.records, end=Math.min(records.length,n+pageSize);
-    $("traceRows").innerHTML=records.slice(n,end).map(item).join("");
+    const records=groups || result.records, end=Math.min(records.length,n+pageSize);
+    const slice=records.slice(n,end);
+    $("traceRows").innerHTML=groups?inventoryPage(slice):slice.map(item).join("");
+    if(groups) $("traceRows").querySelectorAll(".ownerGroup").forEach((el,i)=>{
+      el.ontoggle=()=>{
+        const target=el.querySelector(".ownerEvidence");
+        if(el.open && !target.childElementCount) inventorySources(slice[i],target);
+      };
+    });
     $("tracePager").hidden=records.length<=pageSize;
-    $("traceRange").textContent=num(n+1)+"–"+num(end)+" of "+num(records.length);
+    $("traceRange").textContent=num(n+1)+"–"+num(end)+" of "+num(records.length)+(groups?" UID groups":"");
     $("tracePrev").disabled=!n;
     $("traceNext").disabled=end>=records.length;
     if(focus) $("tracePager").scrollIntoView({block:"center"});
@@ -209,7 +291,8 @@ function investigationPanel(cases){
     e.preventDefault();
     if(run.disabled || !cases.length) return;
     reset();
-    if(mode.value==="unix-uid" && !validUnixUid(value.value)){
+    const inventory=mode.value==="disk-uids";
+    if((mode.value==="unix-uid" || (inventory && value.value)) && !validUnixUid(value.value)){
       status.textContent=uidError;
       value.focus();
       return;
@@ -224,8 +307,8 @@ function investigationPanel(cases){
     stop.hidden=false;
     status.textContent="Opening selected cases…";
     try{
-      let state=await post({action:"start",mode:mode.value,value:value.value,start:$("traceStart").value,
-        end:$("traceEnd").value,peers:cases.slice(1).map(c=>c.token)});
+      let state=await post({action:"start",mode:mode.value,value:value.value,start:inventory?"":$("traceStart").value,
+        end:inventory?"":$("traceEnd").value,peers:cases.slice(1).map(c=>c.token)});
       if(current!==revision){post({action:"clear",job:state.job}).catch(()=>{});return;}
       job=state.job;
       while(state.status==="running"){
@@ -238,11 +321,26 @@ function investigationPanel(cases){
       if(state.status!=="complete") throw new Error(state.error || "Review cancelled.");
       result=state.result;
       const count=result.records.length;
-      status.textContent=count?num(count)+(count===1?" observation":" observations")+" · UTC first, undated last":
+      groups=inventory?inventoryGroups(result.records):null;
+      status.classList.toggle("inventoryReady",inventory && count>0);
+      report.classList.toggle("diskInventory",inventory);
+      $("inventoryTitle").hidden=!inventory;
+      $("inventoryTitle").textContent=inventory?"Stored ownership · "+tally(groups.length,"UID group"):"";
+      status.textContent=inventory?(count?"Inventory ready. "+tally(groups.length,"UID group")+".":
+        "No matching stored UIDs. Check the selected disk cases and coverage."):count?num(count)+(count===1?" observation":" observations")+" · UTC first, undated last":
         "No matching observations. Check the spelling, case inputs and warnings.";
       const dates=result.start || result.end?"UTC · "+(result.start || "Earliest")+" to "+(result.end || "Latest")+". ":"";
       $("traceLimits").textContent=dates+result.limits+" Exports include all matched rows and may contain sensitive metadata.";
-      $("traceCoverage").innerHTML=result.cases.map(coverage).join("");
+      const casesHTML=result.cases.map(coverage).join("");
+      if(inventory){
+        const issues=result.cases.reduce((total,c)=>total+c.warnings+c.skipped_clocks+c.unverified_listings,0);
+        const total=result.cases.reduce((n,c)=>n+c.owner_inodes,0);
+        $("traceLimits").textContent="Stored UIDs cannot establish who accessed a file. Exports include all groups and can contain sensitive metadata.";
+        $("traceCoverage").innerHTML='<details class="inventoryScope"'+(issues || !count?' open':'')+'>'+
+          '<summary>Coverage · '+tally(total,"distinct inode")+' across '+tally(result.cases.length,"case")+
+          (issues?' · Check exclusions and warnings':'')+'</summary><p>'+esc(result.limits)+'</p>'+
+          '<div class="caseScope">'+casesHTML+'</div></details>';
+      }else $("traceCoverage").innerHTML=casesHTML;
       $("traceFlows").hidden=!result.flows.length;
       $("traceFlows").querySelector("div").innerHTML=result.flows.map(f=>'<article>'+
         letter(f.case_index)+' <strong>'+esc(f.protocol)+' · flow '+esc(f.flow)+'</strong> · '+num(f.packets)+

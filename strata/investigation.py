@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, inode_owners, instants, quarantine, unix_accounts
+from . import host_labels, inode_owners, instants, owner_inventory, quarantine, unix_accounts
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -323,7 +323,7 @@ def _record(index, row, data, roles, mode):
     elif kind == case.unix_artifacts.PRIVACY:
         details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
     if kind in unix_accounts.KINDS or kind == case.unix_artifacts.PRIVACY:
-        for key in ("Inode", "Inode byte offset", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
+        for key in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
             if type(data.get(key)) in (int, str):
                 details[key] = str(data[key])
     elif kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS:
@@ -450,6 +450,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 key = ("ip", observables.key("ip", value))
             except ValueError:
                 key = ("filename", observables.key("filename", value))
+    elif mode == owner_inventory.MODE:
+        if start or end:
+            raise ValueError("Disk UID inventory is undated. Clear the UTC range.")
+        key = timeline.uid_number(value) if value else None
     elif mode == "unix-uid":
         key = timeline.uid_number(value)
     elif mode in inode_owners.MODES:
@@ -562,7 +566,20 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["hosts"][record["host"]] += 1
 
             try:
-                if mode == "host-label":
+                if mode == owner_inventory.MODE:
+                    for row, data, roles, extra in owner_inventory.inventory(
+                            db, key, index, stats, progress, stopped, LIMIT - len(results), MAX_BYTES - size):
+                        record = _record(index, row, data, roles, mode)
+                        if row[1] in inode_owners.READERS:
+                            record.update(time=None, action=owner_inventory.ACTION)
+                        record["details"].update(extra)
+                        size += len(json.dumps(record))
+                        if size > MAX_BYTES:
+                            raise ValueError("Disk UID inventory exceeds 12 MiB. Select one UID or use the timeline.")
+                        results.append(record)
+                        stats["direct"] += 1
+                        stats["undated"] += 1
+                elif mode == "host-label":
                     consume(host_labels.rows(db))
                 elif mode == "unix-uid":
                     marks = ",".join("?" for _ in timeline.UID_KINDS)
@@ -586,7 +603,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise jobs.Cancelled
     if stamps != combined._stamps(paths):
         raise ValueError("A selected case changed during review. Run the investigation again.")
-    results.sort(key=lambda r: (r["time"] is None, instants.key(r["time"]), r["case_index"], r["id"]))
+    if mode != owner_inventory.MODE:
+        results.sort(key=lambda r: (r["time"] is None, instants.key(r["time"]), r["case_index"], r["id"]))
     _process_views(results)
     stages, limits = [], LIMITS
     if mode in ("memory", "network", "tcp", "ip"):
@@ -629,6 +647,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    "Verify the volume history before comparing event or node IDs.")
     if mode in ("ext4", "apfs"):
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
+    if mode == owner_inventory.MODE:
+        limits = owner_inventory.LIMITS
     if mode in inode_owners.MODES:
         limits = inode_owners.LIMITS + " Date bounds select inode clocks."
         if case.apfs.KIND in inode_owners.MODES[mode]:
