@@ -1,4 +1,5 @@
 """Explicit local comparison of a saved segment map with a selected memory capture."""
+from collections import deque
 from contextlib import closing
 import csv
 from datetime import datetime, timezone
@@ -13,6 +14,60 @@ from . import __version__, case, jobs, memory_layout
 from .manager import readonly
 
 CHUNK = 1 << 20
+MAX_RANGE = 64 << 20
+MAX_PARTS = 256
+
+
+def validate_selection(selection):
+    if (not isinstance(selection, dict) or set(selection) not in ({"address", "length"}, {"file_offset", "length"})):
+        raise ValueError("Choose one address or file offset and a byte count.")
+    start = memory_layout._number(selection.get("address", selection.get("file_offset")))
+    count = memory_layout._number(selection["length"])
+    if not 1 <= count <= MAX_RANGE or start + count > 1 << 64:
+        raise ValueError("Select 1 to 67,108,864 bytes within 64 bits.")
+
+
+class _RangeHashes:
+    """Consume the exact bytes of the whole-file pass, even for out-of-order mappings."""
+
+    def __init__(self, data, selection):
+        validate_selection(selection)
+        span = memory_layout.select(data, **selection)
+        parts = span["parts"]
+        if len(parts) > MAX_PARTS:
+            raise ValueError("Select a smaller range covering at most 256 parts.")
+        stats = span["selection"]
+        coverage = ("Complete" if stats["file_backed_bytes"] == stats["requested_bytes"] else
+                    "Partial" if int(stats["file_backed_bytes"]) else "No mapped bytes")
+        offset_kind = "Descriptor offset" if "Directory entry offset" in data["coverage"] else "Header offset"
+        self.report = dict(**stats, address_role=data["coverage"]["Address role"], offset_kind=offset_kind,
+                           coverage=coverage, parts=parts)
+        for part in parts:
+            part["part_sha256"] = None
+        self.pending = deque(sorted((p for p in parts if p["status"] == "File-backed"),
+                                    key=lambda p: int(p["file_offset"])))
+        self.digest = sha256()
+        self.hashed = 0
+
+    def update(self, offset, block):
+        end = offset + len(block)
+        while self.pending:
+            part = self.pending[0]
+            start = int(part["file_offset"])
+            if start >= end:
+                break
+            stop = start + int(part["bytes"])
+            lo, hi = max(offset, start), min(stop, end)
+            if lo != start + self.hashed or hi <= lo:
+                raise ValueError("Non-contiguous capture read.")
+            self.digest.update(memoryview(block)[lo-offset:hi-offset])
+            self.hashed += hi - lo
+            if hi < stop:
+                break
+            part["part_sha256"] = self.digest.hexdigest()
+            self.pending.popleft()
+            self.digest = sha256()
+            self.hashed = 0
 
 
 def _capture_path(value):
@@ -53,7 +108,7 @@ def _same_map(data, fresh):
     return True
 
 
-def _compare(data, value, progress, check):
+def _compare(data, value, progress, check, ranges):
     check()
     path = _capture_path(value)
     stat = path.lstat()
@@ -72,12 +127,16 @@ def _compare(data, value, progress, check):
             if not block:
                 raise ValueError("Short read.")
             digest.update(block)
+            if ranges:
+                ranges.update(done, block)
             done += len(block)
             percent = 100 * done // size
             if percent != last:
                 progress(1, "Hashing capture", percent)
                 last = percent
         check()
+        if ranges and ranges.pending:
+            raise ValueError("Incomplete range read.")
         if stream.read(1):
             raise ValueError("Capture grew during verification.")
         if digest.hexdigest() != data["sha256"].lower():
@@ -93,7 +152,7 @@ def _compare(data, value, progress, check):
         return "Matched", "Matched", "Matched"
 
 
-def verify(path, capture, *, progress=lambda *args: None, stopped=lambda: False):
+def verify(path, capture, selection=None, *, progress=lambda *args: None, stopped=lambda: False):
     """Neither a path from the case nor a path from the analyst belongs in the result."""
     def check():
         if stopped():
@@ -107,8 +166,9 @@ def verify(path, capture, *, progress=lambda *args: None, stopped=lambda: False)
             data = memory_layout.page(db, limit=memory_layout.LIMIT)
     except OSError:
         raise ValueError("Could not open the saved case.") from None
+    ranges = _RangeHashes(data, selection) if selection is not None else None
     try:
-        result, hashed, decoded = _compare(data, capture, progress, check)
+        result, hashed, decoded = _compare(data, capture, progress, check, ranges)
     except (ValueError, OSError, RuntimeError):
         raise ValueError("Cannot verify this file. Choose an unchanged local capture without links.") from None
     check()
@@ -118,10 +178,13 @@ def verify(path, capture, *, progress=lambda *args: None, stopped=lambda: False)
     except OSError:
         raise ValueError("The case became unavailable during verification.") from None
     coverage = data["coverage"]
-    return dict(version=__version__, checked_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                result=result, capture_sha256_check=hashed, segment_check=decoded,
-                case_sha256=data["sha256"], case_bytes=data["file_size"], layout=coverage["Layout"],
-                segments=data["total"], map_check=coverage["Map check"], map_sha256=coverage.get("Map SHA-256"))
+    report = dict(version=__version__, checked_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  result=result, capture_sha256_check=hashed, segment_check=decoded,
+                  case_sha256=data["sha256"], case_bytes=data["file_size"], layout=coverage["Layout"],
+                  segments=data["total"], map_check=coverage["Map check"], map_sha256=coverage.get("Map SHA-256"))
+    if ranges:
+        report["range"] = ranges.report if result == "Matched" else None
+    return report
 
 
 def export(result, fmt):
@@ -131,6 +194,17 @@ def export(result, fmt):
         raise ValueError("Choose CSV or JSON.")
     out = StringIO(newline="")
     writer = csv.writer(out)
-    writer.writerow(result)
-    writer.writerow(result.values())
+    if result.get("range"):
+        from .timeline import _spreadsheet
+
+        common = {k: v for k, v in result.items() if k != "range"}
+        common.update({k: v for k, v in result["range"].items() if k != "parts"})
+        parts = result["range"]["parts"]
+        writer.writerow([*common, *parts[0]])
+        for part in parts:
+            writer.writerow(_spreadsheet(str(v).lower() if isinstance(v, bool) else v)
+                            for v in (*common.values(), *part.values()))
+    else:
+        writer.writerow(result)
+        writer.writerow(result.values())
     return out.getvalue().encode("utf-8-sig")

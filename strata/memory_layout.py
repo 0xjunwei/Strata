@@ -805,6 +805,12 @@ _CITATION = ("segment", "header_offset", "high_vm", "p_paddr", "permissions")
 
 def lookup(db, *, address=None, file_offset=None, length=None):
     """Translate an indexed byte or partition a range. Never open the capture."""
+    return select(page(db, limit=LIMIT), address=address, file_offset=file_offset, length=length)
+
+
+def select(data, *, address=None, file_offset=None, length=None):
+    """Use a single validated, complete map for lookup and capture verification."""
+    result = data.copy()
     if (address is None) == (file_offset is None):
         raise ValueError("Choose one address or file offset.")
     by_address = address is not None
@@ -813,7 +819,6 @@ def lookup(db, *, address=None, file_offset=None, length=None):
     stop = start + count
     if not count or stop > 1 << 64:
         raise ValueError("Enter a positive byte count that stays within 64 bits.")
-    result = page(db, limit=LIMIT)
     if by_address and ELF_LAYOUTS.get(result["coverage"]["Layout"]) == 32 and stop > 1 << 32:
         raise ValueError("ELF32 virtual addresses must stay within 0x0–0xffffffff.")
     segments = result.pop("segments")

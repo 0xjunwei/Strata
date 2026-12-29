@@ -4,6 +4,7 @@ import io
 import json
 import sys
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -252,7 +253,9 @@ def _task_exports(root):
         source.write_bytes(sample_tasks.minidump(wide=wide, system_info=True))
         dest = root / ("wide.sqlite" if wide else "list.sqlite")
         summary = case.build(source, dest, fmt="memory", memory_os="windows")
-        verified = capture_check.verify(dest, source)
+        verified = capture_check.verify(dest, source, {"address": "0x3fff", "length": "8"})
+        hashes = [p["part_sha256"] for p in verified["range"]["parts"]]
+        check(hashes == [None, sha256(b"ABC\r\nZ").hexdigest(), None], "Verified minidump range and gaps")
         check(verified["result"] == "Matched" and verified["segment_check"] == "Matched"
               and "synthetic.dmp" not in str(verified), "Explicit capture comparison")
         with closing(readonly(dest)) as db:

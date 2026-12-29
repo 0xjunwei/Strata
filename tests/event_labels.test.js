@@ -615,3 +615,17 @@ test("Capture checks need a managed view and keep verdicts, hashes and downloads
   assert.match(html,/Segment headers · Different/);
   assert.doesNotMatch(html,/<bad>|<date>|<script>/);
 });
+
+test("Verified memory parts keep wide coordinates, mark gaps and escape all fields", () => {
+  const html=page.captureRangeResult({axis:"address",coverage:"Partial",file_backed_bytes:"2",requested_bytes:"3",
+    start:"0xfffffffffffffffD",end:"0xffffffffffffffff",address_role:"<address>",offset_kind:"Descriptor offset",
+    parts:[{segment:1,status:"File-backed",header_offset:"<script>",bytes:"2",part_sha256:"<payload>"},
+      {status:"Unbacked",bytes:"1",part_sha256:null}]});
+  assert.match(html,/0xffffffffffffffff/);
+  assert.match(html,/2 of 3 bytes hashed/);
+  assert.match(html,/No hash/);
+  assert.match(html,/Descriptor offset &lt;script&gt;/);
+  assert.doesNotMatch(html,/<script>|<payload>|<address>/);
+  assert.equal(page.captureRangeResult(undefined),"");
+  assert.match(page.captureRangeResult(null),/withheld/);
+});

@@ -506,3 +506,13 @@
 .captureResult{margin-top:8px;padding-top:12px;border-top:1px solid #d1deea}
 .captureResult code{padding-bottom:10px}
 .captureResult p:last-child{margin-bottom:0}
+.captureCheck .hashOpt,.captureCheck fieldset>label{display:inline-flex;gap:7px;align-items:center;min-height:36px;margin:0 14px 8px 0;font-weight:600}
+.captureCheck input:is([type=checkbox],[type=radio]){width:17px;height:17px;accent-color:#194973}
+.captureCheck fieldset{min-width:0;padding:10px 12px 2px;margin:0 0 14px;border:1px solid #b7c9da;border-radius:6px}
+.captureCheck legend{font-weight:650;padding:0 6px}
+.captureCheck fieldset .capturePick{margin:2px 0 12px}
+.rangeHashes{margin:14px 0}
+.rangeHashes article{padding:12px 12px 2px;background:white;border:1px solid #d1deea;border-radius:5px;margin-bottom:8px}
+.rangeHashes article p{margin:5px 0 9px}
+.rangeHashes article code{margin:4px 0 0}
+.rangeHashes article strong{color:#163c5e}

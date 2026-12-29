@@ -190,6 +190,10 @@ class CaptureCheck(unittest.TestCase):
         request(post, dict(action="start"), 400)
         request(post, dict(start, capture="selection.bin"), 400)
         request(post, dict(start, extra=True), 400)
+        for invalid in (None, {}, {"address": "0", "length": 1}, {"file_offset": "0", "length": "0"},
+                        {"address": "0", "length": "5", "path": "bad"}):
+            request(post, dict(start, selection=invalid), 400)
+        start["selection"] = {"address": "0x4000", "length": "6"}
         job = json.loads(request(post, start))["job"]
         state = {"action": "status", "job": job}
         request(other+"capture-check", state, 400)
@@ -207,3 +211,119 @@ class CaptureCheck(unittest.TestCase):
         viewer = server(path=self.db)
         viewer("capture-check", start, 403)
         viewer(url, status=404)
+
+    def test_digest_in_address_order_from_single_whole_file_pass(self):
+        # The second descriptor precedes the first in virtual memory. File bytes are adjacent.
+        raw = bytearray(self.raw)
+        raw[112:120] = (0x4006).to_bytes(8, "little")
+        source, path = self.build("reverse-OMIT_PATH", "windows", raw)
+        original = path.read_bytes()
+        selection = {"address": "0x4001", "length": "0x8"}
+        for chunk in (1, 7, 270, 1024):
+            with self.subTest(chunk=chunk), patch.object(verify, "CHUNK", chunk):
+                report = verify.verify(path, source, selection)
+                span = report["range"]
+                self.assertEqual(span["coverage"], "Complete")
+                self.assertEqual(span["offset_kind"], "Descriptor offset")
+                self.assertEqual(span["file_backed_bytes"], "8")
+                self.assertEqual([p["segment"] for p in span["parts"]], [2, 1])
+                self.assertEqual([p["file_offset"] for p in span["parts"]], ["270", "256"])
+                self.assertEqual([p["part_sha256"] for p in span["parts"]],
+                                 [sha256(b"BC\r\nZ").hexdigest(), sha256(raw[256:259]).hexdigest()])
+                self.assertNotIn(sha256(b"BC\r\nZ"+raw[256:259]).hexdigest(), str(report))
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(source.read_bytes(), raw)
+
+    def test_digest_export_boundaries_and_omissions(self):
+        raw = sample_tasks.minidump(wide=False)
+        source, path = self.build("list-OMIT_PATH", "windows", raw)
+        result = verify.verify(path, source, {"file_offset": "207", "length": "63"})
+        span = result["range"]
+        self.assertEqual(span["coverage"], "Partial")
+        self.assertEqual(span["file_backed_bytes"], "19")
+        self.assertEqual([p["status"] for p in span["parts"]], [
+            "Outside file-backed segments", "File-backed", "Outside file-backed segments",
+            "File-backed", "Outside capture"])
+        self.assertEqual([p["part_sha256"] for p in span["parts"]],
+                         [None, sha256(raw[208:214]).hexdigest(), None, sha256(raw[256:269]).hexdigest(), None])
+        for fmt in ("json", "csv"):
+            data = verify.export(result, fmt)
+            for marker in (str(self.root).encode(), b"OMIT_", b"ABC", b"list-"):
+                self.assertNotIn(marker, data)
+        self.assertEqual(json.loads(verify.export(result, "json")), result)
+        rows = list(csv.DictReader(StringIO(verify.export(result, "csv").decode("utf-8-sig"))))
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[3]["address_start"], "0xffff800000002000")
+        self.assertEqual(rows[3]["header_offset"], "100")
+        self.assertEqual(rows[2]["part_sha256"], "")
+        self.assertEqual(rows[1]["part_sha256"], span["parts"][1]["part_sha256"])
+        for row in rows:
+            self.assertEqual(row["case_sha256"], sha256(raw).hexdigest())
+            self.assertEqual(row["map_sha256"], result["map_sha256"])
+
+    def test_linux_and_mac_coordinates_and_gaps(self):
+        for label, system, raw, start, offset in (
+                ("linux", "linux", sample_tasks.elf(), 0xffff800000001000, 4096),
+                ("high", "macos", sample_tasks.core(), 0xffff800000000040, 512),
+                ("physical", "linux", sample_tasks.lime(), 0x20000000001000, 65)):
+            source, path = self.build(label, system, raw)
+            with self.subTest(label=label):
+                span = verify.verify(path, source, {"address": hex(start-1), "length": "4"})["range"]
+                gap, match = span["parts"]
+                self.assertEqual(span["coverage"], "Partial")
+                self.assertIsNone(gap["part_sha256"])
+                self.assertEqual(gap["status"], "Unbacked" if label == "high" else "Outside declared ranges")
+                self.assertEqual(match["file_offset"], str(offset))
+                self.assertEqual(match["address_start"], hex(start))
+                self.assertEqual(match["part_sha256"], sha256(b"abc").hexdigest())
+                self.assertEqual(match["high_vm"], label == "high")
+                absent = verify.verify(path, source, {"file_offset": "0", "length": "16"})["range"]
+                self.assertEqual(absent["coverage"], "No mapped bytes")
+                self.assertIsNone(absent["parts"][0]["part_sha256"])
+        omitted = verify.verify(self.db, self.capture, {"address": hex(2**64-1), "length": "1"})
+        self.assertEqual(omitted["range"]["end"], "0xffffffffffffffff")
+        self.assertIsNone(omitted["range"]["parts"][0]["part_sha256"])
+
+    def test_ranges_withheld_on_failure_or_cancellation(self):
+        selection = {"address": "0x4000", "length": "6"}
+        self.assertNotIn("range", verify.verify(self.db, self.capture))
+        with patch.object(verify, "_same_map", return_value=False):
+            report = verify.verify(self.db, self.capture, selection)
+            self.assertEqual(report["result"], "Map differs")
+            self.assertIsNone(report["range"])
+        stop = []
+        with self.assertRaises(jobs.Cancelled):
+            verify.verify(self.db, self.capture, selection, progress=lambda *args: stop.append(args[2]),
+                          stopped=lambda: 100 in stop)
+        for data in (self.raw[:-1], b"X"+self.raw[1:]):
+            self.capture.write_bytes(data)
+            report = verify.verify(self.db, self.capture, selection)
+            self.assertIsNone(report["range"])
+            for fmt in ("csv", "json"):
+                self.assertNotIn(sha256(b"ABC\r\nZ").hexdigest().encode(), verify.export(report, fmt))
+
+    def test_selection_limits_before_access(self):
+        source, path = self.build("many", "linux", sample_tasks.lime([(2*i, b"x") for i in range(130)]))
+        with patch.object(verify, "_capture_path", side_effect=AssertionError):
+            for invalid in ({}, [], {"length": "3"}, {"address": "0", "file_offset": "0", "length": "3"},
+                            {"address": "0", "length": True}, {"address": "0", "length": "0"},
+                            {"address": "0", "length": "259"}, {"address": hex(2**64-1), "length": "2"},
+                            {"file_offset": "1", "length": str(verify.MAX_RANGE+1)}):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    verify.verify(path, source, invalid)
+        result = verify.verify(path, source, {"address": "0", "length": "256"})
+        self.assertEqual(len(result["range"]["parts"]), 256)
+
+    def test_range_cli_reports_incomplete_coverage(self):
+        for options, status in ((["--address", "0x4000", "--length", "6"], 0),
+                                (["--file-offset", "0", "--length", "0x10"], 2),
+                                (["--address", "0x3fff", "--length", "2"], 2)):
+            with TemporaryFile() as out:
+                run = subprocess.run([sys.executable, "-X", "utf8", "-m", "strata", "verify-memory",
+                                      self.db, self.capture, *options], stdout=out, stderr=out, timeout=60)
+                out.seek(0)
+                data = out.read(8192)
+                self.assertEqual(run.returncode, status, data[:100])
+                report = json.loads(data)
+                self.assertEqual(report["range"]["coverage"] == "Complete", status == 0)
+                self.assertNotIn(b"selection.bin", data)

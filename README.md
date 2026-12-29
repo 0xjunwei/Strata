@@ -455,6 +455,21 @@ python -m strata verify-memory ./dump.sqlite ./dump.dmp --format csv
 
 Use a closed case with a valid indexed segment map. Flat captures without a map cannot be checked this way. Older maps are compared using the fields they recorded. The case and capture are read only.
 
+### Hash selected memory intervals
+
+In **Verify capture…**, choose a local capture and enable **Hash a memory range**. Select the declared address type or **File offset**, enter **Range start** and **Byte count**, then start verification. Both values accept decimal or hexadecimal with a `0x` prefix. Limit each request to 64 MiB and 256 parts, including gaps.
+
+```sh
+python -m strata verify-memory ./dump.sqlite ./dump.dmp --address 0x4000 --length 4096
+python -m strata verify-memory ./dump.sqlite ./dump.dmp --file-offset 256 --length 32 --format csv
+```
+
+STRATA hashes the entire capture even for a short range. During the same pass it computes a separate SHA-256 for each file-backed part in the selection. It releases these hashes only after the whole-file hash and segment checks match. Check the segment, header or descriptor offset, inclusive address bounds and file offsets before comparing hashes. Adjacent segments remain separate. Gaps, omitted pages and offsets outside mapped bytes have no part hash. No missing bytes are filled.
+
+**Complete** means all requested bytes have file backing. **Partial** means only some do. **No mapped bytes** means none do. The CLI returns 0 for a match with complete coverage, 1 for a mismatch and 2 for an incomplete range after a match. Check the report before interpreting an exit code. Invalid command arguments can also produce an error exit.
+
+JSON keeps the parts in request order under `range.parts`. CSV repeats the verification context on each part row. The `header_offset` field identifies a minidump descriptor or a segment header as indicated by `offset_kind`. Reports exclude paths and raw bytes. Protect addresses and hashes as sensitive information. A hash of a short or predictable interval can reveal its contents by comparison.
+
 ### Check a memory range
 
 Open **Evidence coverage → Memory observations → Review segments**. Under **Locate a byte or range**, choose the recorded address type or **File offset**. Enter a start and, optionally, a byte count in decimal or hexadecimal with a `0x` prefix. Leave the count blank for the original single-byte lookup. Both inputs must fit unsigned 64-bit integers. Range counts must be positive and the final byte cannot exceed `0xffffffffffffffff`.

@@ -455,10 +455,14 @@ def server(path=None, port=0, *, manager=None):
                             return self.respond(searches.action(view, args["job"], args["action"]))
                         if operation == "capture-check":
                             from . import capture_check
-                            if (set(args) != {"action", "capture"} or not isinstance(args["capture"], str)
+                            if (set(args) not in ({"action", "capture"}, {"action", "capture", "selection"})
+                                    or not isinstance(args["capture"], str)
                                     or not Path(args["capture"]).is_absolute()):
                                 raise ValueError("Choose a local capture with a full path.")
-                            return self.respond(searches.start(view, capture_check.verify, source, args["capture"]))
+                            if "selection" in args:
+                                capture_check.validate_selection(args["selection"])
+                            return self.respond(searches.start(view, capture_check.verify, source, args["capture"],
+                                                               args.get("selection")))
                         if operation == "investigation":
                             from . import investigation
                             peers = args.get("peers", [])

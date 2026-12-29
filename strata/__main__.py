@@ -134,6 +134,10 @@ def main():
     verify.add_argument("case", type=Path)
     verify.add_argument("capture", help="Explicit path to the local capture to read and hash")
     verify.add_argument("--format", choices=("csv", "json"), default="json")
+    axis = verify.add_mutually_exclusive_group()
+    axis.add_argument("--address", help="Hash mapped parts from this declared address")
+    axis.add_argument("--file-offset", help="Hash mapped parts from this capture file offset")
+    verify.add_argument("--length", help="Byte count for range hashes, decimal or 0x hexadecimal (up to 64 MiB)")
     ranges = commands.add_parser("memory-map", help="List declared capture ranges and file coverage")
     ranges.add_argument("case", type=Path)
     ranges.add_argument("--format", choices=("csv", "json"), default="json",
@@ -154,10 +158,16 @@ def main():
         return
     if args.command == "verify-memory":
         from . import capture_check
-        result = capture_check.verify(args.case, args.capture)
+        selection = {k: v for k, v in (("address", args.address), ("file_offset", args.file_offset),
+                                       ("length", args.length)) if v is not None}
+        if selection:
+            capture_check.validate_selection(selection)
+        result = capture_check.verify(args.case, args.capture, selection or None)
         sys.stdout.buffer.write(capture_check.export(result, args.format))
         if result["result"] != "Matched":
             raise SystemExit(1)
+        if selection and result["range"]["coverage"] != "Complete":
+            raise SystemExit(2)
         return
     if args.command == "memory-map":
         from .manager import readonly
