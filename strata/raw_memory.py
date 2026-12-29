@@ -126,15 +126,3 @@ def _elf_citation(details):
             or details.get("Header offset") != str(header) or details.get("Segment file offset") != str(file)):
         return {}
     return dict(zip(keys, values, strict=True))
-
-
-def check_flat(path, opener):
-    # Reject common containers. A negative signature test cannot prove layout.
-    if str(path).startswith(("//", "\\\\")):
-        raise ValueError("Select a local flat capture.")
-    with opener(path) as stream:
-        header = stream.read(32)
-    if not header or header.startswith((b"\x7fELF", b"EMiL", b"\x1f\x8b", b"BZh", b"\xfd7zXZ",
-                                        b"PK\x03\x04", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
-                                        b"EVF\x09", b"PAGEDU64", b"PAGEDUMP")):
-        raise ValueError("Select nonempty, uncompressed flat RAM. Container and dump readers are unavailable here.")

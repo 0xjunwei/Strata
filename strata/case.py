@@ -1199,6 +1199,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
     if not isinstance(registry_replay, bool):
         raise ValueError("Registry replay must be a boolean.")
     root = Path(root).absolute()
+    if fmt == "memory":
+        memory_layout.check_local(root)
     output = Path(output).absolute()
     if _link(root) or not (root.is_file() or root.is_dir()):
         raise ValueError("Supply a regular image file or an extracted evidence directory")
@@ -1272,8 +1274,6 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                             raise ValueError("A firewall offset does not apply to segmented memory.")
                         if volatility:
                             raise ValueError("Disable Volatility for segmented memory. Analyze a verified layer separately.")
-                    elif unix:
-                        raw_memory.check_flat(root, _open_regular)
                     kind = MEMORY if unix or layout else firewall.KIND
                     sid = ingest(db, kind, root.name, lambda: _open_regular(root),
                                  local=True, progress=progress, firewall_offset=firewall_offset,

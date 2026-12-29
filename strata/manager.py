@@ -178,6 +178,8 @@ class Manager:
 
     def inspect(self, source, kind):
         path = path_from(source)
+        if kind == "memory":
+            case.memory_layout.check_local(path)
         hives, logs = set(), []
         history_files = {}
         if case._link(path):

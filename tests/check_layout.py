@@ -1132,6 +1132,35 @@ class WorkbenchLayout(unittest.TestCase):
                 toggle.press("Enter")
                 self.assertEqual(panel.locator("input[name=count]").input_value(), "")
 
+    def test_unsupported_memory_input_and_recovery(self):
+        from tests.test_firewall import TCP
+
+        folder = self.case_file.parent
+        invalid, valid = folder / "unsupported.raw", folder / "firewall.log"
+        invalid.write_bytes(b"PAGEDU64\0" + TCP)
+        valid.write_bytes(TCP)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 830})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base)
+                self.enter_memory_path(page, invalid)
+                page.press("#inspect", "Enter")
+                alert = page.locator("#sourceError[role=alert]")
+                alert.wait_for()
+                self.assertIn("Windows crash dump", alert.inner_text())
+                self.assertTrue(alert.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.is_hidden("#capturePanel"))
+                self.assertTrue(page.is_disabled("#create"))
+                page.fill("#sourcePath", str(valid))
+                page.press("#sourcePath", "Enter")
+                page.wait_for_selector("#capturePanel")
+                self.assertTrue(alert.is_hidden())
+                page.fill("#name", "Valid log")
+                self.assertTrue(page.is_enabled("#create"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_minidump_map_only(self):
         from strata import sample_tasks
 
