@@ -26,6 +26,7 @@ def partition(size, spans, gap):
 
 def split_selection(parts, regions):
     """Intersect the selected file offsets with a validated file partition in one pass."""
+    minidump = "directory_index" in regions[0]
     inventory = iter(regions)
     region = next(inventory, None)
     for part in parts:
@@ -52,7 +53,10 @@ def split_selection(parts, regions):
                        region_kind=current.get("kind"), region_offset=current.get("file_offset"),
                        region_end=current.get("file_end"), region_command_index=current.get("command_index"),
                        region_program_header_index=current.get("program_header_index"),
-                       region_header_offset=current.get("command_offset", current.get("header_offset")))
+                       region_header_offset=current.get("directory_offset") if minidump else
+                       current.get("command_offset", current.get("header_offset")),
+                       **(dict(region_directory_index=current.get("directory_index"),
+                               region_stream_type=current.get("stream_type")) if minidump else {}))
             start = last + 1
 
 
@@ -68,7 +72,8 @@ def review(db, args, *, full, name, marker, filters, interpretation):
     offset = int(offset)
     data = memory_layout.page(db, limit=1, file_regions=True)
     if "file_regions" not in data or marker not in data["coverage"]:
-        raise ValueError(f"Indexed {name} core file coverage is required. Import into a new case.")
+        label = name if name == "minidump" else f"{name} core"
+        raise ValueError(f"Indexed {label} file coverage is required. Import into a new case.")
     totals = dict.fromkeys(filters["all"], 0)
     matches = []
     for row in data["file_regions"]:

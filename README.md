@@ -579,13 +579,32 @@ Select **New case → Memory capture** and inspect the file. Choose Windows for 
 | [ELF32 and ELF64 ET_CORE](https://gabi.xinuos.com/elf/07-pheader.html) | Little-endian i386 or ARM (ELF32), x86_64 or AArch64 (ELF64) with System V or Linux OS ABI, standard headers and no section table or extended numbering. Accepts up to 4,096 PT_LOAD, PT_NOTE or PT_NULL headers. Load ranges must be ordered by virtual address and disjoint. Only the first p_filesz bytes of each range are backed. Remaining bytes up to p_memsz are unknown. |
 | [Mach-O MH_CORE](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h) | Little-endian x86_64 or arm64, with sectionless LC_SEGMENT_64 commands. Addresses are declared virtual addresses in this core. SG_HIGHVM places stored bytes at the high end of the range. Unbacked bytes have no file offset. A process core need not include kernel memory. |
 
+### Account for the bytes in a Windows minidump
+
+Open **Evidence coverage → Memory observations → Review segments → Review minidump file coverage**. New imports retain the [directory](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_directory) and its SHA-256. Review the file in offset order even when the original is offline. Older cases remain unchanged. Import the original into a new case to add this index.
+
+- **Directory** shows each 12-byte entry, including entries with zero stored bytes. Entry indexes start at zero. Offsets are decimal and ends are inclusive.
+- **Stream spans** shows the declared nonempty top-level streams. Names label [Microsoft stream types](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ne-minidumpapiset-minidump_stream_type) 0–26. Other types retain the recorded code. A label does not establish that the contents are valid.
+- **Memory data** links each stored virtual range to its descriptor and directory entry. **Outside memory** includes the header, directory, stream spans and unclassified bytes. A memory list describes ranges and has no virtual mapping of its own.
+- **Unclassified** covers remaining bytes, which may include nested data. STRATA does not assume these bytes are padding or unused.
+
+Use **File offset** to look up a byte or select a range. Range results split at file region boundaries. Capture verification hashes only mapped parts of a selection. CSV and JSON exports of file coverage include all matching pages.
+
+```sh
+python -m strata memory-map ./windows.sqlite --minidump-file all
+python -m strata memory-map ./windows.sqlite --minidump-file streams --format csv
+python -m strata memory-map ./windows.sqlite --file-offset 32 --length 12
+```
+
 **Windows minidumps.** Check the directory entry, list and descriptor offsets. MemoryListStream supplies each file offset directly. Memory64ListStream starts at BaseRva and advances by each stored byte count in descriptor order. STRATA accepts up to 4,096 directory entries and 4,096 nonempty ranges. It rejects conflicting lists, overlapping ranges, overlap with the directory or top-level streams, malformed counts and truncation. The list may omit memory.
 
 If exactly one [SystemInfoStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_system_info) spans at least 56 bytes, STRATA reads its first 24 bytes for the reported [processor architecture](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-system_info), processor count, product type, OS version, build and platform ID. Check **Evidence coverage → Memory observations** for the architecture code and decimal offsets of the directory entry and stream. Unknown architectures retain the numeric code. A matching build alone cannot identify a host, Windows edition or process architecture.
 
-An absent, short or duplicate system stream leaves the reported system unresolved. A structurally valid memory map remains usable. Older indexes show that system information was not indexed. Import the original into a new case to inspect it. The JSON coverage and full CSV map’s `coverage_json` preserve the stream status and available fields. Selected range CSVs include `system_info_json` for new minidump indexes. The reader skips CPU details, service pack strings, other streams and nested references.
+An absent, short or duplicate system stream leaves the reported system unresolved. A structurally valid memory map remains usable. Older indexes show that system information was not indexed. Import the original into a new case to inspect it. The JSON coverage and full CSV map’s `coverage_json` preserve the stream status and available fields. Selected range CSVs include `system_info_json` for new minidump indexes. The reader skips CPU details, service pack strings, other stream contents and nested references.
 
 The reader hashes the entire file and indexes the map without scanning minidump contents for firewall rows, strings or process data. The header field shared by TimeDateStamp and Reserved stays raw. The map contributes no timeline records or findings. Verify the originating system, capture clock and process independently.
+
+### Windows physical memory dumps
 
 **Windows complete dumps.** STRATA supports a limited subset of kernel-mode dump files. The reader checks the [x64 header layout](https://github.com/qemu/qemu/blob/master/include/qemu/win_dump_defs.h) and follows the [type 1 run order](https://volatility3.readthedocs.io/en/latest/_modules/volatility3/framework/layers/crash.html). It requires an 8192-byte `PAGEDU64` header, machine 0x8664, dump type 1, zero writer status and 1–43 ordered, disjoint, nonempty runs. The reported page count, RequiredDumpSpace, total run lengths and actual file size must agree. The reader rejects x86 dumps, extra data, truncation and unsupported variants before any flat scan.
 
@@ -601,7 +620,9 @@ Choose **Review address gaps → Unbacked** to see clear bits, including leading
 
 The bitmap is limited to 16 MiB and 4096 runs including omitted runs. At least one page must be stored. STRATA requires zero writer status, zero unused bits in the final bitmap byte, and a payload starting at the next 4096-byte boundary at or after the bitmap end. RequiredDumpSpace and the exact file size must agree with the payload offset and population count. Unsupported variants and inconsistent or excessive maps stop the import. Use **Verify capture** to compare the original bytes with the saved map.
 
-**Linux and macOS.** Only file-backed bytes are scanned. Header bytes, notes, padding outside segments and thread state are excluded. The scan never joins a banner across segments or fills gaps. Segment metadata describes declared coverage, even if the banner scan hits its limit. Unsupported flags, overlapping mappings, malformed tables and short data reject the import. Mach-O support allows ordinary, SG_HIGHVM and SG_NORELOC segments plus bounded opaque thread and note commands. Limits are 4,096 LiME ranges or Mach-O commands and a 16 MiB command table. Validate architecture, address role and acquisition scope separately.
+### Linux and macOS memory captures
+
+Only file-backed bytes are scanned. Header bytes, notes, padding outside segments and thread state are excluded. The scan never joins a banner across segments or fills gaps. Segment metadata describes declared coverage, even if the banner scan hits its limit. Unsupported flags, overlapping mappings, malformed tables and short data reject the import. Mach-O support allows ordinary, SG_HIGHVM and SG_NORELOC segments plus bounded opaque thread and note commands. Limits are 4,096 LiME ranges or Mach-O commands and a 16 MiB command table. Validate architecture, address role and acquisition scope separately.
 
 For ELF32, virtual addresses run from 0x0 through 0xffffffff. A range may end at the last byte. Crossing the limit is rejected, including in a lookup. The reader supports program tables and stored segments within the first 4 GiB of the file. File offset queries remain independent of address width. Segment numbers count loads only. Use **Header offset** to find the original program header, including when a note comes first.
 

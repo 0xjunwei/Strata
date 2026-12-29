@@ -415,6 +415,12 @@ def _task_exports(root):
         check(verified["result"] == "Matched" and verified["segment_check"] == "Matched"
               and "synthetic.dmp" not in str(verified), "Explicit capture comparison")
         with closing(readonly(dest)) as db:
+            from . import minidump_file
+            directory = minidump_file.review(db, {"scope": "all"})
+            comment = next(r for r in directory["intervals"] if r["kind"] == "Other stream")
+            check(comment["directory_index"] == 0 and comment["file_offset"] == "160"
+                  and comment["mapped_start"] is None and directory["total_bytes"] == directory["file_size"],
+                  "Minidump directory and complete file coverage")
             byte = case.memory_layout.lookup(db, address="0x4001")["lookup"]
             gap, = case.memory_layout.gaps(db, {"scope": "all"})["intervals"]
             check(gap["address_start"] == "0x4006" and gap["previous_segment"] == 2

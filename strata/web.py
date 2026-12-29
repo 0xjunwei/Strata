@@ -12,12 +12,13 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import bridge, case, connections, indicators, jobs, leads, lineage, notebook, relationships, timeline
 from .assistant import Assistant
-from . import elf_file, finding_export, mach_file, programs, tasks
+from . import elf_file, finding_export, mach_file, minidump_file, programs, tasks
 from .manager import readonly
 
 STATIC = Path(__file__).with_name("static")
-STRICT_REVIEW_ROUTES = ("mach-file", "mach-file.csv", "mach-file.json",
-                        "elf-file", "elf-file.csv", "elf-file.json",
+FILE_READERS = {"mach-file": mach_file, "elf-file": elf_file, "minidump-file": minidump_file}
+FILE_EXPORTS = {name + "." + fmt: reader for name, reader in FILE_READERS.items() for fmt in ("csv", "json")}
+STRICT_REVIEW_ROUTES = (*FILE_READERS, *FILE_EXPORTS,
                         "memory-gaps", "memory-gaps.csv", "memory-gaps.json",
                         "boots", "boots.csv", "boots.json",
                         "sessions", "sessions.csv", "sessions.json",
@@ -83,10 +84,8 @@ HOME = {"strata.svg": VIEW["strata.svg"],
 
 def query(db, route, args):
     offset = max(0, int(args.get("offset", 0)))
-    if route == "mach-file":
-        return mach_file.review(db, args)
-    if route == "elf-file":
-        return elf_file.review(db, args)
+    if route in FILE_READERS:
+        return FILE_READERS[route].review(db, args)
     if route == "memory-gaps":
         return case.memory_layout.gaps(db, args)
     if route == "memory-map":
@@ -440,8 +439,8 @@ def server(path=None, port=0, *, manager=None):
                         if v[0] or k in ("source_id", "log_source", "history_source", "history_change", "zone_id",
                                         "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer", "host_label")}
                 with closing(readonly(source)) as db:
-                    if route in ("elf-file.csv", "elf-file.json", "mach-file.csv", "mach-file.json"):
-                        reader = mach_file if route.startswith("mach-") else elf_file
+                    if route in FILE_EXPORTS:
+                        reader = FILE_EXPORTS[route]
                         payload = reader.export(db, args, route.split(".")[1])
                         return self.download((payload,), route)
                     if route in ("memory-gaps.csv", "memory-gaps.json"):

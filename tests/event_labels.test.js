@@ -1089,3 +1089,28 @@ test("A late memory map response keeps focus on the analyst's next control", asy
     assert.match(rows.innerHTML,/Review address gaps/);
   }
 });
+
+test("Minidump coverage preserves entry zero, opaque types, descriptor offsets and selected bounds", () => {
+  const other={kind:"Other stream",directory_index:0,directory_offset:"32",stream_type:4294967295,
+    file_offset:"508",file_end:"511",bytes:"4"};
+  const memory={kind:"Memory data",directory_index:1,directory_offset:"44",stream_type:5,
+    file_offset:"512",file_end:"512",bytes:"1",segment:1,mapped_start:"0x1000",mapped_end:"0x1000",descriptor_offset:"100"};
+  const map={file_size:"513",coverage:{Layout:"Minidump · MemoryListStream","Minidump directory SHA-256":"a".repeat(64)},
+    segments:[{segment:1,address_start:"0x1000",address_end:"0x1000",mapped_start:"0x1000",header_offset:"100",
+      file_offset:"512",file_bytes:"1"}],file_regions:[other,memory]};
+  assert.match(page.memoryByte(map,"offset","511"),/Other stream.*Entry index 0 at offset 32.*Type 4294967295.*No virtual address/);
+  const range=page.memoryRange(map,"offset","511","3"), [a,b,c]=range.parts;
+  assert.equal(a.address_start,null);
+  assert.equal(a.region_directory_index,0);
+  assert.match(page.coreRegionCitation(a),/Entry 0 at offset 32.*Type 4294967295.*Full region 508–511/);
+  assert.match(page.coreRangePart(b,2),/Entry 1 at offset 44.*Type 5.*Descriptor offset 100/);
+  assert.equal(c.region_stream_type,null);
+  assert.equal(c.status,"Outside capture");
+  assert.match(page.memoryRangeCSV(range),/directory_sha256.*region_directory_index,region_stream_type/);
+  const html=page.coreFileHTML({...map,scope:"streams",total:1,offset:0,total_bytes:"4",
+    intervals:[{...other,stream_type:"<bad>",directory_offset:"<input>"}]});
+  assert.match(html,/Type &lt;bad&gt;/);
+  assert.match(html,/0 · &lt;input&gt;/);
+  assert.match(html,/minidump-file.csv\?scope=streams/);
+  assert.doesNotMatch(html,/<bad>|<input>|undefined|PT_LOAD/);
+});
