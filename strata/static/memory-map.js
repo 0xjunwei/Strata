@@ -34,6 +34,7 @@ $("families").addEventListener("click",async event=>{
     rows.hidden=true;
     return;
   }
+  const locateException=button.dataset.exception, revision=form.revision;
   const initialFocus=document.activeElement;
   panel.setAttribute("aria-busy","true");
   try {
@@ -47,6 +48,8 @@ $("families").addEventListener("click",async event=>{
       return;
     }
     const {segments,total,offset,coverage}=await api("memory-map",{offset:button.dataset.map});
+    if(locateException && (coverage.ExceptionStream?.status!=="Recorded" || coverage.ExceptionStream.address!==locateException))
+      throw new Error("Exception address changed.");
     const header=memoryOffsetLabel(coverage);
     const end=offset+segments.length;
     const page=(label,start)=>'<button type="button" data-map="'+start+'">'+label+'</button>';
@@ -91,8 +94,15 @@ $("families").addEventListener("click",async event=>{
     // Replacing a focused navigation button leaves focus on the body. If the
     // analyst moved to another control during the request, keep them there.
     if(document.activeElement===initialFocus || document.activeElement===document.body){
-      if(button===toggle && !form.hidden) form.elements.byte.focus();
+      if((button===toggle || locateException) && !form.hidden) form.elements.byte.focus();
       else rows.querySelector("[tabindex]").focus();
+    }
+    if(locateException && !form.hidden && revision===form.revision){
+      form.elements.by.value="address";
+      form.elements.byte.value=locateException;
+      form.elements.count.value="1";
+      form.inventory=null;
+      form.requestSubmit();
     }
   }
 });
@@ -209,8 +219,10 @@ function memoryGapHTML(data){
       '</article>').join("");
 }
 
-function memoryMapControls(role){
-  return '<section class="memoryMap"><button type="button" aria-expanded="false" data-map="0">Review segments</button>'+
+function memoryMapControls(role,exception){
+  const locate=exception?.status==="Recorded" && /^0x[0-9a-f]{1,16}$/.test(exception.address)?
+    '<button type="button" data-map="0" data-exception="'+esc(exception.address)+'">Locate exception byte</button>':"";
+  return '<section class="memoryMap"><button type="button" aria-expanded="false" data-map="0">Review segments</button>'+locate+
     '<form class="mapLookup" hidden autocomplete="off"><fieldset><legend>Locate a byte or range</legend>'+
     '<label><input type="radio" name="by" value="address" checked> '+esc(role)+'</label>'+
     '<label><input type="radio" name="by" value="offset"> File offset</label></fieldset>'+
@@ -413,6 +425,7 @@ function memoryRangeCSV(data){
   common.map_sha256=data.coverage["Map SHA-256"];
   if(data.coverage["Minidump directory SHA-256"]) common.directory_sha256=data.coverage["Minidump directory SHA-256"];
   if(data.coverage.SystemInfoStream) common.system_info_json=JSON.stringify(data.coverage.SystemInfoStream);
+  if(data.coverage.ExceptionStream) common.exception_json=JSON.stringify(data.coverage.ExceptionStream);
   const lines=[Object.keys({...common,part_number:1,...data.parts[0]}).join(",")];
   for(const [i,part] of data.parts.entries()) lines.push(Object.values({...common,part_number:i+1,...part}).map(localCSVCell).join(","));
   return "\ufeff"+lines.join("\r\n")+"\r\n";

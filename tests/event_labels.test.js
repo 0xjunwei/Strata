@@ -1160,3 +1160,23 @@ test("Launchd settings retain zeroes, missing fields and the recorded Disabled f
   assert.equal(page.launchdSetting({"Omitted fields":"Month, Day, Weekday, Hour, Minute"}),"All fields omitted");
   assert.equal(page.launchdSetting({Trigger:"StartInterval",Seconds:1}),"1 second");
 });
+
+test("Exception review separates address coverage, numeric codes and source offsets", () => {
+  const render=ExceptionStream=>page.minidumpException({Layout:"Minidump · MemoryListStream",ExceptionStream});
+  const info={status:"Recorded",thread_id:0,code:"0xc0000005",flags:"0x00000000",address:"0xffffffffffffffff",
+    mapping:"File-backed",segment:2,descriptor_offset:"116",file_offset:"255",directory_index:0,
+    directory_offset:"32",stream_offset:"384",stream_bytes:"168",code_offset:"392",address_offset:"408",
+    parameter_count:0,status_name:"STATUS_ACCESS_VIOLATION"};
+  assert.match(render(info),/Entry 0 at offset 32.*Descriptor offset 116/);
+  assert.match(render(info),/0xffffffffffffffff.*File offset.*255.*Thread ID.*>0</);
+  assert.doesNotMatch(render({...info,mapping:"Outside declared ranges"}),/File offset|Descriptor offset/);
+  assert.match(render({status:"Short stream"}),/Short exception stream/);
+  assert.match(render({status:"Invalid parameter count",parameter_count:16}),/Invalid parameter count \(16\)/);
+  assert.match(render({status:"Multiple streams",count:2}),/No record selected/);
+  assert.match(render({status:"Absent"}),/No exception stream/);
+  assert.match(render(),/not indexed/);
+  assert.equal(page.minidumpException({Layout:"LiME v1"}),"");
+  const unsafe=render({...info,status_name:"<img>",address:"<svg>",directory_offset:"<bad>"});
+  assert.doesNotMatch(unsafe,/<img>|<svg>|<bad>/);
+  assert.match(unsafe,/&lt;img&gt;/);
+});

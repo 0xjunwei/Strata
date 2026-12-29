@@ -184,19 +184,22 @@ def complete_dump(runs=((1, 1), (4, 2))):
     return bytes(buf)
 
 
-def minidump(*, wide=True, system_info=False):
+def minidump(*, wide=True, system_info=False, exception_address=None):
     """Synthetic memory list with two disjoint virtual ranges in descending order."""
     import struct
 
     first, second = b"OMIT_PAYLOAD!", b"ABC\r\nZ"
     high = 0xffff800000002000
-    header = struct.pack("<4s5IQ", b"MDMP", 0x5678a793, 3, 32, 0, 1700000000, 2 if wide else 0)
+    count = 3 if exception_address is None else 4
+    header = struct.pack("<4s5IQ", b"MDMP", 0x5678a793, count, 32, 0, 1700000000, 2 if wide else 0)
     if wide:
         records = struct.pack("<6Q", 2, 256, high, len(first), 0x4000, len(second))
     else:
         records = struct.pack("<IQIIQII", 2, high, len(first), 256, 0x4000, len(second), 208)
     system = (7, 56, 288) if system_info else (0, 0, 0)
     directory = struct.pack("<9I", 10, 13, 160, *system, 9 if wide else 5, len(records), 96)
+    if exception_address is not None:
+        directory += struct.pack("<III", 6, 168, 384)
     data = (header + directory).ljust(96, b"\0") + records
     data = data.ljust(160, b"\0") + b"OMIT_COMMENT\0"
     if not wide:
@@ -206,4 +209,8 @@ def minidump(*, wide=True, system_info=False):
         info = struct.pack("<HHHBB6I", 9 if wide else 12, 6, 4, 8, 1, 10, 0, 22631, 2, 352, 0)
         data = data.ljust(288, b"\0") + info + b"OMIT_CPU".ljust(24, b"\0")
         data = data.ljust(352, b"\0") + b"OMIT_SERVICE_PACK"
+    if exception_address is not None:
+        exception = struct.pack("<4IQQII", 1044, 0, 0xc0000005, 1, 0xffffffffffffffff, exception_address, 2, 0)
+        exception += struct.pack("<QQ", 0, 0x4001) + b"OMIT_PARAMETERS".ljust(104, b"\0")
+        data = data.ljust(384, b"\0") + exception + struct.pack("<II", 12, 552) + b"OMIT_CONTEXT"
     return data

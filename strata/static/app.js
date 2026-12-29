@@ -1613,6 +1613,37 @@ function minidumpSystem(report){
     line("Architecture code "+field(info.architecture_code),"Processors "+field(info.processors),
       "Product type "+field(info.product_type),"Platform ID "+field(info.platform_id))+locator);
 }
+function minidumpException(report){
+  if(!report?.Layout?.startsWith("Minidump · ")) return "";
+  const info=report.ExceptionStream;
+  const note=text=>'<p class="dumpExceptionNote">'+text+'</p>';
+  if(!info) return note("Exception details were not indexed in this case.");
+  if(info.status==="Absent") return note("No exception stream in the directory.");
+  if(info.status==="Multiple streams")
+    return note('<strong class="warning">'+esc(info.count)+' exception streams. No record selected.</strong>');
+  const line=(...items)=>'<code>'+items.filter(Boolean).map(text=>'<span>'+text+'</span>').join("")+'</code>';
+  const source=line("Entry "+esc(info.directory_index)+" at offset "+esc(info.directory_offset),
+    "Stream offset "+esc(info.stream_offset),esc(info.stream_bytes)+" bytes");
+  if(info.status!=="Recorded"){
+    const reason=info.status==="Short stream"?"Short exception stream":
+      info.status==="Invalid parameter count"?"Invalid parameter count ("+esc(info.parameter_count)+")":"Unknown exception format";
+    return note('<strong class="warning">'+reason+'.</strong> '+source);
+  }
+  const field=(name,value)=>'<div><dt>'+name+'</dt><dd>'+esc(value)+'</dd></div>';
+  const mapped=info.mapping==="File-backed";
+  const mapping=mapped?field("File offset",info.file_offset)+field("Segment",info.segment):
+    field("Coverage","Outside declared ranges");
+  return '<section class="dumpException" aria-label="Recorded exception">'+
+    '<h4>Recorded exception <code>'+esc(info.code)+'</code></h4>'+
+    (info.status_name?'<code>'+esc(info.status_name)+'</code>':"")+
+    '<dl>'+field("Exception address",info.address)+mapping+field("Thread ID",info.thread_id)+'</dl>'+
+    '<details><summary>Exception source and fields</summary>'+source+
+    line("Code offset "+esc(info.code_offset),"Address offset "+esc(info.address_offset),
+      mapped && "Descriptor offset "+esc(info.descriptor_offset))+
+    line("Flags "+esc(info.flags),"Parameter count "+esc(info.parameter_count))+
+    '<p>The address marks the reported exception location. Parameters, nested records and thread context are excluded. '+
+    'Verify the cause separately.</p></details></section>';
+}
 function coverageValue(value){
   if(typeof value==="string" && /^[0-9a-f]{64}$/i.test(value))
     return '<bdi class="coverageHash">'+value.match(/.{16}/g).join("<wbr>")+'</bdi>';
@@ -1644,7 +1675,7 @@ function coverageSource(s){
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
     const report=gzip?'<p class="clockBasis">Size and SHA-256 cover the gzip file. Byte offsets refer to the decoded log.</p>':
-      s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream").map(([label,value])=>
+      s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream" && k!=="ExceptionStream").map(([label,value])=>
       '<code>'+esc(label)+' · '+coverageValue(value)+'</code>').join(""):sourceClockCoverage(s);
     return '<div class="'+sourceClass+'"><span><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
       ' bytes</span><code>SHA-256 '+coverageValue(s.sha256 || "Unavailable")+'</code>'+
@@ -1652,7 +1683,8 @@ function coverageSource(s){
       (s.memory_map_error?'<p class="warning mapError" role="alert">Memory map unavailable. The saved index or report '+
         'failed validation. Check the original capture and case before relying on addresses. '+
         'Reimport into a separate case to rebuild the map.</p>':"")+
-      memoryCSVReport(s)+(map?minidumpSystem(s.memory_run)+memoryMapControls(s.memory_run["Address role"])+
+      memoryCSVReport(s)+(map?minidumpSystem(s.memory_run)+minidumpException(s.memory_run)+
+        memoryMapControls(s.memory_run["Address role"],s.memory_run.ExceptionStream)+
         '<div class="mapMetrics">'+report+'</div>':report)+
       (s.memory_csv?"":sourceReview(s))+
       (s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue':' issues')+

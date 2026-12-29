@@ -1608,6 +1608,64 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertEqual((parts[0]["header_offset"], parts[2]["page_count"]), ("152", "2"))
                     self.assertIn(sha256(raw).hexdigest(), payload)
 
+    def test_minidump_exception_location(self):
+        from hashlib import sha256
+        from strata import sample_tasks
+
+        for width in (320, 1366):
+            mapped = width == 320
+            address = "0xffff80000000200c" if mapped else "0x4006"
+            source = self.case_file.parent / f"exception{width}.dmp"
+            raw = sample_tasks.minidump(wide=not mapped, system_info=True, exception_address=int(address, 16))
+            source.write_bytes(raw)
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, fmt="memory")
+            source.rename(source.with_suffix(".offline"))
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base + self.app.register(path))
+                self.navigate(page, "coverage")
+                panel = page.locator(".memoryMap")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                info = page.get_by_role("region", name="Recorded exception")
+                info.locator("summary").press("Enter")
+                for text in ("0xc0000005", "STATUS_ACCESS_VIOLATION", address, "1044", "Entry 3 at offset 68",
+                             "Address offset 408", "Descriptor offset 100" if mapped else "Outside declared ranges"):
+                    self.assertIn(text, info.inner_text())
+                self.assertTrue(info.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertNotIn("[object Object]", page.inner_text("#families"))
+                panel.get_by_role("button", name="Locate exception byte").press("Enter")
+                selection = panel.locator(".mapSelection")
+                selection.wait_for()
+                field = panel.get_by_role("textbox", name="Start")
+                self.assertEqual(field.input_value(), address)
+                self.assertTrue(field.evaluate("e=>e===document.activeElement"))
+                self.assertEqual(panel.get_by_role("textbox", name="Byte count").input_value(), "1")
+                self.assertIn("File offset 268" if mapped else "Outside declared ranges", selection.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        selection.get_by_role("button", name="Export selected range as "+fmt).press("Enter")
+                    data = event.value.path().read_bytes()
+                    self.assertIn(sha256(raw).hexdigest().encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                    if fmt == "CSV":
+                        row, = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
+                        details = json.loads(row["exception_json"])
+                    else:
+                        details = json.loads(data)["coverage"]["ExceptionStream"]
+                    self.assertEqual(details["address"], address)
+                    self.assertEqual(details.get("file_offset"), "268" if mapped else None)
+                field.fill("0x4001")
+                self.assertTrue(selection.is_hidden())
+                field.press("Enter")
+                selection.wait_for()
+                self.assertIn("File offset "+("209" if mapped else "270"), selection.inner_text())
+
     def test_minidump_stream_directory(self):
         from strata import minidump_file, sample_tasks
 
