@@ -1897,6 +1897,80 @@ class WorkbenchLayout(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(source.read_bytes(), raw)
 
+    def test_verify_elf_threads(self):
+        from hashlib import sha256
+        from strata import sample_tasks
+
+        notes = b"".join(sample_tasks.thread_note(3, tid=400+i) for i in range(11))
+        raw = sample_tasks.elf32(notes=notes + sample_tasks.thread_note(3, tid=400, cursig=6))
+        for width in (320, 1366):
+            source = self.case_file.parent / f"OMIT_threads{width}.core"
+            source.write_bytes(raw)
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, fmt="memory", memory_os="linux", title="Thread review")
+            before = path.read_bytes()
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base + self.app.register(path))
+                self.navigate(page, "coverage")
+                if not page.locator(".memoryMap").is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                option = form.get_by_role("checkbox", name="Review Linux thread notes")
+                self.assertFalse(option.is_checked())
+                form.get_by_label("Local capture path").fill(str(source))
+                option.press("Space")
+                form.get_by_role("button", name="Start verification").press("Enter")
+                panel = form.get_by_role("region", name="Linux thread review")
+                panel.wait_for()
+                rows = panel.locator(".threadList summary")
+                self.assertEqual(rows.count(), 10)
+                panel.get_by_role("button", name="Next").press("Enter")
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("Signal fields disagree", rows.last.inner_text())
+                panel.get_by_role("button", name="Previous").press("Enter")
+                tid = panel.get_by_label("Exact TID")
+                tid.fill("40")
+                tid.press("Enter")
+                self.assertIn("No matching notes", panel.inner_text())
+                tid.fill("400")
+                self.assertEqual(rows.count(), 2)
+                tid.press("Tab")
+                flags = panel.get_by_label("Flagged only")
+                self.assertTrue(flags.evaluate("e=>e===document.activeElement"))
+                flags.press("Space")
+                tid.fill("")
+                self.assertEqual(rows.count(), 2)
+                rows.first.press("Enter")
+                panel.get_by_text("Thread note coverage", exact=True).press("Enter")
+                for item in ("pr_pid 300", "Descriptor offset 276", "Repeated TID", "Notes checked 12"):
+                    self.assertIn(item, panel.inner_text())
+                for element in (panel, form, rows.first):
+                    self.assertTrue(element.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt).press("Enter")
+                    data = download.value.path().read_bytes()
+                    if fmt == "CSV":
+                        records = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+                        self.assertEqual(records[10]["thread_tid"], "410")
+                    else:
+                        records = json.loads(data)["elf_threads"]["records"]
+                        self.assertEqual(records[10]["tid"], 410)
+                    self.assertEqual(len(records), 12)
+                    for item in ("Repeated TID", "note_index_sha256", sha256(raw).hexdigest()):
+                        self.assertIn(item.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                form.get_by_role("button", name="Clear").press("Enter")
+                self.assertTrue(panel.is_hidden())
+                self.assertFalse(option.is_checked())
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(source.read_bytes(), raw)
+
     def test_verify_memory_capture(self):
         from hashlib import sha256
         from threading import Event

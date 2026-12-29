@@ -1205,6 +1205,32 @@ test("Linux signal review requires an explicit choice in a managed ELF verificat
   assert.doesNotMatch(page.elfSignalResult({...data,status:"Withheld"}),/SIGSEGV|PT_NOTE/);
 });
 
+test("Thread review is opt-in, escapes citations and keeps zero separate from missing fields", () => {
+  page.location.pathname="/token/view/case-id/";
+  try{
+    assert.doesNotMatch(page.captureCheckControls("Virtual address"),/elfThreads/);
+    assert.doesNotMatch(page.captureCheckControls(null,true),/elfThreads/);
+    const controls=page.captureCheckControls("Virtual address",true);
+    assert.match(controls,/name="elfThreads" type="checkbox"/);
+    assert.doesNotMatch(controls,/name="elfThreads"[^>]*checked/);
+  }finally{page.location.pathname="/";}
+  const row={tid:725,pr_cursig:0,pr_info_signo:null,review:"<img>",note_offset:"<svg>",descriptor_offset:"276",
+    descriptor_bytes:336,program_header_index:0,header_offset:"64",note_segment_offset:"256",note_segment_bytes:"356",
+    tid_offset:"308",cursig_offset:"288",signo_offset:"276"};
+  const html=page.elfThreadRows([row]);
+  assert.match(html,/pr_cursig<\/small>0/);
+  assert.match(html,/pr_info.si_signo<\/small>—/);
+  assert.match(html,/pr_pid 308/);
+  assert.match(html,/&lt;img&gt;/);
+  assert.doesNotMatch(html,/<img>|<svg>|undefined/);
+  assert.equal(page.elfThreadResult(null),"");
+  assert.doesNotMatch(page.elfThreadResult({status:"Withheld",records:[row]}),/725|PT_NOTE|Exact TID/);
+  const failed=page.elfThreadResult({status:"Invalid note extent",notes_checked:1,matches_seen:1,
+    program_header_index:0,header_offset:"64",stopped_offset:"612",note_index_sha256:"a".repeat(64)});
+  assert.match(failed,/Stopped at offset 612/);
+  assert.doesNotMatch(failed,/Exact TID|undefined/);
+});
+
 test("IPS clocks and crash context stay separate from file and process relationships", () => {
   const label=d=>page.eventLabel({kind:"macOS crash reports",action:"Crash reported",path:"ExampleApp",
     details:JSON.stringify(d)},true);

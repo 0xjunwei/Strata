@@ -131,6 +131,18 @@ def signal_note(bits=64, *, number=11, code=2, address=None):
     return struct.pack("<III8s", 5, len(descriptor), 0x53494749, b"CORE\0") + descriptor
 
 
+def thread_note(machine=62, tid=417, signo=11, cursig=None):
+    """Linux CORE/NT_PRSTATUS with an exclusion marker in the register area."""
+    import struct
+
+    wide = machine in (62, 183)
+    data = bytearray({3: 144, 40: 148, 62: 336, 183: 392}[machine])
+    struct.pack_into("<i8xh", data, 0, signo, signo if cursig is None else cursig)
+    struct.pack_into("<i", data, 32 if wide else 24, tid)
+    struct.pack_into("12s", data, 112 if wide else 72, b"OMIT_PRIVATE")
+    return struct.pack("<III8s", 5, len(data), 1, b"CORE\0") + data
+
+
 def elf32(machine=3, *, notes=None):
     """ELF32 note, omitted load and partial load ending at the last virtual byte."""
     import struct

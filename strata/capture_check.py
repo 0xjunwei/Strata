@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, case, elf_signal, jobs, memory_layout
+from . import __version__, case, elf_signal, elf_threads, jobs, memory_layout
 from .manager import readonly
 
 CHUNK = 1 << 20
@@ -147,7 +147,7 @@ def _same_map(data, fresh):
     return True
 
 
-def _compare(data, value, progress, check, ranges, signal):
+def _compare(data, value, progress, check, ranges, signal, threads):
     check()
     path = _capture_path(value)
     stat = path.lstat()
@@ -193,12 +193,16 @@ def _compare(data, value, progress, check, ranges, signal):
         if signal is not None:
             progress(1, "Checking ELF signal notes", 100)
             signal.update(elf_signal.review(stream, fresh, check))
+        if threads is not None:
+            progress(1, "Checking ELF thread notes", 100)
+            threads.update(elf_threads.review(stream, fresh, check, signal))
         if ranges:
             ranges.finish(stream, progress, check)
         return "Matched", "Matched", "Matched"
 
 
-def verify(path, capture, selection=None, review_signal=False, *, progress=lambda *args: None, stopped=lambda: False):
+def verify(path, capture, selection=None, review_signal=False, review_threads=False, *,
+           progress=lambda *args: None, stopped=lambda: False):
     """Neither a path from the case nor a path from the analyst belongs in the result."""
     def check():
         if stopped():
@@ -219,12 +223,16 @@ def verify(path, capture, selection=None, review_signal=False, *, progress=lambd
         raise ValueError("Could not open the saved case.") from None
     if type(review_signal) is not bool:
         raise ValueError("Invalid ELF signal review option.")
-    if review_signal and "PT_NOTE index SHA-256" not in data.get("coverage", {}):
-        raise ValueError("Signal review requires an indexed ELF core with note coverage.")
+    if type(review_threads) is not bool:
+        raise ValueError("Invalid ELF thread review option.")
+    if (review_signal or review_threads) and "PT_NOTE index SHA-256" not in data.get("coverage", {}):
+        kind = "Signal" if review_signal else "Thread"
+        raise ValueError(f"{kind} review requires an indexed ELF core with note coverage.")
+    threads = {} if review_threads else None
     signal = {} if review_signal else None
     ranges = _RangeHashes(data, selection) if selection is not None else None
     try:
-        result, hashed, decoded = _compare(data, capture, progress, check, ranges, signal)
+        result, hashed, decoded = _compare(data, capture, progress, check, ranges, signal, threads)
     except (ValueError, OSError, RuntimeError):
         raise ValueError("Cannot verify this file. Choose an unchanged local capture without links.") from None
     check()
@@ -246,6 +254,8 @@ def verify(path, capture, selection=None, review_signal=False, *, progress=lambd
                       map_sha256=coverage.get("Map SHA-256"))
     if review_signal:
         report["elf_signal"] = signal if result == "Matched" else {"status": "Withheld"}
+    if review_threads:
+        report["elf_threads"] = threads if result == "Matched" else {"status": "Withheld"}
     if ranges:
         report["range"] = ranges.report if result == "Matched" else None
     return report
@@ -263,7 +273,24 @@ def export(result, fmt):
         fields = result.pop("elf_signal")
         result.update({"elf_signal_" + key: value for key, value in fields.items()})
     from .timeline import _spreadsheet
-    if result.get("range"):
+    if "elf_threads" in result:
+        # Thread notes and address ranges are independent lists. Never pair their rows.
+        common = {k: v for k, v in result.items() if k not in ("range", "elf_threads")}
+        fields = result["elf_threads"]
+        common.update({"elf_threads_" + k: v for k, v in fields.items() if k != "records"})
+        selection = result.get("range") or {}
+        common.update({k: v for k, v in selection.items() if k != "parts"})
+        rows = [{"record_type": "Thread note", **{"thread_" + k: v for k, v in note.items()}}
+                for note in fields.get("records", [])]
+        rows.extend(dict(part, record_type="Range part") for part in selection.get("parts", []))
+        if not rows:
+            rows.append({"record_type": "Capture"})
+        columns = dict.fromkeys(k for row in rows for k in row)
+        writer.writerow([*common, *columns])
+        for row in rows:
+            writer.writerow(_spreadsheet(str(v).lower() if isinstance(v, bool) else v)
+                            for v in (*common.values(), *(row.get(k) for k in columns)))
+    elif result.get("range"):
         common = {k: v for k, v in result.items() if k != "range"}
         common.update({k: v for k, v in result["range"].items() if k != "parts"})
         parts = result["range"]["parts"]
