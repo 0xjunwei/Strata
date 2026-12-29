@@ -10,13 +10,14 @@ function investigationPanel(cases){
     ["tcp","TCP endpoint","Address and port"],["task","Scheduled task","Full task name"],
     ["service","Service","Service name"],["registry","Registry","Registry key"],
     ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
+    ["unix-uid","Unix UID · accounts, logins and memory","Decimal UID, e.g. 501"],
     ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)"],
     ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
     ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42"],
     ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42"],
     ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501"],
     ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
-    ["macos","macOS · FSEvents, Safari, privacy and system records","Exact path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)"],
+    ["macos","macOS · FSEvents, Safari, privacy and system records","Exact user, UID 501, path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)"],
     ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
     ["host-label","Recorded host label · logs and settings","Full host name, including any suffix"],
@@ -95,6 +96,9 @@ function investigationPanel(cases){
       (c.shadow?'<p>Shadow copy · '+reviewTime(c.shadow.created)+'<br>'+literal(c.shadow.id)+'</p>':"")+
       '<p>'+num(c.direct)+countLabel+
       (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>'+
+      (c.uid_roles?'<ul class="uidRoles">'+Object.entries(c.uid_roles).map(([role,n])=>
+        '<li>'+esc(role)+' <strong>'+num(n)+'</strong></li>').join("")+'</ul>'+
+        (c.listed_names>1?'<p class="warning">'+num(c.listed_names)+' listed names for this UID. Check each source.</p>':""):"")+
       (c.inode_count!=null?'<p class="inodeTotals">'+num(c.inode_count)+(c.inode_count===1?" inode":" inodes")+" · "+
         num(c.path_count)+(c.path_count===1?" path":" paths")+' within matches</p>':"")+
       (stages?'<div class="traceStages">'+stages+'</div>':"")+
@@ -133,7 +137,7 @@ function investigationPanel(cases){
       r.action==="Memory network endpoint"?
       [d.Platform,d["CSV method"],d["Task name"] || d.Owner,d.PID && "PID "+d.PID,d.TID && "TID "+d.TID,
        d.NetNS && "NetNS "+d.NetNS,d.FD && "FD "+d.FD,d.State,"Direction unrecorded"]:
-      task?[d["Task name"],d["CSV method"],d.PPID && "PPID "+d.PPID,d["Creation time status"]]:
+      task?[d["Task name"],d["CSV method"],d.UID && "UID "+d.UID,d.EUID && "EUID "+d.EUID,d.PPID && "PPID "+d.PPID,d["Creation time status"]]:
       process?[d["CSV method"],d.PID && "PID "+d.PID,d.PPID && "PPID "+d.PPID,
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
@@ -143,6 +147,7 @@ function investigationPanel(cases){
       [...profileEventLabels(d),d["Registry lead"],d["Label comparison"]]:
       r.kind==="Windows network profiles"?[...networkProfileLabels(d),d["Registry view"],d["Hive comparison"]]:
       release?versionLabels(r.kind,d):
+      accountListing(r.kind)?accountLabels(d):
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
       (r.kind==="Linux journal export" || r.kind==="Linux native journal")?
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
@@ -165,6 +170,8 @@ function investigationPanel(cases){
       r.kind==="Linux ext4 metadata" || apfsInodeClock(r)?
       [d.Inode && "Inode "+d.Inode,d["Owner UID"] && "Owner UID "+d["Owner UID"],
        d["Group GID"] && "Group GID "+d["Group GID"],d["Time status"]]:
+      result.mode==="unix-uid"?[...Object.entries(r.matches).map(([role,value])=>role+" "+value),
+        d.User && d.User!==r.path && "User · "+d.User,d.Terminal,d["Remote host"]]:
       ["linux","macos","ext4","apfs"].includes(result.mode)?
       [d.Inode && "Inode "+d.Inode,d["Clock field"]==="date_added" && "Parent inode "+d["Parent inode"],
         d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
@@ -181,7 +188,7 @@ function investigationPanel(cases){
       '<div class="traceTarget">'+literal(result.mode==="memory-file" && r.action==="Memory handle observed"?
         d["Object name"] || "Object name unavailable":r.historical_path || r.path)+'</div>'+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
-      (release || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
+      (release || accountListing(r.kind) || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
       reviewSource({...r,observed:r.kind==="Linux lastlog2"?null:r.path,event})+'</article>';
   }
@@ -202,6 +209,11 @@ function investigationPanel(cases){
     e.preventDefault();
     if(run.disabled || !cases.length) return;
     reset();
+    if(mode.value==="unix-uid" && !validUnixUid(value.value)){
+      status.textContent=uidError;
+      value.focus();
+      return;
+    }
     if(mode.value.endsWith("-owner") && !validOwner(value.value)){
       status.textContent=ownerError;
       value.focus();

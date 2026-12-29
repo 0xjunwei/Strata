@@ -867,6 +867,11 @@ test("Range continuity requires consecutive addresses and offsets even across se
 
 test("Unix UID labels distinguish the recorded role and preserve PAM digits", () => {
   const labels=(kind,action,data)=>page.uidContext({kind,action},data).join(" / ");
+  const listing=data=>labels("macOS local accounts","Local account listed",data);
+  const account={"Recorded UID":"00042","Recorded GID":"0",UID:42,"Name count":2};
+  assert.equal(listing(account),"Listed UID 00042 / Primary GID 0 / Undated setting / First short name only");
+  assert.equal(listing({...account,"Recorded GID":"<script>"}),"");
+  assert.equal(listing({...account,"Recorded UID":false}),"");
   const pam=data=>labels("Linux authentication","PAM session opened",data);
   assert.equal(pam({UID:"00042"}),"PAM session UID 00042");
   assert.equal(pam({UID:"0"}),"PAM session UID 0");

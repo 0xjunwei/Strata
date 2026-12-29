@@ -174,7 +174,7 @@ def _selection(paths, args, book):
             raise ValueError(_CHANGED)
         context["source_match"] = matches.summary()
     if "uid" in filters:
-        context["limits"] += (" Unix UID matches PAM session users, lastlog slots and Linux or macOS process UIDs. "
+        context["limits"] += (" Unix UID matches local account listings, PAM session users, lastlog slots and Linux or macOS process UIDs. "
                               "Check the host, namespace and time for UID reuse before attributing activity.")
     if "usn_file_id" in filters:
         context["limits"] += " USN v3 file IDs are journal-local. Equal bytes across cases are leads only."

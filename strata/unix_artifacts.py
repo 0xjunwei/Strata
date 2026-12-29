@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
 from . import fsevents, journal_export, native_journal
-from . import tcc
+from . import tcc, unix_accounts
 from . import quarantine as quarantine_events
 from . import linux_audit
 from . import safari_downloads
@@ -41,8 +41,8 @@ SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
-MACOS = (LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
+LINUX = (unix_accounts.PASSWD, AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
+MACOS = (unix_accounts.DSLOCAL, LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
@@ -82,6 +82,11 @@ def identify(parts):
         return NATIVE_JOURNAL
     if name == "journal.export" or name.endswith(".journal-export"):
         return JOURNAL
+    if tuple(parts[-2:]) == ("etc", "passwd"):
+        return unix_accounts.PASSWD
+    if (tuple(parts[-7:-1]) == ("var", "db", "dslocal", "nodes", "Default", "users")
+            and name.endswith(".plist") and len(name) > 6):
+        return unix_accounts.DSLOCAL
     if tuple(parts[-2:]) == ("etc", "timezone"):
         return clock_settings.LINUX
     if tuple(parts[-2:]) == ("etc", "hostname"):
@@ -627,7 +632,8 @@ def safari(stream, emit, warn, *, check):
     artifact_databases._database(stream, emit, warn, check, _safari_rows)
 
 
-READERS = {AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+READERS = {unix_accounts.PASSWD: unix_accounts.passwd, unix_accounts.DSLOCAL: unix_accounts.dslocal,
+           AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
            clock_settings.LINUX: clock_settings.linux,
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,

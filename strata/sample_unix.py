@@ -121,6 +121,9 @@ def fixtures(root):
     from . import sample_journal
     put(linux, "var/log/journal/system.journal", sample_journal.build(compact=True)[0])
     put(linux, "journal.export", JOURNAL)
+    put(linux, "etc/passwd", b"Brook:x:00511:30:OMIT_TOKEN::\n")
+    account = plistlib.dumps({"name": ["Creek"], "uid": ["511"], "gid": ["20"]}, fmt=plistlib.FMT_BINARY)
+    put(mac, "private/var/db/dslocal/nodes/Default/users/Creek.plist", account)
     put(linux, "etc/timezone", b"Asia/Kathmandu\n")
     put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")
     put(mac, "Library/Preferences/SystemConfiguration/preferences.plist", plistlib.dumps({

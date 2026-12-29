@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, inode_owners, instants, quarantine
+from . import host_labels, inode_owners, instants, quarantine, unix_accounts
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -115,6 +115,18 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == "unix-uid":
+        role = timeline.uid_role(kind, action, data, key, row[5], row[6], path)
+        if not role:
+            return {}
+        return {role: data["Recorded UID"] if kind in unix_accounts.KINDS else str(data["UID"])}
+    if kind in unix_accounts.KINDS:
+        if (kind not in case.unix_artifacts.PLATFORMS.get(mode, ()) or
+                not unix_accounts.verified(kind, action, row[5], row[6], path, data)):
+            return {}
+        if not key or key == path:
+            return {"Listed account": path}
+        return {"Listed account UID": str(data["UID"])} if key == f"UID {data['UID']}" else {}
     if mode in inode_owners.MODES:
         role, number = key
         if kind in inode_owners.MODES[mode] and inode_owners.READERS[kind].owner_match(
@@ -306,8 +318,11 @@ def _record(index, row, data, roles, mode):
     if kind in inode_owners.READERS:
         details.update({k: str(v) for k, v in data.items()
                         if k in inode_owners.READERS[kind].OWNER_FIELDS and type(v) in (str, int)})
-    if kind == case.unix_artifacts.PRIVACY:
+    if kind in unix_accounts.KINDS:
+        details = {k: str(data[k]) for k in unix_accounts.FIELDS if k in data}
+    elif kind == case.unix_artifacts.PRIVACY:
         details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
+    if kind in unix_accounts.KINDS or kind == case.unix_artifacts.PRIVACY:
         for key in ("Inode", "Inode byte offset", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
             if type(data.get(key)) in (int, str):
                 details[key] = str(data[key])
@@ -435,6 +450,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 key = ("ip", observables.key("ip", value))
             except ValueError:
                 key = ("filename", observables.key("filename", value))
+    elif mode == "unix-uid":
+        key = timeline.uid_number(value)
     elif mode in inode_owners.MODES:
         key = inode_owners.owner_query(value)
     elif mode in ("packages", "network-profiles") or mode in case.unix_artifacts.PLATFORMS:
@@ -505,7 +522,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         when = row[5]
                         if not when or (first and when < first) or (last and when > last):
                             continue
-                    data = (inode_owners.owner_metadata(row[7]) if mode in inode_owners.MODES
+                    data = (inode_owners.owner_metadata(row[7]) if mode in inode_owners.MODES or mode == "unix-uid"
                             else host_labels.metadata(row[7]) if mode == "host-label" else review.unique_metadata(row[7]))
                     if data is None:
                         stats["ambiguous"] += 1
@@ -547,6 +564,13 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
             try:
                 if mode == "host-label":
                     consume(host_labels.rows(db))
+                elif mode == "unix-uid":
+                    marks = ",".join("?" for _ in timeline.UID_KINDS)
+                    consume(db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
+                                         {inode_owners.DETAILS_SQL},NULL,NULL,s.path,s.sha256,e.entity
+                                         FROM sources s CROSS JOIN events e ON e.source_id=s.id
+                                         WHERE s.kind IN ({marks}) ORDER BY s.id,e.id""",
+                                       (inode_owners.MAX_DETAILS, *timeline.UID_KINDS)))
                 elif mode in inode_owners.MODES:
                     consume(inode_owners.rows(db, mode))
                     stats.update(inode_count=len(owner_inodes), path_count=len(owner_paths))
@@ -590,6 +614,16 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    if mode == "linux" else
                    "Privacy settings do not prove use. Quarantine and launchd records do not prove execution. "
                    "Check the original database for WAL changes."))
+    if mode == "unix-uid":
+        limits = ("UIDs can be reused across hosts, namespaces and time. Listings cannot prove a login or access. "
+                  "Clear UTC bounds to include undated rows. Caller, effective and group IDs are excluded. "
+                  "Review stored inode owners separately under Disk ownership.")
+        for index, stats in enumerate(cases):
+            selected = [r for r in results if r["case_index"] == index]
+            stats["uid_roles"] = Counter(label for r in selected for label in r["matches"])
+            stats["listed_names"] = len({r["path"] for r in selected if r["kind"] in unix_accounts.KINDS})
+    elif any(r["kind"] in unix_accounts.KINDS for r in results):
+        limits += " " + unix_accounts.CONTEXT
     if mode == "macos" and any(row["kind"] == case.unix_artifacts.FSEVENTS for row in results):
         limits += (" FSEvents flags may combine changes and carry no event time. "
                    "Verify the volume history before comparing event or node IDs.")

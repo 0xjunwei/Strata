@@ -92,6 +92,8 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
         if slot == 0:
             parent = 2
             for num, component in enumerate(directory.split("/")[:-1], 12):
+                if num >= 16:
+                    num += 2  # The last directory and file use 16 and 17.
                 rows.extend([link(parent, num, component), inode(num, parent, 0o40755)])
                 parent = num
             rows.extend([link(parent, 16, directory.split("/")[-1]), inode(16, parent, 0o40755),
