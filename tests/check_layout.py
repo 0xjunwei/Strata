@@ -657,6 +657,53 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(field.is_hidden())
                 self.assertEqual(field.input_value(), "")
 
+    def test_memory_gap_review(self):
+        from strata import memory_layout, sample_tasks
+
+        fixtures = [("linux", sample_tasks.lime([(4*i, b"x") for i in range(23)]), 320, "between"),
+                    ("macos", sample_tasks.core(), 1366, "unbacked")]
+        for system, raw, width, scope in fixtures:
+            src = self.case_file.parent / f"gaps-{system}.mem"
+            dest = src.with_suffix(".sqlite")
+            src.write_bytes(raw)
+            case.build(src, dest, fmt="memory", memory_os=system)
+            src.rename(src.with_suffix(".offline"))
+            with closing(manager.readonly(dest)) as db:
+                expected = {fmt: memory_layout.export_gaps(db, {"scope": scope}, fmt) for fmt in ("csv", "json")}
+            with closing(self.browser.new_page(viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(self.base + self.app.register(dest))
+                self.navigate(page, "coverage")
+                panel = page.locator(".memoryMap")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                panel.get_by_role("button", name="Review segments").press("Enter")
+                panel.get_by_role("button", name="Review address gaps").press("Enter")
+                controls = panel.get_by_role("group", name="Gap type")
+                controls.locator(f'[data-gaps="{scope}"]').press("Enter")
+                controls.locator(f'[data-gaps="{scope}"][aria-pressed=true]').wait_for()
+                status = panel.locator('[tabindex="-1"][role=status]')
+                if width == 320:
+                    panel.get_by_role("button", name="Next gaps").press("Enter")
+                    status.filter(has_text="11–20 of 22").wait_for()
+                    self.assertIn("After Segment 11", panel.inner_text())
+                else:
+                    self.assertIn("4160 bytes", status.inner_text())
+                    self.assertIn("0xffff80000000003f", panel.inner_text())
+                self.assertTrue(status.evaluate("e=>e===document.activeElement"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("csv", "json"):
+                    with page.expect_download() as download:
+                        panel.get_by_role("link", name="Export matching gaps as "+fmt.upper()).press("Enter")
+                    self.assertEqual(download.value.suggested_filename, "STRATA-memory-gaps."+fmt)
+                    self.assertEqual(download.value.path().read_bytes(), expected[fmt])
+                if width == 320:
+                    controls.get_by_role("button", name="Unbacked").press("Enter")
+                    status.filter(has_text="No matching intervals").wait_for()
+                panel.get_by_role("button", name="Back to segments").press("Enter")
+                panel.get_by_role("button", name="Review address gaps").wait_for()
+
     def test_memory_range_coverage(self):
         from strata import memory_layout, sample_tasks
 

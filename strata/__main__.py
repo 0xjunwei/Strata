@@ -146,6 +146,8 @@ def main():
     ranges.add_argument("--format", choices=("csv", "json"), default="json",
                         help="Export the complete map or a selected range. Single-byte lookups without --length use JSON only.")
     target = ranges.add_mutually_exclusive_group()
+    target.add_argument("--gaps", choices=case.memory_layout.GAP_SCOPES,
+                        help="Review internal address gaps and unbacked parts of declared segments.")
     target.add_argument("--address", help="Declared address in decimal or 0x hexadecimal")
     target.add_argument("--file-offset", help="Capture file offset in decimal or 0x hexadecimal")
     ranges.add_argument("--length", help="Check a range starting at --address or --file-offset. "
@@ -177,6 +179,11 @@ def main():
     if args.command == "memory-map":
         from .manager import readonly
         with closing(readonly(args.case)) as db:
+            if args.gaps is not None:
+                if args.length is not None:
+                    raise ValueError("Use --length only with --address or --file-offset.")
+                sys.stdout.buffer.write(case.memory_layout.export_gaps(db, {"scope": args.gaps}, args.format))
+                return
             if args.length is not None:
                 result = case.memory_layout.lookup(db, address=args.address, file_offset=args.file_offset,
                                                    length=args.length)

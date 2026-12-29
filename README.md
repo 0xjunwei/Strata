@@ -513,6 +513,24 @@ The digest covers the original selected bytes in increasing virtual address, phy
 
 The optional fields `range_order`, `range_read` and `range_sha256` appear under `range` in JSON and repeat on each CSV row. With incomplete coverage, the whole digest stays null in JSON and blank in CSV. A matching digest supports byte equality in the specified order. Check the acquisition context separately before linking hosts, processes or time periods.
 
+### Review address gaps
+
+Open **Evidence coverage → Memory observations → Review segments → Review address gaps** for a segmented capture. This review reads the saved map with the original capture offline. It leaves existing cases unchanged. The list follows increasing address order. Segment numbers still follow the original headers or descriptors.
+
+- **Between segments** shows the addresses after one declared segment and before the next. Check both cited headers. This space can be unused, particularly in a process core. Its size cannot establish how much memory was lost.
+- **Unbacked** shows addresses inside a declared segment with no stored bytes there. This includes wholly omitted segments, ELF load tails and the low end of Mach-O high-VM segments. Check the owning header. The contents remain unknown.
+- **All gaps** combines these categories within the first and last declared addresses. It excludes any space outside those limits. A zero count cannot establish a complete capture.
+
+Addresses are hexadecimal and include the last byte. Header and minidump descriptor offsets are decimal byte positions in the capture. They locate the metadata describing the interval. There is no matching payload offset. Use the address and byte count in **Locate a byte or range** to check the result.
+
+**Export matching gaps** includes all pages under the selected filter, with source SHA-256, address role and numeric citations. Treat filenames and coordinates as sensitive. JSON preserves exact addresses and byte counts as strings. Import CSV as text to avoid spreadsheet rounding. With no matches, JSON records the empty result and CSV contains only the column names.
+
+```sh
+python -m strata memory-map ./dump.sqlite --gaps all
+python -m strata memory-map ./dump.sqlite --gaps between --format csv
+python -m strata memory-map ./elf.sqlite --gaps unbacked
+```
+
 ### Check a memory range
 
 Open **Evidence coverage → Memory observations → Review segments**. Under **Locate a byte or range**, choose the recorded address type or **File offset**. Enter a start and, optionally, a byte count in decimal or hexadecimal with a `0x` prefix. Leave the count blank for the original single-byte lookup. Both inputs must fit unsigned 64-bit integers. Range counts must be positive and the final byte cannot exceed `0xffffffffffffffff`.

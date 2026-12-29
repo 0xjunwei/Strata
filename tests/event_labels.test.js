@@ -678,3 +678,18 @@ test("RecentDocs order stays key-local, safely escaped and absent for old cases"
     assert.match(labels({...ranked,...invalid}),/Order unavailable/);
   }
 });
+
+test("Memory gaps preserve large counts, original offsets and escaped citations", () => {
+  const data={scope:"all",offset:0,total:2,total_bytes:"18446744073709551612",offset_kind:"descriptor",
+    coverage:{"Address role":"Virtual <address>"},
+    intervals:[{kind:"between",bytes:"18446744073709551611",address_start:"0x3",address_end:"0xfffffffffffffffd",
+      previous_segment:2,previous_header_offset:"18446744073709551610",next_segment:1,next_header_offset:"<bad>"},
+      {kind:"unbacked",bytes:"1",segment:3,address_start:"0xffffffffffffffff",address_end:"0xffffffffffffffff",header_offset:"144"}]};
+  const html=page.memoryGapHTML(data);
+  assert.match(html,/18446744073709551612 bytes/);
+  assert.match(html,/After Segment 2 · descriptor offset 18446744073709551610/);
+  assert.match(html,/Before Segment 1 · descriptor offset &lt;bad&gt;/);
+  assert.match(html,/Segment 3 · descriptor offset 144/);
+  assert.doesNotMatch(html,/<address>|<bad>|Next gaps|Previous gaps/);
+  assert.match(page.memoryGapHTML({...data,total:0,intervals:[]}),/No matching intervals/);
+});

@@ -857,3 +857,67 @@ def export_range(result, fmt):
         writer.writerow(_spreadsheet(str(v).lower() if isinstance(v, bool) else v)
                         for v in (*common.values(), *row.values()))
     return out.getvalue().encode("utf-8-sig")
+
+
+GAP_PAGE = 10
+GAP_SCOPES = ("all", "between", "unbacked")
+_GAP_FIELDS = ("kind", "address_start", "address_end", "bytes", "segment", "header_offset",
+               "previous_segment", "previous_header_offset", "next_segment", "next_header_offset")
+
+
+def _gaps(rows):
+    """Cite an omitted interval by its owner, or a hole by both bounding headers."""
+    previous = None
+    end = None
+    for lo, hi, status, row in _intervals(rows, True, None):
+        if previous is not None and end < lo:
+            yield dict(kind="between", address_start=hex(end), address_end=hex(lo-1), bytes=str(lo-end),
+                       previous_segment=previous["segment"], previous_header_offset=previous["header_offset"],
+                       next_segment=row["segment"], next_header_offset=row["header_offset"])
+        if status == "Unbacked":
+            yield dict(kind="unbacked", address_start=hex(lo), address_end=hex(hi-1), bytes=str(hi-lo),
+                       segment=row["segment"], header_offset=row["header_offset"])
+        previous, end = row, hi
+
+
+def gaps(db, args, *, full=False):
+    """Review only the span of declared addresses, without reading capture bytes."""
+    scope = args.get("scope")
+    if scope not in GAP_SCOPES or set(args) - ({"scope"} if full else {"scope", "offset"}):
+        raise ValueError("Choose all, between or unbacked. Gap exports include all matching pages.")
+    offset = args.get("offset", "0")
+    if not isinstance(offset, str) or not re.fullmatch(r"0|[1-9][0-9]{0,3}", offset):
+        raise ValueError("Invalid gap page.")
+    offset = int(offset)
+    data = page(db, limit=LIMIT)
+    coverage = data["coverage"]
+    if len(data["segments"]) != data["total"]:
+        raise ValueError("Incomplete memory map.")
+    matched = [r for r in _gaps(data["segments"]) if scope == "all" or r["kind"] == scope]
+    if offset and (offset % GAP_PAGE or offset >= len(matched)):
+        raise ValueError("Invalid gap page.")
+    return dict(source=data["source"], sha256=data["sha256"], file_size=data["file_size"],
+                coverage=coverage, offset_kind="descriptor" if coverage["Layout"].startswith("Minidump") else "header",
+                scope=scope, total=len(matched), total_bytes=str(sum(int(r["bytes"]) for r in matched)),
+                offset=offset, intervals=matched if full else matched[offset:offset+GAP_PAGE])
+
+
+def export_gaps(db, args, fmt):
+    """Export a complete filtered inventory. No implied file offsets or payload."""
+    from .timeline import _spreadsheet
+
+    result = gaps(db, args, full=True)
+    if fmt == "json":
+        return json.dumps(result, indent=2).encode() + b"\n"
+    if fmt != "csv":
+        raise ValueError("Choose CSV or JSON.")
+    coverage = result["coverage"]
+    common = {k: result[k] for k in ("source", "sha256", "file_size", "scope", "total", "total_bytes", "offset_kind")}
+    common.update(layout=coverage["Layout"], address_role=coverage["Address role"],
+                  map_check=coverage.get("Map check"), map_sha256=coverage.get("Map SHA-256"))
+    out = StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow([*common, *_GAP_FIELDS])
+    for row in result["intervals"]:
+        writer.writerow(_spreadsheet(v) for v in (*common.values(), *(row.get(k) for k in _GAP_FIELDS)))
+    return out.getvalue().encode("utf-8-sig")

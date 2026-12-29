@@ -14,7 +14,8 @@ from . import programs, tasks
 from .manager import readonly
 
 STATIC = Path(__file__).with_name("static")
-STRICT_REVIEW_ROUTES = ("boots", "boots.csv", "boots.json",
+STRICT_REVIEW_ROUTES = ("memory-gaps", "memory-gaps.csv", "memory-gaps.json",
+                        "boots", "boots.csv", "boots.json",
                         "sessions", "sessions.csv", "sessions.json",
                         "pids", "pids.csv", "pids.json", "navigation", "origins", "zone-groups", "link-groups")
 VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
@@ -77,6 +78,8 @@ HOME = {"strata.svg": VIEW["strata.svg"],
 
 def query(db, route, args):
     offset = max(0, int(args.get("offset", 0)))
+    if route == "memory-gaps":
+        return case.memory_layout.gaps(db, args)
     if route == "memory-map":
         if args.get("all") == "1":
             return case.memory_layout.page(db, limit=case.memory_layout.LIMIT)
@@ -378,6 +381,9 @@ def server(path=None, port=0, *, manager=None):
                         if v[0] or k in ("log_source", "history_source", "history_change", "zone_id",
                                         "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer")}
                 with closing(readonly(source)) as db:
+                    if route in ("memory-gaps.csv", "memory-gaps.json"):
+                        payload = case.memory_layout.export_gaps(db, args, route.split(".")[1])
+                        return self.download((payload,), route)
                     if route in ("folder-coverage.csv", "folder-coverage.json"):
                         from . import folder_coverage
                         if values:

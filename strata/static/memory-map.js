@@ -23,6 +23,7 @@ $("families").addEventListener("click",async event=>{
   if(!button) return;
   const panel=button.closest(".memoryMap"), toggle=panel.firstElementChild, rows=panel.lastElementChild;
   const form=panel.querySelector(".mapLookup");
+  if(panel.hasAttribute("aria-busy")) return;
   if(button===toggle && !rows.hidden){
     toggle.setAttribute("aria-expanded","false");
     form.hidden=true;
@@ -32,9 +33,12 @@ $("families").addEventListener("click",async event=>{
     rows.hidden=true;
     return;
   }
-  if(panel.hasAttribute("aria-busy")) return;
   panel.setAttribute("aria-busy","true");
   try {
+    if(button.dataset.gaps){
+      rows.innerHTML=memoryGapHTML(await api("memory-gaps",{scope:button.dataset.gaps,offset:button.dataset.map}));
+      return;
+    }
     const {segments,total,offset,coverage}=await api("memory-map",{offset:button.dataset.map});
     const header=coverage["Directory entry offset"]!=null?"Descriptor offset":"Header offset";
     const end=offset+segments.length;
@@ -47,6 +51,7 @@ $("families").addEventListener("click",async event=>{
       '<div class="mapExports"><span>Export all segments</span>'+
       '<a download href="memory-map.csv" aria-label="Export all segments as CSV">CSV</a>'+
       '<a download href="memory-map.json" aria-label="Export all segments as JSON">JSON</a></div>'+
+      '<button type="button" data-map="0" data-gaps="all">Review address gaps</button>'+
       (offset?page("Previous",Math.max(0,offset-25)):"")+(end<total?page("Next",end):"")+
       elfLoadNote(coverage)+
       segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
@@ -89,6 +94,32 @@ function memoryMapCheck(coverage){
   return coverage["Map check"]==="Checksum matched"?
     "<p><strong>Map checksum matched.</strong> The saved index matches its import checksum. Verify the original capture separately.</p>":
     "<p><strong>Structure only.</strong> This case has no saved map checksum. Verify the original capture separately.</p>";
+}
+
+function memoryGapHTML(data){
+  const {coverage,scope,offset,intervals,total}=data;
+  const end=offset+intervals.length, role=coverage["Address role"];
+  const labels={all:"All gaps",between:"Between segments",unbacked:"Unbacked"};
+  const button=(kind,label,index,filter=false)=>'<button type="button" data-map="'+index+
+    '" data-gaps="'+esc(kind)+'"'+(filter?' aria-pressed="'+(kind===scope)+'"':'')+'>'+label+'</button>';
+  const offsetName=data.offset_kind==="descriptor"?"descriptor":"header";
+  const cite=(n,pos)=>"Segment "+esc(n)+" · "+offsetName+" offset "+esc(pos);
+  const link=fmt=>'<a download href="memory-gaps.'+fmt+'?scope='+encodeURIComponent(scope)+
+    '" aria-label="Export matching gaps as '+fmt.toUpperCase()+'">'+fmt.toUpperCase()+'</a>';
+  return '<p tabindex="-1" role="status"><strong>'+esc(labels[scope])+'</strong> · '+
+    (total?num(offset+1)+"–"+num(end)+" of "+num(total)+" · "+esc(data.total_bytes)+(data.total_bytes==="1"?" byte":" bytes")+" across all matches":
+      "No matching intervals")+'</p>'+
+    '<p>Address ends are inclusive. Header and descriptor offsets are decimal. '+
+    'Space between segments may be unused. Unbacked addresses are declared but have no stored bytes.</p>'+
+    '<button type="button" data-map="0">Back to segments</button>'+
+    '<div role="group" aria-label="Gap type">'+Object.entries(labels).map(([key,label])=>button(key,label,0,true)).join("")+'</div>'+
+    '<div class="mapExports"><span>Export matching gaps</span>'+link("csv")+link("json")+'</div>'+
+    (offset?button(scope,"Previous gaps",offset-10):"")+(end<total?button(scope,"Next gaps",end):"")+
+    intervals.map(row=>'<article><strong>'+esc(labels[row.kind])+'</strong> · '+esc(row.bytes)+
+      (row.bytes==="1"?" byte":" bytes")+'<code>'+esc(role)+" "+esc(row.address_start)+" – "+esc(row.address_end)+'</code>'+
+      (row.kind==="between"?'<p>After '+cite(row.previous_segment,row.previous_header_offset)+'</p><p>Before '+
+       cite(row.next_segment,row.next_header_offset)+'</p>':'<p>'+cite(row.segment,row.header_offset)+'</p>')+
+      '</article>').join("");
 }
 
 function memoryMapControls(role){

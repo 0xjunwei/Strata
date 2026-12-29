@@ -299,6 +299,9 @@ def _task_exports(root):
               and "synthetic.dmp" not in str(verified), "Explicit capture comparison")
         with closing(readonly(dest)) as db:
             byte = case.memory_layout.lookup(db, address="0x4001")["lookup"]
+            gap, = case.memory_layout.gaps(db, {"scope": "all"})["intervals"]
+            check(gap["address_start"] == "0x4006" and gap["previous_segment"] == 2
+                  and gap["next_segment"] == 1, "minidump gap in address order")
             span = case.memory_layout.lookup(db, address="0x3fff", length="8")
             system_info = span["coverage"]["SystemInfoStream"]
             check(system_info["architecture"] == ("x64" if wide else "ARM64")
