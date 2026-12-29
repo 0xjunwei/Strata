@@ -2896,7 +2896,7 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 details.locator(".werCompare").press("Enter")
-                page.wait_for_function("document.querySelectorAll('#traceRows .werLine:not(.interfaceHead)').length===3")
+                page.locator("#inventoryTitle").filter(has_text="Windows error reports · 3 records").wait_for()
                 self.assertEqual(page.input_value("#traceValue"), GUID)
                 self.assertEqual(rows.count(), 3)
                 self.assertEqual(rows.locator(".werCompare").count(), 0)
