@@ -40,7 +40,8 @@ $("families").addEventListener("click",async event=>{
     const page=(label,start)=>'<button type="button" data-map="'+start+'">'+label+'</button>';
     const count=segments.length===1?"Segment "+num(end):"Segments "+num(offset+1)+"–"+num(end);
     rows.innerHTML='<p tabindex="-1" role="status">'+count+" of "+num(total)+
-      ' · Address ends are inclusive. File offsets are decimal.</p>'+
+      ' · Address ends are inclusive. File offsets are decimal.'+
+      (coverage.Layout.startsWith("ELF32 core")?' ELF32 virtual addresses end at 0xffffffff.':'')+'</p>'+
       machProtectionNote(coverage)+
       '<div class="mapExports"><span>Export all segments</span>'+
       '<a download href="memory-map.csv" aria-label="Export all segments as CSV">CSV</a>'+
@@ -90,6 +91,8 @@ function memoryNumber(raw){
 function memoryRange(map,by,raw,count){
   const address=by==="address", start=memoryNumber(raw), stop=start+memoryNumber(count);
   if(stop<=start || stop>1n<<64n) throw new RangeError("Enter a positive byte count that stays within 64 bits.");
+  if(address && map.coverage?.Layout?.startsWith("ELF32 core") && stop>1n<<32n)
+    throw new RangeError("ELF32 virtual addresses must stay within 0x0–0xffffffff.");
   const intervals=[], parts=[], gap=address?"Outside declared ranges":"Outside file-backed segments";
   const hex=n=>"0x"+n.toString(16);
   function include(lo,hi,status,row){

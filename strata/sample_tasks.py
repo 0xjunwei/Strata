@@ -81,6 +81,20 @@ def core(cpu=0x0100000C):
     return (header+commands+BANNERS["macos"]+b"\0").ljust(512, b"\0") + data + b"x"
 
 
+def elf32(machine=3):
+    """ELF32 note, omitted load and partial load ending at the last virtual byte."""
+    import struct
+
+    header = struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\x01\x01\x01", 4, machine, 1,
+                         0, 52, 0, 0, 52, 32, 3, 0, 0, 0)
+    note = b"OMIT_NOTE\0" + BANNERS["linux"] + b"\0"
+    data = b"abc" + BANNERS["linux"] + b"\0"
+    entries = (struct.pack("<8I", 4, 256, 0, 0, len(note), 0, 0, 4)
+               + struct.pack("<8I", 1, 4096, 0x8000, 0, 0, 4096, 6, 4096)
+               + struct.pack("<8I", 1, 4096, 0xfffff000, 0x13570000, len(data), 4096, 5, 4096))
+    return ((header+entries).ljust(256, b"\0")+note).ljust(4096, b"\0")+data
+
+
 def elf(machine=62):
     """Sectionless ELF64 with one skipped note, one omitted mapping and a partial mapping."""
     import struct

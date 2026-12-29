@@ -239,7 +239,7 @@ function clearSelection(){
   $("sourceName").textContent=kind==="image"?"Choose a disk image":
     kind==="memory"?"Choose a memory capture or firewall log":"Choose a folder";
   $("sourceHint").textContent=kind==="image"?"E01, raw (.dd, .img, .raw), VMDK or ZIP":
-    kind==="memory"?"Flat RAM, minidump, LiME v1, ELF64 core, Mach-O core or pfirewall.log":"Extracted artifacts or packet captures";
+    kind==="memory"?"Flat RAM, minidump, LiME v1, ELF32 or ELF64 core, Mach-O core or pfirewall.log":"Extracted artifacts or packet captures";
   $("chooseText").textContent="Browse…";
   $("choose").removeAttribute("title");
   buttons();

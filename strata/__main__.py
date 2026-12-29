@@ -82,7 +82,7 @@ def main():
     ingest.add_argument("--memory-os", choices=("windows", "linux", "macos"),
                         help="Capture platform for --format memory. Windows (default) maps minidump ranges "
                              "or scans flat RAM and logs for firewall text. "
-                             "Scan flat RAM, Linux LiME v1, ELF64 cores or macOS Mach-O cores for kernel banners.")
+                             "Scan flat RAM, Linux LiME v1, ELF32 or ELF64 cores or macOS Mach-O cores for kernel banners.")
     ingest.add_argument("--volatility", action="store_true",
                         help="Run offline Volatility 3 via STRATA_VOL_PYTHON with --format memory")
     ingest.add_argument("--memory-dir", type=Path,

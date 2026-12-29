@@ -1,4 +1,4 @@
-"""File-backed ranges for Windows minidumps, Linux LiME v1, ELF64 and Mach-O cores."""
+"""File-backed ranges for Windows minidumps, Linux LiME v1, ELF and Mach-O cores."""
 import csv
 from dataclasses import dataclass
 from io import StringIO
@@ -12,8 +12,12 @@ LIMIT = 4096
 MAX_COMMAND_BYTES = 16 << 20
 PAGE = 25
 LIME = struct.Struct("<IIQQ8s")
-ELF = struct.Struct("<16sHHIQQQIHHHHHH")
-PROGRAM = struct.Struct("<II6Q")
+ELF32 = struct.Struct("<16sHHIIIIIHHHHHH")
+PROGRAM32 = struct.Struct("<8I")
+ELF64 = struct.Struct("<16sHHIQQQIHHHHHH")
+PROGRAM64 = struct.Struct("<II6Q")
+ELF_ARCH = {32: {3: "i386", 40: "ARM"}, 64: {62: "x86_64", 183: "AArch64"}}
+ELF_LAYOUTS = {f"ELF{bits} core · {arch}": bits for bits, names in ELF_ARCH.items() for arch in names.values()}
 MACH = struct.Struct("<8I")
 SEGMENT = struct.Struct("<II16s4Q4I")
 _MACH_FIELDS = ("initprot", "maxprot", "initial_rwx", "maximum_rwx", "protection_warning")
@@ -145,34 +149,46 @@ def _disjoint(spans):
 
 def _elf(stream, size, check):
     """Accept sectionless Linux core layouts. Never parse note contents."""
-    if size < ELF.size:
-        raise ValueError("Incomplete ELF header. Expected ELF64 core or flat RAM.")
-    ident, kind, machine, version, _, table, sections, _, header, width, count, _, shnum, names = (
-        ELF.unpack(_read(stream, 0, ELF.size)))
-    arch = {62: "x86_64", 183: "AArch64"}.get(machine)
-    if (ident[:7] != b"\x7fELF\x02\x01\x01" or ident[7] not in (0, 3)
-            or kind != 4 or not arch or version != 1 or header != ELF.size):
-        raise ValueError("Expected a little-endian x86_64 or AArch64 ELF64 core.")
+    if size < ELF32.size:
+        raise ValueError("Incomplete ELF header. Expected an ELF32 or ELF64 core or flat RAM.")
+    ident = _read(stream, 0, 16)
+    if ident[4] not in (1, 2) or ident[5:7] != b"\x01\x01" or ident[7] not in (0, 3):
+        raise ValueError("Expected a little-endian ELF32 or ELF64 core with System V or Linux ABI.")
+    narrow = ident[4] == 1
+    bits, elf, program = (32, ELF32, PROGRAM32) if narrow else (64, ELF64, PROGRAM64)
+    if size < elf.size:
+        raise ValueError("Incomplete ELF64 header. Expected an ELF64 core or flat RAM.")
+    _, kind, machine, version, _, table, sections, _, header, width, count, _, shnum, names = (
+        elf.unpack(ident + _read(stream, 16, elf.size - 16)))
+    arch = ELF_ARCH[bits].get(machine)
+    if kind != 4 or not arch or version != 1 or header != elf.size:
+        raise ValueError(f"Unsupported ELF{bits} core architecture or header.")
+    address_limit = 1 << bits
     if sections or shnum or names:
         raise ValueError("ELF section tables and extended numbering are unsupported.")
-    if (width != PROGRAM.size or not 1 <= count <= LIMIT or table < header or table % 8
-            or table + count * width > size):
+    if (width != program.size or not 1 <= count <= LIMIT or table < header or table % (bits // 8)
+            or table + count * width > min(size, address_limit)):
         raise ValueError("Invalid, truncated or excessive ELF program header table.")
     spans = [(0, table + count * width)]
     ranges = []
     for i in range(count):
         check()
         pos = table + i * width
-        tag, flags, file, base, physical, backed, extent, align = PROGRAM.unpack(_read(stream, pos, width))
+        fields = program.unpack(_read(stream, pos, width))
+        # Elf32_Phdr puts p_flags after p_memsz, Elf64_Phdr immediately after p_type.
+        if narrow:
+            tag, file, base, physical, backed, extent, flags, align = fields
+        else:
+            tag, flags, file, base, physical, backed, extent, align = fields
         if tag == 0:  # PT_NULL
             continue
-        if tag not in (1, 4) or file + backed > size:
+        if tag not in (1, 4) or file + backed > min(size, address_limit):
             raise ValueError("Unsupported ELF program header or truncated data.")
         if backed:
             spans.append((file, backed))
         if tag == 4:  # PT_NOTE can contain registers and arguments.
             continue
-        if not extent or backed > extent or base + extent > 1 << 64 or flags & ~7:
+        if not extent or backed > extent or base + extent > address_limit or flags & ~7:
             raise ValueError("Invalid ELF load range or unsupported permissions.")
         if align > 1 and (align & (align - 1) or (base - file) % align):
             raise ValueError("Invalid ELF load alignment.")
@@ -185,7 +201,7 @@ def _elf(stream, size, check):
     if not any(r.length for r in ranges):
         raise ValueError("No file-backed ELF load ranges.")
     _disjoint(spans)
-    return Layout("linux", "ELF64 core · " + arch, "Virtual address", tuple(ranges), size)
+    return Layout("linux", f"ELF{bits} core · {arch}", "Virtual address", tuple(ranges), size)
 
 
 def _mach(stream, size, check):
@@ -374,7 +390,7 @@ def _stored_range(raw, index, size, name, *, mach=False):
             or (name == "LiME v1" or name.startswith("Minidump")) and length != last - base + 1):
         raise ValueError("Inconsistent segment bounds. Verify the case.")
     physical = permissions = None
-    if name.startswith("ELF64 core"):
+    if name in ELF_LAYOUTS:
         physical = _number(row.get("p_paddr"))
         permissions = row.get("permissions")
         if not isinstance(permissions, str) or not re.fullmatch("[r-][w-][x-]", permissions):
@@ -431,6 +447,26 @@ def _validate_system_info(coverage, regions, size):
         raise ValueError("Inconsistent minidump system information.")
 
 
+def _check_elf_map(regions, bits, size):
+    """Validate persisted ELF load order, field widths and program header positions."""
+    elf, program = (ELF32, PROGRAM32) if bits == 32 else (ELF64, PROGRAM64)
+    limit = 1 << bits
+    first = regions[0].header
+    end = regions[-1].header + program.size
+    if (first < elf.size or first % (bits // 8) or end > min(size, limit)
+            or end - first > LIMIT * program.size or not any(r.length for r in regions)):
+        raise ValueError("Inconsistent ELF program headers. Verify the case.")
+    previous = -1
+    address = 0
+    for r in regions:
+        # PT_NOTE and PT_NULL may occupy slots between load headers.
+        if (r.header <= previous or (r.header - first) % program.size or r.base < address
+                or r.size >= limit or r.base + r.size > limit or r.paddr >= limit
+                or r.length and (r.file < end or r.file + r.length > limit)):
+            raise ValueError("Inconsistent ELF segment coordinates. Verify the case.")
+        previous, address = r.header, r.base + r.size
+
+
 def page(db, offset=0, limit=PAGE):
     if not 0 <= offset < LIMIT or not 1 <= limit <= LIMIT:
         raise ValueError("Invalid memory map page.")
@@ -452,7 +488,7 @@ def page(db, offset=0, limit=PAGE):
     name = coverage.get("Layout")
     role = "Physical address" if name == "LiME v1" else "Virtual address"
     if (name not in ("LiME v1", "Mach-O core · arm64", "Mach-O core · x86_64",
-                     "ELF64 core · x86_64", "ELF64 core · AArch64",
+                     *ELF_LAYOUTS,
                      "Minidump · MemoryListStream", "Minidump · Memory64ListStream")
             or not isinstance(source, str) or coverage.get("Address role") != role
             or type(size) is not int or size <= 0 or type(coverage.get("Segments")) is not int
@@ -474,6 +510,8 @@ def page(db, offset=0, limit=PAGE):
         if key != i:
             raise ValueError("Incomplete segment inventory.")
         regions.append(_stored_range(raw, i, size, name, mach=mach))
+    if name in ELF_LAYOUTS:
+        _check_elf_map(regions, ELF_LAYOUTS[name], size)
     _disjoint((r.base, r.size) for r in regions)
     _disjoint((r.file, r.length) for r in regions if r.length)
     _validate_system_info(coverage, regions, size)
@@ -579,6 +617,8 @@ def lookup(db, *, address=None, file_offset=None, length=None):
     if not count or stop > 1 << 64:
         raise ValueError("Enter a positive byte count that stays within 64 bits.")
     result = page(db, limit=LIMIT)
+    if by_address and ELF_LAYOUTS.get(result["coverage"]["Layout"]) == 32 and stop > 1 << 32:
+        raise ValueError("ELF32 virtual addresses must stay within 0x0–0xffffffff.")
     segments = result.pop("segments")
     result.pop("offset")
     parts = list(_parts(segments, by_address, int(result["file_size"]), start, stop))

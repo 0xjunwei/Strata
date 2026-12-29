@@ -447,8 +447,10 @@ class WorkbenchLayout(unittest.TestCase):
         from strata import sample_tasks
 
         source = self.case_file.parent / "synthetic.core"
-        source.write_bytes(sample_tasks.elf())
-        for width in (340, 1366):
+        for width, bits, base in ((340, 64, 0xffff800000001000), (1366, 64, 0xffff800000001000),
+                                  (320, 32, 0xfffff000), (1366, 32, 0xfffff000)):
+            source.write_bytes(sample_tasks.elf32() if bits == 32 else sample_tasks.elf())
+            title = f"ELF{bits} {width}"
             with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
                 page.set_default_timeout(10000)
@@ -461,13 +463,13 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#inspect", "Enter")
                 page.wait_for_selector("#capturePanel")
                 page.press('input[name="memoryOS"][value="windows"]', "ArrowRight")
-                self.assertIn("ELF64 core", page.inner_text("#captureHelp"))
+                self.assertIn(f"ELF{bits} core", page.inner_text("#captureHelp"))
                 self.assertTrue(page.is_disabled("#runVol"))
-                page.fill("#name", "ELF "+str(width))
+                page.fill("#name", title)
                 page.press("#create", "Enter")
                 page.wait_for_selector("#view")
                 page.press("#view", "Enter")
-                page.locator("#caseTitle").filter(has_text="ELF "+str(width)).wait_for()
+                page.locator("#caseTitle").filter(has_text=title).wait_for()
                 self.navigate(page, "coverage")
                 page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
                 panel = page.locator(".memoryMap")
@@ -476,8 +478,13 @@ class WorkbenchLayout(unittest.TestCase):
                 field = panel.locator("input[name=byte]")
                 field.wait_for()
                 self.assertTrue(field.evaluate("e=>e===document.activeElement"))
-                for value, expected in (("0x400000", "Unbacked"), ("0x401000", "Outside declared ranges"),
-                                        ("0xffff800000001003", "File offset 4099")):
+                omitted = 0x8000 if bits == 32 else 0x400000
+                if bits == 32:
+                    field.fill("0x100000000")
+                    field.press("Enter")
+                    panel.locator("output").filter(has_text="ELF32 virtual addresses").wait_for()
+                for value, expected in ((hex(omitted), "Unbacked"), (hex(omitted + 4096), "Outside declared ranges"),
+                                        (hex(base + 3), "File offset 4099")):
                     field.fill(value)
                     field.press("Enter")
                     panel.locator("output").filter(has_text=expected).wait_for()
@@ -487,10 +494,10 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(panel.locator("output").text_content(), "")
                 field.fill("4105")
                 field.press("Enter")
-                panel.locator("output").filter(has_text="0xffff800000001009").wait_for()
+                panel.locator("output").filter(has_text=hex(base + 9)).wait_for()
                 queries = [url.split("?", 1)[-1] for url in urls if "memory-map?" in url]
                 self.assertIn("all=1", queries)
-                self.assertFalse(any("ffff800000001003" in query or "4105" in query for query in queries))
+                self.assertFalse(any(hex(base + 3) in query or "4105" in query or "0x100000000" in query for query in queries))
                 toggle.press("Enter")
                 self.assertTrue(field.is_hidden())
                 self.assertEqual(field.input_value(), "")
@@ -503,6 +510,7 @@ class WorkbenchLayout(unittest.TestCase):
                     ("macos", sample_tasks.core(), "0xffff80000000003e", "0x5", 1366),
                     ("macos", sample_tasks.core(0x01000007), "0x1fff", "0x3", 320),
                     ("linux", sample_tasks.elf(), "0xffff800000000ffe", "0x1100", 320),
+                    ("linux", sample_tasks.elf32(40), "0xffffeffe", "0x1002", 320),
                     ("windows", sample_tasks.minidump(), "255", "0x15", 1366)]
         for i, (system, raw, start, count, width) in enumerate(fixtures):
             src = self.case_file.parent / f"range{i}.mem"

@@ -477,3 +477,18 @@ test("Privacy settings separate the stored decision from a modification and esca
   assert.match(label,/&lt;service&gt;/);
   assert.doesNotMatch(label,/<service>/);
 });
+
+test("ELF32 lookup bounds apply to virtual addresses and preserve the final byte", () => {
+  const map={coverage:{Layout:"ELF32 core · ARM"}, file_size:"8192", segments:[
+    {segment:1, address_start:"0xfffff000", address_end:"0xffffffff", file_offset:"4096",
+      file_bytes:"4096", mapped_start:"0xfffff000", p_paddr:"0x0", permissions:"r--"}
+  ]};
+  const at=(start,count)=>page.memoryRange(map,"address",start,count);
+  assert.equal(at("0xfffff000","4096").parts[0].file_end,"8191");
+  assert.equal(at("4294967295","1").parts[0].file_offset,"8191");
+  assert.throws(()=>at("0xffffffff","2"),/ELF32 virtual addresses/);
+  assert.match(page.memoryByte(map,"address","4294967296"),/0xffffffff/);
+  assert.equal(page.memoryRange(map,"offset","4294967296","1").parts[0].status,"Outside capture");
+  map.coverage.Layout="ELF64 core · x86_64";
+  assert.equal(at("0xffffffff","2").parts[1].status,"Outside declared ranges");
+});

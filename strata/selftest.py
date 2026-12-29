@@ -180,6 +180,17 @@ def _task_exports(root):
                   and segment["initprot"] == hit["details"]["Mach-O initprot"] == "0x00000003"
                   and segment["maxprot"] == hit["details"]["Mach-O maxprot"] == "0x00000007",
                   "Mach-O initial and maximum protections")
+    source = root / "linux32.core"
+    source.write_bytes(sample_tasks.elf32(40))
+    dest = root / "elf32.sqlite"
+    case.build(source, dest, fmt="memory", memory_os="linux")
+    hit, = investigation.scan([dest], "memory-banner")["records"]
+    with closing(readonly(dest)) as db:
+        byte = case.memory_layout.lookup(db, file_offset="4099")
+        end = case.memory_layout.lookup(db, address="0xffffffff")
+    check(hit["details"]["Recorded address"] == byte["lookup"]["address"] == "0xfffff003"
+          and byte["segment"]["p_paddr"] == "0x13570000" and end["lookup"]["status"] == "Unbacked",
+          "ELF32 ARM address provenance and final virtual byte")
     source = root / "linux.core"
     source.write_bytes(sample_tasks.elf())
     dest = root / "elf.sqlite"
