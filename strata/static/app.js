@@ -9,7 +9,33 @@ function localCSVCell(value){
   return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;
 }
 
-function downloadLocal(name,format,text){
+async function downloadLocal(name,format,text,controls){
+  // Native navigation is restricted to the loopback app. A Blob URL would
+  // be cancelled by the Mac window, so let it present its own save sheet.
+  const native=window.webkit?.messageHandlers?.saveSelection;
+  if(native){
+    let status=controls.querySelector("[role=status]");
+    if(!status){
+      status=document.createElement("span");
+      status.setAttribute("role","status");
+      controls.append(status);
+    }
+    if(controls.getAttribute("aria-busy")==="true") return;
+    controls.setAttribute("aria-busy","true");
+    try{
+      if(new Blob([text]).size>16*1024*1024){
+        status.textContent="Selection exceeds 16 MiB. Choose a smaller selection.";
+        return;
+      }
+      const saved=await native.postMessage({name,format,text});
+      status.textContent=saved?"Selection saved.":"Save cancelled.";
+    }catch{
+      status.textContent="Could not save. Choose a new filename in a writable folder.";
+    }finally{
+      controls.removeAttribute("aria-busy");
+    }
+    return;
+  }
   const csv=format==="csv";
   const url=URL.createObjectURL(new Blob([text],{type:csv?"text/csv;charset=utf-8":"application/json"}));
   const link=document.createElement("a");

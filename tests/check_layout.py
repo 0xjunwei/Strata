@@ -143,6 +143,31 @@ class WorkbenchLayout(unittest.TestCase):
                 if width == 320:
                     page.click("#reset")
 
+    def check_native_export(self, button, name, fmt, payload):
+        # Exercise the Mac handler contract and compare bytes with the real
+        # browser download from the same selection. No native file paths in JS.
+        button.page.evaluate("""() => {
+            window.webkit={messageHandlers:{saveSelection:{postMessage:async body=>{
+              window.sent=body;
+              return true;
+            }}}};
+        }""")
+        try:
+            button.press("Enter")
+            status = button.locator("..").locator("[role=status]")
+            status.filter(has_text="Selection saved").wait_for()
+            self.assertEqual(button.page.evaluate("window.sent"),
+                             dict(name=name, format=fmt, text=payload.decode("utf-8")))
+            button.page.evaluate("()=>{window.webkit.messageHandlers.saveSelection.postMessage=async()=>false}")
+            button.press("Enter")
+            status.filter(has_text="Save cancelled").wait_for()
+            button.page.evaluate("()=>{window.webkit.messageHandlers.saveSelection.postMessage=async()=>{throw Error()}}")
+            button.press("Enter")
+            status.filter(has_text="Could not save").wait_for()
+            self.assertTrue(button.page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+        finally:
+            button.page.evaluate("delete window.webkit; delete window.sent")
+
     def test_combined_time_comparison(self):
         from tests.test_transcript_zones import FILENAME, ZONE, transitions
 
@@ -199,6 +224,7 @@ class WorkbenchLayout(unittest.TestCase):
                         panel.get_by_role("button", name="Export time comparison as "+fmt.upper()).press("Enter")
                     self.assertEqual(event.value.suggested_filename, "STRATA-time-comparison."+fmt)
                     payload = event.value.path().read_bytes()
+                    self.check_native_export(panel.locator('[data-format="'+fmt+'"]'), "time-comparison", fmt, payload)
                     for marker in (b"20250309015959", b"20250309030000", b"-1.000000000", ZONE.encode()):
                         self.assertIn(marker, payload)
                     self.assertNotIn(b"DO-NOT-RETAIN", payload)
@@ -441,6 +467,7 @@ class WorkbenchLayout(unittest.TestCase):
                         result.get_by_role("button", name="Export selected range as "+fmt.upper()).press("Enter")
                     self.assertEqual(event.value.suggested_filename, "STRATA-memory-range."+fmt)
                     payload = event.value.path().read_bytes()
+                    self.check_native_export(result.locator('[data-format="'+fmt+'"]'), "memory-range", fmt, payload)
                     self.assertNotIn(b"OMIT_", payload)
                     if fmt == "json":
                         self.assertEqual(json.loads(payload), expected)

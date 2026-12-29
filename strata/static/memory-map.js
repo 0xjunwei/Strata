@@ -140,9 +140,9 @@ function memoryRangeCSV(data){
   return "\ufeff"+lines.join("\r\n")+"\r\n";
 }
 
-function downloadMemoryRange(data,format){
+function downloadMemoryRange(data,format,controls){
   const csv=format==="csv", text=csv?memoryRangeCSV(data):JSON.stringify(data,null,2)+"\n";
-  downloadLocal("memory-range",format,text);
+  downloadLocal("memory-range",format,text,controls);
 }
 
 function showMemoryRange(panel,data,offset=0){
@@ -165,7 +165,7 @@ function showMemoryRange(panel,data,offset=0){
   panel.onclick=event=>{
     const b=event.target.closest("button");
     if(!b) return;
-    if(b.dataset.format) downloadMemoryRange(data,b.dataset.format);
+    if(b.dataset.format) downloadMemoryRange(data,b.dataset.format,b.parentElement);
     if(b.dataset.part!=null){
       showMemoryRange(panel,data,Number(b.dataset.part));
       panel.querySelector("[tabindex]").focus();

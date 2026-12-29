@@ -376,3 +376,41 @@ test("UTC pair downloads keep citations, omit targets and notes, and guard sprea
   }
   assert.ok(page.timeComparisonCSV(page.compareReadings(b,a)).includes(",-0.000000001,"));
 });
+
+test("Mac save forwards one bounded selection and never retries failures as downloads", async () => {
+  const messages=[],status={};
+  let busy=false,finish;
+  const controls={
+    querySelector(){return status;},
+    getAttribute(){return String(busy);},
+    setAttribute(){busy=true;},
+    removeAttribute(){busy=false;}
+  };
+  page.Blob=Blob;
+  page.window.webkit={messageHandlers:{saveSelection:{postMessage(body){
+    messages.push(body);
+    return new Promise(resolve=>{finish=resolve;});
+  }}}};
+  try{
+    const send=text=>page.downloadLocal("time-comparison","json",text,controls);
+    await send("Ω".repeat(8*1024*1024+1));
+    assert.match(status.textContent,/exceeds 16 MiB/);
+    assert.equal(messages.length,0);
+    const first=send("one");
+    await send("two");
+    assert.equal(messages.length,1);
+    assert.equal(messages[0].text,"one");
+    finish(true);
+    await first;
+    assert.equal(status.textContent,"Selection saved.");
+    assert.equal(busy,false);
+    page.window.webkit.messageHandlers.saveSelection.postMessage=()=>{throw Error("OMIT");};
+    await send("three");
+    assert.match(status.textContent,/Could not save/);
+    assert.doesNotMatch(status.textContent,/OMIT/);
+    assert.equal(busy,false);
+  }finally{
+    delete page.window.webkit;
+    delete page.Blob;
+  }
+});

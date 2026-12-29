@@ -40,7 +40,7 @@ def copy_sources(resources):
     files = [ROOT / s for s in ("LICENSE", "README.md", "requirements.txt", "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png", "docs/pids.png", "docs/visits.png", "docs/history-recovery.png", "docs/origins.png", "docs/related-streams.png", "docs/combined.png", "docs/links.png", "docs/firewall.png")]
     for folder, patterns in {
         "strata": ["*.py"], "strata/static": ["*.html", "*.css", "*.js", "*.svg"],
-        "macos": ["*.m", "*.sh", "*.py", "*.txt", "*.plist", "*.md"],
+        "macos": ["*.m", "*.h", "*.sh", "*.py", "*.txt", "*.plist", "*.md"],
         "tests": ["*.py"],
     }.items():
         for pattern in patterns:

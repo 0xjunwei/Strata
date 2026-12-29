@@ -20,7 +20,7 @@ PATTERNS = (
     "docs/workbench.png", "docs/relationships.png", "docs/registry.png", "docs/programs.png", "docs/tasks.png", "docs/log-coverage.png", "docs/clock.png", "docs/hosts.png", "docs/boots.png", "docs/sessions.png", "docs/pids.png", "docs/visits.png", "docs/history-recovery.png", "docs/origins.png", "docs/related-streams.png", "docs/combined.png", "docs/links.png", "docs/firewall.png",
     "LICENSE", "README.md", ".gitignore", "requirements.txt", ".github/workflows/release-checks.yml",
     "strata/*.py", "strata/static/*.svg", "strata/static/*.html", "strata/static/*.css", "strata/static/*.js",
-    "tests/*.py", "tests/*.test.js", "macos/*.m", "macos/*.py", "macos/*.plist", "macos/*.sh", "macos/*.md",
+    "tests/*.py", "tests/*.test.js", "macos/*.m", "macos/*.h", "macos/*.py", "macos/*.plist", "macos/*.sh", "macos/*.md",
     "macos/requirements-build.txt", "packaging/source.py", "packaging/linux/*.py",
     "packaging/linux/launcher.c", "packaging/linux/manifest.json", "packaging/linux/README.txt",
     "packaging/windows/*.py", "packaging/windows/launcher.c", "packaging/windows/STRATA.ico",
@@ -55,6 +55,9 @@ def check_archive(path, files):
                 if not name.endswith((".png", ".ico")):
                     wanted[name] = wanted[name].replace(b"\r\n", b"\n")
     if path.name.startswith("STRATA-macOS"):
+        for name, data in files.items():
+            if name.startswith("macos/") and name.endswith((".m", ".h")):
+                wanted[prefix + name] = data
         static = "STRATA.app/Contents/Resources/engine/_internal/"
         wanted.update({static + name: data for name, data in files.items() if name.startswith("strata/static/")})
 

@@ -87,7 +87,8 @@ function timeComparisonPanel(panel,container){
       if(!b) return;
       const format=b.dataset.format;
       if(format && result){
-        downloadLocal("time-comparison",format,format==="csv"?timeComparisonCSV(result):JSON.stringify(result,null,2)+"\n");
+        const text=format==="csv"?timeComparisonCSV(result):JSON.stringify(result,null,2)+"\n";
+        downloadLocal("time-comparison",format,text,b.parentElement);
         return;
       }
       if(b.hasAttribute("data-swap")) readings.reverse();
