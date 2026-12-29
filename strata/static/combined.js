@@ -273,7 +273,7 @@
     try{
       const fields=JSON.parse(r.details);
       return '<span class="mergeContext">'+[fields.Computer,"Event "+fields["Event ID"],
-        "Record "+exactRecordId(fields,r.locator),...networkLabels(fields),...processRoleLabels(fields,r.path),
+        "Record "+exactRecordId(fields,r.locator),...networkLabels(fields),...profileEventLabels(fields),...processRoleLabels(fields,r.path),
         ...serviceLabels(fields),...defenderLabels(fields),logonLabel(fields),...logonContext(fields),
         ...schedulerLabels(fields),...rdpLabels(fields,r.path)].filter(Boolean).map(brief).join(" · ")+'</span>';
     }catch{return "";}

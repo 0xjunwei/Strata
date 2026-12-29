@@ -84,7 +84,8 @@ def _record(row, args):
         result.update({k: row[k] for k in ("sha256", "locator")})
     result["entity"] = row["entity"] if re.fullmatch(r"ntfs:\d+:\d+", row["entity"]) else "path only"
     result["path"] = (row["historical_path"] or row["path"]) if args.get("paths") is True else row["name"]
-    if row["kind"] == case.network_profiles.KIND:
+    if row["kind"] == case.network_profiles.KIND or (
+            row["kind"] == case.EVENTS and row["action"] in case.network_profiles.EVENTS.values()):
         # A profile label can contain a personal or location name. A paths
         # toggle must not reveal it. Citations remain separately opt-in.
         result.update(path="[network profile]", entity="source observation")

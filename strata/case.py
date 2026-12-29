@@ -668,6 +668,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = (host or "Browser visit")[:255]
             title = meta.get("Title", "")
             path = name + (" · " + title[:300] if title else "")
+        elif kind == EVENTS and meta.get("Category") == network_profiles.FAMILY:
+            name = path  # A recorded profile label may itself contain slashes.
         elif kind in (unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND):
             name = path  # A display label can contain slashes. It is not a path.
         else:
@@ -678,7 +680,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             for label in ("Logon", "RDP", "Network", "Task", "Defender", "Directory"):
                 if omitted := meta.get(label + " fields omitted"):
                     warn(f"{locator} · ambiguous {label} fields omitted · {omitted}")
-            entity = "event:" + meta["Category"] + ":" + observables.windows_key(path)
+            # Repeated profile names cannot group connections across sources.
+            entity = (f"artifact:{sid}:{count}" if meta["Category"] == network_profiles.FAMILY else
+                      "event:" + meta["Category"] + ":" + observables.windows_key(path))
         elif kind in unix_artifacts.DISKS:
             prefix = "apfs" if kind == apfs.KIND else "ext4"
             entity = f"{prefix}:{sid}:{identity}"

@@ -153,6 +153,22 @@ def _network_profiles(output):
               and "OMIT_TOKEN" not in row["details"], "NetworkList local profile clocks")
 
 
+def _profile_events(root):
+    from . import sample_evtx, sample_registry
+
+    folder = root / "profile-events"
+    folder.mkdir()
+    (folder / "SOFTWARE").write_bytes(sample_registry.network_profiles())
+    (folder / "profiles.evtx").write_bytes(sample_evtx.network_profile_events())
+    path = root / "profiles.sqlite"
+    case.build(folder, path)
+    records = investigation.scan([path], "network-profiles")["records"]
+    events = [r for r in records if r["kind"] == case.EVENTS]
+    check(len(records) == 3 and len(events) == 2 and all(
+        r["time"] and "Same GUID in this case" in r["details"]["Registry lead"] for r in events)
+        and "OMIT_TOKEN" not in str(records), "NetworkProfile UTC events and same-case Registry leads")
+
+
 def _task_exports(root):
     from . import sample_tasks
     paths = []
@@ -259,6 +275,7 @@ def run():
                   and pf["event"]["Decoded slot offset"] == 128 and pf["event"]["Decoded run count offset"] == 200,
                   "Prefetch run slot clock and offsets")
         _network_profiles(out)
+        _profile_events(root)
         versions = investigation.scan([out], "releases", "26100")["records"]
         check(len(versions) == 1 and versions[0]["time"] is None and versions[0]["details"]["UBR"] == 1234
               and versions[0]["locator"] == case.registry_version.KEY, "Windows SOFTWARE version declaration")

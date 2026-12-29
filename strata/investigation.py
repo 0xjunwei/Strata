@@ -115,6 +115,8 @@ def _stages(kind, action, data, roles):
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
     if mode == "network-profiles" or kind == case.network_profiles.KIND:
+        if mode == "network-profiles" and kind == case.EVENTS:
+            return case.network_profiles.event_match(action, row[6], path, data, key)
         if mode == "network-profiles" and kind == case.network_profiles.KIND:
             return case.network_profiles.match(action, row[5], row[6], path, data, key)
         return {}
@@ -239,6 +241,8 @@ def _record(index, row, data, roles, mode):
     if time is not None and not instants.canonical(time):
         raise ValueError("Noncanonical case time. Check the original record before combining cases.")
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
+    if mode == "network-profiles" and kind == case.EVENTS:
+        details = {k: str(v) for k, v in report.event_citation(kind, data).items()}
     if kind == case.network_profiles.KIND:
         details = case.network_profiles.fields(data)
         details.update(report.hive_fields(data, "SOFTWARE"))
@@ -496,7 +500,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode in ("ext4", "apfs"):
         limits = (case.apfs if mode == "apfs" else case.ext4).SCOPE + " UTC bounds exclude unresolved clocks."
     if mode == "network-profiles":
-        limits = "Clear UTC bounds to include profiles. " + case.network_profiles.CONTEXT
+        case.network_profiles.annotate(results)
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
+        limits = ("Clear UTC bounds to include Registry snapshots. GUID leads use only the filtered rows in one case. "
+                  "Check source computers independently. Events cannot establish Internet access or session duration. "
+                  + case.network_profiles.CONTEXT)
     if mode == "releases":
         limits = ("Clear UTC bounds to see undated version declarations. Compare each file separately. "
                   "Windows labels can be stale. Check build values independently. Key timestamps cannot date installation. "

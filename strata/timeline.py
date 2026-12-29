@@ -42,6 +42,7 @@ ACTIONS = {
                    "Shortcut icon reference", "RecentDocs reference"),
     "snapshot": ("File record snapshot",),
     "network-profiles": (case.network_profiles.ACTION,),
+    "profile-events": tuple(case.network_profiles.EVENTS.values()),
     "registry": ("Run entry", "RunOnce entry", "Profile mapping", "Service configuration snapshot"),
     "tasks": ("Scheduled task definition", "TaskCache tree entry", "TaskCache task entry",
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
@@ -49,7 +50,7 @@ ACTIONS = {
 _ACTIVITY_SOURCES = {"apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
                      "privacy": case.unix_artifacts.PRIVACY,
                      "uploaded": case.transfers.KIND, "transcript": case.TRANSCRIPTS,
-                     "network-profiles": case.network_profiles.KIND}
+                     "network-profiles": case.network_profiles.KIND, "profile-events": case.EVENTS}
 STATUSES = ("snapshot", "reconstructed", "partial", "unresolved")
 USER_FIELDS = ("SubjectUserName", "TargetUserName", "AccountName", "User", "UserName", "ParentUser",
                "MemberName", "ServiceAccount", "TargetAccount", "SubjectUserSid", "TargetUserSid",

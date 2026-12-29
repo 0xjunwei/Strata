@@ -483,6 +483,12 @@ function prefetchLabels(data){
     data["FILETIME status"]!=="Recorded UTC" && data["FILETIME status"],
     data["Run count"]!=null && "Recorded count "+data["Run count"]].filter(Boolean).map(esc);
 }
+function profileEventLabels(data){
+  if(data.Category!=="Network profile") return [];
+  return [data["Profile GUID"] && "GUID "+data["Profile GUID"],
+    data["Category code"]!=null && "Category code "+data["Category code"],
+    data["Profile fields omitted"] && "Omitted · "+data["Profile fields omitted"]].filter(Boolean);
+}
 function networkProfileLabels(data){
   return [["DateCreated","Created"],["DateLastConnected","Last connected"]].map(([key,label])=>{
     const status=data[key+" status"];
@@ -548,7 +554,7 @@ function eventLabel(e, related) {
     context.push(...networkLabels(a).map(esc),...processRoleLabels(a,e.path).map(esc),...serviceLabels(a).map(esc));
     const rdp=rdpServerCode(a);
     context.push(...logonContext(a).map(esc),...rdpLabels(a,e.path).map(esc));
-    if((isLogon || rdp || a.Category==="Task" || sysmonNetwork(a) || sysmonPair(a)) && a.Computer) context.push("Host "+esc(a.Computer));
+    if((isLogon || rdp || a.Category==="Task" || a.Category==="Network profile" || sysmonNetwork(a) || sysmonPair(a)) && a.Computer) context.push("Host "+esc(a.Computer));
     context.push("Event "+esc(a["Event ID"])+" · Record "+esc(exactRecordId(a,e.locator)));
     const user=isLogon ? a.TargetUserName : a.TargetUserName||a.User||a.SubjectUserName||a.AccountName;
     const ip=a.IpAddress||a.SourceIp||a.Address||a.ClientAddress;
@@ -556,6 +562,7 @@ function eventLabel(e, related) {
     if(ip && !rdp && !isLogon && !sysmonNetwork(a)) context.push(esc(ip));
     if(!logon && a.LogonType!=null) context.push("Logon type "+esc(a.LogonType));
     if(a.DestinationIp && !sysmonNetwork(a)) context.push("Destination "+esc(networkEndpoint(a.DestinationIp,a.DestinationPort)));
+    context.push(...profileEventLabels(a).map(esc));
     if(a.Category==="Task") context.push(...schedulerLabels(a).map(esc));
     if(a.Category==="Process" && a["Event ID"]===4688 && a.NewProcessId) context.push("New PID "+esc(a.NewProcessId));
     if(a.Category==="PowerShell" && a.Execution_ProcessID) context.push("Writer PID "+esc(a.Execution_ProcessID));
@@ -799,6 +806,11 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["Failure details",["Status","SubStatus","AuthenticationPackageName","Logon fields omitted"]],
                  ["Requesting subject",["SubjectUserName","SubjectDomainName","SubjectUserSid","SubjectLogonId"]],
                  ["Unsupported session fields",["TargetLogonId","TargetLinkedLogonId","LogonId"]]);
+  }
+  if(row.kind==="Windows events" && data.Category==="Network profile"){
+    hint="UTC comes from the event log. Compare the GUID with local Registry snapshots. This event alone cannot establish Internet access, a user or a session duration.";
+    special.push(["Recorded network profile",["Network name","Profile GUID","Category code","Type code",
+                  "State code","Profile fields omitted"]]);
   }
   if(row.kind==="Windows events" && data.Category==="Service"){
     hint="Compare the reported service name and display label separately. Configuration, state or a failed request alone cannot identify a process or prove persistence.";
@@ -1049,7 +1061,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   else if(e.kind==="Task definitions")
     program=Array.isArray(details.Executables) && details.Executables.length===1?details.Executables[0]:null;
   else if(e.kind==="Registry TaskCache" || e.kind==="Browser visits" || e.kind==="macOS Safari history" ||
-          details.Category==="Task") program=null;
+          details.Category==="Task" || details.Category==="Network profile") program=null;
   else if(e.kind==="Registry services" || e.kind==="Registry startup")
     program=details["Image path"] || details["Service DLL"];
   else if(!["Prefetch","PCA launches","UserAssist","BAM/DAM","Amcache"].includes(e.kind) &&

@@ -18,7 +18,7 @@ function investigationPanel(cases){
     ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)"],
     ["hostnames","Configured names · Windows, Linux and macOS","Exact configured name, including case (optional)"],
     ["network","Network · connections and DNS","IP or process name (optional)"],
-    ["network-profiles","Windows · network profiles","Exact profile name or {GUID} (optional)"],
+    ["network-profiles","Windows · network profiles","Exact profile name or GUID (optional)"],
     ["transfers","Transfers · client and usage","Client file or program name (optional)"],
     ["directory","Directory · all activity","Host, account, SID, group or DN (optional)"],
     ["directory-changes","Directory · changes","Host, account, SID, group or DN (optional)"],
@@ -118,6 +118,8 @@ function investigationPanel(cases){
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
       d["Name role"]?[d["Name role"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
+      result.mode==="network-profiles" && r.kind==="Windows events"?
+      [...profileEventLabels(d),d["Registry lead"],d["Label comparison"]]:
       r.kind==="Windows network profiles"?[...networkProfileLabels(d),d["Registry view"],d["Hive comparison"]]:
       release?versionLabels(r.kind,d):
       r.kind==="Linux lastlog2"?lastlog2Labels(d):

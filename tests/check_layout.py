@@ -1180,6 +1180,76 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertNotIn("OMIT_TOKEN", page.locator("body").inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_network_profile_events(self):
+        from strata import sample_evtx, sample_registry
+
+        folder = self.case_file.parent / "profile-events"
+        folder.mkdir()
+        (folder / "SOFTWARE").write_bytes(sample_registry.network_profiles())
+        (folder / "profiles.evtx").write_bytes(sample_evtx.network_profile_events())
+        dest = folder.with_suffix(".sqlite")
+        case.build(folder, dest, title="Profile review")
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+
+                def select_events(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    for key in ("w", "ArrowDown", "Enter"):
+                        page.keyboard.press(key)
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "profile-events")
+
+                select_events("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=profile-events"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 2)
+                for value in ("Example / <Guest>", "Category code 0", "Host demo.invalid", "GUID", "Event 10000"):
+                    self.assertIn(value, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.press("Enter")
+                dialog = page.locator("#record[open]")
+                dialog.wait_for()
+                for value in ("Recorded network profile", "Profile GUID", "State code", "Internet access", "EVTX record 301"):
+                    self.assertIn(value, dialog.inner_text())
+                self.assertNotIn("OMIT_TOKEN", dialog.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(dialog.locator("#programPivot").is_hidden())
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                for key in ("n", "ArrowDown", "Enter"):
+                    page.keyboard.press(key)
+                self.assertEqual(page.input_value("#traceMode"), "network-profiles")
+                page.fill("#traceValue", sample_registry.NETWORK_KEY.split("{")[-1][:-1])
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.first.wait_for()
+                self.assertEqual(hits.count(), 3)
+                self.assertIn("Same GUID in this case · R", hits.first.inner_text())
+                self.assertIn("Recorded names differ", hits.first.inner_text())
+                hits.first.locator("summary").press("Enter")
+                self.assertIn("EVTX record 301", hits.first.inner_text())
+                self.assertTrue(hits.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                select_events("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                matches = page.locator("#combinedRows details")
+                matches.first.wait_for()
+                self.assertEqual(matches.count(), 2)
+                self.assertIn("Category code 0", matches.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                with page.expect_download() as download:
+                    page.press("#combinedJson", "Enter")
+                report = json.loads(download.value.path().read_bytes())
+                self.assertEqual([r["details"]["Event ID"] for r in report["records"]], [10000, 10001])
+
     def test_network_profile_review(self):
         for width in (320, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:

@@ -177,6 +177,12 @@ def event_citation(kind, details):
                 fields["Service interpretation"] = "The display name alone cannot establish a service key or process."
             elif code == 7040:
                 fields["Service interpretation"] = "A change in start type cannot establish that the service ran."
+    if details.get("Category") == "Network profile":
+        from .network_profiles import event_fields
+
+        if profile := event_fields(details):
+            fields.update(profile)
+            fields["Profile interpretation"] = "Check the GUID against this host’s Registry. Internet access and session duration remain unverified."
     if details.get("Category") == "Task":
         from .tasks import scheduler_citation
 

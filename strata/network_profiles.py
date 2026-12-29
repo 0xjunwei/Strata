@@ -1,4 +1,4 @@
-"""Bounded, offline NetworkList profile declarations from a Windows SOFTWARE hive."""
+"""Offline NetworkList profile declarations and NetworkProfile event comparisons."""
 from datetime import datetime
 import re
 import struct
@@ -8,6 +8,12 @@ from dissect.regf.regf import KEY, REG_BINARY, REG_DWORD
 from .registry_common import MALFORMED, key_time_fields, literal_sz, open_hive, selected_entries
 
 KIND = "Windows network profiles"
+PROVIDER = "microsoft-windows-networkprofile"
+CHANNEL = PROVIDER + "/operational"
+FAMILY = "Network profile"
+EVENTS = {10000: "Network profile connected", 10001: "Network profile disconnected"}
+EVENT_FIELDS = {"Name": "Network name", "Guid": "Profile GUID", "Category": "Category code",
+                "Type": "Type code", "State": "State code"}
 ACTION = "Network profile recorded"
 KEY_PATH = r"Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles"
 GUID = re.compile(r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}")
@@ -153,14 +159,99 @@ def match(action, time, locator, path, data, key):
         return {}
     if name is not None and (not isinstance(name, str) or not name.strip() or len(name) > 256 or not name.isprintable()):
         return {}
+    return _roles(action, name, guid, key)
+
+
+def guid_key(value):
+    """Compare intact dashed GUIDs. Empty and sentinel identifiers cannot link records."""
+    if not isinstance(value, str):
+        return None
+    if len(value) == 36:
+        value = "{" + value + "}"
+    if GUID.fullmatch(value) and value.lower() not in ("{00000000-0000-0000-0000-000000000000}",
+                                                      "{ffffffff-ffff-ffff-ffff-ffffffffffff}"):
+        return value.lower()
+
+
+def _roles(action, name, guid, key):
     if not key:
         return {"Observation": action}
     found = {}
     if key == name:
-        found["ProfileName"] = name
-    if key.isascii() and key.lower() == guid.lower():
+        found["ProfileName" if action == ACTION else "Network name"] = name
+    if (identifier := guid_key(guid)) and guid_key(key) == identifier:
         found["Profile GUID"] = guid
     return found
+
+
+def event_target(code, data):
+    return data.get("Network name") or data.get("Profile GUID") or f"Network profile event {code}"
+
+
+def event_fields(data):
+    """Validate projected profile fields again before citing a saved case."""
+    from .evtx import _unsigned_id
+
+    code, record = data.get("Event ID"), data.get("Record ID")
+    provider, channel = data.get("Provider"), data.get("Channel")
+    name, guid = data.get("Network name"), data.get("Profile GUID")
+    if (type(code) is not int or code not in EVENTS or data.get("Category") != FAMILY
+            or type(record) is not int or not 0 < record < 2**64
+            or not isinstance(provider, str) or not provider.isascii() or provider.lower() != PROVIDER
+            or not isinstance(channel, str) or not channel.isascii() or channel.lower() != CHANNEL
+            or (guid is not None and not guid_key(guid))
+            or (name is not None and (not isinstance(name, str) or not name.strip()
+                                      or not name.isprintable() or len(name) > 256))):
+        return {}
+    omitted = data.get("Profile fields omitted", "")
+    if not isinstance(omitted, str) or len(omitted) > 64:
+        return {}
+    missing = omitted.split(", ") if omitted else []
+    if any(k not in EVENT_FIELDS or EVENT_FIELDS[k] in data for k in missing):
+        return {}
+    fields = {"Record ID": record, "Category": FAMILY}
+    for role, label in EVENT_FIELDS.items():
+        if data.get(label) is not None and (role in ("Name", "Guid") or _unsigned_id(data[label], 32)):
+            fields[label] = data[label]
+    if missing:
+        fields["Profile fields omitted"] = ", ".join(sorted(set(missing)))
+    return fields
+
+
+def event_match(action, locator, path, data, key):
+    if not event_fields(data):
+        return {}
+    code, record = data["Event ID"], data["Record ID"]
+    if (EVENTS[code] != action or locator != f"EVTX record {record} · event {code}"
+            or path != event_target(code, data)):
+        return {}
+    return _roles(action, data.get("Network name"), data.get("Profile GUID"), key)
+
+
+def annotate(records):
+    """Only cite a unique Registry snapshot within the same filtered case."""
+    by_guid = {}
+    for r in records:
+        if r["kind"] == KIND and (guid := guid_key(r["details"].get("Profile GUID"))):
+            by_guid.setdefault((r["case_index"], guid), []).append(r)
+    for r in records:
+        if r["kind"] == KIND:
+            continue
+        details = r["details"]
+        guid = guid_key(details.get("Profile GUID"))
+        matches = by_guid.get((r["case_index"], guid), [])
+        if not guid:
+            details["Registry lead"] = "No usable profile GUID"
+        elif not matches:
+            details["Registry lead"] = "No matching Registry GUID in this case selection"
+        elif len(matches) > 1:
+            details["Registry lead"] = "Multiple Registry matches in this case · no row selected"
+        else:
+            profile, = matches
+            details["Registry lead"] = f"Same GUID in this case · R{profile['id']}"
+            name, label = details.get("Network name"), profile["details"].get("ProfileName")
+            if name and label and name != label:
+                details["Label comparison"] = "Recorded names differ"
 
 
 def fields(data):

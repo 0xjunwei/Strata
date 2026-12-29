@@ -136,3 +136,19 @@ def generate(entries=DEMO, *, scheduler=False, provider="Microsoft-Windows-Secur
                              128, last, offset, crc32(chunk[512:offset]))
     struct.pack_into("<I", chunk, 124, crc32(chunk[:120] + chunk[128:512]))
     return bytes(header + chunk)
+
+
+def network_profile_events():
+    """Synthetic profile transitions with both typed and string GUIDs."""
+    from uuid import UUID
+    from .sample_registry import NETWORK_KEY
+
+    guid = UUID(NETWORK_KEY.rsplit("\\", 1)[1])
+    common = [("Category", uint32(0)), ("Type", uint32(6)), ("State", uint32(1)),
+              ("Description", "OMIT_TOKEN"), ("CommandLine", "OMIT_TOKEN")]
+    return generate([
+        (301, 10000, [("Name", "Example / <Guest>"), ("Guid", _Substitution(0x0f, guid.bytes_le)), *common],
+         "2025-11-02T05:30:00.1234567Z"),
+        (302, 10001, [("Name", "Example / Guest"), ("Guid", str(guid)), *common],
+         "2025-11-02T06:30:00.1234567Z"),
+    ], provider="Microsoft-Windows-NetworkProfile", channel="Microsoft-Windows-NetworkProfile/Operational")

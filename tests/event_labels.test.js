@@ -524,3 +524,14 @@ test("Prefetch separates retained slots from recorded counts and keeps untrusted
   assert.match(labels,/&lt;untrusted&gt;/);
   assert.doesNotMatch(labels,/<untrusted>/);
 });
+
+test("profile event labels escape stored text and retain code zero and exact record IDs", () => {
+  const details={"Event ID":10000, "Record ID":Number("9007199254740993"), Computer:"<host>", Category:"Network profile",
+    "Profile GUID":"<bad>", "Category code":0, "Profile fields omitted":"Name"};
+  const html=page.eventLabel({kind:"Windows events", action:"Network profile connected", path:"Example",
+    locator:"EVTX record 9007199254740993 · event 10000", details:JSON.stringify(details)});
+  for(const value of ["Host &lt;host&gt;","GUID &lt;bad&gt;","Category code 0","Omitted · Name","Record 9007199254740993"])
+    assert.ok(html.includes(value),value);
+  assert.doesNotMatch(html,/<host>|<bad>/);
+  assert.equal(page.profileEventLabels({...details, Category:"Service"}).length,0);
+});
