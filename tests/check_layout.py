@@ -3,6 +3,7 @@ from contextlib import closing
 import csv
 import io
 import json
+import os
 from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
@@ -45,7 +46,8 @@ class WorkbenchLayout(unittest.TestCase):
         self.url = base + app.register(root / "case.sqlite")
         driver = sync_playwright().start()
         self.addCleanup(driver.stop)
-        self.browser = driver.chromium.launch(executable_path=which("chromium"))
+        executable = None if os.environ.get("STRATA_PLAYWRIGHT_CHROMIUM") == "1" else which("chromium")
+        self.browser = driver.chromium.launch(executable_path=executable)
         self.addCleanup(self.browser.close)
 
     def navigate(self, page, tab):
