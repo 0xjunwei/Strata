@@ -231,6 +231,12 @@
     return esc(value);
   }
   function eventLabel(r){
+    if(r.kind==="RecentDocs"){
+      try{
+        const labels=recentDocsLabels(JSON.parse(r.details));
+        return labels.length?'<span class="mergeContext">'+labels.join(" · ")+'</span>':"";
+      }catch{return "";}
+    }
     if(r.kind==="Linux lastlog2"){
       try{return '<span class="mergeContext">'+lastlog2Labels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
       catch{return "";}

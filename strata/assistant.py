@@ -149,6 +149,19 @@ def _record(row, args):
                     *case.memory.UNIX_FIELDS, "Offset (V)", "Offset", "Time basis", "Created (UTC)", "Creation time status")
                 result["details"] = {k: v for k, v in case.memory.citation(data).items() if k in allowed}
         return result
+    if row["kind"] == "RecentDocs":
+        # A basename alone can disclose document content. Replay comparisons
+        # can also contain a previous target, even when paths are disabled.
+        if args.get("paths") is not True:
+            result["path"] = "[RecentDocs]"
+        if args.get("details") is True:
+            result.update({k: row[k] for k in ("locator", "sha256")})
+            data = review.unique_metadata(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                result["details"] = {key: value for key, value in data.items()
+                                     if key in ("MRU position", "MRU slots", "MRUListEx byte offset",
+                                                "MRU missing values") and type(value) is int and 0 <= value <= 4096}
+        return result
     if row["kind"] == case.TRANSCRIPTS:
         # Usernames can appear in both source paths and the transcript header.
         result.update(path="[PowerShell transcript]", entity="transcript marker")

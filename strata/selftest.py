@@ -405,6 +405,10 @@ def run():
             events = case.history(db, item["id"])
             check(events[0]["historical_path"] == r"\Planning\Budget draft.xlsx", "historical name")
             check(events[4]["historical_path"] == r"\Finance\Budget Q1.xlsx", "directory rename")
+            recent, = timeline.page(db, {"kind": "RecentDocs", "activity": "references"})["records"]
+            order = json.loads(recent["details"])
+            check(recent["time"] is None and order["MRU position"] == 1 and order["MRUListEx byte offset"] == 0,
+                  "RecentDocs relative order and undated reference")
             filters = {"activity": "rename"}
             check(timeline.page(db, filters)["total"] == 4, "timeline")
             services = timeline.page(db, {"kind": case.SERVICES, "registry_filter": "Automatic",

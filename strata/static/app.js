@@ -447,6 +447,17 @@ function srumContext(raw,action){
     parts.push("User SID "+esc(data.UserID));
   return parts;
 }
+function recentDocsLabels(data){
+  const status=data["MRU order"], pos=data["MRU position"], count=data["MRU slots"];
+  if(!status) return [];
+  const labels=[esc(data["RecentDocs list"] || "RecentDocs")];
+  if(status==="Listed" && Number.isInteger(pos) && Number.isInteger(count) &&
+     pos>=1 && pos<=count && count<=1024 && data["MRUListEx byte offset"]===4*(pos-1))
+    labels.push("MRU "+pos+" of "+count);
+  else labels.push(status==="Not listed"?"Outside MRU list":"Order unavailable");
+  if(data["MRU missing values"]) labels.push("Missing references");
+  return labels;
+}
 function browserExportWarning(filters){
   if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Main database only.";
   if(filters.kind==="macOS Safari downloads") return " Safari hosts and destination names can be sensitive.";
@@ -606,9 +617,12 @@ function eventLabel(e, related) {
   if(e.kind==="SRUM network usage") context.push(...srumContext(e.details,e.action));
   if(e.entity?.startsWith("registry:") || e.kind==="RecentDocs" || e.kind==="UserAssist"){
     const a=JSON.parse(e.details);
+    if(e.kind==="RecentDocs") context.push(...recentDocsLabels(a));
     if(a["Registry view"]) context.push(esc(a["Registry view"]));
     if(a["Hive comparison"]) context.push(esc(a["Hive comparison"]));
-    for(const key of ["Value name","Scope","Service name","Start mode","Profile SID","Manager","User SID","Target type","Publisher"]){
+    if(e.kind==="RecentDocs"){
+      if(a["Value name"]) context.push("Value "+esc(a["Value name"]));
+    }else for(const key of ["Value name","Scope","Service name","Start mode","Profile SID","Manager","User SID","Target type","Publisher"]){
       if(a[key] && a[key]!==e.path) context.push(esc(a[key]));
     }
   }
@@ -800,6 +814,12 @@ function evidenceDetails(container, row, data, caseLabel) {
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
   const special=[];
+  if(row.kind==="RecentDocs" && data["MRU order"]){
+    hint="Position 1 is most recent within this key. The shared key time cannot date a reference or prove a file was opened.";
+    special.push(["RecentDocs order",["RecentDocs list","Value name","MRU order","MRU position","MRU slots",
+      "MRU missing values","MRUListEx value","MRUListEx byte offset","Key last write (shared)",
+      "Key last write FILETIME","Key last write FILETIME status"]]);
+  }
   if(row.kind==="macOS Safari downloads"){
     special.push(["Download entry",["Download index","Web host","Scheme","Host status","Destination name",
                   "Progress bytes","Expected bytes"]],

@@ -8,6 +8,7 @@ from itertools import chain
 from dissect.ntfs.exceptions import Error as NtfsError
 from dissect.ntfs.mft import MftRecord
 from dissect.ntfs.util import segment_reference
+from dissect.regf.exceptions import Error as RegfError
 from dissect.regf.regf import RegistryHive, RegistryKeyNotFoundError
 
 from . import zone_ntfs
@@ -237,6 +238,69 @@ def target_name(path):
     return name
 
 
+_MRU_SLOTS = 1024
+
+
+def _recent_values(values):
+    # KeyValue caches its payload on first access. Release each descriptor
+    # before loading the next, including when falling back to hive order.
+    values.reverse()
+    while values:
+        yield values.pop()
+
+
+def _recent_order(key, path, warn):
+    """Join by exact value name within this key. Never compress a missing slot."""
+    values = iter(key.values())
+    pending = []
+    orders = []
+    names = set()
+    duplicate = False
+    budget = 65536
+    for value in values:
+        budget -= len(value.name)
+        if len(pending) == 2048 or budget < 0:
+            warn(f"{path} · MRUListEx lookup limit reached")
+            return chain(_recent_values(pending), (value,), values), {}, {"MRU order": "Lookup limit reached"}
+        pending.append(value)
+        if value.name.lower() == "mrulistex":
+            orders.append(value)
+        elif value.name.isdecimal():
+            duplicate |= value.name in names
+            names.add(value.name)
+    if not orders:
+        return _recent_values(pending), {}, {"MRU order": "No MRUListEx"}
+
+    def invalid(reason):
+        warn(f"{path} · MRUListEx · {reason}")
+        return _recent_values(pending), {}, {"MRU order": reason}
+
+    if len(orders) != 1 or duplicate:
+        return invalid("Ambiguous value names")
+    order, = orders
+    if order.type != 3 or not 4 <= order.size <= 4 * (_MRU_SLOTS + 1) or order.size % 4:
+        return invalid("Unsupported type or length")
+    try:
+        raw = order.data
+    except (RegfError, EOFError, struct.error, ValueError, OverflowError):
+        return invalid("Unreadable list")
+    if len(raw) != order.size:
+        return invalid("Truncated list")
+    *slots, end = struct.unpack(f"<{len(raw) // 4}I", raw)
+    if end != 0xffffffff or 0xffffffff in slots:
+        return invalid("Invalid terminator")
+    positions = {str(number): i for i, number in enumerate(slots, 1)}
+    if len(positions) != len(slots):
+        return invalid("Duplicate slots")
+    info = {"MRUListEx value": order.name, "MRU slots": len(slots)}
+    missing = len(positions.keys() - names)
+    if missing:
+        info["MRU missing values"] = missing
+        warn(f"{path} · MRUListEx references {missing} missing value(s)")
+    pending.sort(key=lambda v: positions.get(v.name, len(slots) + 1))
+    return _recent_values(pending), positions, info
+
+
 def recent(f, emit, warn):
     if f.read(4) != b"regf":
         raise ValueError("Expected a REGF hive")
@@ -256,12 +320,23 @@ def recent(f, emit, warn):
         ticks = key.cell.LastWriteTime & ((1 << 64) - 1)
         clock = {"Key last write FILETIME": str(ticks)}
         clock["Key last write (shared)"] = _filetime(ticks, clock, warn, path, "Key last write")
-        for value in key.values():
+        values, positions, info = _recent_order(key, path, warn)
+        info["RecentDocs list"] = "RecentDocs" + path[len(RECENT):]
+        for value in values:
+            if value.name in positions and value.type != 3:
+                warn(f"Unsupported RecentDocs type in {path} / {value.name}")
             if value.name.isdecimal() and value.type == 3:
                 if value.size > 1024 * 1024:
                     warn(f"Oversized RecentDocs value in {path} / {value.name}")
                     continue
-                data = value.data
+                try:
+                    data = value.data
+                except (RegfError, EOFError, struct.error, ValueError, OverflowError):
+                    warn(f"Unreadable RecentDocs value in {path} / {value.name}")
+                    continue
+                if len(data) != value.size:
+                    warn(f"Truncated RecentDocs value in {path} / {value.name}")
+                    continue
                 stop = next((i for i in range(0, len(data)-1, 2) if data[i:i+2] == b"\0\0"), None)
                 if not stop:
                     warn(f"Invalid RecentDocs string in {path} / {value.name}")
@@ -274,5 +349,10 @@ def recent(f, emit, warn):
                 if not target_name(target):
                     warn(f"Invalid RecentDocs target in {path} / {value.name}")
                     continue
-                emit(target, "RecentDocs reference", path + " / " + value.name,
-                     clock.copy())
+                details = {**clock, **info, "Value name": value.name}
+                if position := positions.get(value.name):
+                    details.update({"MRU order": "Listed", "MRU position": position,
+                                    "MRUListEx byte offset": (position - 1) * 4})
+                else:
+                    details.setdefault("MRU order", "Not listed")
+                emit(target, "RecentDocs reference", path + " / " + value.name, details)

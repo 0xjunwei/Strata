@@ -152,7 +152,7 @@ def ntuser(filename="Budget Q1.xlsx"):
     pack_into("<I", activity, 4, 1)
     pack_into("<Q", activity, 60, _time(9, 10, 0))
     return hive({
-        RECENT: {"0": (filename + "\0").encode("utf-16-le")},
+        RECENT: {"MRUListEx": pack("<II", 0, 0xffffffff), "0": (filename + "\0").encode("utf-16-le")},
         COUNT: {codecs.encode(EXAMPLE, "rot_13"): bytes(activity)},
         USER_RUN: {"CaseyNotes": r"C:\Users\Casey\AppData\Local\Northwind\Notes.exe"},
     })

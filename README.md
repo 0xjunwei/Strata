@@ -848,6 +848,14 @@ python -m strata trace ./host-a.sqlite ./host-b.sqlite --mode network-profiles -
 - STRATA retains the 16 bytes of each supported binary clock as hex. It flags missing, all-zero, malformed and inconsistent readings. A weekday mismatch leaves the calendar fields visible. Review the main hive hash, replayed view and log hashes before comparing cases. The reader checks up to 4,096 profiles and 65,536 values in total, with up to 4,096 values per profile. Corruption, duplicates or limits can leave coverage incomplete.
 - Profile names can expose sensitive locations in findings and exports. AI previews mask the profile label even when paths are selected. Explicit citations may include a GUID in the Registry locator.
 
+### Review RecentDocs order
+
+Import a folder or NTFS volume containing `NTUSER.DAT`. In **Case timeline**, clear UTC bounds and choose **Artifact → RecentDocs**. **Activity → References** also includes shortcuts and Jump Lists. Open a reference to compare its value name with its **MRU position**. For example, if a list contains 7 then 2, value 2 is second, at byte offset 4 inside the order value. Position 1 is most recent within that key. Treat the root list and each subkey as independent, even for the same filename. Never compare ranks across hives or infer a file open, execution, user identity or event time from a reference.
+
+* Verify the source SHA-256, key and value locator, and any transaction replay. The shared key FILETIME stays separate from the undated observation. Findings and CSV/JSON retain the order fields. Existing cases stay unchanged. Import into a new case to recover order.
+* STRATA reads [MRUListEx](https://github.com/log2timeline/plaso/blob/main/plaso/parsers/winreg_plugins/mrulistex.py) as little-endian 32-bit value numbers followed by a single final `0xffffffff`. Positions are one-based and offsets are zero-based within that value's data. A missing number leaves a gap. Other readable values stay visible even when unlisted or when the order is absent, ambiguous or malformed. Check **Evidence coverage** for warnings. An order lookup stops at 1,024 slots, 2,048 values or 65,536 value-name characters per key.
+* AI previews hide RecentDocs filenames unless paths are enabled. Parser details can include numeric order fields, the locator and source hash. Inspect the preview before sharing it. A provider or connected client can retain the data.
+
 ### Compare the main hive and transaction logs
 
 Try **Registry → Services & drivers → ExampleService** in a fresh demo. Open the record and find **Main hive and replay**. The main hive shows Manual, while the copy rebuilt from the adjacent log shows Automatic. Both observations describe configuration. Look for separate evidence to establish whether the service started.
@@ -1419,7 +1427,7 @@ The viewer opens SQLite read-only and binds to 127.0.0.1 on an automatically ass
 | Memory capture or firewall log | Complete Windows Firewall TCP and UDP text rows | Explicit memory mode. Fixed offset optional. No process reconstruction from fragments. |
 | Windows minidump | Virtual ranges, descriptor offsets, file offsets and coverage | Explicit memory mode. One supported list. No payload scan or timeline records. |
 | Volatility 3 CSV | pslist, psscan, pstree, handles, svcscan, malfind, dlllist, sessions, netstat and netscan observations | Supply explicitly. Process and endpoint times differ from capture time. PID and address reuse require corroboration. |
-| `NTUSER.DAT` | RecentDocs, modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. RecentDocs preserves the raw key FILETIME and all seven UTC fractional digits when available. A key write cannot date an individual reference. |
+| `NTUSER.DAT` | [RecentDocs order](#review-recentdocs-order), modern 72-byte UserAssist and per-hive Run and RunOnce entries | Optional transaction replay. Key last-write time is shared across entries. RecentDocs preserves the raw key FILETIME and all seven UTC fractional digits when available. A key write cannot date an individual reference. |
 | SYSTEM | [Configured computer names](#compare-configured-names) and TCP/IP name settings in the selected control set | Undated. A shared key last write cannot date a rename. |
 | SYSTEM | Services and drivers in the selected control set, start mode, service type, account and supported image or DLL paths | No guessing when Select\\Current is missing or ambiguous. |
 | SOFTWARE | [Windows version](#compare-declared-operating-system-versions) from CurrentVersion | Undated product and build declaration. Verify the booted volume separately. |

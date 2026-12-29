@@ -2841,6 +2841,44 @@ class WorkbenchLayout(unittest.TestCase):
                 page.select_option("#transcriptMode", "")
                 self.assertTrue(page.is_enabled("#create"))
 
+    def test_recentdocs_order_and_undated_citations(self):
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.url)
+                self.navigate(page, "timeline")
+                page.press("#kind+.ftChoice", "Enter")
+                page.keyboard.type("recent")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#kind"), "RecentDocs")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="kind=RecentDocs"]')
+                row = page.locator("#results button.event").filter(has_text="MRU 1 of 1")
+                row.wait_for()
+                self.assertIn("Value 0", row.inner_text())
+                self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                row.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for text in ("RecentDocs order", "MRU position", "MRUListEx byte offset", "Undated",
+                             "Key last write (shared)", "SHA-256", "cannot date a reference", "RecentDocs / 0"):
+                    self.assertIn(text, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.assertTrue(row.evaluate("e=>e===document.activeElement"))
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.select_option("#combinedForm select[name=kind]", "RecentDocs", force=True)
+                page.press("#combinedRun", "Enter")
+                entries = page.locator("#combinedRows details").filter(has_text="MRU 1 of 1")
+                entries.nth(1).locator("summary").press("Enter")
+                entries.nth(1).locator(".mergeEvidence").wait_for()
+                self.assertIn("RecentDocs order", entries.nth(1).inner_text())
+                self.assertTrue(entries.nth(1).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_registry_paging_and_key_clock(self):
         from strata import timeline
 

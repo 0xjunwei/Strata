@@ -665,3 +665,16 @@ test("Verified memory parts keep wide coordinates, mark gaps and escape all fiel
   assert.equal(page.captureRangeResult(undefined),"");
   assert.match(page.captureRangeResult(null),/withheld/);
 });
+
+test("RecentDocs order stays key-local, safely escaped and absent for old cases", () => {
+  const labels=data=>page.recentDocsLabels(data).join(" · ");
+  const ranked={"RecentDocs list":"RecentDocs\\<item>", "MRU order":"Listed", "MRU position":2,
+                "MRU slots":3, "MRUListEx byte offset":4, "MRU missing values":1};
+  assert.equal(labels({}),"");
+  assert.equal(labels(ranked),"RecentDocs\\&lt;item&gt; · MRU 2 of 3 · Missing references");
+  assert.match(labels({"MRU order":"Not listed"}),/Outside MRU list/);
+  for(const invalid of [{"MRU position":0},{"MRU slots":1},{"MRUListEx byte offset":8},
+                        {"MRU order":"<bad>"},{"MRU position":"2"}]){
+    assert.match(labels({...ranked,...invalid}),/Order unavailable/);
+  }
+});

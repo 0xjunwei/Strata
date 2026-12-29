@@ -43,7 +43,7 @@ _LIMITS = {
     "Cloud transfers": "A client completion entry describes the recorded transfer. Confirm the date basis, file contents and recipient independently.",
     "Shortcuts": "Times belong to the recorded target. A tracker match alone cannot prove movement or execution.",
     "Jump Lists": "A DestList time dates an entry modification. Confirm any use of the target with independent evidence.",
-    "RecentDocs": "The Registry key shares its last-write time across entries. Individual references are undated.",
+    "RecentDocs": "MRU positions apply only within one key. Its shared time cannot date a reference or prove a file was opened.",
     "Browser visits": "History can include redirects, imported or synced visits. A URL or page title alone "
                       "cannot establish a local connection, user intent or download.",
     "Browser downloads": "The event time records the download start. Check the recorded state and corroborate "
