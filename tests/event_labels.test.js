@@ -1114,3 +1114,15 @@ test("Minidump coverage preserves entry zero, opaque types, descriptor offsets a
   assert.match(html,/minidump-file.csv\?scope=streams/);
   assert.doesNotMatch(html,/<bad>|<input>|undefined|PT_LOAD/);
 });
+
+test("Hosts file rows show position and escape untrusted labels without implying a connection", () => {
+  const event={kind:"Hosts file mappings",action:"Static name mapping",path:"app.example · 192.0.2.1",
+    details:JSON.stringify({Line:8,"Name position":2})};
+  const label=page.eventLabel(event,true);
+  assert.match(label,/Line 8 · Name 2/);
+  assert.match(label,/Undated configuration/);
+  assert.doesNotMatch(label,/connected|process started|DNS query/i);
+  const bad=page.eventLabel({...event,details:'{"Line":"<img>","Name position":"<script>"}'},true);
+  assert.doesNotMatch(bad,/<img>|<script>/);
+  assert.match(bad,/&lt;img&gt;/);
+});

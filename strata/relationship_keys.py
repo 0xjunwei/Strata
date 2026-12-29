@@ -196,6 +196,8 @@ def caution(kind, *sources, fields=()):
             note += " " + indicator_fields.MODULE_CAUTION
         if kind in ("ip", "tcp"):
             note += " Local and foreign endpoints alone cannot establish traffic direction or completion."
+    if case.hosts_file.KIND in sources:
+        note += " " + case.hosts_file.CONTEXT
     if case.registry_dhcp.KIND in sources:
         note += " " + case.registry_dhcp.CONTEXT
     if case.firewall.KIND in sources:

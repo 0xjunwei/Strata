@@ -487,6 +487,13 @@ def _event(kinds, d, action):
 
 def fields(kinds, source_kind, name, path, historical_path, path_status, details, *, entity=None, action=None, time=None, locator=None):
     """Read only fields with known semantics in each source's parser."""
+    if source_kind == case.hosts_file.KIND:
+        if case.hosts_file.verified(action, time, locator, path, details):
+            if "ip" in kinds:
+                yield "ip", details["Recorded IP"], "Hosts file address"
+            if "domain" in kinds:
+                yield "domain", details["Recorded name"], "Hosts file name"
+        return
     if source_kind == case.registry_dhcp.KIND:
         if case.registry_dhcp.verified(action, time, locator, path, details):
             if "ip" in kinds:

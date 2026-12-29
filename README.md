@@ -29,6 +29,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
+| [Static hosts files](#compare-hosts-file-mappings) under `etc/hosts`, `private/etc/hosts` or `Windows/System32/drivers/etc/hosts` | IPv4 or IPv6 address, each recorded name, line and byte offsets | Undated configuration. Comments excluded. No live name resolution. |
 | [Unix account listings](#compare-recorded-unix-user-ids) in `etc/passwd` and macOS local directory user plists | Short name, recorded UID and primary GID with source citations | Undated snapshots. Names and IDs can be reused. Verify the host and namespace independently. |
 | Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
 | Linux `*.journal` or `*.journal~` | [Native journal entries](#review-native-linux-journals), reception and boot clocks, selected metadata | No message contents, carving or seal verification |
@@ -81,6 +82,18 @@ Keep the .fseventsd directory when extracting a volume, select that directory di
 STRATA reads gzip logs with [1SLD, 2SLD and 3SLD pages](https://www.fseventsparser.com/en/blog/fsevents-file-format-1sld-2sld-3sld). It preserves the [on-disk flag word](https://www.fseventsparser.com/en/blog/fsevents-flags-explained), unknown bits and the uninterpreted 3SLD extra word. On-disk flags differ from the live API. These layouts are based on third-party documentation and synthetic tests. Each entry carries the original compressed source hash, decoded SHA-256 and zero-based offset from the start of the concatenated decoded log. An invalid gzip member rejects the whole log. An invalid page header stops the scan. A malformed entry skips the remaining page. Inspect **Evidence coverage** for limits and warnings.
 
 Each input is limited to 64 MiB compressed, 96 MiB decoded, 1,024 gzip members, 65,536 pages of up to 8 MiB each and 250,000 records. Paths are limited to 4,096 bytes. The 512 MiB total decoded budget is shared with supported compressed Linux logs. Uncompressed pages and carved fragments are outside this reader.
+
+### Compare hosts file mappings
+
+In **New case → Artifact folder**, preserve the path ending in `etc/hosts` (including macOS `private/etc/hosts`) or `Windows/System32/drivers/etc/hosts` (case-insensitive). Select a directory above these components. A loose file named `hosts` is insufficient. STRATA also reads supported regular files from ext4 and APFS trees and the Windows path from allocated NTFS file records with a resolved snapshot path.
+
+1. Open **Case timeline → Activity → Hosts file mappings**. Select a row to see the source SHA-256, line and zero-based byte offsets for the line, IP and name. Name position starts at one. File clocks do not date individual settings.
+2. In **Combined timeline → Cases and filters → Investigation**, select **Hosts file mappings**. Leave the field empty for the inventory or enter a complete name or IP. Compare the addresses for the same name across the selected cases. Expand a row for its source and locator.
+3. **IPs for name** counts distinct addresses in the current results. **Name in cases** lists the case letters containing that name in those results. An IP filter can hide alternatives. Search by name to see them. Copies can repeat across cases. CSV and JSON include all matching rows.
+
+Matching ignores ASCII name case and one final dot. IPv4-mapped IPv6 addresses match the corresponding IPv4 address. Original spelling is retained. IP and domain searches include these static declarations as leads. A matching name cannot identify a computer or establish which entry took effect, a DNS query, a connection or a change time.
+
+Each line accepts an IP without a port or zone and up to 64 ASCII hostnames separated by spaces or tabs. Use DNS labels containing letters, digits and internal hyphens. An optional UTF-8 BOM is recognized at the start. Text after `#` is excluded. STRATA skips malformed or oversized lines in full and reports exclusions in **Evidence coverage**. Limits are 4 MiB per file, 8,192 bytes per line including terminators, 250,000 lines and 50,000 mappings. Names and internal addresses may be sensitive. They stay masked in AI record previews.
 
 ### Compare macOS network interfaces
 

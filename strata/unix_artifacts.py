@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
 from . import fsevents, journal_export, native_journal
-from . import mac_interfaces, tcc, unix_accounts
+from . import hosts_file, mac_interfaces, tcc, unix_accounts
 from . import quarantine as quarantine_events
 from . import linux_audit
 from . import safari_downloads
@@ -82,6 +82,8 @@ def identify(parts):
         return NATIVE_JOURNAL
     if name == "journal.export" or name.endswith(".journal-export"):
         return JOURNAL
+    if hosts_file.identify(parts):
+        return hosts_file.KIND
     if tuple(parts[-2:]) == ("etc", "passwd"):
         return unix_accounts.PASSWD
     if (tuple(parts[-7:-1]) == ("var", "db", "dslocal", "nodes", "Default", "users")
@@ -640,5 +642,6 @@ READERS = {unix_accounts.PASSWD: unix_accounts.passwd, unix_accounts.DSLOCAL: un
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,
+           hosts_file.KIND: hosts_file.read,
            mac_interfaces.KIND: mac_interfaces.read, PRIVACY: tcc.read, FSEVENTS: fsevents.read, NATIVE_JOURNAL: native_journal.read,
            LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}

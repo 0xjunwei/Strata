@@ -18,7 +18,7 @@ from . import __version__, amcache, bam, downloads, evtx, filehash, firewall, me
 from . import clock_settings, configured_names, network_profiles, observables, registry_comparison, registry_names, registry_recovery, registry_services, registry_startup, registry_version
 from . import apfs, artifact_databases, device_history, ext4, packets, ntfs_history, history_recovery, task_cache, task_xml, transcripts, unix_accounts, unix_artifacts, visits, zone, zone_ntfs
 from .images import open_image
-from . import folder_coverage, gzip_logs, instants, memory_layout, raw_memory, registry_dhcp, registry_shutdown
+from . import folder_coverage, gzip_logs, hosts_file, instants, memory_layout, raw_memory, registry_dhcp, registry_shutdown
 from .paths import build_paths, _valid as valid_reference
 
 ZONE = zone.KIND
@@ -383,7 +383,8 @@ def collect(root, *, check=lambda: None, counts=None):
             relative = p.relative_to(root).parts
             if root.name == ".fseventsd" and len(relative) == 1:
                 relative = (root.name, *relative)
-            if kind := (unix_artifacts.identify(relative) or identify(p)):
+            kind = hosts_file.KIND if hosts_file.windows_path(relative) else unix_artifacts.identify(relative) or identify(p)
+            if kind:
                 if kind in unix_artifacts.READERS and _link(p):
                     continue
                 if kind == ZONE and (not _regular(p.lstat()) or (os.name == "nt" and ":" in name)):
@@ -680,7 +681,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = path.rsplit("/", 1)[-1] or path  # Backslashes are literal on Unix.
         elif kind == EVENTS and meta.get("Category") == network_profiles.FAMILY:
             name = path  # A recorded profile label may itself contain slashes.
-        elif kind in (*unix_accounts.KINDS, unix_artifacts.mac_interfaces.KIND, unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
+        elif kind in (*unix_accounts.KINDS, hosts_file.KIND, unix_artifacts.mac_interfaces.KIND, unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
             name = (path.rsplit("/", 1)[-1] or "/") if kind in (*unix_artifacts.DISKS, unix_artifacts.FSEVENTS) else readers.target_name(path)
@@ -1017,7 +1018,7 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
         SELECT e.entity, e.name, e.details, h.path, h.status, e.path
         FROM events e JOIN historical h ON h.event_id=e.id
         WHERE e.action='File record snapshot' AND
-        (e.folded IN ('ntuser.dat','software','system','amcache.hve') OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
+        (e.folded IN ('hosts','ntuser.dat','software','system','amcache.hve') OR e.folded LIKE '%.lnk' OR e.folded LIKE '%destinations-ms'
          OR e.folded LIKE '$i%' OR e.folded LIKE '$r%' OR e.folded LIKE '%.evtx'
          OR (h.status='snapshot' AND h.path LIKE '%\\Windows\\System32\\Tasks\\%')
          OR e.folded LIKE '%.pf' OR e.folded IN ({','.join('?' for _ in HIVE_LOGS)})
@@ -1062,7 +1063,13 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
                 hive_logs.setdefault((parent, HIVE_LOGS[folded]), []).append(
                     (name, lambda ref=entity: stream(ref)))
             continue
-        kind = identify(Path(name))
+        if folded == "hosts":
+            if not (name == raw_name and status == "snapshot" and full
+                    and hosts_file.windows_path(full.split("\\"))):
+                continue
+            kind = hosts_file.KIND
+        else:
+            kind = identify(Path(name))
         # Volatility exports are deliberately supplied in an evidence folder.
         if not kind or kind in (MEMORY, ZONE, packets.KIND):
             continue
@@ -1102,6 +1109,7 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
             partner = history_recovery.Inputs(history_logs.get(parent, []), valid)
         sibling = contents.get((parent, partner)) if kind == "Recycle Bin" and isinstance(partner, str) else None
         ingest(db, kind, label, lambda: stream(entity), partner, progress=progress, history_mode=history_mode,
+               provenance={"NTFS reference": entity} if kind == hosts_file.KIND else None,
                bin_content=(lambda: stream(sibling)) if sibling else None, bin_reference=sibling,
                command_lines=command_lines, transcript_offset=transcript_offset, transcript_zone=transcript_zone)
 

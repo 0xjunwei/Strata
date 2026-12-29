@@ -101,6 +101,10 @@ def _unix_folders(root):
             sample_unix.put(folder, "time.journal-export", sample_unix.JOURNAL_CLOCKS)
             failed = sample_unix.wtmp(6, 120).replace(b"OMIT_TOKEN", bytes(10))
             sample_unix.put(folder, "var/log/btmp.2.gz", gzip.compress(failed, mtime=0))
+        if folder.name == "linux":
+            sample_unix.put(folder, "etc/hosts", b"192.0.2.8 node alpha.example # OMIT_TOKEN\r\n")
+        else:
+            sample_unix.put(folder, "private/etc/hosts", b"2001:db8::8 Alpha.example.\n")
         sample_unix.put(folder, "unrecognized/scan.tracev3", b"")
         output = root / (folder.name + ".sqlite")
         scan = case.build(folder, output)["folder_coverage"]
@@ -147,6 +151,10 @@ def _unix_folders(root):
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    mappings = investigation.scan(paths, "hosts-file", "alpha.example")["records"]
+    check(len(mappings) == 2 and all(r["time"] is None and r["details"]["IPs for name in selection"] == 2
+                                     and r["sha256"] and "OMIT_" not in str(r) for r in mappings),
+          "Hosts file comparison across two cases")
     interface, = investigation.scan(paths, "network-interfaces", "02-00-00-00-12-AB")["records"]
     check(interface["locator"] == "Interfaces[0]" and interface["time"] is None
           and interface["details"]["BSD Name"] == "en0"

@@ -2724,6 +2724,77 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(value.encode(), data)
                     self.assertNotIn(b"OMIT_TOKEN", data)
 
+    def test_hosts_file_review(self):
+        from tests.test_hosts_file import fixtures, RAW
+        from hashlib import sha256
+
+        first, second = fixtures(self.case_file.parent / "hosts-inventory")
+        url = self.base + self.app.register(first)
+        digest = sha256(RAW).hexdigest()
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Hosts file mappings").press("Enter")
+                self.assertIn(digest, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("h")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "hosts-file")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=hosts-file"]')
+                target = page.locator("#results button.event").filter(has_text="alias.example")
+                self.assertIn("Line 2 · Name 2", target.inner_text())
+                target.press("Enter")
+                page.wait_for_selector("#record[open]")
+                for text in (digest, "Name offset", "192.0.2.14", "Undated hosts file"):
+                    self.assertIn(text, page.inner_text("#record"))
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "hosts-file")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(3).wait_for()
+                self.assertIn("4 static mappings", page.inner_text("#traceStatus"))
+                self.assertIn("does not establish a DNS lookup", page.inner_text("#traceLimits"))
+                page.fill("#traceValue", "app.example")
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.press("#traceValue", "Enter")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                for i in range(2):
+                    cells = rows.nth(i).locator("summary > span")
+                    self.assertEqual(cells.nth(3).locator("bdi").inner_text(), "2")
+                    self.assertEqual(cells.nth(4).locator("bdi").inner_text(), "A, B")
+                    for col in (1, 2):
+                        self.assertTrue(cells.nth(col).locator("bdi").evaluate(
+                            "e=>e.getBoundingClientRect().width>=72 && e.getBoundingClientRect().height<32"))
+                rows.first.locator("summary").press("Enter")
+                details = page.locator(".interfaceRow[open]")
+                for text in (digest, "Name offset", "Line 2", "APP.example."):
+                    self.assertIn(text, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for value in (digest, "APP.example.", "2001:0DB8::14", "Name offset", "A, B"):
+                        self.assertIn(value.encode(), data)
+                    self.assertNotIn(b"alias.example", data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+
     def test_interface_inventory(self):
         from tests.test_mac_interfaces import fixtures, MAC
         first, second = fixtures(self.case_file.parent / "interfaces")
