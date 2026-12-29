@@ -23,6 +23,10 @@ Tests use generated fixtures. The platform columns describe evidence formats. Ru
 
 Choose **New case → Artifact folder**. Preserve the paths below relative to the selected folder. Inspect **Evidence coverage** for hashes, unreadable records and omitted data. Select a source under **Case timeline** to see all its records. In **Combined timeline → Investigation**, choose Linux or macOS. Leave the value blank for the inventory or type the exact recorded value, including case. Expand **Source and verification** before saving a finding or exporting a lead.
 
+**Folder scan** shows how many file entries STRATA saw before parsing. Primary inputs, possible companions, unrecognized files and skipped entries add up to the total. Excluded directories are separate because their contents are unknown. Journal, FSEvents, Unified Log and unpaired sidecar hints come from names and paths only. They do not verify a format or indicate activity. Inspect these inputs separately. A zero issue count only describes parser results.
+
+**Evidence coverage → Folder scan** offers whole-scan CSV and JSON counts, independent of timeline filters. The full findings report and timeline JSON also carry these totals. No skipped names or contents are added to the scan summary. A companion can be present without being used. Check individual source hashes, parser issues and recovery settings. Older cases and disk or memory imports have no folder scan totals.
+
 | Source | Indexed observations | Limits |
 | --- | --- | --- |
 | Linux `auth.log`, `secure` and uncompressed numeric rotations | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |

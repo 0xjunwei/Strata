@@ -137,6 +137,15 @@
 .ftShell #inventory>.panel{margin:0 0 20px;padding:20px 22px;border:none;background:#f5f7fa}
 .ftShell #inventory .provenance{padding:0}
 .ftShell #inventory .path-report p{margin-top:8px}
+#folderScan .scanHead,#scanDownloads{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+#folderScan .scanHead{justify-content:space-between}
+#folderScan .scanHead h2{margin:0}
+#scanDownloads a{display:inline-flex;align-items:center;padding:6px 10px;min-height:36px;color:#184a76;border:1px solid #a9bece;background:white;border-radius:6px;font-weight:600}
+#scanDownloads a:focus-visible{outline:3px solid #296091;outline-offset:2px}
+#folderScan p{margin:8px 0 0;line-height:1.55;font-size:14px;overflow-wrap:anywhere}
+#scanNotes p:first-child{font-weight:600}
+#scanNotes .scanWarning{color:#754409}
+#folderScan #scanResults{padding-top:10px;border-top:1px solid var(--line);color:#46596e}
 .ftShell #inventory .dates{gap:12px}
 .ftShell #inventory .dates input{margin-top:7px}
 .ftShell #inventory .sources{border:none}

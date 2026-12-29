@@ -232,10 +232,21 @@
 <section id="combinedView" hidden></section>
 <section id="inventory" hidden>
   <div class="heading"><h1>Evidence coverage</h1><span id="source-stats"></span></div>
+  <section id="folderScan" class="panel" hidden aria-labelledby="scanTitle">
+    <div class="scanHead">
+      <h2 id="scanTitle">Folder scan</h2>
+      <div id="scanDownloads">
+        <a download href="folder-coverage.csv" aria-label="Download folder counts as CSV">CSV</a>
+        <a download href="folder-coverage.json" aria-label="Download folder counts as JSON">JSON</a>
+      </div>
+    </div>
+    <div id="scanNotes"></div>
+    <p id="scanResults"></p>
+  </section>
   <div class="panel provenance" id="provenance" hidden></div>
   <div class="panel path-report" id="path-report" hidden></div>
   <div class="panel window">
-    <div><h2>Investigation window</h2><p>Compare UTC times with the journal and each decoded Windows log.</p></div>
+    <div><h2>Investigation window</h2><p>Compare UTC times with the NTFS USN journal and each decoded Windows log.</p></div>
     <div class="dates"><label>From<input id="from" type="datetime-local" step="1"></label><label>To<input id="to" type="datetime-local" step="1"></label><button id="viewWindow">View in timeline</button><button id="clear">Reset</button></div>
   </div>
   <div id="assessment" role="status"></div>

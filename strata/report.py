@@ -519,6 +519,14 @@ def _clock_totals(kind, inputs):
     return "".join(f"<small>{_text(label)} {n:,}</small>" for label, n in sorted(totals.items()))
 
 
+def _folder(case):
+    if not case.get("folder_notes"):
+        return ""
+    lines = [*case["folder_notes"], "Selection does not establish successful parsing or companion use. "
+             "One input can produce multiple sources. Check source issues and hashes below."]
+    return "<h2>Folder scan</h2>" + "".join(f"<p>{_text(line)}</p>" for line in lines)
+
+
 def _coverage(case):
     groups = defaultdict(list, {kind: [] for kind in case["kinds"]})
     for source in case["sources"]:
@@ -636,7 +644,7 @@ def render(report):
 <p class="limit">The database digest identifies the case file. Investigator notes are separate.
 Confirm significant findings against the original artifacts. A shared path or name alone cannot establish file identity.</p>
 <h2>Selected records</h2>{entries or '<p>No findings selected.</p>'}
-{_image(case.get('image'))}{_coverage(case)}
+{_image(case.get('image'))}{_folder(case)}{_coverage(case)}
 <footer>Source hashes identify the acquired artifacts. Control and direction marks may appear as escaped code points.
 Handle this report as sensitive case material.</footer>{demo}
 </main></body></html>""".encode("utf-8")

@@ -51,6 +51,54 @@ class WorkbenchLayout(unittest.TestCase):
             page.click("#ftToggle")
         page.click("#" + tab)
 
+    def test_folder_scan_review(self):
+        from tests.test_folder_coverage import mixed
+        import csv
+        source = self.case_file.parent / "mixed"
+        mixed(source)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 840})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base)
+                page.locator("#libNew").wait_for(state="visible")
+                for selector in ("#libNew", "#folder", "#typePath"):
+                    page.press(selector, "Enter")
+                page.fill("#sourcePath", str(source))
+                page.press("#inspect", "Enter")
+                status = page.locator("#volumes")
+                status.locator(".folderNotice").first.wait_for()
+                self.assertIn("3 unrecognized", status.inner_text())
+                self.assertIn("FSEvents", status.inner_text())
+                self.assertNotIn("OMIT_", status.inner_text())
+                self.assertTrue(status.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#name", f"Folder review {width}")
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                self.assertIn("3 entries outside selection", page.inner_text("#jobMessage"))
+                page.press("#view", "Enter")
+                page.locator("#scanNotes p").first.wait_for(state="attached")
+                self.navigate(page, "coverage")
+                panel = page.locator("#folderScan")
+                panel.wait_for()
+                self.assertIn("3 unrecognized", panel.inner_text())
+                self.assertIn("0 with issues", panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    link = panel.get_by_role("link", name="Download folder counts as " + fmt)
+                    with page.expect_download() as event:
+                        link.press("Enter")
+                    payload = event.value.path().read_text()
+                    self.assertNotIn("OMIT_", payload)
+                    scan = json.loads(payload) if fmt == "JSON" else next(csv.DictReader(payload.splitlines()))
+                    self.assertEqual(int(scan["entries"]), 6)
+                    self.assertEqual(int(scan["unrecognized"]), 3)
+                    rejected = page.evaluate("async u=>(await fetch(u+'?kind=missing')).status",
+                                             link.get_attribute("href"))
+                    self.assertEqual(rejected, 400)
+
     def test_ext4_import_and_volume_switch(self):
         from strata import sample_ext4, sample_tasks
         from tests.test_images import mbr, ntfs

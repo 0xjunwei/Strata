@@ -15,7 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from . import case, sample
+from . import case, folder_coverage, sample
 from .images import open_image
 from .library import DEFAULT_RECENT_LIMIT, MAX_RECENT_LIMIT
 
@@ -178,14 +178,17 @@ class Manager:
         path = path_from(source)
         hives, logs = set(), []
         history_files = {}
-        if path.is_symlink():
+        if case._link(path):
             raise ValueError("Choose the original file or directory instead of a symlink.")
         if kind == "folder":
             if not path.is_dir():
                 raise ValueError("Select a directory containing extracted artifacts.")
-            inputs = case.collect(path)
+            counts = folder_coverage.start()
+            inputs = case.collect(path, counts=counts)
+            notes = folder_coverage.describe(counts)
             if not inputs:
-                raise ValueError("No supported artifacts found. Preserve the extracted directory structure.")
+                raise ValueError("No supported artifacts found. Preserve the extracted directory structure. "
+                                 + " ".join(notes))
             parts = list(dict.fromkeys(p for _, p, _ in inputs))
             hives = {(p.parent, p.name.casefold()) for k, p, _ in inputs if k in case.HIVES}
             logs = _registry_stamp(hives)
@@ -194,6 +197,8 @@ class Manager:
             sidecars = [name.casefold() for files in history_files.values() for name in files
                         if name.casefold() in case.HISTORY_SIDECARS]
             data = {"format": "Folder", "count": len(parts), "registry_logs": len(logs), "volumes": [],
+                    "folder_coverage": counts, "folder_summary": notes[0],
+                    "warnings": notes[1:] if counts["unrecognized"] or counts["skipped"] or counts["pruned_dirs"] else [],
                     "history_mains": len(histories), "history_sidecars": len(sidecars),
                     "history_journals": sidecars.count("history-journal")}
         elif kind == "memory":
@@ -364,6 +369,7 @@ class Manager:
                         "state": "running", "message": "Checking source files"}
             self.worker = threading.Thread(target=self._run, args=(path, output, parts, stamp, volume, title, memory_input),
                                            kwargs={"capture": capture, "volatility": volatility, "memory_os": memory_os,
+                                                   "folder_import": data["format"] == "Folder",
                                                    "shadow": shadow, "firewall_offset": firewall_offset,
                                                    "transcript_offset": transcript_offset,
                                                    "transcript_zone": transcript_zone,
@@ -376,7 +382,7 @@ class Manager:
     def _run(self, path, output, parts, stamp, volume, title, memory_input, *,
              registry_replay, hives, logs, history_mode, history_files, command_lines=False,
              capture=False, volatility=False, shadow=None, firewall_offset=None, transcript_offset=None, transcript_zone=None,
-             memory_os=None):
+             memory_os=None, folder_import=False):
         def progress(message):
             with self.lock:
                 self.job["message"] = message
@@ -389,6 +395,8 @@ class Manager:
             if history_mode != "main" and history_files and _history_stamp(history_files.keys()) != history_files:
                 raise ValueError("Browser History files changed after inspection. Inspect the evidence again.")
             options = {"registry_replay": registry_replay, "history_mode": history_mode}
+            if folder_import:
+                options["expected_primary"] = parts
             if shadow:
                 options["shadow"] = shadow
             if capture:
@@ -411,6 +419,9 @@ class Manager:
             outcome = {"state": "done", "url": target,
                        "issues": sum(s["issues"] for s in result["sources"]),
                        "records": sum(s["n"] for s in result["sources"])}
+            if counts := result.get("folder_coverage"):
+                outcome["outside"] = counts["skipped"] + counts["unrecognized"]
+                outcome["pruned"] = counts["pruned_dirs"]
             for source in result["sources"]:
                 if segments := source.get("memory_run", {}).get("Segments"):
                     outcome["segments"] = segments

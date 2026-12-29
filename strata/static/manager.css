@@ -110,6 +110,8 @@ input:focus{outline:2px solid #b4d8c8;outline-offset:0;border-color:#508978}
 .selectedInfo,.volume{display:flex;align-items:center;gap:12px;padding:12px 14px;margin:0;font-weight:500}
 .selectedInfo{background:#f4f8f5;color:var(--green);font-size:13px}
 .selectedInfo strong{font-weight:650}
+#newCase .sourceNote.folderNotice{background:#fff7e8;color:#684309;padding:8px 14px;margin:0}
+#newCase .folderNotice+.folderNotice{padding-top:0}
 .sourceNote{padding:9px 14px;color:var(--muted);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .volume{cursor:pointer;border-top:1px solid var(--line)}
 .volume:hover{background:#f6faf8}

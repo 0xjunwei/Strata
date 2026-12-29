@@ -1174,13 +1174,30 @@ $("families").addEventListener("click",event=>{
   control?.focus({preventScroll:true});
   holder.scrollTop=0;
 });
+function folderScan(notes,counts,sources){
+  $("folderScan").hidden=!notes;
+  if(!notes) return;
+  $("scanDownloads").hidden=!counts?.primary;
+  $("scanNotes").replaceChildren(...notes.map((line,i)=>{
+    const p=document.createElement("p");
+    p.textContent=line;
+    if(!counts?.primary || (i && (counts.unrecognized || counts.skipped || counts.pruned_dirs))){
+      p.className="scanWarning";
+    }
+    return p;
+  }));
+  $("scanResults").textContent="Indexed sources · "+num(sources.length)+" total · "+
+    num(sources.filter(s=>s.issues).length)+" with issues · "+num(sources.filter(s=>!s.n).length)+
+    " without records. One file can produce several sources. Check companion use and hashes below.";
+}
 function coverage(){
   const loaded=info.sources, kinds=info.kinds;
+  folderScan(info.folder_notes,info.folder_coverage,loaded);
   imageDetails(info.image);
   pathReport(info.path_counts);
   const hasMap=loaded.some(s=>s.memory_run?.Segments);
   $("source-stats").textContent=kinds.filter(k=>loaded.some(s=>s.kind===k&&(s.n || s.memory_run?.Segments))).length+
-    " of "+kinds.length+" sources with records"+(hasMap?" or a map":"");
+    " of "+kinds.length+" source types with records"+(hasMap?" or a map":"");
   $("families").innerHTML=kinds.map(k=>{
     const sources=loaded.filter(s=>s.kind===k);
     const n=sources.reduce((a,s)=>a+s.n,0), errors=sources.reduce((a,s)=>a+s.issues,0);
@@ -1211,7 +1228,7 @@ function assess(){
   const boundary=(value,fraction)=>(value.length===16?value+":00":value)+"."+fraction+"Z";
   const start=boundary(a,"0000000"), end=boundary(b,"9999999");
   let message="";
-  if(!s?.first) message="No dated journal records. The investigation window cannot be assessed.";
+  if(!s?.first) message="No dated USN records. The NTFS journal range is unavailable.";
   else if(a&&b&&start>end) message="The end of the window must follow its start.";
   else if(a||b) {
     if(a && start<s.first) message+="The journal starts after the requested start. ";
