@@ -780,6 +780,10 @@ STRATA marks a word with additional bits as unresolved and warns when basic init
 
 ### Account for the bytes in a Mach-O core
 
+To trace a virtual address, open **Review segments**, select **Virtual address**, and enter the address and optional byte count. Match the zero-based **Command index** and decimal header offset to the file coverage table. Segment numbering starts at one and skips notes and thread commands. A segment's declared file offset and size describe the whole stored extent. With `SG_HIGHVM`, the stored bytes occupy the high end of the virtual range. A zero-length extent can declare an offset without storing any bytes.
+
+Segment, range, gap and verified range-hash exports carry these references and the raw segment flags when the case has a validated command index. Unbacked addresses have no translated file offset or hash. A gap between segments cites its two neighbors without assigning ownership. Older cases without a command index retain their original scope. To replay a version 1 map checksum, use the original segment rows. The export adds `command_index`, `segment_flags`, `declared_file_offset` and `declared_file_bytes` from the separately checked command table.
+
 For a new macOS arm64 or x86_64 core import, open **Evidence coverage → Memory observations → Review segments → Review Mach-O file coverage**. To trace a single byte, select **File offset** and leave the count blank. The lookup stays in the browser. The case index supplies the table even if the capture is offline.
 
 ```sh

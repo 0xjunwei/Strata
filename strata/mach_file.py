@@ -18,6 +18,7 @@ _FILTERS = {"all": _KINDS, "outside": tuple(k for k in _KINDS if k != "Segment d
             "commands": tuple(COMMANDS.values()), "notes": ("Note data",),
             "loads": ("Segment data",), "unclassified": ("Unclassified",)}
 SCOPES = tuple(_FILTERS)
+SEGMENT_FIELDS = ("command_index", "segment_flags", "declared_file_offset", "declared_file_bytes")
 COLUMNS = ("kind", "file_offset", "file_end", "bytes", "command_index", "command_offset", "command_bytes",
            "declared_file_offset", "declared_file_bytes", "segment", "segment_flags", "high_vm",
            "mapped_start", "mapped_end")
@@ -125,6 +126,15 @@ def validate(db, sid, coverage, size, ranges):
             type(coverage.get(k)) is not type(v) or coverage[k] != v for k, v in summary(commands).items()):
         raise ValueError("Inconsistent Mach-O command inventory.")
     return commands
+
+
+def cite_segments(rows, commands):
+    """Join validated commands to one-based segment numbers, even on a partial page."""
+    loads = [(i, c) for i, c in enumerate(commands) if c.code == SEGMENT]
+    for row in rows:
+        index, cmd = loads[row["segment"] - 1]
+        row.update(command_index=index, segment_flags=f"0x{cmd.flags:08x}",
+                   declared_file_offset=str(cmd.file), declared_file_bytes=str(cmd.length))
 
 
 def partition(header_bytes, size, ranges, commands):

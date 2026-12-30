@@ -462,7 +462,10 @@
 .mapSelection .mapContinuity{margin:10px 0 12px;padding:12px;border-left:3px solid #356995;background:#fff;overflow-wrap:anywhere}
 .mapSelection .mapContinuity p{margin:4px 0 0;line-height:1.5;color:#304a63}
 .mapContinuity>span:not(:empty){display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.mapLookup .mapContinuity button{max-width:100%;text-align:left;white-space:normal;line-height:1.4;padding:7px 10px}
+.mapContinuity button span,.machCommand bdi{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.memorySource .machCommand{margin:5px 0;padding-left:9px;border-left:2px solid #91abc4;color:#294e70}
+.memorySource .machCommand code{display:block;padding:0;font-variant-numeric:tabular-nums}
+.mapLookup .mapContinuity button{height:auto;max-width:100%;text-align:left;white-space:normal;line-height:1.4;padding:7px 10px}
 .mapSelection article:focus{outline:2px solid #245988;outline-offset:-2px;background:#f5f9ff}
 .mapSelection strong{color:#153d65}
 .mapSelection{container-type:inline-size}
@@ -481,7 +484,7 @@
   .corePart>div>code{order:1;flex-basis:100%}
   .corePart>div>span{flex-basis:100%}
 }
-.mapLookup output:not(:empty){display:block;margin-top:10px;font:13px/1.6 var(--mono);color:#163c5e;overflow-wrap:anywhere}
+.mapLookup output:not(:empty){display:block;white-space:pre-line;margin-top:10px;font:13px/1.6 var(--mono);color:#163c5e;overflow-wrap:anywhere}
 .clockSource>code bdi{display:inline-block;vertical-align:top;max-width:100%;overflow-wrap:anywhere;line-height:1.5}
 @media(max-width:540px){.clockSource>code bdi{max-width:min(100%,32ch)}}
 .clockSource .warning{margin:10px 0 0}

@@ -526,6 +526,23 @@ test("Mach-O protections preserve separate raw words and warn on unknown flags",
   assert.match(page.memoryByte(map,"offset","8"),/0x1000.*Initial · r-x.*Maximum · Unresolved/);
 });
 
+test("Mach-O addresses distinguish declared extents, missing bytes and actual offsets", () => {
+  const map={file_size:"514",coverage:{"Address role":"Virtual address","Mach-O command index SHA-256":"abc"},
+    segments:[{segment:1,address_start:"0x1000",address_end:"0x1003",mapped_start:"0x1002",
+      header_offset:"32",file_offset:"512",file_bytes:"2",high_vm:true,command_index:0,
+      segment_flags:"0x00000005",declared_file_offset:"512",declared_file_bytes:"2"}]};
+  const span=page.memoryRange(map,"address","0xfff","5");
+  assert.equal(span.parts[0].command_index,null);
+  assert.equal(span.parts[1].command_index,0);
+  assert.equal(span.parts[1].file_offset,null);
+  assert.equal(span.parts[2].file_offset,"512");
+  assert.match(page.memoryByte(map,"address","0x1000"),/Unbacked.*Command index 0 at offset 32.*SG_HIGHVM · SG_NORELOC/s);
+  assert.match(page.memoryByte(map,"offset","513"),/File offset 513.*Declared file offset 512/s);
+  assert.match(page.memoryRangeCSV(span),/command_index_sha256,part_number/);
+  assert.match(page.captureRangeResult({...span.selection,parts:span.parts}),/LC_SEGMENT_64.*Command index 0/);
+  assert.doesNotMatch(page.machCommandHTML({...span.parts[1],segment_flags:"<raw>"}),/<raw>/);
+});
+
 test("Map lookup handles exact physical and virtual addresses without rounding", () => {
   const map={file_size:"9007199254741000",coverage:{"Address role":"Virtual address"},segments:[
     {segment:1,address_start:"0xffff800000000000",address_end:"0xffff800000000043",
