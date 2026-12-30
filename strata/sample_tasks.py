@@ -149,6 +149,15 @@ def signal_note(bits=64, *, number=11, code=2, address=None):
     return struct.pack("<III8s", 5, len(descriptor), 0x53494749, b"CORE\0") + descriptor
 
 
+def mapping_note():
+    """One synthetic NT_FILE mapping at page two of a recorded file."""
+    import struct
+
+    entry = struct.pack("<5Q", 1, 4096, 0xffff800000001000, 0xffff800000002000, 2)
+    data = entry + b"OMIT_MAPPED_NAME\0"
+    return struct.pack("<III8s", 5, len(data), 0x46494C45, b"CORE\0") + data + bytes(-len(data) % 4)
+
+
 def thread_note(machine=62, tid=417, signo=11, cursig=None):
     """Linux CORE/NT_PRSTATUS with an exclusion marker in the register area."""
     import struct

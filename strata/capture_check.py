@@ -10,13 +10,21 @@ import os
 import sys
 from pathlib import Path
 
-from . import (__version__, case, elf_signal, elf_threads, jobs, mach_file, mach_threads,
+from . import (__version__, case, elf_mapping, elf_signal, elf_threads, jobs, mach_file, mach_threads,
                memory_layout, minidump_file, minidump_threads)
 from .manager import readonly
 
 CHUNK = 1 << 20
 MAX_RANGE = 64 << 20
 MAX_PARTS = 256
+
+
+def validate_mapping(value, signal):
+    if value == "fault":
+        if not signal:
+            raise ValueError("Fault lookup requires Linux signal review.")
+    else:
+        memory_layout._number(value)
 
 
 def validate_selection(selection):
@@ -148,7 +156,7 @@ def _same_map(data, fresh):
     return True
 
 
-def _compare(data, value, progress, check, ranges, reviews):
+def _compare(data, value, progress, check, ranges, reviews, mapping):
     check()
     path = _capture_path(value)
     stat = path.lstat()
@@ -194,6 +202,15 @@ def _compare(data, value, progress, check, ranges, reviews):
         if "elf_signal" in reviews:
             progress(1, "Checking ELF signal notes", 100)
             reviews["elf_signal"] = elf_signal.review(stream, fresh, check)
+        if mapping is not None:
+            progress(1, "Checking ELF file mappings", 100)
+            fault = mapping == "fault"
+            raw = reviews["elf_signal"].get("si_addr") if fault else mapping
+            if raw is None:
+                reviews["elf_mapping"] = dict(status="No resolved fault address", basis="NT_SIGINFO")
+            else:
+                reviews["elf_mapping"] = elf_mapping.review(
+                    stream, fresh, check, memory_layout._number(raw), "NT_SIGINFO" if fault else "Analyst")
         if "elf_threads" in reviews:
             progress(1, "Checking ELF thread notes", 100)
             reviews["elf_threads"] = elf_threads.review(stream, fresh, check, reviews.get("elf_signal"))
@@ -209,7 +226,7 @@ def _compare(data, value, progress, check, ranges, reviews):
 
 
 def verify(path, capture, selection=None, review_signal=False, review_threads=False,
-           review_minidump_threads=False, review_mach_threads=False, *,
+           review_minidump_threads=False, review_mach_threads=False, mapping=None, *,
            progress=lambda *args: None, stopped=lambda: False):
     """Neither a path from the case nor a path from the analyst belongs in the result."""
     def check():
@@ -236,6 +253,10 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
     if (review_signal or review_threads) and "PT_NOTE index SHA-256" not in data.get("coverage", {}):
         kind = "Signal" if review_signal else "Thread"
         raise ValueError(f"{kind} review requires an indexed ELF core with note coverage.")
+    if mapping is not None:
+        validate_mapping(mapping, review_signal)
+        if "PT_NOTE index SHA-256" not in data.get("coverage", {}):
+            raise ValueError("File mapping review requires an indexed ELF core with note coverage.")
     if type(review_minidump_threads) is not bool:
         raise ValueError("Invalid minidump thread review option.")
     if review_minidump_threads and minidump_file.MARKER not in data.get("coverage", {}):
@@ -244,12 +265,12 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
         raise ValueError("Invalid Mach-O thread review option.")
     if review_mach_threads and mach_file.MARKER not in data.get("coverage", {}):
         raise ValueError("Thread review requires an indexed Mach-O command table.")
-    options = dict(elf_signal=review_signal, elf_threads=review_threads,
+    options = dict(elf_signal=review_signal, elf_threads=review_threads, elf_mapping=mapping is not None,
                    minidump_threads=review_minidump_threads, mach_threads=review_mach_threads)
     reviews = {key: {"status": "Withheld"} for key, enabled in options.items() if enabled}
     ranges = _RangeHashes(data, selection) if selection is not None else None
     try:
-        result, hashed, decoded = _compare(data, capture, progress, check, ranges, reviews)
+        result, hashed, decoded = _compare(data, capture, progress, check, ranges, reviews, mapping)
     except (ValueError, OSError, RuntimeError):
         raise ValueError("Cannot verify this file. Choose an unchanged local capture without links.") from None
     check()
@@ -282,10 +303,10 @@ def export(result, fmt):
         raise ValueError("Choose CSV or JSON.")
     out = StringIO(newline="")
     writer = csv.writer(out)
-    if "elf_signal" in result:
-        result = result.copy()
-        fields = result.pop("elf_signal")
-        result.update({"elf_signal_" + key: value for key, value in fields.items()})
+    result = result.copy()
+    for section in ("elf_signal", "elf_mapping"):
+        fields = result.pop(section, {})
+        result.update({section + "_" + key: value for key, value in fields.items()})
     from .timeline import _spreadsheet
     kinds = {"elf_threads": "Thread note", "minidump_threads": "Minidump thread", "mach_threads": "Mach-O block"}
     thread_key = next((k for k in kinds if k in result), None)

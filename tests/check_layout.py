@@ -1897,6 +1897,77 @@ class WorkbenchLayout(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(source.read_bytes(), raw)
 
+    def test_verify_elf_mapping(self):
+        from hashlib import sha256
+        from strata import sample_tasks
+
+        source = self.case_file.parent / "OMIT_mapping.core"
+        raw = sample_tasks.elf(notes=sample_tasks.signal_note() + sample_tasks.mapping_note())
+        source.write_bytes(raw)
+        path = source.with_suffix(".sqlite")
+        case.build(source, path, fmt="memory", memory_os="linux", title="File mapping")
+        before = path.read_bytes()
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                if not page.locator(".memoryMap").is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                form.get_by_label("Local capture path").fill(str(source))
+                lookup = form.get_by_role("checkbox", name="Look up a Linux file mapping")
+                address = form.get_by_label("Virtual address to look up")
+                self.assertFalse(lookup.is_checked())
+                self.assertTrue(address.is_hidden())
+                lookup.press("Space")
+                self.assertTrue(address.evaluate("e=>document.activeElement===e"))
+                address.fill("0xffff800000001003")
+                address.press("Enter")
+                report = form.get_by_role("region", name="Linux file mapping")
+                report.locator("summary").press("Enter")
+                for label in ("Virtual address", "Mapped file offset", "8195", "Capture offset", "4099",
+                              "PT_LOAD index 2", "Mapping index 0", sha256(b"OMIT_MAPPED_NAME").hexdigest()):
+                    self.assertIn(label, report.inner_text())
+                self.assertNotIn("OMIT_", report.inner_text())
+                extent = report.locator(".mappingExtent")
+                self.assertIn("Full mapping · 4096 bytes", extent.inner_text())
+                stored = len(raw) - 4096
+                self.assertEqual(extent.locator("dd").all_text_contents(), [str(stored), str(4096 - stored), "0"])
+                self.assertTrue(extent.locator("dl>div").evaluate_all("""rows=>rows.every(row=>{
+                    const label=row.querySelector('dt').getBoundingClientRect();
+                    const value=row.querySelector('dd').getBoundingClientRect();
+                    return label.width>0 && value.width>0 && row.scrollWidth<=row.clientWidth+1 &&
+                        (label.bottom<=value.top+1 || label.right<=value.left+1);
+                })"""))
+                self.assertTrue(report.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                form.get_by_role("checkbox", name="Review Linux signal note").press("Space")
+                self.assertTrue(report.is_hidden())
+                form.get_by_role("checkbox", name="Use fault address from signal note").press("Space")
+                self.assertTrue(address.is_hidden())
+                form.get_by_role("button", name="Start verification").press("Enter")
+                report.wait_for()
+                self.assertIn("Fault address", report.inner_text())
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt).press("Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertIn(b"mapped_file_offset", data)
+                    self.assertIn(b"8195", data)
+                    self.assertNotIn(b"OMIT_", data)
+                form.get_by_role("button", name="Clear").press("Enter")
+                self.assertTrue(report.is_hidden())
+                self.assertFalse(lookup.is_checked())
+                self.assertTrue(address.is_hidden())
+                self.assertEqual(address.input_value(), "")
+        self.assertEqual((source.read_bytes(), path.read_bytes()), (raw, before))
+
     def test_verify_elf_threads(self):
         from hashlib import sha256
         from strata import sample_tasks

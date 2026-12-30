@@ -1231,6 +1231,35 @@ test("Linux signal review requires an explicit choice in a managed ELF verificat
   assert.doesNotMatch(page.elfSignalResult({...data,status:"Withheld"}),/SIGSEGV|PT_NOTE/);
 });
 
+test("Linux file mappings distinguish capture bytes, recorded file offsets and unavailable addresses", () => {
+  page.location.pathname="/token/view/case-id/";
+  try{
+    const coverage={"PT_NOTE index SHA-256":"a"};
+    assert.doesNotMatch(page.captureCheckControls(null,coverage),/elfMapping/);
+    assert.doesNotMatch(page.captureCheckControls("Virtual address"),/elfMapping/);
+    const html=page.captureCheckControls("Virtual address",coverage);
+    assert.match(html,/name="elfMapping" type="checkbox"/);
+    assert.doesNotMatch(html,/name="elfMapping"[^>]*checked/);
+    assert.match(html,/id="mappingSelection" hidden disabled/);
+  }finally{page.location.pathname="/";}
+  const render=page.elfMappingResult;
+  const data={status:"Recorded",address:"0x0",basis:"Analyst",mapping:"Unbacked",
+    mapped_file_offset:"0",start:"0x0",end_exclusive:"0x1000",notes_checked:1,matches_seen:1,
+    extent_bytes:"4096",captured_bytes:"0",unbacked_bytes:"4080",outside_declared_bytes:"16",
+    mapping_index:0,entry_offset:"292",page_offset:"0",name_offset:"316",name_bytes:9,name_sha256:"<img>"};
+  assert.equal(render(null),"");
+  assert.match(render(data),/Virtual address.*0x0.*Mapped file offset.*>0<.*Unbacked/);
+  assert.match(render(data),/Full mapping · 4096 bytes.*Stored in core.*>0<.*Unbacked.*4080.*Outside PT_LOAD.*16/);
+  const damaged=render({status:"Incomplete note header",basis:"Analyst",address:"0x0",notes_checked:0,
+    matches_seen:0,capture_offset:"4096",mapping:"File-backed",stopped_offset:"256"});
+  assert.match(damaged,/Capture offset.*4096.*File-backed.*Stopped at offset 256/);
+  assert.doesNotMatch(damaged,/Full mapping|Mapped file offset|undefined/);
+  assert.match(render(data),/Mapping index 0.*&lt;img&gt;/);
+  assert.doesNotMatch(render(data),/Capture offset|undefined|<img>/);
+  assert.doesNotMatch(render({...data,status:"Withheld"}),/0x0|Mapping index/);
+  assert.doesNotMatch(render({status:"No resolved fault address"}),/undefined|Mapped file offset/);
+});
+
 test("Thread review is opt-in, escapes citations and keeps zero separate from missing fields", () => {
   page.location.pathname="/token/view/case-id/";
   try{

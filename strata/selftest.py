@@ -448,14 +448,18 @@ def _task_exports(root):
           and byte["segment"]["p_paddr"] == "0x13570000" and end["lookup"]["status"] == "Unbacked",
           "ELF32 ARM address provenance and final virtual byte")
     source = root / "linux.core"
-    source.write_bytes(sample_tasks.elf(notes=sample_tasks.signal_note() + sample_tasks.thread_note()))
+    source.write_bytes(sample_tasks.elf(notes=sample_tasks.signal_note() + sample_tasks.thread_note()
+                                        + sample_tasks.mapping_note()))
     dest = root / "elf.sqlite"
     case.build(source, dest, fmt="memory", memory_os="linux")
     hit, = investigation.scan([dest], "memory-banner")["records"]
     with closing(readonly(dest)) as db:
         byte = case.memory_layout.lookup(db, address="0xffff800000001003")["lookup"]
     check(hit["details"]["File offset"] == byte["file_offset"] == "4099", "ELF64 virtual mapping")
-    verified = capture_check.verify(dest, source, review_signal=True, review_threads=True)
+    verified = capture_check.verify(dest, source, review_signal=True, review_threads=True, mapping="fault")
+    mapping = verified["elf_mapping"]
+    check(mapping["mapped_file_offset"] == "8195" and mapping["capture_offset"] == "4099"
+          and "OMIT_MAPPED_NAME" not in str(mapping), "Independent NT_FILE and capture offsets")
     thread, = verified["elf_threads"]["records"]
     check(thread["tid"] == 417 and thread["tid_offset"] == "456" and not thread["review"],
           "Opt-in Linux thread status and field location")
