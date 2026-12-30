@@ -6669,6 +6669,59 @@ class WorkbenchLayout(unittest.TestCase):
                 link.wait_for()
                 self.assertTrue(link.is_visible())
 
+    def test_monthly_trigger_review_and_citations(self):
+        from hashlib import sha256
+        from tests.test_task_schedule import MONTHLY, definition
+
+        root = self.case_file.parent / "monthly-review"
+        tasks = root / "Windows" / "System32" / "Tasks"
+        tasks.mkdir(parents=True)
+        raw = definition(MONTHLY)
+        digest = sha256(raw).hexdigest()
+        (tasks / "Quarter").write_bytes(raw)
+        (tasks / "Other").write_bytes(definition("<BootTrigger/>"))
+        dest = root.with_suffix(".sqlite")
+        case.build(root, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 900})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "tasks")
+                groups = page.locator("#taskRows [data-group]")
+                groups.nth(1).wait_for()
+                page.fill("#taskSearch", "Week Last")
+                page.press("#taskSearch", "Enter")
+                page.locator('#taskJSON[href*="Week+Last"]').wait_for()
+                self.assertEqual(groups.count(), 1)
+                groups.first.press("Enter")
+                plan = page.get_by_role("region", name="Configured triggers")
+                plan.wait_for()
+                items = plan.locator(".taskTrigger")
+                self.assertEqual(items.count(), 2)
+                self.assertIn("December, February", items.first.inner_text())
+                self.assertIn("31, 1, Last", items.first.inner_text())
+                self.assertIn("Trigger enabled · No", items.last.inner_text())
+                self.assertIn("2, Last", items.last.inner_text())
+                self.assertIn("Friday, Tuesday", items.last.inner_text())
+                self.assertTrue(plan.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                page.press("#taskRows [data-record]", "Enter")
+                page.wait_for_selector("#record[open]")
+                for text in ("Configured trigger 2", "Week positions", "September", digest):
+                    self.assertIn(text, page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#task"+fmt, "Enter")
+                    payload = download.value.path().read_bytes()
+                    for token in ("weeks_of_month", "days_of_month", "February", digest):
+                        self.assertIn(token.encode(), payload)
+                    self.assertNotIn(b"private-value", payload)
+                    self.assertNotIn(b"BootTrigger", payload)
+
     def test_declared_task_uri_remains_distinct_at_narrow_width(self):
         from tests.test_task_import import BASE, definition
 

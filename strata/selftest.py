@@ -21,6 +21,23 @@ def check(ok, message):
         raise RuntimeError("STRATA self-test failed: " + message)
 
 
+def _monthly_task(root):
+    folder = root / "monthly" / "Windows" / "System32" / "Tasks"
+    folder.mkdir(parents=True)
+    raw = (b"<Task><Triggers><CalendarTrigger><ScheduleByMonthDayOfWeek>"
+           b"<Weeks><Week>Last</Week></Weeks><DaysOfWeek><Friday/></DaysOfWeek>"
+           b"<Months><March/></Months></ScheduleByMonthDayOfWeek></CalendarTrigger></Triggers>"
+           b"<Actions><Exec><Command>example.exe</Command></Exec></Actions></Task>")
+    (folder / "Quarter").write_bytes(raw)
+    output = root / "monthly.sqlite"
+    case.build(root / "monthly", output)
+    with closing(readonly(output)) as db:
+        row, = json.loads(b"".join(tasks.export(db, {"q": "Week Last"}, "json")))["records"]
+        trigger, = row["details"]["Trigger schedules"]
+        check(trigger["months"] == ["March"] and trigger["weekdays"] == ["Friday"]
+              and row["time"] is None and row["sha256"] == sha256(raw).hexdigest(), "Monthly task configuration")
+
+
 def _error_reports(root):
     folder = root / "reports"
     folder.mkdir()
@@ -580,6 +597,7 @@ def run():
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
         _error_reports(root)
+        _monthly_task(root)
         _report_clocks(root)
         _transcript_zone(root)
         _library_clocks(root)

@@ -168,9 +168,11 @@ def _observation(row):
                     for field in ("pattern", "interval", "duration", "start", "end", "start_utc",
                                   "end_utc", "delay", "random_delay"):
                         search.append(_text(schedule.get(field)))
-                    days = schedule.get("weekdays")
-                    if isinstance(days, list):
-                        search.extend(_text(day) for day in days[:7])
+                    for field, prefix, limit in (("weekdays", "", 7), ("months", "Month ", 12),
+                                                 ("days_of_month", "Day ", 32), ("weeks_of_month", "Week ", 5)):
+                        values = schedule.get(field)
+                        if isinstance(values, list):
+                            search.extend(prefix + v for v in values[:limit] if _text(v))
             for field in ("Executables", "Triggers", "Actions"):
                 values = data.get(field)
                 if isinstance(values, list):
