@@ -80,6 +80,7 @@ function investigationReviews(){
     ["Linux",[
       ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)","systemd journalctl"],
       ["linux-coredumps","Linux · core dump reports","Process, boot ID, PID 42, SIGSEGV or Signal 11 (optional)","coredump crash pid signal"],
+      ["linux-cron","Linux · cron schedules","Exact schedule, user, filename, source, System or Per-user (optional)","crontab spool jobs"],
       ["systemd-timers","Linux · systemd timers","Timer, target unit or directive (optional)"],
       ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
       ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42","uid gid"]
@@ -197,6 +198,10 @@ function investigationPanel(cases){
       empty:"No matching schedules. Check the filter and coverage. Older imports may record trigger presence only.",
       style:"launchdLine",labels:["Job label","Directory","Trigger","Recorded fields"],
       values:d=>[d.Label,d.Directory,d.Trigger==="StartInterval"?"Interval":"Calendar",launchdSetting(d)]},
+    "linux-cron":{action:"Review schedules",noun:"cron setting",
+      empty:"No matching schedules. Check the filter and source coverage.",
+      style:"cronLine",labels:["Schedule","Name","Name source","Location"],
+      values:(d,r)=>[d.Schedule,d["Spool filename"]??d.User,d["Spool filename"]!=null?"Spool filename":"User field",r.locator]},
     "systemd-timers":{action:"Review timers",noun:"timer setting",empty:"No matching timer settings. Check the unit files and filter.",
       style:"timerLine",labels:["Timer","Directive","Recorded setting","Target unit"],
       values:d=>[d.Timer,d.Directive,d.Setting===""?"List reset":d.Setting,d["Target unit"]||"Unresolved"]},
@@ -419,6 +424,7 @@ function investigationPanel(cases){
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
       r.kind==="macOS crash reports"?crashLabels(d):
       r.action==="launchd schedule setting"?launchdLabels(d):
+      r.kind==="Linux cron"?cronLabels(d):
       r.kind==="Linux systemd timers"?timerLabels(d):
       r.kind==="Hosts file mappings"?mappingLabels(d):
       r.kind==="macOS network interfaces"?interfaceLabels(d):

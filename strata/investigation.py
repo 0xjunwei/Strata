@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, mac_crashes, mac_interfaces, owner_inventory, quarantine, systemd_timers, unix_accounts, wer
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_cron, mac_crashes, mac_interfaces, owner_inventory, quarantine, systemd_timers, unix_accounts, wer
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -151,6 +151,8 @@ def _match(mode, key, row, data):
         values = {"Label": data["Label"], "Trigger": data["Trigger"], "Name": name, "Source": row[10],
                   "Directory": launchd.directory(row[10], path)}
         return {role: value for role, value in values.items() if value == key}
+    if kind == linux_cron.KIND:
+        return linux_cron.match(data, key, row[10], path) if mode in ("linux", linux_cron.MODE) else {}
     if kind == systemd_timers.KIND:
         return systemd_timers.match(data, key) if mode in ("linux", systemd_timers.MODE) else {}
     if mode == hosts_file.MODE or kind == hosts_file.KIND:
@@ -368,6 +370,8 @@ def _record(index, row, data, roles, mode):
         details = {k: data[k] for k in mac_crashes.FIELDS if k in data}
     elif kind == mac_interfaces.KIND:
         details = {k: data[k] for k in mac_interfaces.FIELDS if k in data}
+    elif kind == linux_cron.KIND:
+        details = linux_cron.citation(data)
     elif kind == systemd_timers.KIND:
         details = {k: data[k] for k in systemd_timers.FIELDS if k in data}
     elif kind == hosts_file.KIND:
@@ -379,7 +383,7 @@ def _record(index, row, data, roles, mode):
         details = {k: data[k] for k in launchd.FIELDS if k in data}
         details["Directory"] = launchd.directory(source, path)
     if schedule or kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND,
-                             hosts_file.KIND, mac_crashes.KIND, systemd_timers.KIND):
+                             hosts_file.KIND, mac_crashes.KIND, systemd_timers.KIND, linux_cron.KIND):
         for key in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
             if type(data.get(key)) in (int, str):
                 details[key] = str(data[key])
@@ -536,6 +540,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if value and not value.isprintable():
             raise ValueError("Use an exact label, plist name, directory or trigger.")
         key = value
+    elif mode == linux_cron.MODE:
+        if start or end:
+            raise ValueError("Crontabs are undated. Clear the UTC range.")
+        if value and not value.isprintable():
+            raise ValueError("Enter a recorded schedule, user, filename, source or scope.")
+        key = value
     elif mode == systemd_timers.MODE:
         if start or end:
             raise ValueError("Timer definitions are undated. Clear the UTC range.")
@@ -648,6 +658,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         validator = launchd.verified
                     elif row[1] == mac_interfaces.KIND and mode in ("macos", mac_interfaces.MODE):
                         validator = mac_interfaces.verified
+                    elif row[1] == linux_cron.KIND and mode in ("linux", linux_cron.MODE):
+                        if (not linux_cron.verified(row[10], row[3], row[4], row[5], row[6], data)
+                                or row[2] != row[3] or not isinstance(row[11], str)
+                                or not re.fullmatch("[0-9a-fA-F]{64}", row[11])):
+                            stats["ambiguous"] += 1
+                            continue
                     elif row[1] == systemd_timers.KIND and mode in ("linux", systemd_timers.MODE):
                         if not isinstance(row[10], str) or not systemd_timers.source_matches(row[10], row[3]):
                             stats["ambiguous"] += 1
@@ -715,11 +731,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     consume(journal_clock.linux_rows(db, case.unix_artifacts.LINUX if mode == "linux" else None))
                 elif mode == "host-label":
                     consume(host_labels.rows(db))
-                elif mode in (wer.MODE, mac_crashes.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, launchd.MODE, "dhcp"):
+                elif mode in (wer.MODE, mac_crashes.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, linux_cron.MODE, launchd.MODE, "dhcp"):
                     first_record = len(results)
                     source = {wer.MODE: wer.KIND, mac_crashes.MODE: mac_crashes.KIND,
                               mac_interfaces.MODE: mac_interfaces.KIND, hosts_file.MODE: hosts_file.KIND,
                               systemd_timers.MODE: systemd_timers.KIND, launchd.MODE: launchd.KIND,
+                              linux_cron.MODE: linux_cron.KIND,
                               "dhcp": case.registry_dhcp.KIND}[mode]
                     consume(db.execute("""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
                                          CASE WHEN length(CAST(e.details AS BLOB))<=? THEN e.details END,
@@ -821,6 +838,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == launchd.MODE:
         limits = ("Missing calendar fields are wildcards. Weekday 0 and 7 both mean Sunday. "
                   "Verify job state and execution separately. Older imports may record trigger presence only.")
+    if mode == linux_cron.MODE:
+        limits = linux_cron.CONTEXT
     if mode == systemd_timers.MODE:
         limits = ("Resets apply within each file. Service leads match by name in the same case and directory. "
                   "Check overrides, enablement and execution separately.")

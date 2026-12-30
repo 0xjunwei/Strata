@@ -112,6 +112,7 @@ def _unix_folders(root):
     paths = []
     for folder in sample_unix.fixtures(root):
         if folder.name == "linux":
+            sample_unix.put(folder, "var/spool/cron/crontabs/Brook", b"15 4 * * MON OMIT_TOKEN\n")
             sample_unix.put(folder, "var/log/wtmp.1", sample_unix.CLOCK_PAIR)
             sample_unix.put(folder, "time.journal-export", sample_unix.JOURNAL_CLOCKS)
             sample_unix.put(folder, "crash.journal-export", (
@@ -186,6 +187,9 @@ def _unix_folders(root):
     check(interval["details"]["Seconds"] == 300 and calendar["details"]["Hour"] == 0 and
           calendar["locator"].endswith("StartCalendarInterval[0]") and calendar["time"] is None,
           "macOS launchd interval and calendar citation")
+    spool, = investigation.scan(paths, "linux-cron", "Per-user")["records"]
+    check(spool["details"]["Spool filename"] == "Brook" and spool["time"] is None
+          and "User" not in spool["details"] and "OMIT_TOKEN" not in str(spool), "Linux cron spool scope")
     timer, reset, daily = investigation.scan(paths, "systemd-timers", "watch.service")["records"]
     check(timer["details"]["Reset at"] == reset["locator"] and daily["details"]["Setting"] == "daily"
           and daily["details"]["Service SHA-256"] and daily["time"] is None, "Linux timer and service citation")
