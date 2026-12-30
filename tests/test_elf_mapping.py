@@ -98,6 +98,10 @@ class FileMappings(unittest.TestCase):
                 result = review(data)
                 self.assertEqual(result["status"], reason)
                 self.assertFalse({"mapped_file_offset", "name_sha256", "entry_offset"}.intersection(result))
+        huge = 2**63 + 1
+        invalid = review(note(kind=kind, data=struct.pack("<QQ", huge, huge + 2)))
+        self.assertEqual(invalid["declared_mappings"], str(huge))
+        self.assertEqual(invalid["page_bytes"], str(huge + 2))
         with patch.object(elf_mapping, "MAX_DESCRIPTOR", 12):
             self.assertEqual(review(good)["status"], "Descriptor limit exceeded")
         with patch.object(elf_signal, "MAX_NOTES", 1):

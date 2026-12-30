@@ -35,7 +35,8 @@ def review(stream, layout, check, address, basis):
         return dict(result, status="Incomplete mapping header")
     check()
     count, unit = header.unpack(_read(stream, pos, header.size))
-    result.update(declared_mappings=count, page_bytes=unit)
+    # Even rejected 64-bit fields must survive the browser's JSON decoder.
+    result.update(declared_mappings=str(count), page_bytes=str(unit))
     if count > MAX_MAPPINGS:
         return dict(result, status="Mapping limit exceeded")
     if not unit or unit > 65536 or unit & (unit - 1):
