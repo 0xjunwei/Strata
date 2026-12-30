@@ -10,19 +10,35 @@ MAX_DESCRIPTOR = 4 << 20
 MAX_MAPPINGS = 65536
 
 
+def _coverage(layout, start, end, check):
+    """Intersect one mapping with disjoint PT_LOAD intervals, without reading pages."""
+    captured = declared = 0
+    for region in layout.ranges:
+        check()
+        if region.base >= end:
+            break
+        lo = max(start, region.base)
+        hi = min(end, region.base + region.size)
+        if lo < hi:
+            declared += hi - lo
+            captured += max(0, min(hi, region.base + region.length) - lo)
+    return dict(extent_bytes=str(end - start), captured_bytes=str(captured),
+                unbacked_bytes=str(declared - captured), outside_declared_bytes=str(end - start - declared))
+
+
 def review(stream, layout, check, address, basis):
     """Validate the complete table and parallel path list before citing any row."""
     result, matches = elf_signal.scan(stream, layout, check, NT_FILE)
     result.update(address=hex(address), basis=basis)
-    if "status" in result:
-        return result
     if address >= 1 << result["address_bits"]:
         return dict(result, status="Address exceeds core width")
-    # PT_LOAD describes the capture independently, even when NT_FILE is absent.
+    # Even malformed note framing cannot invalidate an independently verified load.
     load = elf_signal.describe_address(layout, address)
     if "file_offset" in load:
         load["capture_offset"] = load.pop("file_offset")
     result.update(load)
+    if "status" in result:
+        return result
     if len(matches) != 1:
         return dict(result, status="Multiple matching notes" if matches else "No matching note")
     result.update(matches[0])
@@ -79,4 +95,5 @@ def review(stream, layout, check, address, basis):
         return dict(result, status="Overlapping file mappings")
     if selected is None:
         return dict(result, status="No recorded mapping")
-    return dict(result, status="Recorded", **selected)
+    coverage = _coverage(layout, int(selected["start"], 16), int(selected["end_exclusive"], 16), check)
+    return dict(result, status="Recorded", **selected, **coverage)

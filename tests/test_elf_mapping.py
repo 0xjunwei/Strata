@@ -75,6 +75,34 @@ class FileMappings(unittest.TestCase):
         self.assertEqual(review(notes, BASE)["capture_offset"], "4096")
         self.assertEqual(review(table([], b""))["status"], "No recorded mapping")
 
+    def test_address_and_extent_have_independent_coverage(self):
+        # An unbacked load, a large undeclared gap and a partly stored load.
+        start, end = 0x400800, BASE + 4096
+        notes = table([(start, end, 0)], b"one\0", unit=1)
+        stored = len(sample_tasks.elf(notes=notes)) - 4096
+        for address, status in ((start, "Unbacked"), (start + 2048, "Outside declared ranges"),
+                                (BASE + 3, "File-backed"), (end - 1, "Unbacked")):
+            with self.subTest(address=address):
+                record = review(notes, address)
+                self.assertEqual(record["mapping"], status)
+                self.assertEqual(record.get("capture_offset"), "4099" if address == BASE + 3 else None)
+                self.assertEqual(record["extent_bytes"], str(end - start))
+                self.assertEqual(record["captured_bytes"], str(stored))
+                self.assertEqual(record["unbacked_bytes"], str(2048 + 4096 - stored))
+                self.assertEqual(record["outside_declared_bytes"], str(BASE - 0x401000))
+        # Trim each end of the interval inside the same load.
+        for lo, hi, count in ((1, 3, 2), (stored - 1, stored + 1, 1), (stored, 4096, 0)):
+            record = review(table([(BASE + lo, BASE + hi, 0)], b"one\0", unit=1), BASE + lo)
+            self.assertEqual(record["captured_bytes"], str(count))
+            self.assertEqual(record["unbacked_bytes"], str(hi - lo - count))
+            self.assertEqual(record["outside_declared_bytes"], "0")
+
+    def test_bad_note_framing_preserves_verified_load_only(self):
+        result = review(sample_tasks.mapping_note() + b"x")
+        self.assertEqual(result["status"], "Incomplete note header")
+        self.assertEqual((result["capture_offset"], result["load_index"]), ("4099", 2))
+        self.assertFalse({"extent_bytes", "mapped_file_offset", "name_sha256"}.intersection(result))
+
     def test_validate_the_entire_descriptor_even_after_a_hit(self):
         row = (BASE, BASE + 4096, 1)
         good = sample_tasks.mapping_note()
@@ -150,6 +178,8 @@ class FileMappings(unittest.TestCase):
                 thread, part = csv.DictReader(StringIO(blob.decode("utf-8-sig")))
                 self.assertEqual((thread["record_type"], part["record_type"]), ("Thread note", "Range part"))
                 self.assertEqual(thread["elf_mapping_mapped_file_offset"], "8195")
+                self.assertEqual(thread["elf_mapping_extent_bytes"], "4096")
+                self.assertEqual(part["elf_mapping_captured_bytes"], str(len(raw) - 4096))
                 self.assertEqual(part["elf_mapping_capture_offset"], "4099")
                 self.assertEqual(thread["elf_mapping_name_offset"], str(raw.index(b"OMIT_MAPPED_NAME")))
         self.assertEqual((src.read_bytes(), db.read_bytes()), (raw, before))

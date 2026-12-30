@@ -118,18 +118,23 @@ function elfMappingResult(m){
   const entry=recorded?line("Mapping index "+m.mapping_index,"Entry offset "+m.entry_offset,
     "Page offset "+m.page_offset)+line("Pathname offset "+m.name_offset,m.name_bytes+" bytes")+
     '<p>Pathname SHA-256, excluding the terminator</p><code>'+esc(m.name_sha256)+'</code>':"";
+  const extent=recorded?'<div class="mappingExtent"><strong>Full mapping · '+esc(m.extent_bytes)+' bytes</strong>'+
+    '<p>'+esc(m.start)+' up to but excluding '+esc(m.end_exclusive)+'</p>'+
+    '<dl>'+field("Stored in core",m.captured_bytes)+field("Unbacked",m.unbacked_bytes)+
+    field("Outside PT_LOAD",m.outside_declared_bytes)+'</dl></div>':"";
   return '<section class="dumpException elfSignal" aria-label="Linux file mapping">'+
     '<h4'+(recorded?"":' class="warning"')+'>Linux file mapping · '+esc(m.status)+'</h4>'+
     (m.address==null?"":'<dl>'+field(m.basis==="NT_SIGINFO"?"Fault address":"Virtual address",m.address)+
       field("Mapped file offset",m.mapped_file_offset)+field("Capture offset",m.capture_offset)+
-      field("Capture coverage",m.mapping)+'</dl>')+
-    (recorded?'<p>Mapping from '+esc(m.start)+' up to but excluding '+esc(m.end_exclusive)+
-      '. The recorded name cannot confirm file identity or execution.</p>':"")+
+      field("Address coverage",m.mapping)+'</dl>')+extent+
+    (recorded?'<p>The recorded name cannot confirm file identity or execution.</p>':"")+
     (m.notes_checked==null?"":'<details><summary>File mapping coverage</summary><code>CORE / NT_FILE</code>'+
       line("Notes checked "+m.notes_checked,"Matching notes seen "+m.matches_seen,
         m.stopped_offset!=null && "Stopped at offset "+m.stopped_offset)+note+source+
       (m.declared_mappings!=null?line("Declared mappings "+m.declared_mappings,"Page bytes "+m.page_bytes):"")+
-      entry+load+'<p>Indexes and byte offsets start at zero. The mapped file and capture have separate offsets.</p></details>')+
+      entry+load+'<p>Indexes and byte offsets start at zero. The mapped file and capture have separate offsets.</p>'+
+      (recorded?'<p>Unbacked bytes are within a load but absent from the core. Bytes outside PT_LOAD have no declared load.</p>':"")+
+      '</details>')+
     '</section>';
 }
 

@@ -1934,6 +1934,16 @@ class WorkbenchLayout(unittest.TestCase):
                               "PT_LOAD index 2", "Mapping index 0", sha256(b"OMIT_MAPPED_NAME").hexdigest()):
                     self.assertIn(label, report.inner_text())
                 self.assertNotIn("OMIT_", report.inner_text())
+                extent = report.locator(".mappingExtent")
+                self.assertIn("Full mapping · 4096 bytes", extent.inner_text())
+                stored = len(raw) - 4096
+                self.assertEqual(extent.locator("dd").all_text_contents(), [str(stored), str(4096 - stored), "0"])
+                self.assertTrue(extent.locator("dl>div").evaluate_all("""rows=>rows.every(row=>{
+                    const label=row.querySelector('dt').getBoundingClientRect();
+                    const value=row.querySelector('dd').getBoundingClientRect();
+                    return label.width>0 && value.width>0 && row.scrollWidth<=row.clientWidth+1 &&
+                        (label.bottom<=value.top+1 || label.right<=value.left+1);
+                })"""))
                 self.assertTrue(report.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
