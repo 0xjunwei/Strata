@@ -934,7 +934,7 @@ test("Range continuity requires consecutive addresses and offsets even across se
   assert.equal(split.continuity.mapped_runs,2);
   assert.equal(split.continuity.first_jump_part,3);
   assert.equal(split.continuity.longest_start_part,1);
-  assert.match(page.memoryContinuityHTML(split),/First file offset jump · Part 3/);
+  assert.match(page.memoryContinuityHTML(split),/data-jump="3">First file offset jump · <span>Part 3<\/span>/);
   const offset=lookup("offset",f,18);
   assert.equal(offset.continuity.mapping,"Partial");
   assert.equal(offset.continuity.outside_capture_bytes,"1");
