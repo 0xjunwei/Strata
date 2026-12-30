@@ -1286,6 +1286,33 @@ test("Thread review is opt-in, escapes citations and keeps zero separate from mi
   assert.doesNotMatch(failed,/Exact TID|undefined/);
 });
 
+test("Minidump region review is explicit and retains capture coverage without an attribution", () => {
+  page.location.pathname="/token/view/case-id/";
+  try{
+    const coverage={"Minidump directory SHA-256":"a"};
+    assert.doesNotMatch(page.captureCheckControls(null,coverage),/dumpRegion/);
+    assert.doesNotMatch(page.captureCheckControls("Virtual address"),/dumpRegion/);
+    const html=page.captureCheckControls("Virtual address",coverage);
+    assert.match(html,/name="dumpRegion" type="checkbox"/);
+    assert.doesNotMatch(html,/useException|name="dumpRegion"[^>]*checked|elfMapping/);
+    coverage.ExceptionStream={status:"Recorded"};
+    assert.match(page.captureCheckControls("Virtual address",coverage),/Use recorded exception location/);
+  }finally{page.location.pathname="/";}
+  const render=page.dumpRegionResult;
+  const record={status:"Recorded",basis:"Analyst",address:"0x0",address_stored:false,
+    list_streams:1,state:"MEM_FREE",state_code:"0x10000",start:"0x0",end_inclusive:"0xfff",
+    captured_bytes:"0",omitted_bytes:"4096",extent_bytes:"4096",region_index:0,entry_offset:"48",state_offset:"80"};
+  assert.equal(render(null),"");
+  assert.match(render(record),/Virtual address.*0x0.*Not stored.*MEM_FREE.*Stored in dump.*>0<.*4096/);
+  assert.doesNotMatch(render(record),/protection|Allocation base|undefined|Region type/);
+  assert.match(render({...record,review:"<tag>"}),/&lt;tag&gt;/);
+  assert.doesNotMatch(render({...record,status:"Withheld"}),/0x0|MEM_FREE/);
+  const incomplete=render({status:"Overlapping regions",address:"0x4000",address_stored:true,
+    segment:1,descriptor_offset:"112",capture_offset:"256",list_streams:1});
+  assert.match(incomplete,/Overlapping regions.*Capture offset.*256.*Memory descriptor offset 112/);
+  assert.doesNotMatch(incomplete,/Region state|undefined|Full region/);
+});
+
 test("Minidump thread review is separate from ELF and shows conflicting map coordinates safely", () => {
   assert.equal(page.captureCheckControls("Virtual address",{"Minidump directory SHA-256":"a"}),"");
   page.location.pathname="/token/view/case-id/";

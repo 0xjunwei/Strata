@@ -154,6 +154,8 @@ def main():
                         help="Look up a virtual address in Linux NT_FILE, or use 'fault' with --elf-signal")
     verify.add_argument("--elf-threads", action="store_true",
                         help="Review Linux CORE/NT_PRSTATUS IDs and signals on a verified process core")
+    verify.add_argument("--minidump-region", metavar="ADDRESS",
+                        help="Look up a virtual address or 'exception' in a verified minidump memory info list")
     verify.add_argument("--minidump-threads", action="store_true",
                         help="Compare Windows minidump thread IDs and stack descriptors with the verified map")
     verify.add_argument("--mach-threads", action="store_true",
@@ -197,7 +199,8 @@ def main():
             capture_check.validate_selection(selection)
         result = capture_check.verify(args.case, args.capture, selection or None, review_signal=args.elf_signal,
                                       review_threads=args.elf_threads, review_minidump_threads=args.minidump_threads,
-                                      review_mach_threads=args.mach_threads, mapping=args.elf_mapping)
+                                      review_mach_threads=args.mach_threads, mapping=args.elf_mapping,
+                                      region=args.minidump_region)
         sys.stdout.buffer.write(capture_check.export(result, args.format))
         if result["result"] != "Matched":
             raise SystemExit(1)

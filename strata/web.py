@@ -526,19 +526,21 @@ def server(path=None, port=0, *, manager=None):
                         if operation == "capture-check":
                             from . import capture_check
                             options = ("elf_signal", "elf_threads", "minidump_threads", "mach_threads")
-                            required = set(args) - set(options) - {"selection", "elf_mapping"}
+                            required = set(args) - set(options) - {"selection", "elf_mapping", "minidump_region"}
                             if (required != {"action", "capture"}
                                     or any(type(args.get(k, False)) is not bool for k in options)
                                     or not isinstance(args["capture"], str)
                                     or not Path(args["capture"]).is_absolute()):
                                 raise ValueError("Choose a local capture with a full path.")
+                            if "minidump_region" in args:
+                                capture_check.validate_region(args["minidump_region"])
                             if "elf_mapping" in args:
                                 capture_check.validate_mapping(args["elf_mapping"], args.get("elf_signal", False))
                             if "selection" in args:
                                 capture_check.validate_selection(args["selection"])
                             return self.respond(searches.start(view, capture_check.verify, source, args["capture"],
                                                                args.get("selection"), *(args.get(k, False) for k in options),
-                                                               args.get("elf_mapping")))
+                                                               args.get("elf_mapping"), args.get("minidump_region")))
                         if operation == "disk-check":
                             from . import disk_check
                             if (set(args) != {"action", "file", "part", "expected"}

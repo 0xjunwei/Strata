@@ -2042,6 +2042,66 @@ class WorkbenchLayout(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(source.read_bytes(), raw)
 
+    def test_minidump_region_declaration_and_stored_bytes(self):
+        from strata import sample_tasks
+
+        source = self.case_file.parent / "OMIT_region.dmp"
+        raw = sample_tasks.region_dump((0x4000, 4096, 0x1000, 0x20000), exception_address=0x4001)
+        source.write_bytes(raw)
+        path = source.with_suffix(".sqlite")
+        case.build(source, path, fmt="memory", memory_os="windows", title="Region review")
+        url = self.base + self.app.register(path)
+        before = path.read_bytes()
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                if not page.locator(".memoryMap").is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                form.get_by_label("Local capture path").fill(str(source))
+                option = form.get_by_role("checkbox", name="Look up a minidump region")
+                address = form.get_by_label("Virtual address to look up")
+                self.assertFalse(option.is_checked())
+                self.assertTrue(address.is_hidden())
+                option.press("Space")
+                self.assertTrue(address.evaluate("e=>e===document.activeElement"))
+                address.fill("0x4006")
+                address.press("Enter")
+                report = form.get_by_role("region", name="Minidump region review")
+                report.wait_for()
+                self.assertIn("MEM_COMMIT", report.inner_text())
+                self.assertIn("Not stored", report.locator("dl").first.inner_text())
+                self.assertEqual(report.locator(".mappingExtent dd").all_text_contents(), ["6", "4090"])
+                form.get_by_role("checkbox", name="Use recorded exception location").press("Space")
+                self.assertTrue(address.is_hidden())
+                self.assertTrue(report.is_hidden())
+                form.get_by_role("button", name="Start verification").press("Enter")
+                report.locator("summary").press("Enter")
+                for label in ("Exception location", "0x4001", "270", "MEM_PRIVATE", "MemoryInfoListStream",
+                              "Address field offset 408", "Record offset 1040", "State field offset 1072"):
+                    self.assertIn(label, report.inner_text())
+                self.assertNotIn("OMIT_", report.inner_text())
+                for node in [form, report, *report.locator("dl>div").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt).press("Enter")
+                    data = download.value.path().read_bytes()
+                    for field in (b"MEM_COMMIT", b"omitted_bytes", b"4090"):
+                        self.assertIn(field, data)
+                    self.assertNotIn(b"OMIT_", data)
+                form.get_by_role("button", name="Clear").press("Enter")
+                self.assertTrue(report.is_hidden())
+                self.assertFalse(option.is_checked())
+                self.assertEqual(address.input_value(), "")
+        self.assertEqual((source.read_bytes(), path.read_bytes()), (raw, before))
+
     def test_verify_minidump_threads(self):
         from strata import sample_tasks
 

@@ -11,12 +11,17 @@ import sys
 from pathlib import Path
 
 from . import (__version__, case, elf_mapping, elf_signal, elf_threads, jobs, mach_file, mach_threads,
-               memory_layout, minidump_file, minidump_threads)
+               memory_layout, minidump_file, minidump_region, minidump_threads)
 from .manager import readonly
 
 CHUNK = 1 << 20
 MAX_RANGE = 64 << 20
 MAX_PARTS = 256
+
+
+def validate_region(value):
+    if value != "exception":
+        memory_layout._number(value)
 
 
 def validate_mapping(value, signal):
@@ -156,7 +161,7 @@ def _same_map(data, fresh):
     return True
 
 
-def _compare(data, value, progress, check, ranges, reviews, mapping):
+def _compare(data, value, progress, check, ranges, reviews, mapping, region):
     check()
     path = _capture_path(value)
     stat = path.lstat()
@@ -214,6 +219,9 @@ def _compare(data, value, progress, check, ranges, reviews, mapping):
         if "elf_threads" in reviews:
             progress(1, "Checking ELF thread notes", 100)
             reviews["elf_threads"] = elf_threads.review(stream, fresh, check, reviews.get("elf_signal"))
+        if region is not None:
+            progress(1, "Checking minidump region metadata", 100)
+            reviews["minidump_region"] = minidump_region.review(stream, fresh, check, region)
         if "minidump_threads" in reviews:
             progress(1, "Checking minidump threads", 100)
             reviews["minidump_threads"] = minidump_threads.review(stream, fresh, check)
@@ -226,7 +234,7 @@ def _compare(data, value, progress, check, ranges, reviews, mapping):
 
 
 def verify(path, capture, selection=None, review_signal=False, review_threads=False,
-           review_minidump_threads=False, review_mach_threads=False, mapping=None, *,
+           review_minidump_threads=False, review_mach_threads=False, mapping=None, region=None, *,
            progress=lambda *args: None, stopped=lambda: False):
     """Neither a path from the case nor a path from the analyst belongs in the result."""
     def check():
@@ -257,6 +265,10 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
         validate_mapping(mapping, review_signal)
         if "PT_NOTE index SHA-256" not in data.get("coverage", {}):
             raise ValueError("File mapping review requires an indexed ELF core with note coverage.")
+    if region is not None:
+        validate_region(region)
+        if minidump_file.MARKER not in data.get("coverage", {}):
+            raise ValueError("Region review requires an indexed minidump directory.")
     if type(review_minidump_threads) is not bool:
         raise ValueError("Invalid minidump thread review option.")
     if review_minidump_threads and minidump_file.MARKER not in data.get("coverage", {}):
@@ -266,11 +278,12 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
     if review_mach_threads and mach_file.MARKER not in data.get("coverage", {}):
         raise ValueError("Thread review requires an indexed Mach-O command table.")
     options = dict(elf_signal=review_signal, elf_threads=review_threads, elf_mapping=mapping is not None,
-                   minidump_threads=review_minidump_threads, mach_threads=review_mach_threads)
+                   minidump_region=region is not None, minidump_threads=review_minidump_threads,
+                   mach_threads=review_mach_threads)
     reviews = {key: {"status": "Withheld"} for key, enabled in options.items() if enabled}
     ranges = _RangeHashes(data, selection) if selection is not None else None
     try:
-        result, hashed, decoded = _compare(data, capture, progress, check, ranges, reviews, mapping)
+        result, hashed, decoded = _compare(data, capture, progress, check, ranges, reviews, mapping, region)
     except (ValueError, OSError, RuntimeError):
         raise ValueError("Cannot verify this file. Choose an unchanged local capture without links.") from None
     check()
@@ -304,7 +317,7 @@ def export(result, fmt):
     out = StringIO(newline="")
     writer = csv.writer(out)
     result = result.copy()
-    for section in ("elf_signal", "elf_mapping"):
+    for section in ("elf_signal", "elf_mapping", "minidump_region"):
         fields = result.pop(section, {})
         result.update({section + "_" + key: value for key, value in fields.items()})
     from .timeline import _spreadsheet

@@ -247,6 +247,20 @@ def dump_thread_list(*records, extended=False):
     return bytes(data)
 
 
+def region_dump(*regions, wide=True, exception_address=None, threads=None):
+    """Synthetic MemoryInfoListStream in the unused second directory slot."""
+    import struct
+
+    raw = minidump(wide=wide, exception_address=exception_address, threads=threads)
+    data = bytearray(struct.pack("<IIQ", 16, 48, len(regions)))
+    for base, length, state, kind in regions:
+        data += struct.pack("<QQI4sQIII4s", base, base, 4, b"SKIP", length, state, 2, kind, b"SKIP")
+    pos = max(1024, len(raw))
+    result = bytearray(raw.ljust(pos, b"\0"))
+    struct.pack_into("<III", result, 44, 16, len(data), pos)
+    return bytes(result + data)
+
+
 def minidump(*, wide=True, system_info=False, exception_address=None, threads=None, extended=False):
     """Synthetic memory list with two disjoint virtual ranges in descending order."""
     import struct
