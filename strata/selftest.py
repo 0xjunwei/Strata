@@ -467,6 +467,14 @@ def _task_exports(root):
     check(signal["code_name"] == "SEGV_ACCERR" and signal["header_offset"] == "64"
           and signal["file_offset"] == "4099" and signal["load_index"] == 2,
           "Opt-in Linux signal fields and fault address mapping")
+    source = root / "region.dmp"
+    source.write_bytes(sample_tasks.region_dump((0x4000, 4096, 0x1000, 0x20000), exception_address=0x4001))
+    dest = root / "region.sqlite"
+    case.build(source, dest, fmt="memory", memory_os="windows")
+    region = capture_check.verify(dest, source, region="exception")["minidump_region"]
+    check(region["state"] == "MEM_COMMIT" and region["capture_offset"] == "270"
+          and region["captured_bytes"] == "6" and region["omitted_bytes"] == "4090",
+          "Minidump region declaration and independently stored bytes")
     for wide in (False, True):
         source = root / "synthetic.dmp"
         threads = sample_tasks.dump_thread_list((1044, 0x4000, 6, 269 if wide else 208), extended=wide)

@@ -715,6 +715,21 @@ The JSON map and the full CSV map’s `coverage_json` preserve the exception sum
 python -m strata memory-map ./windows.sqlite --address 0xffff80000000200c --length 1 --format csv
 ```
 
+### Compare a Windows memory region with captured bytes
+
+Open **Evidence coverage → Memory observations → Verify capture…** and choose a local copy of the indexed minidump. Select **Look up a minidump region**. Enter one virtual address or select **Use recorded exception location** when available. The exception location can differ from the address of an attempted memory access. STRATA never follows exception parameters or reads target memory for this lookup.
+
+```sh
+python -m strata verify-memory ./win.sqlite ./sample.dmp --minidump-region 0x4001
+python -m strata verify-memory ./win.sqlite ./sample.dmp --minidump-region exception --format csv
+```
+
+**Capture offset** comes from the memory list. **Region state** comes independently from [MemoryInfoListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_info_list). A committed region can be missing from the dump. **Full region** shows the number of stored and omitted bytes across all intersecting descriptors. Stored bytes overlapping a free or reserved region warrant review. They cannot establish execution, ownership or the cause of an exception.
+
+Expand **Region sources** for zero-based offsets, the original entry index, raw state and applicable [memory information fields](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_info). Free pages omit allocation, protection and type fields. Reserved pages omit current protection. Unknown states retain their code. Missing, duplicate, overlapping or malformed lists leave region attribution unresolved while an independent capture offset can still be available.
+
+The lookup requires an indexed directory and successful size, SHA-256 and map checks. It accepts one 16-byte header followed by up to 65,536 complete 48-byte entries. Other sizes remain unsupported. JSON uses `minidump_region`. CSV repeats `minidump_region_` fields on any thread and range rows without linking them to the selected region. Keep addresses and hashes private. The review leaves the case and its timeline unchanged.
+
 ### Compare Windows minidump threads and stack locations
 
 In **Evidence coverage → Memory observations → Verify capture…**, choose a local copy, select **Review minidump threads** and start verification. The review requires a saved minidump directory. For older cases without one, import into a separate case. The same read-only handle supplies the thread fields after a successful size, SHA-256 and segment check.

@@ -667,19 +667,19 @@
  .threadReview .threadFields{display:block}
  .threadReview .threadFields>span{display:flex;align-items:baseline;justify-content:space-between;gap:0 6px;flex-wrap:wrap;line-height:1.8}
 }
-.captureResult .elfSignal{background:white;margin:12px 0}
+.captureResult :is(.elfSignal,.regionReview){background:white;margin:12px 0}
 .captureResult :is(.elfSignal,.threadReview) h4 code{padding-bottom:0}
-.captureResult .elfSignal h4.warning{margin-top:0}
+.captureResult :is(.elfSignal,.regionReview) h4.warning{margin-top:0}
 .captureResult .mappingExtent{margin:10px 0;border-block:1px solid #d8e2eb;padding:10px 0;container-type:inline-size}
 .captureResult .mappingExtent p{margin:3px 0 8px;color:#415c75;font:13px/1.5 var(--mono)}
 .captureResult .mappingExtent dl{margin:0}
 @container (max-width:420px){
- .captureResult .elfSignal .mappingExtent dl{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+ .captureResult :is(.elfSignal,.regionReview) .mappingExtent dl{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
  .mappingExtent dl>div{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 12px}
  .mappingExtent dd{margin:0}
 }
 @container families (max-width:480px){
- .captureResult .elfSignal dl{display:flex;gap:8px 22px}
+ .captureResult :is(.elfSignal,.regionReview) dl{display:flex;gap:8px 22px}
 }
 .captureCheck form>div:not(.captureResult){display:flex;flex-wrap:wrap;gap:8px}
 .captureCheck form button{margin:0}

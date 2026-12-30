@@ -1,5 +1,21 @@
 "use strict";
 
+function addressControls(elf,exception=false){
+  const field=elf?"elfMapping":"dumpRegion";
+  const label=elf?"Look up a Linux file mapping":"Look up a minidump region";
+  const help=elf?"Check NT_FILE for one address. Reports include a sensitive hash of the recorded pathname. "+
+    "STRATA never opens the mapped file.":
+    "Compare the recorded region with the bytes stored in the dump. Reports include sensitive addresses.";
+  return '<div class="signalOpt"><label class="hashOpt"><input name="'+field+'" type="checkbox" '+
+    'aria-controls="mappingSelection"> '+label+'</label></div>'+
+    '<fieldset id="mappingSelection" hidden disabled><legend>'+(elf?"Mapped file":"Virtual memory region")+'</legend>'+
+    (elf?'<label hidden><input type="checkbox" name="useFault"> Use fault address from signal note</label>':
+      exception?'<label><input type="checkbox" name="useException"> Use recorded exception location</label>':"")+
+    '<div class="capturePick"><label>Virtual address to look up<input name="mappingAddress" required '+
+    'maxlength="20" spellcheck="false" placeholder="Decimal or 0x hex"></label></div>'+
+    '<p>'+help+'</p></fieldset>';
+}
+
 function captureCheckControls(role="Address",coverage={}){
   if(!/\/view\/[\w-]+\/$/.test(location.pathname)) return "";
   const flat=role===null;
@@ -31,18 +47,11 @@ function captureCheckControls(role="Address",coverage={}){
       '<div class="signalOpt"><label class="hashOpt"><input name="elfThreads" type="checkbox" '+
       'aria-describedby="threadHelp"> Review Linux thread notes</label></div>'+
       '<p id="threadHelp">Include thread IDs and signal fields in this report. Use only with a known Linux process core.</p>'+
-      '<div class="signalOpt"><label class="hashOpt"><input name="elfMapping" type="checkbox" '+
-      'aria-controls="mappingSelection"> Look up a Linux file mapping</label></div>'+
-      '<fieldset id="mappingSelection" hidden disabled><legend>Mapped file</legend>'+
-      '<label hidden><input type="checkbox" name="useFault"> Use fault address from signal note</label>'+
-      '<div class="capturePick"><label>Virtual address to look up<input name="mappingAddress" required '+
-      'maxlength="20" spellcheck="false" placeholder="Decimal or 0x hex"></label></div>'+
-      '<p>Check NT_FILE for one address. Reports include a sensitive hash of the recorded pathname. '+
-      'STRATA never opens the mapped file.</p></fieldset>':"")+
+      addressControls(true):"")+
     (coverage["Minidump directory SHA-256"] && !flat?'<div class="signalOpt"><label class="hashOpt"><input name="dumpThreads" type="checkbox" '+
       'aria-describedby="dumpThreadHelp"> Review minidump threads</label></div>'+
       '<p id="dumpThreadHelp">Compare thread IDs with the exception and stack locations with the memory map. '+
-      'Reports include IDs and addresses.</p>':"")+
+      'Reports include IDs and addresses.</p>'+addressControls(false,coverage.ExceptionStream?.status==="Recorded"):"")+
     (coverage["Mach-O command index SHA-256"] && !flat?'<div class="signalOpt"><label class="hashOpt">'+
       '<input name="machThreads" type="checkbox" aria-describedby="machThreadHelp"> Review Mach-O thread commands</label></div>'+
       '<p id="machThreadHelp">Check state types and sizes against the core architecture. Register values stay excluded.</p>':"")+
@@ -136,6 +145,40 @@ function elfMappingResult(m){
       (recorded?'<p>Unbacked bytes are within a load but absent from the core. Bytes outside PT_LOAD have no declared load.</p>':"")+
       '</details>')+
     '</section>';
+}
+
+function dumpRegionResult(m){
+  if(!m) return "";
+  if(m.status==="Withheld") return '<p class="warning">Region review withheld. Verify the capture and map first.</p>';
+  const field=(label,value)=>value==null?"":'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>';
+  const line=(...values)=>'<code>'+values.map(v=>'<span>'+esc(v)+'</span>').join("")+'</code>';
+  const recorded=m.status==="Recorded";
+  const address=m.address==null?"":'<dl>'+field(m.basis==="ExceptionStream"?"Exception location":"Virtual address",m.address)+
+    field("Capture offset",m.address_stored?m.capture_offset:"Not stored")+
+    (recorded?field("Region state",m.state)+field("Region type",m.region_type):"")+'</dl>';
+  const range=recorded?'<div class="mappingExtent"><strong>Full region · '+esc(m.extent_bytes)+' bytes</strong>'+
+    '<p>'+esc(m.start)+' – '+esc(m.end_inclusive)+' inclusive</p><dl>'+
+    field("Stored in dump",m.captured_bytes)+field("Not stored",m.omitted_bytes)+'</dl></div>':"";
+  const source=m.directory_index==null?"":line("Directory index "+m.directory_index,"Entry offset "+m.directory_offset,
+    "Stream offset "+m.stream_offset,m.stream_bytes+" bytes");
+  const index=m.declared_regions==null?"":line(m.declared_regions+" declared regions","Header bytes "+m.header_bytes,
+    "Entry bytes "+m.entry_bytes);
+  const entry=recorded?line("Region index "+m.region_index,"Record offset "+m.entry_offset,
+    "State field offset "+m.state_offset)+'<dl>'+field("State code",m.state_code)+field("Type code",m.type_code)+
+    field("Allocation base",m.allocation_base)+field("Initial protection",m.allocation_protect)+
+    field("Current protection",m.protect)+'</dl>':"";
+  const exception=m.exception_status==null?"":line("Exception stream · "+m.exception_status)+
+    (m.exception_address_offset==null?"":line("Directory offset "+m.exception_directory_offset,
+      "Address field offset "+m.exception_address_offset));
+  return '<section class="dumpException regionReview" aria-label="Minidump region review">'+
+    '<h4'+(recorded?"":' class="warning"')+'>Minidump region · '+esc(m.status)+'</h4>'+address+range+
+    (m.review?'<p class="warning">'+esc(m.review)+'. Check the source and acquisition context.</p>':"")+
+    (recorded?'<p>Region state describes virtual memory. Only the memory list identifies stored bytes.</p>':"")+
+    '<details><summary>Region sources</summary>'+exception+
+    (m.address_stored?line("Segment "+m.segment,"Memory descriptor offset "+m.descriptor_offset):"")+
+    (m.address==null?"":line("MemoryInfoListStream","Matching lists "+m.list_streams)+source+index+entry+
+      (m.stopped_offset==null?"":line("Stopped at offset "+m.stopped_offset)))+
+    '<p>Indexes and byte offsets start at zero. Undefined fields are omitted.</p></details></section>';
 }
 
 function threadControls(label="Exact TID"){
@@ -300,7 +343,7 @@ function captureCheckResult(data,job){
       'Segment headers · '+esc(data.segment_check))+'</p>'+
     '<p>This check cannot establish acquisition completeness or case authenticity.</p>'+
     elfSignalResult(data.elf_signal)+elfMappingResult(data.elf_mapping)+
-    elfThreadResult(data.elf_threads)+dumpThreadResult(data.minidump_threads)+
+    dumpRegionResult(data.minidump_region)+elfThreadResult(data.elf_threads)+dumpThreadResult(data.minidump_threads)+
     machThreadResult(data.mach_threads)+captureRangeResult(data.range)+
     '<div class="mapExports"><span>Export check</span>'+link("csv")+link("json")+'</div>'+
     (flat?'<p>Reports include the saved hash and omit file paths.</p>':
@@ -332,19 +375,24 @@ function setupCaptureCheck(){
     status.classList.remove("warning");
   }
   const selection=$("hashSelection"), mapping=$("mappingSelection");
+  const lookup=fields.elfMapping || fields.dumpRegion;
+  const useRecorded=fields.useFault || fields.useException;
   function mappingFields(){
     if(!mapping) return;
-    mapping.hidden=!fields.elfMapping.checked;
+    mapping.hidden=!lookup.checked;
     mapping.disabled=busy || mapping.hidden;
-    if(!fields.elfSignal.checked) fields.useFault.checked=false;
-    fields.useFault.parentElement.hidden=!fields.elfSignal.checked;
-    fields.mappingAddress.disabled=fields.mappingAddress.closest(".capturePick").hidden=fields.useFault.checked;
+    if(fields.useFault){
+      if(!fields.elfSignal.checked) fields.useFault.checked=false;
+      fields.useFault.parentElement.hidden=!fields.elfSignal.checked;
+    }
+    fields.mappingAddress.disabled=fields.mappingAddress.closest(".capturePick").hidden=!!useRecorded?.checked;
   }
   if(mapping){
-    fields.elfSignal.onchange=fields.useFault.onchange=mappingFields;
-    fields.elfMapping.onchange=()=>{
+    if(fields.elfSignal) fields.elfSignal.onchange=mappingFields;
+    if(useRecorded) useRecorded.onchange=mappingFields;
+    lookup.onchange=()=>{
       mappingFields();
-      if(!mapping.hidden && !fields.useFault.checked) fields.mappingAddress.focus();
+      if(!mapping.hidden && !useRecorded?.checked) fields.mappingAddress.focus();
     };
   }
   function reset(){
@@ -364,8 +412,8 @@ function setupCaptureCheck(){
     if(fields.elfSignal) fields.elfSignal.disabled=value;
     if(fields.elfThreads) fields.elfThreads.disabled=value;
     if(mapping){
-      fields.elfMapping.disabled=value;
-      mapping.disabled=value || !fields.elfMapping.checked;
+      lookup.disabled=value;
+      mapping.disabled=value || !lookup.checked;
     }
     if(fields.dumpThreads) fields.dumpThreads.disabled=value;
     if(fields.machThreads) fields.machThreads.disabled=value;
@@ -414,8 +462,9 @@ function setupCaptureCheck(){
     const request={action:"start",capture:input.value};
     if(fields.elfSignal?.checked) request.elf_signal=true;
     if(fields.elfThreads?.checked) request.elf_threads=true;
-    if(fields.elfMapping?.checked){
-      if(fields.useFault.checked) request.elf_mapping="fault";
+    if(lookup?.checked){
+      const key=fields.dumpRegion?"minidump_region":"elf_mapping";
+      if(useRecorded?.checked) request[key]=fields.dumpRegion?"exception":"fault";
       else{
         try{memoryNumber(fields.mappingAddress.value);}
         catch(error){
@@ -424,7 +473,7 @@ function setupCaptureCheck(){
           fields.mappingAddress.focus();
           return;
         }
-        request.elf_mapping=fields.mappingAddress.value;
+        request[key]=fields.mappingAddress.value;
       }
     }
     if(fields.dumpThreads?.checked) request.minidump_threads=true;
@@ -464,6 +513,8 @@ function setupCaptureCheck(){
         const signal=state.result.elf_signal;
         if(signal) status.textContent+=signal.status==="Recorded"?" Signal fields available.":" Signal review · "+signal.status+".";
         if(state.result.elf_mapping) status.textContent+=" File mapping · "+state.result.elf_mapping.status+".";
+        const region=state.result.minidump_region;
+        if(region) status.textContent+=" Minidump region · "+(region.review || region.status)+".";
         const threads=state.result.elf_threads || state.result.minidump_threads || state.result.mach_threads;
         if(threads) status.textContent+=" Thread review · "+threads.status+".";
         const coverage=state.result.range?.coverage;
