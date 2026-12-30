@@ -30,7 +30,15 @@ function captureCheckControls(role="Address",coverage={}){
       '<p id="signalHelp">After a match, check CORE / NT_SIGINFO. The report can include a sensitive fault address.</p>'+
       '<div class="signalOpt"><label class="hashOpt"><input name="elfThreads" type="checkbox" '+
       'aria-describedby="threadHelp"> Review Linux thread notes</label></div>'+
-      '<p id="threadHelp">Include thread IDs and signal fields in this report. Use only with a known Linux process core.</p>':"")+
+      '<p id="threadHelp">Include thread IDs and signal fields in this report. Use only with a known Linux process core.</p>'+
+      '<div class="signalOpt"><label class="hashOpt"><input name="elfMapping" type="checkbox" '+
+      'aria-controls="mappingSelection"> Look up a Linux file mapping</label></div>'+
+      '<fieldset id="mappingSelection" hidden disabled><legend>Mapped file</legend>'+
+      '<label hidden><input type="checkbox" name="useFault"> Use fault address from signal note</label>'+
+      '<div class="capturePick"><label>Virtual address to look up<input name="mappingAddress" required '+
+      'maxlength="20" spellcheck="false" placeholder="Decimal or 0x hex"></label></div>'+
+      '<p>Check NT_FILE for one address. Reports include a sensitive hash of the recorded pathname. '+
+      'STRATA never opens the mapped file.</p></fieldset>':"")+
     (coverage["Minidump directory SHA-256"] && !flat?'<div class="signalOpt"><label class="hashOpt"><input name="dumpThreads" type="checkbox" '+
       'aria-describedby="dumpThreadHelp"> Review minidump threads</label></div>'+
       '<p id="dumpThreadHelp">Compare thread IDs with the exception and stack locations with the memory map. '+
@@ -93,6 +101,36 @@ function elfSignalResult(s){
     line("Notes checked "+s.notes_checked,"Matching notes seen "+s.matches_seen,
       s.stopped_offset!=null && "Stopped at offset "+s.stopped_offset)+note+source+load+
     '<p>Program header indexes and file offsets start at zero.</p></details></section>';
+}
+
+function elfMappingResult(m){
+  if(!m) return "";
+  if(m.status==="Withheld") return '<p class="warning">File mapping withheld. Verify the capture and map first.</p>';
+  const field=(label,value)=>value==null?"":'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>';
+  const line=(...items)=>'<code>'+items.filter(Boolean).map(x=>'<span>'+esc(x)+'</span>').join("")+'</code>';
+  const recorded=m.status==="Recorded";
+  const note=m.program_header_index==null?"":line("PT_NOTE index "+m.program_header_index,
+    "Header offset "+m.header_offset,"Segment offset "+m.note_segment_offset,m.note_segment_bytes+" bytes");
+  const source=m.note_offset==null?"":line("Note offset "+m.note_offset,
+    "Descriptor offset "+m.descriptor_offset,m.descriptor_bytes+" bytes");
+  const load=m.load_index==null?"":line("PT_LOAD index "+m.load_index,"Header offset "+m.load_header_offset,
+    m.load_start+" – "+m.load_end,m.permissions);
+  const entry=recorded?line("Mapping index "+m.mapping_index,"Entry offset "+m.entry_offset,
+    "Page offset "+m.page_offset)+line("Pathname offset "+m.name_offset,m.name_bytes+" bytes")+
+    '<p>Pathname SHA-256, excluding the terminator</p><code>'+esc(m.name_sha256)+'</code>':"";
+  return '<section class="dumpException elfSignal" aria-label="Linux file mapping">'+
+    '<h4'+(recorded?"":' class="warning"')+'>Linux file mapping · '+esc(m.status)+'</h4>'+
+    (m.address==null?"":'<dl>'+field(m.basis==="NT_SIGINFO"?"Fault address":"Virtual address",m.address)+
+      field("Mapped file offset",m.mapped_file_offset)+field("Capture offset",m.capture_offset)+
+      field("Capture coverage",m.mapping)+'</dl>')+
+    (recorded?'<p>Mapping from '+esc(m.start)+' up to but excluding '+esc(m.end_exclusive)+
+      '. The recorded name cannot confirm file identity or execution.</p>':"")+
+    (m.notes_checked==null?"":'<details><summary>File mapping coverage</summary><code>CORE / NT_FILE</code>'+
+      line("Notes checked "+m.notes_checked,"Matching notes seen "+m.matches_seen,
+        m.stopped_offset!=null && "Stopped at offset "+m.stopped_offset)+note+source+
+      (m.declared_mappings!=null?line("Declared mappings "+m.declared_mappings,"Page bytes "+m.page_bytes):"")+
+      entry+load+'<p>Indexes and byte offsets start at zero. The mapped file and capture have separate offsets.</p></details>')+
+    '</section>';
 }
 
 function threadControls(label="Exact TID"){
@@ -256,7 +294,8 @@ function captureCheckResult(data,job){
     (flat?'No indexed map. The reader choice cannot establish the host, OS or input type.':
       'Segment headers · '+esc(data.segment_check))+'</p>'+
     '<p>This check cannot establish acquisition completeness or case authenticity.</p>'+
-    elfSignalResult(data.elf_signal)+elfThreadResult(data.elf_threads)+dumpThreadResult(data.minidump_threads)+
+    elfSignalResult(data.elf_signal)+elfMappingResult(data.elf_mapping)+
+    elfThreadResult(data.elf_threads)+dumpThreadResult(data.minidump_threads)+
     machThreadResult(data.mach_threads)+captureRangeResult(data.range)+
     '<div class="mapExports"><span>Export check</span>'+link("csv")+link("json")+'</div>'+
     (flat?'<p>Reports include the saved hash and omit file paths.</p>':
@@ -287,9 +326,25 @@ function setupCaptureCheck(){
     status.textContent="";
     status.classList.remove("warning");
   }
-  const selection=$("hashSelection");
+  const selection=$("hashSelection"), mapping=$("mappingSelection");
+  function mappingFields(){
+    if(!mapping) return;
+    mapping.hidden=!fields.elfMapping.checked;
+    mapping.disabled=busy || mapping.hidden;
+    if(!fields.elfSignal.checked) fields.useFault.checked=false;
+    fields.useFault.parentElement.hidden=!fields.elfSignal.checked;
+    fields.mappingAddress.disabled=fields.mappingAddress.closest(".capturePick").hidden=fields.useFault.checked;
+  }
+  if(mapping){
+    fields.elfSignal.onchange=fields.useFault.onchange=mappingFields;
+    fields.elfMapping.onchange=()=>{
+      mappingFields();
+      if(!mapping.hidden && !fields.useFault.checked) fields.mappingAddress.focus();
+    };
+  }
   function reset(){
     form.reset();
+    mappingFields();
     if(selection) selection.hidden=selection.disabled=true;
   }
   if(selection) fields.hashRange.onchange=()=>{
@@ -303,6 +358,10 @@ function setupCaptureCheck(){
     }
     if(fields.elfSignal) fields.elfSignal.disabled=value;
     if(fields.elfThreads) fields.elfThreads.disabled=value;
+    if(mapping){
+      fields.elfMapping.disabled=value;
+      mapping.disabled=value || !fields.elfMapping.checked;
+    }
     if(fields.dumpThreads) fields.dumpThreads.disabled=value;
     if(fields.machThreads) fields.machThreads.disabled=value;
     busy=toggle.disabled=input.disabled=fields.run.disabled=fields.clear.disabled=fields.browse.disabled=value;
@@ -350,6 +409,19 @@ function setupCaptureCheck(){
     const request={action:"start",capture:input.value};
     if(fields.elfSignal?.checked) request.elf_signal=true;
     if(fields.elfThreads?.checked) request.elf_threads=true;
+    if(fields.elfMapping?.checked){
+      if(fields.useFault.checked) request.elf_mapping="fault";
+      else{
+        try{memoryNumber(fields.mappingAddress.value);}
+        catch(error){
+          status.classList.add("warning");
+          status.textContent=error.message;
+          fields.mappingAddress.focus();
+          return;
+        }
+        request.elf_mapping=fields.mappingAddress.value;
+      }
+    }
     if(fields.dumpThreads?.checked) request.minidump_threads=true;
     if(fields.machThreads?.checked) request.mach_threads=true;
     if(fields.hashRange?.checked){
@@ -386,6 +458,7 @@ function setupCaptureCheck(){
           (state.result.segments===null?"File size and SHA-256 matched.":"Capture and map matched."):state.result.result+".";
         const signal=state.result.elf_signal;
         if(signal) status.textContent+=signal.status==="Recorded"?" Signal fields available.":" Signal review · "+signal.status+".";
+        if(state.result.elf_mapping) status.textContent+=" File mapping · "+state.result.elf_mapping.status+".";
         const threads=state.result.elf_threads || state.result.minidump_threads || state.result.mach_threads;
         if(threads) status.textContent+=" Thread review · "+threads.status+".";
         const coverage=state.result.range?.coverage;

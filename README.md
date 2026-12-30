@@ -853,6 +853,21 @@ STRATA checks the complete SHA-256 and segment map before examining individual [
 
 Export the check before clearing it. JSON uses `elf_signal` and CSV uses `elf_signal_` columns. With a range selection, the same capture-level signal fields accompany each part. Keep fault addresses and hashes private. The review excludes register sets, arguments, sender identifiers and unrelated note contents. It adds no timeline entries or findings and leaves the case unchanged.
 
+#### Locate a mapped file in a Linux core
+
+Under **Evidence coverage → Memory observations → Verify capture…**, select **Look up a Linux file mapping**. Enter one virtual address in decimal or hexadecimal. To check the recorded fault address instead, also select **Review Linux signal note** and **Use fault address from signal note**. If the signal has no supported fault address, the lookup stays unresolved.
+
+```sh
+python -m strata verify-memory ./core.sqlite ./process.core --elf-mapping 0x400123
+python -m strata verify-memory ./core.sqlite ./process.core --elf-signal --elf-mapping fault --format csv
+```
+
+**Mapped file offset** is the byte position implied by [Linux CORE / NT_FILE](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c). STRATA multiplies the recorded page offset by the recorded page unit and adds the distance from the mapping start. The end address is exclusive. **Capture offset** comes independently from PT_LOAD and appears only for a stored byte. Either coordinate can exist without the other. Neither proves that a particular file was executed, that the byte matches a disk copy, or that the recorded file still exists.
+
+Expand **File mapping coverage** for the zero-based entry index, descriptor, table and pathname byte offsets, and the SHA-256 of the exact pathname bytes without their terminating NUL. This sensitive digest can reveal repeated names. It is not a file content hash. STRATA never follows, decodes or exports these paths. JSON uses `elf_mapping` and CSV repeats `elf_mapping_` fields on any thread or range rows. The lookup writes nothing to the case or timeline.
+
+The lookup requires the same verified capture, indexed ELF map and complete note framing as signal review. It accepts a single NT_FILE descriptor of up to 4 MiB with at most 65,536 mappings, a power-of-two page unit from 1 through 65,536 bytes and exactly one nonempty terminated name per entry. Overlapping ranges, invalid extents, incomplete names and duplicate notes withhold the file mapping. A missing entry does not rule out a mapping at capture time.
+
 #### Review Linux thread notes
 
 For a known Linux process core, use **Evidence coverage → Memory observations → Verify capture…** and select **Review Linux thread notes**. This independent option uses the same saved index, capture checks and 4,096-note limit as signal review. Confirm the OS and capture type separately. An ELF header alone cannot establish either.

@@ -16,7 +16,7 @@ FAULTS = {(11, 1): "SEGV_MAPERR", (11, 2): "SEGV_ACCERR",
           (7, 1): "BUS_ADRALN", (7, 2): "BUS_ADRERR", (7, 3): "BUS_OBJERR"}
 
 
-def _mapping(layout, address):
+def describe_address(layout, address):
     for region in layout.ranges:
         delta = address - region.base
         if 0 <= delta < region.size:
@@ -98,5 +98,5 @@ def review(stream, layout, check):
         offset = pos + (12 if bits == 32 else 16)
         address = int.from_bytes(_read(stream, offset, bits // 8), "little")
         result.update(code_name=FAULTS[signo, code], si_addr=hex(address), address_offset=str(offset),
-                      **_mapping(layout, address))
+                      **describe_address(layout, address))
     return result

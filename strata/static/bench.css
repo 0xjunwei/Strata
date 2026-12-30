@@ -683,6 +683,9 @@
 .captureCheck fieldset{min-width:0;padding:10px 12px 2px;margin:0 0 14px;border:1px solid #b7c9da;border-radius:6px}
 .captureCheck legend{font-weight:650;padding:0 6px}
 .captureCheck fieldset .capturePick{margin:2px 0 12px}
+#mappingSelection [hidden]{display:none}
+#mappingSelection .capturePick{max-width:36ch}
+#mappingSelection p{color:#425d76}
 .rangeHashes{margin:14px 0}
 .rangeHashes .wholeHash{margin:6px 0 12px;padding:12px 12px 2px;border-left:3px solid #32608a;background:#edf4fa;color:#193e61}
 .rangeHashes .wholeHash p{margin:5px 0 8px}
