@@ -4,7 +4,7 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
-from . import hosts_file, launchd, mac_crashes, mac_interfaces, prefetch, systemd_timers, unix_accounts, wer
+from . import hosts_file, launchd, linux_cron, mac_crashes, mac_interfaces, prefetch, systemd_timers, unix_accounts, wer
 
 
 _LIMITS = {
@@ -12,6 +12,7 @@ _LIMITS = {
     mac_crashes.KIND: mac_crashes.CONTEXT,
     launchd.KIND: "Job configuration cannot establish enablement or execution. Verify job state independently.",
     systemd_timers.KIND: systemd_timers.CONTEXT,
+    linux_cron.KIND: linux_cron.CONTEXT,
     hosts_file.KIND: hosts_file.CONTEXT,
     mac_interfaces.KIND: mac_interfaces.CONTEXT,
     **dict.fromkeys(unix_accounts.KINDS, unix_accounts.CONTEXT),

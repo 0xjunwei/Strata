@@ -681,7 +681,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = path.rsplit("/", 1)[-1] or path  # Backslashes are literal on Unix.
         elif kind == EVENTS and meta.get("Category") == network_profiles.FAMILY:
             name = path  # A recorded profile label may itself contain slashes.
-        elif kind in (*unix_accounts.KINDS, hosts_file.KIND, wer.KIND, unix_artifacts.mac_crashes.KIND,
+        elif kind in (*unix_accounts.KINDS, unix_artifacts.CRON, hosts_file.KIND, wer.KIND, unix_artifacts.mac_crashes.KIND,
                       unix_artifacts.mac_interfaces.KIND, unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
@@ -866,6 +866,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options.update(system=raw_system, digest=digest, layout=layout)
             elif kind == MEMORY:
                 options.update(filename=label, provenance=provenance, csv_report={})
+            if kind == unix_artifacts.CRON:
+                options["source"] = label
             if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS):
                 options["filename"] = label.rsplit("/", 1)[-1]
             if kind == TASK_XML:

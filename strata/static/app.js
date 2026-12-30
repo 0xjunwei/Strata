@@ -118,7 +118,7 @@ const hints = {
   "Linux lastlog2":"One editable last-login entry per account in the main database. WAL changes are excluded. Check account reuse, session logs and the remote host separately.",
   "Linux systemd timers":"Individual unit files only. Resets apply within the file. Check overrides and execution separately.",
   "Linux systemd services":"Service file metadata only. Drop-ins, enabled state and execution are not inferred.",
-  "Linux cron":"System cron entries. A configured schedule does not prove a run.",
+  "Linux cron":"System and per-user schedules. A spool filename cannot confirm ownership. Verify execution separately.",
   "Linux dpkg history":"Actions and state reports are separate records. The log clock has no offset and stays undated.",
   "Windows network profiles":"Both profile clocks lack a UTC offset. A key last write can reflect other changes. Verify host and network independently. The profile name alone cannot identify a network or a user.",
   "Windows DHCP settings":"Only lease obtained time places a row in UTC. Stored addresses can be stale. Check the host and traffic independently. Expiry is a scheduled boundary.",
@@ -531,6 +531,7 @@ function browserExportWarning(filters){
   if(filters.kind==="Windows Error Reporting" || filters.activity==="wer") return " Application names and report identifiers can be sensitive.";
   if(filters.kind==="macOS crash reports" || filters.activity==="macos-crashes") return " Process names and incident IDs may be sensitive.";
   if(filters.kind==="macOS launchd" || filters.activity==="launchd-schedules") return " Job labels and settings can be sensitive. Verify execution separately.";
+  if(filters.kind==="Linux cron") return " User fields, filenames and schedules may be sensitive.";
   if(filters.kind==="Linux systemd timers" || filters.activity==="systemd-timers") return " Unit names and schedules may be sensitive. Verify actual execution separately.";
   if(filters.kind==="Hosts file mappings" || filters.activity==="hosts-file") return " Static mappings can expose internal names and addresses. They do not establish network activity.";
   if(filters.kind==="macOS network interfaces" || filters.activity==="network-interfaces") return " MAC addresses can be sensitive. Interface settings alone cannot establish identity or use.";
@@ -611,6 +612,10 @@ function launchdLabels(d){
   const labels=[d.Label,d.Trigger+suffix,launchdSetting(d)];
   if(typeof d.Disabled==="boolean") labels.push("Disabled = "+d.Disabled);
   return labels;
+}
+function cronLabels(d){
+  const basis=d["Spool filename"]!=null?"Spool filename only":d.User?"User field · "+d.User:"";
+  return [d.Schedule,basis,"Undated configuration"].filter(Boolean);
 }
 function timerLabels(d){
   const setting=d.Setting===""?"List reset":d.Setting;
@@ -730,6 +735,7 @@ function eventLabel(e, related) {
     context.push(...launchdLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows Error Reporting") context.push(...werLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS crash reports") context.push(...crashLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="Linux cron") context.push(...cronLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux systemd timers") context.push(...timerLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Hosts file mappings") context.push(...mappingLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS network interfaces") context.push(...interfaceLabels(JSON.parse(e.details)).map(esc));
@@ -848,7 +854,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && e.kind!=="Windows Error Reporting" && e.kind!=="macOS crash reports" && e.action!=="launchd schedule setting" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && e.kind!=="Windows Error Reporting" && e.kind!=="macOS crash reports" && e.action!=="launchd schedule setting" && e.kind!=="Linux cron" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -1405,7 +1411,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.action==="launchd schedule setting" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.action==="launchd schedule setting" || e.kind==="Linux cron" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

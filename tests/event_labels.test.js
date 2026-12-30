@@ -27,7 +27,7 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 46);
+  assert.equal(entries.length, 47);
   assert.equal(new Set(find("")).size, entries.length);
   assert.equal(entries[0].id, "filename");
   assert.ok(entries.every(r => r.hint && r.label && r.group));
@@ -35,6 +35,7 @@ test("Review discovery searches only grouped catalog metadata and retains filter
   assert.deepEqual(find("safari downloads"), ["macos"]);
   assert.deepEqual(find("memory Mach-O"), ["memory-captures"]);
   assert.deepEqual(find("minidump"), ["memory-captures"]);
+  assert.deepEqual(find("cron spool"), ["linux-cron"]);
   assert.deepEqual(find("Linux core"), ["linux-coredumps"]);
   assert.deepEqual(find("WER windows"), ["wer"]);
   assert.deepEqual(find("gid apfs"), ["inode-owner", "apfs-owner"]);
@@ -107,6 +108,16 @@ test("Journal labels keep reception distinct from transport and boot-relative ti
   const native=page.journalContext({"Sequence number":"18446744073709551615","Compressed fields":2});
   assert.match(native.join(" "),/Sequence 18446744073709551615 Entry clocks only/);
   assert.doesNotMatch(page.journalContext({"Sequence number":"<img>"}).join(" "),/<img>/);
+});
+
+test("Cron rows keep the spool filename separate from the configured user field", () => {
+  const label=(details,path)=>page.eventLabel({kind:"Linux cron",action:"Schedule",path,details:JSON.stringify(details)},true);
+  const spool=label({"Spool filename":"example",Schedule:"@hourly"},"example");
+  assert.match(spool,/example.*@hourly · Spool filename only · Undated configuration/);
+  assert.doesNotMatch(spool,/User field/);
+  const system=label({User:"<example>",Schedule:"0 2 * * MON"},"weekly");
+  assert.match(system,/User field · &lt;example&gt;/);
+  assert.doesNotMatch(system,/<example>|Spool filename/);
 });
 
 test("ext4 clocks show whole seconds and unresolved status without interpreting case markup", () => {

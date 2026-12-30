@@ -11,7 +11,7 @@ from xml.parsers.expat import ExpatError
 from . import fsevents, journal_export, native_journal
 from . import hosts_file, launchd, mac_crashes, mac_interfaces, systemd_timers, tcc, unix_accounts
 from . import quarantine as quarantine_events
-from . import linux_audit
+from . import linux_audit, linux_cron
 from . import safari_downloads
 from . import artifact_databases, clock_settings, configured_names, downloads, install_history, instants, os_release, registry_version
 
@@ -26,7 +26,7 @@ LASTLOG = "Linux lastlog"
 LASTLOG2 = "Linux lastlog2"
 LASTLOG2_ACTION = "Last login entry recorded"
 SERVICE = "Linux systemd services"
-CRON = "Linux cron"
+CRON = linux_cron.KIND
 DPKG = "Linux dpkg history"
 INSTALL = "macOS install history"
 RELEASE = "Linux OS release"
@@ -48,7 +48,7 @@ RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
 PACKAGES = (DPKG, INSTALL)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,),
              "releases": RELEASES, "hostnames": configured_names.KINDS, "timezones": clock_settings.KINDS}
-CONFIGS = (SERVICE, systemd_timers.KIND, CRON, LAUNCH)
+CONFIGS = (SERVICE, systemd_timers.KIND, LAUNCH)
 FIELDS = frozenset((
     *linux_audit.FIELDS,
     *os_release.FIELDS, *configured_names.FIELDS, *journal_export.FIELDS,
@@ -76,6 +76,8 @@ _ACCOUNT = r"[A-Za-z0-9_.][A-Za-z0-9_.$@+-]{0,254}"
 def identify(parts):
     """Use collection-relative components, never a directory above the chosen root."""
     name = parts[-1]
+    if linux_cron.scope(parts):
+        return CRON
     if len(parts) >= 2 and parts[-2] == ".fseventsd" and re.fullmatch(r"[0-9a-fA-F]{16}", name):
         return FSEVENTS
     if name.endswith(".ips") and (len(parts) == 1 or "DiagnosticReports" in parts[:-1]):
@@ -121,9 +123,6 @@ def identify(parts):
             return systemd_timers.KIND
         if name.endswith(".service"):
             return SERVICE
-    if tuple(parts[-2:]) == ("etc", "crontab") or (tuple(parts[-3:-1]) == ("etc", "cron.d")
-                                                   and re.fullmatch(r"[a-zA-Z0-9_-]+", name)):
-        return CRON
     if name.endswith(".plist") and len(parts) > 1 and parts[-2] in ("LaunchAgents", "LaunchDaemons"):
         return LAUNCH
     if name == "InstallHistory.plist":
@@ -448,23 +447,6 @@ def service(stream, emit, warn, *, check, filename):
     emit(filename, "systemd service configured", anchor, {k: v for k, v in meta.items() if v is not None})
 
 
-def cron(stream, emit, warn, *, check, filename):
-    for loc, text in _lines(stream, warn, check):
-        line = text.strip()
-        if not line or line.startswith("#") or re.match(r"[A-Za-z_][A-Za-z_0-9]*\s*=", line):
-            continue
-        width = 1 if line.startswith("@") else 5
-        fields = line.split(None, width+2)
-        if len(fields) != width+2 or not re.fullmatch(_ACCOUNT, fields[width]) or not (
-                width == 1 and fields[0] in ("@reboot", "@yearly", "@annually", "@monthly",
-                                             "@weekly", "@daily", "@midnight", "@hourly") or
-                width == 5 and all(re.fullmatch(r"[0-9*,/-]{1,80}", word) for word in fields[:5])):
-            warn(loc + " · unsupported system cron entry")
-            continue
-        emit(filename, "System cron entry recorded", loc,
-             {**_CONFIG, "Schedule": " ".join(fields[:width]), "User": fields[width]})
-
-
 _DPKG_ACTIONS = {"install", "upgrade", "configure", "trigproc", "disappear", "remove", "purge", "status"}
 _DPKG_STATES = {"not-installed", "config-files", "half-installed", "unpacked", "half-configured",
                 "triggers-awaited", "triggers-pending", "installed"}
@@ -645,7 +627,7 @@ def safari(stream, emit, warn, *, check):
 
 
 READERS = {unix_accounts.PASSWD: unix_accounts.passwd, unix_accounts.DSLOCAL: unix_accounts.dslocal,
-           AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: cron,
+           AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: linux_cron.read,
            clock_settings.LINUX: clock_settings.linux,
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,

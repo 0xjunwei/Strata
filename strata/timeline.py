@@ -138,6 +138,10 @@ def _log_match(raw, source, key, needle, path, action, time=None, locator=None):
     if action == core_report.ACTION or source in (case.wer.KIND, case.unix_artifacts.mac_crashes.KIND, case.unix_artifacts.systemd_timers.KIND) or (
             source == case.unix_artifacts.LAUNCH and action == case.unix_artifacts.launchd.ACTION):
         return 0
+    if source == case.unix_artifacts.CRON:
+        return int(key == "principal" and action == case.unix_artifacts.linux_cron.SYSTEM
+                   and fields.get("Crontab", "System") == "System" and "Spool filename" not in fields
+                   and fields.get("User") == needle)
     if source == case.hosts_file.KIND:
         return int(key == "ip" and case.hosts_file.verified(action, time, locator, path, fields)
                    and _address(fields["Recorded IP"]) == needle)

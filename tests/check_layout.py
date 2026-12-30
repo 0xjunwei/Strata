@@ -3631,6 +3631,65 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertNotIn(b"StartInterval", data)
                     self.assertNotIn(b"OMIT_TOKEN", data)
 
+    def test_cron_scope_and_exports(self):
+        from hashlib import sha256
+        from tests.test_linux_cron import fixtures, SPOOL, PREFIX
+
+        first, second = fixtures(self.case_file.parent / "cron-review")
+        url = self.base + self.app.register(first)
+        digest = sha256(SPOOL).hexdigest()
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Linux cron").press("Enter")
+                self.assertIn(digest, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                event = page.locator("#results button.event").filter(has_text="15 4 * * MON-FRI")
+                self.assertIn("Spool filename only", event.inner_text())
+                event.press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn(digest, page.inner_text("#record"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "linux-cron")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows summary.cronLine")
+                rows.nth(4).wait_for()
+                self.assertEqual(rows.filter(has_text="Spool filename").count(), 4)
+                self.assertEqual(rows.filter(has_text="User field").count(), 1)
+                page.fill("#traceValue", "15 4 * * MON-FRI")
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.press("#traceValue", "Enter")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                for row in rows.all():
+                    self.assertIn("Brook", row.inner_text())
+                    self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.last.press("Enter")
+                details = page.locator("#traceRows .interfaceRow[open]")
+                for text in (digest, "Inode", f"Line 3 · byte offset {len(PREFIX)}", "/var/spool/cron/Brook"):
+                    self.assertIn(text, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertIn(digest.encode(), data)
+                    self.assertIn(b"Spool filename", data)
+                    self.assertNotIn(b"@reboot", data)
+                    self.assertNotIn(b"OMIT_", data)
+
     def test_systemd_timer_review(self):
         from tests.test_systemd_timers import fixtures, TIMER, SERVICE
         from hashlib import sha256

@@ -41,7 +41,8 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
 | `var/lib/lastlog/lastlog2.db` | [lastlog2 account entries](#review-linux-lastlog2-entries), Unix seconds, terminal, remote host and PAM service | Current main database only. No WAL replay, account mapping or session inference. |
 | `systemd/system/*.timer` and `systemd/user/*.timer` | [Timer settings and resets](#compare-linux-systemd-timers), target units and service leads | Undated assignments from one file at a time. No trigger calculation or execution inference. |
-| `etc/crontab`, `etc/cron.d/<name>`, `systemd/system/*.service` and `systemd/user/*.service` | System schedules, service settings and account names | Selected single-line entries, numeric cron fields and common macros only. No commands, environment, per-user crontabs, effective drop-in resolution or execution inference. |
+| [Linux crontabs](#compare-linux-cron-schedules) under `etc` or `var/spool/cron` | Recorded schedules and either the user field or spool filename | Configuration only. No commands, arguments, environment values or trigger calculation. |
+| `systemd/system/*.service` and `systemd/user/*.service` | Service settings and account names | Selected single-line entries. No command values, environment, effective drop-in resolution or execution inference. |
 | `*.ips` at the collection root or under `DiagnosticReports` | [macOS crash reports](#review-macos-crash-reports) with launch and crash clocks | Type 309 for macOS and Mac Catalyst. Up to 4 MiB each. No stack or executable path extraction. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML job labels, settings and [launchd schedules](#review-macos-launchd-schedules) | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | `Library/Preferences/SystemConfiguration/NetworkInterfaces.plist` | [macOS network interfaces](#compare-macos-network-interfaces), BSD names and six-byte MAC addresses | Undated configuration. Check addresses against independent sources. |
@@ -96,6 +97,19 @@ python -m strata trace ./mac.sqlite ./peer.sqlite --mode launchd-schedules --val
 Both triggers can appear in one file. Consult [launchd.plist(5)](https://www.manpagez.com/man/5/launchd.plist/) for trigger semantics. STRATA keeps these rows undated. It does not evaluate calendar combinations, calculate UTC times or infer that the job ran. Matching labels can belong to different jobs on different hosts.
 
 Check **Evidence coverage** for issues. Invalid fields or unknown calendar keys cause the whole affected entry to be withheld and flagged. Empty and oversized arrays receive a single warning row. Malformed XML structures, unknown elements, duplicate keys and XML nesting beyond 64 levels prevent indexing the plist. Commands, arguments and environment contents are excluded. Treat job labels and schedules in exports as sensitive.
+
+### Compare Linux cron schedules
+
+Import an artifact folder with the original relative directories, or an allocated ext4 tree. Check **Evidence coverage → Linux cron** for hashes and skipped lines. In **Combined timeline → Investigation → Linux · cron schedules**, leave the value empty for all entries or enter an exact, case-sensitive filter such as `Per-user`, `System`, `@reboot`, a recorded schedule, filename, source or user. Expand a row for the source SHA-256, one-based line, zero-based byte offset and any ext4 inode citation. CSV and JSON cover all matching pages.
+
+| Location | Name source |
+| --- | --- |
+| `etc/crontab`, `etc/cron.d/<name>` | Explicit user field after the schedule. The timeline principal filter uses this field. |
+| `var/spool/cron/<name>`, `var/spool/cron/crontabs/<name>` | Spool filename only. The command follows the schedule directly. Verify ownership and account identity independently. |
+
+The reader supports common macros and five fields with selected numbers, three-letter English month and weekday names, lists, ascending ranges and steps. It normalizes spacing between schedule fields. Empty lines, comments and environment assignments are skipped. Hidden spool files and common backup suffixes are excluded. Unsupported syntax can be omitted. Check the target cron implementation and timezone separately. Settings remain undated and cannot establish that a job was enabled or ran. No commands, arguments or environment values are indexed. AI preview omits cron paths and fields. Review analyst notes before sharing.
+
+Older cases retain their original observations. Import into a new case to include spool files.
 
 ### Compare Linux systemd timers
 
