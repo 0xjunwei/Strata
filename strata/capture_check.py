@@ -154,8 +154,10 @@ def _same_map(data, fresh):
     saved = data["coverage"]
     if any(saved[k] != value for k, value in fresh.summary().items() if k in saved):
         return False
-    for old, region in zip(data["segments"], fresh.ranges, strict=True):
-        row = region.row()
+    rows = [region.row() for region in fresh.ranges]
+    if isinstance(fresh, memory_layout.MachCore) and mach_file.MARKER in saved:
+        mach_file.cite_segments(rows, fresh.commands)
+    for old, row in zip(data["segments"], rows, strict=True):
         if any(k not in row or row[k] != v for k, v in old.items()):
             return False
     return True
@@ -303,6 +305,8 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
         coverage = data["coverage"]
         report.update(layout=coverage["Layout"], segments=data["total"], map_check=coverage["Map check"],
                       map_sha256=coverage.get("Map SHA-256"))
+        if mach_file.MARKER in coverage:
+            report["command_index_sha256"] = coverage[mach_file.MARKER]
     report.update(reviews)
     if ranges:
         report["range"] = ranges.report if result == "Matched" else None

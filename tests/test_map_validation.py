@@ -88,8 +88,14 @@ class MapValidation(unittest.TestCase):
                         self.assertNotEqual(report["Map SHA-256"], data["sha256"])
                         sid, raw = db.execute("SELECT source_id,report FROM memory_runs").fetchone()
                         header = ["STRATA memory map", 1, sid, data["source"], data["sha256"], len(capture), json.loads(raw)]
+                        # Version 1 hashes the saved rows. Mach-O command citations are joined after validation.
+                        rows = [json.loads(row[0]) for row in db.execute("SELECT fields FROM memory_segments ORDER BY id")]
+                        for saved, exported in zip(rows, data["segments"], strict=True):
+                            extra = set(layout.mach_file.SEGMENT_FIELDS) if name == "mach" else set()
+                            self.assertEqual(set(exported) - set(saved), extra)
+                            self.assertEqual({k: v for k, v in exported.items() if k not in extra}, saved)
                         encoded = "".join(json.dumps(v, sort_keys=True, separators=(",", ":")) + "\n"
-                                          for v in [header, *data["segments"]])
+                                          for v in [header, *rows])
                         self.assertEqual(report["Map SHA-256"], sha256(encoded.encode("ascii")).hexdigest())
                     self.assertEqual(case.summary(db)["sources"][0]["memory_run"], report)
                     self.assertEqual(json.loads(layout.export(db, "json")), data)

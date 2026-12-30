@@ -1,5 +1,22 @@
 "use strict";
 
+function machCommandLines(row){
+  if(row.command_index==null) return [];
+  const flags=Number(row.segment_flags);
+  const names=[flags&1?"SG_HIGHVM":"",flags&4?"SG_NORELOC":""].filter(Boolean);
+  const title=["LC_SEGMENT_64"];
+  if(row.region_command_index==null) title.push("Command index "+row.command_index);
+  return [title,["Flags "+row.segment_flags,...names],
+    ["Declared file offset "+row.declared_file_offset,row.declared_file_bytes+(row.declared_file_bytes==="1"?" byte":" bytes")]];
+}
+
+function machCommandHTML(row){
+  if(row.command_index==null) return "";
+  const lines=machCommandLines(row).map(parts=>"<code>"+
+    parts.map(value=>"<bdi>"+esc(value)+"</bdi>").join(" · ")+"</code>");
+  return '<section class="machCommand">'+lines.join("")+'</section>';
+}
+
 function machProtectionLines(row){
   if(row.initprot==null) return [];
   return ["Initial · "+(row.initial_rwx || "Unresolved")+" · "+row.initprot,
@@ -75,12 +92,12 @@ $("families").addEventListener("click",async event=>{
       elfLoadNote(coverage)+
       segments.map(r=>'<article><strong>Segment '+esc(String(r.segment))+'</strong>'+
         '<code>'+esc(r.address_start)+' – '+esc(r.address_end)+'</code>'+
-        dumpRunLines(r)+elfLoadLines(r)+
+        dumpRunLines(r)+elfLoadLines(r)+machCommandHTML(r)+
         segmentProtection(r)+
         '<p>'+header+' '+esc(r.header_offset)+' · '+esc(r.missing_bytes)+' unbacked bytes</p>'+
         (r.file_offset==null?'<p>No bytes in file</p>':
          '<p>File offset '+esc(r.file_offset)+' · '+esc(r.file_bytes)+(r.file_bytes==="1"?' byte':' bytes')+'</p>'+
-         '<code>Starts at '+esc(r.mapped_start)+(r.high_vm?' · SG_HIGHVM':'')+'</code>')+
+         '<code>Starts at '+esc(r.mapped_start)+(r.high_vm && r.command_index==null?' · SG_HIGHVM':'')+'</code>')+
         '</article>').join("");
   } catch {
     form.inventory=null;
@@ -196,7 +213,8 @@ function memoryGapHTML(data){
   const button=(kind,label,index,filter=false)=>'<button type="button" data-map="'+index+
     '" data-gaps="'+esc(kind)+'"'+(filter?' aria-pressed="'+(kind===scope)+'"':'')+'>'+label+'</button>';
   const offsetName=data.offset_kind==="bitmap byte"?"bitmap byte":data.offset_kind==="descriptor"?"descriptor":"header";
-  const cite=(n,pos)=>"Segment "+esc(n)+" · "+offsetName+" offset "+esc(pos);
+  const cite=(n,pos,index)=>"Segment "+esc(n)+" · "+offsetName+" offset "+esc(pos)+
+    (index==null?"":" · Command index "+esc(String(index)));
   const link=fmt=>'<a download href="memory-gaps.'+fmt+'?scope='+encodeURIComponent(scope)+
     '" aria-label="Export matching gaps as '+fmt.toUpperCase()+'">'+fmt.toUpperCase()+'</a>';
   return '<p tabindex="-1" role="status"><strong>'+esc(labels[scope])+'</strong> · '+
@@ -213,9 +231,9 @@ function memoryGapHTML(data){
     (offset?button(scope,"Previous gaps",offset-10):"")+(end<total?button(scope,"Next gaps",end):"")+
     intervals.map(row=>'<article><strong>'+esc(labels[row.kind])+'</strong> · '+esc(row.bytes)+
       (row.bytes==="1"?" byte":" bytes")+'<code>'+esc(role)+" "+esc(row.address_start)+" – "+esc(row.address_end)+'</code>'+
-      (row.kind==="between"?'<p>After '+cite(row.previous_segment,row.previous_header_offset)+'</p><p>Before '+
-       cite(row.next_segment,row.next_header_offset)+'</p>':'<p>'+cite(row.segment,row.header_offset)+'</p>')+
-      dumpRunLines(row)+
+      (row.kind==="between"?'<p>After '+cite(row.previous_segment,row.previous_header_offset,row.previous_command_index)+'</p><p>Before '+
+       cite(row.next_segment,row.next_header_offset,row.next_command_index)+'</p>':'<p>'+cite(row.segment,row.header_offset)+'</p>')+
+      dumpRunLines(row)+machCommandHTML(row)+
       '</article>').join("");
 }
 
@@ -316,6 +334,9 @@ function memoryRange(map,by,raw,count){
         initprot:row?.initprot??null,maxprot:row?.maxprot??null,
         initial_rwx:row?.initial_rwx??null,maximum_rwx:row?.maximum_rwx??null,
         protection_warning:row?.protection_warning??null}:{}),
+      ...(map.segments[0]?.command_index!=null?{
+        command_index:row?.command_index??null,segment_flags:row?.segment_flags??null,
+        declared_file_offset:row?.declared_file_offset??null,declared_file_bytes:row?.declared_file_bytes??null}:{}),
       ...(map.segments[0]?.base_page!=null?{
         base_page:row?.base_page??null,page_count:row?.page_count??null}:{}),
       ...(map.segments[0]?.bitmap_bit!=null?{bitmap_bit:row?.bitmap_bit??null}:{}),
@@ -383,7 +404,7 @@ function memoryContinuityHTML(data){
   const bytes=n=>esc(n)+(n==="1"?" byte":" bytes");
   const missing=[["Unbacked",c.unbacked_bytes],["Outside declared ranges",c.outside_declared_bytes],
     ["Outside file-backed segments",c.outside_segments_bytes],["Outside capture",c.outside_capture_bytes]];
-  const jump=(label,n)=>n?'<button type="button" data-jump="'+n+'">'+label+' · Part '+num(n)+'</button>':"";
+  const jump=(label,n)=>n?'<button type="button" data-jump="'+n+'">'+label+' · <span>Part '+num(n)+'</span></button>':"";
   const span=!c.mapped_runs?"":c.longest_start_part===c.longest_end_part?"Part "+num(c.longest_start_part):
     "Parts "+num(c.longest_start_part)+"–"+num(c.longest_end_part);
   return '<section class="mapContinuity"><strong>'+esc(c.mapping)+' mapping</strong><p>'+messages[c.mapping]+'</p>'+
@@ -399,15 +420,17 @@ function memoryByte(map,by,raw){
   try {
     const [p]=memoryRange({...map,file_regions:null},by,raw,"1").parts, label="Segment "+p.segment+" · "+
       (p.program_header_index!=null?"Header index "+p.program_header_index+" · ":"");
-    const extra=machProtectionLines(p);
+    const extra=[...machCommandLines(p).map(parts=>parts.join(" · ")),...machProtectionLines(p)];
+    if(p.command_index!=null) extra[0]+=" at offset "+p.header_offset;
     if(p.protection_warning) extra.push(p.protection_warning);
-    const suffix=extra.length?" · "+extra.join(" · "):"";
+    const separator=p.command_index==null?" · ":"\n";
+    const suffix=extra.length?separator+extra.join(separator):"";
     const pos=by==="offset"?BigInt(p.file_offset):null;
     const r=pos==null?null:map.file_regions?.find(row=>BigInt(row.file_offset)<=pos && pos<=BigInt(row.file_end));
     const command=r?.directory_index!=null?" · Entry index "+r.directory_index+" at offset "+r.directory_offset+
       " · Type "+r.stream_type+(r.stream_name?" · "+r.stream_name:""):r?.command_index==null?"":" · Command index "+r.command_index+" at offset "+r.command_offset;
     if(p.status==="File-backed")
-      return label+map.coverage["Address role"]+" "+p.address_start+" · File offset "+p.file_offset+command+suffix;
+      return label+map.coverage["Address role"]+" "+p.address_start+" · File offset "+p.file_offset+(p.command_index==null?command:"")+suffix;
     if(r && p.status==="Outside file-backed segments")
       return r.kind+" · File offsets "+r.file_offset+"–"+r.file_end+command+
         (r.program_header_index==null?"":" · Header index "+r.program_header_index+" at offset "+r.header_offset)+
@@ -424,6 +447,7 @@ function memoryRangeCSV(data){
     address_role:data.coverage["Address role"],...data.selection,...data.continuity};
   common.map_check=data.coverage["Map check"];
   common.map_sha256=data.coverage["Map SHA-256"];
+  if(data.coverage["Mach-O command index SHA-256"]) common.command_index_sha256=data.coverage["Mach-O command index SHA-256"];
   if(data.coverage["Minidump directory SHA-256"]) common.directory_sha256=data.coverage["Minidump directory SHA-256"];
   if(data.coverage.SystemInfoStream) common.system_info_json=JSON.stringify(data.coverage.SystemInfoStream);
   if(data.coverage.ExceptionStream) common.exception_json=JSON.stringify(data.coverage.ExceptionStream);
@@ -452,7 +476,7 @@ function coreRegionCitation(p){
 function coreRangePart(p,number){
   const offsets=esc(p.file_offset)+(p.file_offset===p.file_end?"":"–"+esc(p.file_end));
   const mapped=p.address_start!=null;
-  const description=mapped?"Segment "+esc(p.segment)+(p.high_vm?" · SG_HIGHVM":"")+
+  const description=mapped?"Segment "+esc(p.segment)+(p.high_vm && p.command_index==null?" · SG_HIGHVM":"")+
     (p.region_directory_index!=null?" · Descriptor offset "+esc(p.header_offset):""):
     p.region_kind?"No virtual address":"Beyond end of file";
   return '<article class="corePart"><div><strong>Part '+num(number)+' · '+esc(p.region_kind||p.status)+'</strong>'+
@@ -460,7 +484,7 @@ function coreRangePart(p,number){
     '<div>'+coreRegionCitation(p)+'<span>'+description+'</span></div>'+
     (mapped?'<code>Virtual address '+esc(p.address_start)+(p.address_start===p.address_end?"":" – "+esc(p.address_end))+'</code>'+
       (p.program_header_index==null?"":'<code>Recorded p_offset '+esc(p.p_offset)+' · p_align '+esc(p.p_align)+'</code>')+
-      segmentProtection(p):"")+'</article>';
+      machCommandHTML(p)+segmentProtection(p):"")+'</article>';
 }
 
 function showMemoryRange(panel,data,offset=0){
@@ -479,8 +503,8 @@ function showMemoryRange(panel,data,offset=0){
     parts.slice(offset,end).map((p,i)=>"region_kind" in p?coreRangePart(p,offset+i+1):'<article><strong>Part '+num(offset+i+1)+' · '+esc(p.status)+'</strong> · '+esc(p.bytes)+
       (p.bytes==="1"?" byte":" bytes")+line(coverage["Address role"],p.address_start,p.address_end)+
       line("File offset",p.file_offset,p.file_end)+
-      (p.segment?'<p>Segment '+esc(p.segment)+' · '+header+' '+esc(p.header_offset)+(p.high_vm?" · SG_HIGHVM":"")+'</p>':"")+
-      dumpRunLines(p)+elfLoadLines(p)+
+      (p.segment?'<p>Segment '+esc(p.segment)+' · '+header+' '+esc(p.header_offset)+(p.high_vm && p.command_index==null?" · SG_HIGHVM":"")+'</p>':"")+
+      dumpRunLines(p)+elfLoadLines(p)+machCommandHTML(p)+
       segmentProtection(p)+
       '</article>').join("");
   panel.onclick=event=>{

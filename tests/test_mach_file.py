@@ -107,6 +107,62 @@ class MachFile(unittest.TestCase):
                     elf_file.review(db, {"scope": "all"})
             self.assertEqual(dest.read_bytes(), initial)
 
+    def test_segment_citations_follow_commands_across_gaps_ranges_and_hashes(self):
+        raw = changed(changed(sample_tasks.mach_commands(), 72, "Q", 512), 244, "I", 5)
+        src, path = self.build(raw)
+        before = path.read_bytes()
+        selection = dict(address="0xffff80000000003f", length="3")
+        verified = capture_check.verify(path, src, dict(selection, whole_range=True))
+        self.assertEqual(verified["result"], "Matched")
+        self.assertIsNone(verified["range"]["range_sha256"])
+        missing, stored = verified["range"]["parts"]
+        self.assertIsNone(missing["part_sha256"])
+        self.assertEqual(stored["part_sha256"], sha256(raw[512:514]).hexdigest())
+        src.unlink()
+        with closing(readonly(path)) as db:
+            page = layout.page(db, offset=1, limit=1)
+            checksum = page["coverage"][mach_file.MARKER]
+            self.assertEqual(verified["command_index_sha256"], checksum)
+            self.assertEqual(page["segments"][0]["command_index"], 3)
+            absent = layout.lookup(db, address="0x1000")["segment"]
+            self.assertEqual(absent["command_index"], 0)
+            self.assertEqual(absent["declared_file_offset"], "512")
+            self.assertEqual(absent["declared_file_bytes"], "0")
+            self.assertIsNone(absent["file_offset"])
+            span = layout.lookup(db, **selection)
+            self.assertEqual([p["file_offset"] for p in span["parts"]], [None, "512"])
+            for part in (*span["parts"], missing, stored):
+                self.assertEqual((part["segment"], part["command_index"], part["header_offset"]), (2, 3, "176"))
+                self.assertEqual(part["segment_flags"], "0x00000005")
+                self.assertEqual(part["declared_file_bytes"], str(len(raw) - 513))
+            note, = layout.lookup(db, file_offset="400", length="1")["parts"]
+            self.assertEqual(note["region_command_index"], 1)
+            self.assertIsNone(note["command_index"])
+            outside, = layout.lookup(db, address="0x2001", length="1")["parts"]
+            self.assertIsNone(outside["command_index"])
+            gap, = layout.gaps(db, {"scope": "between"})["intervals"]
+            self.assertEqual((gap["previous_command_index"], gap["next_command_index"]), (4, 3))
+            self.assertNotIn("command_index", gap)
+            unbacked = {"scope": "unbacked"}
+            for export, key, indices in (
+                    (lambda fmt: layout.export(db, fmt), "segments", [0, 3, 4]),
+                    (lambda fmt: layout.export_range(span, fmt), "parts", [3, 3]),
+                    (lambda fmt: layout.export_gaps(db, unbacked, fmt), "intervals", [0, 3]),
+                    (lambda fmt: capture_check.export(verified, fmt), "range", [3, 3])):
+                encoded = export("json")
+                rows = json.loads(encoded)[key]
+                if key == "range":
+                    rows = rows["parts"]
+                data = export("csv")
+                flat = list(csv.DictReader(StringIO(data.decode("utf-8-sig"))))
+                self.assertEqual([r["command_index"] for r in rows], indices)
+                self.assertEqual([int(r["command_index"]) for r in flat], indices)
+                for payload in (encoded, data):
+                    self.assertIn(checksum.encode(), payload)
+                    self.assertIn(b"0x00000005", payload)
+                    self.assertNotIn(b"OMIT_", payload)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_last_page_at_command_limit(self):
         raw = sample_tasks.core()
         n = layout.LIMIT - 1
@@ -209,6 +265,8 @@ class MachFile(unittest.TestCase):
         with closing(readonly(path)) as db:
             self.assertEqual(layout.page(db)["coverage"]["Map check"], "Checksum matched")
             self.assertNotIn("file_region", layout.lookup(db, file_offset="400"))
+            self.assertNotIn("command_index", layout.lookup(db, address="0x1000")["segment"])
+            self.assertNotIn(b"command_index", layout.export_gaps(db, {"scope": "all"}, "csv"))
             with self.assertRaises(ValueError):
                 mach_file.review(db, {"scope": "notes"})
         self.assertEqual(capture_check.verify(path, src)["result"], "Matched")

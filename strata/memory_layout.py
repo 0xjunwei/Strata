@@ -915,6 +915,9 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None, file_regions=False):
     commands = mach_file.validate(db, sid, coverage, size, regions)
     result = dict(source=source, sha256=digest, file_size=str(size), coverage=coverage, offset=offset, total=total,
                   segments=[r.row() for r in regions[offset:offset+limit]])
+    if commands is not None:
+        # Keep derived command citations out of the saved v1 map and its digest.
+        mach_file.cite_segments(result["segments"], commands)
     if file_regions and streams is not None:
         result["file_regions"] = minidump_file.partition(coverage, size, regions, streams)
     if file_regions and commands is not None:
@@ -1030,6 +1033,8 @@ def export(db, fmt):
               "mapped_start", "missing_bytes", "high_vm", "p_paddr", "permissions")
     if "Mach-O protections" in data["coverage"]:
         fields += _MACH_FIELDS
+    if mach_file.MARKER in data["coverage"]:
+        fields += mach_file.SEGMENT_FIELDS
     if "program_header_index" in data["segments"][0]:
         fields += _ELF_LOAD_FIELDS
     if "base_page" in data["segments"][0]:
@@ -1070,6 +1075,8 @@ def _parts(rows, address, size, start, stop):
     gap = "Outside declared ranges" if address else "Outside file-backed segments"
     keys = _CITATION + (_MACH_FIELDS if "initprot" in rows[0] else ())
 
+    if "command_index" in rows[0]:
+        keys += mach_file.SEGMENT_FIELDS
     if "program_header_index" in rows[0]:
         keys += _ELF_LOAD_FIELDS
     if "base_page" in rows[0]:
@@ -1198,6 +1205,8 @@ def export_range(result, fmt):
     common = {k: result[k] for k in ("source", "sha256", "file_size")}
     common.update(layout=coverage["Layout"], address_role=coverage["Address role"], **result["selection"], **result["continuity"])
     common.update(map_check=coverage["Map check"], map_sha256=coverage.get("Map SHA-256"))
+    if mach_file.MARKER in coverage:
+        common["command_index_sha256"] = coverage[mach_file.MARKER]
     if minidump_file.MARKER in coverage:
         common["directory_sha256"] = coverage[minidump_file.MARKER]
     if "SystemInfoStream" in coverage:
@@ -1227,10 +1236,13 @@ def _gaps(rows):
         if previous is not None and end < lo:
             yield dict(kind="between", address_start=hex(end), address_end=hex(lo-1), bytes=str(lo-end),
                        previous_segment=previous["segment"], previous_header_offset=previous["header_offset"],
-                       next_segment=row["segment"], next_header_offset=row["header_offset"])
+                       next_segment=row["segment"], next_header_offset=row["header_offset"],
+                       **(dict(previous_command_index=previous["command_index"], next_command_index=row["command_index"])
+                          if "command_index" in row else {}))
         if status == "Unbacked":
             yield dict(kind="unbacked", address_start=hex(lo), address_end=hex(hi-1), bytes=str(hi-lo),
                        segment=row["segment"], header_offset=row["header_offset"],
+                       **({k: row[k] for k in mach_file.SEGMENT_FIELDS} if "command_index" in row else {}),
                        **({k: row[k] for k in (*_RUN_FIELDS, "bitmap_bit")} if "bitmap_bit" in row else {}))
         previous, end = row, hi
 
@@ -1280,6 +1292,9 @@ def export_gaps(db, args, fmt):
     out = StringIO(newline="")
     writer = csv.writer(out)
     fields = _GAP_FIELDS
+    if mach_file.MARKER in coverage:
+        common["command_index_sha256"] = coverage[mach_file.MARKER]
+        fields += (*mach_file.SEGMENT_FIELDS, "previous_command_index", "next_command_index")
     if coverage["Layout"] == bitmap.NAME:
         fields += (*_RUN_FIELDS, "bitmap_bit")
     writer.writerow([*common, *fields])

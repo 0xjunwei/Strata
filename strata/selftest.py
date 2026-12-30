@@ -413,6 +413,9 @@ def _task_exports(root):
                 check([p["region_kind"] for p in parts] == ["Note data", "Unclassified", "Segment data"]
                       and parts[0]["address_start"] is None and parts[-1]["address_start"] == "0xffff800000000040",
                       "Core file range boundaries")
+                check(segment["command_index"] == parts[-1]["command_index"] == 3
+                      and segment["declared_file_offset"] == "512" and segment["segment_flags"] == "0x00000001"
+                      and parts[0]["command_index"] is None, "Mach-O address and command provenance")
                 check(note["command_index"] == 1 and note["file_offset"] == "400"
                       and note["mapped_start"] is None and hit["details"]["Mach-O command index"] == "3",
                       "Mach-O note exclusions and command order")
