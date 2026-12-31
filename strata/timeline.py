@@ -11,7 +11,7 @@ from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"source_id", "memory_source", "usn_file_id", "host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+SOURCE_FILTERS = EVENT_FILTERS | {"source_id", "memory_source", "memory_clock", "usn_file_id", "host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
                                  "link_anchor", "link_key", "ext4_owner", "inode_owner"}
 
 PAGE_SIZE = 75
@@ -411,6 +411,16 @@ def _filter(db, args, *, times_only=False):
         conditions["history_change"] = value
         clauses.append(_event_test("""json_extract(e.details,'$."History comparison"')=?"""))
         params.append(CHANGES[value])
+    if "memory_clock" in args:
+        if args["memory_clock"] != "unresolved":
+            raise ValueError("Choose unresolved memory clocks.")
+        conditions["memory_clock"] = "unresolved"
+        clauses.append("s.kind=?")
+        params.append(case.MEMORY)
+        # An exit or inode clock can be unresolved on an otherwise dated row.
+        clauses.append(_event_test(" OR ".join(
+            f"""json_type(e.details,'$."{role} time status"')='text'"""
+            for role in case.memory.CLOCK_ROLES)))
     if "memory_source" in args:
         conditions["memory_source"] = _source_id(db, args["memory_source"], case.MEMORY, "memory export")
         clauses.append("s.id=?")

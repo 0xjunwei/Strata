@@ -25,7 +25,7 @@ _HASH_COLUMN = timeline.FIELDS.index("sha256")
 _HASH_LIMITS = ("Compare recorded source SHA-256 values only across the filtered selection. "
                 "A match cannot establish a common host, identical events or independent corroboration. "
                 "Compare database sidecars, hive replay, parser settings and clock interpretations separately.")
-FILTERS = frozenset(("inode_owner", "ext4_owner", "q", "detail", "kind", "activity", "time_scope", "start", "end", "event_id",
+FILTERS = frozenset(("memory_clock", "inode_owner", "ext4_owner", "q", "detail", "kind", "activity", "time_scope", "start", "end", "event_id",
                      "record_id", "usn_file_id", "family", "pid", "uid", "principal", "ip", "computer", "host_label", "provider"))
 _LIMITS = ("UTC ordering uses indexed times, including conversions from local clocks. "
            "Check the recorded clock and time basis. Ties follow case order and then case row ID. "

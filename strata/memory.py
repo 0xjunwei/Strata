@@ -43,6 +43,9 @@ _DESCRIPTOR_HEADERS = {
     "mac": {"pid", "filedescriptor", "filepath"},
 }
 _INODE_CLOCKS = ("changed", "modified", "accessed")
+_CLOCK_COLUMNS = {"created", "createtime", "exittime", "loadtime", "creationtime", "starttime", *_INODE_CLOCKS}
+_CLOCK_MARKERS = {"unreadable", "unparsable"}
+CLOCK_ROLES = ("Creation", "Load", "Exit", *("Inode " + key for key in _INODE_CLOCKS))
 _DESCRIPTOR_CONTEXT = ("Descriptor snapshot. A label can refer to a pipe, socket or deleted name. "
                        "Inode times cannot date the open or establish who accessed the file.")
 _SOCKET_FILE = re.compile(r"(?:^|[._ -])(?:(linux)\.sockstat(?:\.sockstat)?|(mac)\.netstat(?:\.netstat)?)\.csv\Z")
@@ -141,18 +144,37 @@ def _rows(stream, check, report, limit=None):
 
 
 def _clock(value, role, meta, *, nanoseconds=False):
-    """Keep valid CSV clocks even when the UTC sequence cannot represent them."""
+    """An unusable clock never substitutes another role's instant."""
     if value is None:
         return None
+    if len(value) > 64 or not value.isprintable():
+        raise ValueError
+    status = role.capitalize() + " time status"
+    if value.casefold() in _CLOCK_MARKERS:
+        meta["Recorded " + role] = value
+        meta[status] = "Reported " + value.casefold()
+        return None
     match = re.fullmatch(
-        r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(?: *(UTC|Z|[+-]\d\d:?[0-5]\d))?",
+        r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)(?:\.(\d+))?(?: *(UTC|Z|[+-]\d\d:?\d\d))?",
         value, re.I | re.ASCII)
     if not match:
-        raise ValueError
+        # Do not turn a clock column into a channel for arbitrary export text.
+        meta[status] = "Invalid clock (value omitted)"
+        return None
+    meta["Recorded " + role] = value
     seconds, fraction, zone = match.groups()
     offset = "+00:00" if zone and zone.upper() in ("UTC", "Z") else zone or ""
-    local = datetime.fromisoformat(seconds + offset)
-    meta["Recorded " + role] = value
+    try:
+        # fromisoformat can normalize overflowing offset minutes.
+        if offset and int(offset[-2:]) >= 60:
+            raise ValueError
+        local = datetime.fromisoformat(seconds + offset)
+    except (OverflowError, ValueError):
+        meta[status] = "Invalid clock"
+        return None
+    if fraction and len(fraction) > 9:
+        meta[status] = "Unsupported precision"
+        return None
     digits = instants.fraction(fraction or "")
     if not zone:
         reason = "Zone unspecified"
@@ -166,7 +188,7 @@ def _clock(value, role, meta, *, nanoseconds=False):
         if utc is not None and utc.year >= 1601:
             return utc.replace(tzinfo=None).isoformat() + "." + digits + "Z"
         reason = "Outside Windows UTC range"
-    meta[role.capitalize() + " time status"] = reason
+    meta[status] = reason
     return None
 
 
@@ -400,16 +422,9 @@ def _descriptor(system, row, name):
         for key in _INODE_CLOCKS:
             if value := row[key]:
                 role = "inode " + key
-                if len(value) > 64 or not value.isprintable():
-                    raise ValueError
-                try:
-                    stamp = _clock(value, role, meta, nanoseconds=True)
-                except (OverflowError, ValueError):
-                    meta["Recorded " + role] = value
-                    meta[role.capitalize() + " time status"] = "Invalid clock"
-                else:
-                    if stamp:
-                        meta[role.capitalize() + " (UTC)"] = stamp
+                stamp = _clock(value, role, meta, nanoseconds=True)
+                if stamp:
+                    meta[role.capitalize() + " (UTC)"] = stamp
     return name, DESCRIPTOR, {k: v for k, v in meta.items() if v is not None}, None
 
 
@@ -428,7 +443,7 @@ def _unix_task(kind, row):
     meta["Context"] = "Kernel label and numeric IDs only. Verify host, capture, namespaces and lifetime separately."
     meta["Offset (V)" if linux else "Offset"] = _module_hex(row["offset(v)" if linux else "offset"], 16)
     created = _clock(row["creationtime" if linux else "starttime"], "creation", meta, nanoseconds=True)
-    if "Recorded creation" in meta:
+    if "Recorded creation" in meta or "Creation time status" in meta:
         meta["Time basis"] = "Linux task creation" if linux else "macOS process start"
         meta["Created (UTC)"] = created
     label = f"{meta['Platform']} PID {meta['PID']}"
@@ -473,7 +488,7 @@ def _observation(kind, row):
         exited = meta.get("Exited (UTC)")
         if created and exited and exited < created:
             meta["Lifetime warning"] = "Exit precedes creation in UTC"
-    if "Recorded creation" in meta:
+    if "Recorded creation" in meta or "Creation time status" in meta:
         meta["Time basis"] = basis
         meta["Created (UTC)"] = created
     for key, label in (("offset(v)", "Offset (V)"), ("offset(p)", "Offset (P)"), ("offset", "Offset")):
@@ -610,6 +625,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
     descriptor = _DESCRIPTOR_FILE.search(ntpath.basename(filename or "").casefold())
     bounded = system or kernel or sockets or descriptor
     report = csv_report if csv_report is not None else {}
+    report.pop("unresolved", None)
     report.update(status="Header rejected", next_line=1, next_byte="0", indexed=0, oversized=0, invalid=0, excluded=0)
     rows = _rows(stream, check, report, _UNIX_BYTES if bounded else None)
     try:
@@ -660,8 +676,13 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                 report["invalid"] += 1
                 warn(f"{locator} · skipped unexpected column count")
                 continue
-            row = {k: None if v.strip().casefold() in _ABSENT else v.strip()
-                   for k, v in zip(fields, values)}
+            row = {}
+            for key, value in zip(fields, values):
+                value = value.strip()
+                token = value.casefold()
+                # A renderer failure differs from an absent exit time.
+                missing = token in _ABSENT and not (key in _CLOCK_COLUMNS and token in _CLOCK_MARKERS)
+                row[key] = None if missing else value
             try:
                 if descriptor:
                     path, action, meta, created = _descriptor(descriptor[1], row, values[name_column])
@@ -681,17 +702,21 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                     meta["Tree depth"] = _number(row.get("treedepth"), 4096)
                 if not system and method in ("pslist", "pstree", "psscan"):
                     meta["Exit evidence"] = ("Recorded exit" if meta.get("Exited (UTC)") else
-                                             "Unresolved exit" if meta.get("Recorded exit") else "No exit recorded")
+                                             "Unresolved exit" if meta.get("Exit time status") else "No exit recorded")
                 if provenance:
                     meta.update(provenance)
             except (ValueError, OverflowError):
                 report["invalid"] += 1
                 warn(f"{locator} · skipped invalid memory observation")
                 continue
-            for role in ("Creation", "Load", "Exit", "Inode changed", "Inode modified", "Inode accessed"):
+            unresolved = False
+            for role in CLOCK_ROLES:
                 reason = meta.get(role + " time status")
                 if reason:
+                    unresolved = True
                     warn(f"{locator} · {role} time has no UTC conversion ({reason})")
+            if unresolved:
+                report["unresolved"] = report.get("unresolved", 0) + 1
             if warning := meta.get("Lifetime warning"):
                 warn(f"{locator} · {warning}")
             meta.update(span)

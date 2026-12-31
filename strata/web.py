@@ -436,7 +436,7 @@ def server(path=None, port=0, *, manager=None):
                 if strict and any(not v[0].strip() for v in values.values()):
                     raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items()
-                        if v[0] or k in ("source_id", "log_source", "history_source", "history_change", "zone_id",
+                        if v[0] or k in ("source_id", "memory_source", "memory_clock", "log_source", "history_source", "history_change", "zone_id",
                                         "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer", "host_label")}
                 with closing(readonly(source)) as db:
                     if route in FILE_EXPORTS:

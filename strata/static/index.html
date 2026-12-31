@@ -212,6 +212,9 @@
           <div>
             <label>From (UTC)<input type="datetime-local" id="start" name="start" step="1"></label>
             <label>To (UTC)<input type="datetime-local" id="end" name="end" step="1"></label>
+            <label>Memory CSV clocks<select name="memory_clock">
+              <option value="">No restriction</option><option value="unresolved">Unresolved only</option>
+            </select></label>
             <label>Time coverage<select name="time_scope" id="timeScope">
               <option value="">Dated and undated</option><option value="dated">Dated only</option>
               <option value="undated">Undated only</option>

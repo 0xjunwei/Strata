@@ -47,6 +47,7 @@
           <summary>More filters<span id="combinedExtra"></span></summary>
           <div class="mergeFields">
             <label>Time coverage<select name="time_scope"></select></label>
+            <label>Memory CSV clocks<select name="memory_clock"></select></label>
             <label>Event family<select name="family"></select></label>
             <label>Event IDs<input name="event_id" placeholder="4624, 4648, 1149" maxlength="110"></label>
             <label>EVTX record ID<input name="record_id" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20"></label>
@@ -96,7 +97,7 @@
   const cases=[], titles=new Map(), limit=8;
   const comparison=timeComparisonPanel($("combinedTimes"),$("combinedRows"));
   let reviewed=null, revision=0, picking=false, loaded=false, discardPreview;
-  for(const key of ["activity","family","time_scope"]){
+  for(const key of ["activity","family","time_scope","memory_clock"]){
     const options=$("filters").elements[key].options;
     form.elements[key].replaceChildren(...Array.from(options,o=>new Option(o.text,o.value)));
   }

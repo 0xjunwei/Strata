@@ -92,13 +92,21 @@ class ModuleTests(unittest.TestCase):
         invalid = (dict(PID=-1), dict(PID=2**32), dict(PID=""), dict(Name="", Path=""),
                    dict(Base="0x10000000000000000"), dict(Size="0x100000000"),
                    dict(Size="0x7h"), dict(Name="../plugin.dll"), dict(Name="app.exe bad"),
-                   dict(Path="private\0file"), dict(Path="private\nfile"), dict(LoadTime="bad"),
+                   dict(Path="private\0file"), dict(Path="private\nfile"), dict(LoadTime="bad\0clock"),
                    dict(Path="p" * 33000 + "/bad.dll"))
         self.parse(render(*(dict(ROW, **r) for r in invalid), ROW))
         self.assertEqual(len(self.warnings), len(invalid))
         self.assertNotIn("private", str(self.warnings))
         (last,) = self.records
         self.assertEqual(last[2], f"CSV row {len(invalid)+3}")
+
+    def test_bad_load_clock_never_becomes_a_module_label(self):
+        self.parse(render(dict(ROW, LoadTime="OMIT_PRIVATE")))
+        (_, _, _, fields, moment), = self.records
+        self.assertIsNone(moment)
+        self.assertEqual(fields["Load time status"], "Invalid clock (value omitted)")
+        self.assertNotIn("OMIT_PRIVATE", str((fields, self.warnings)))
+        self.assertNotIn("Loaded (UTC)", fields)
 
     def test_module_indicators_keep_loader_and_process_roles_separate(self):
         from strata import indicators, observables, programs, relationship_keys
