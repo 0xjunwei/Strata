@@ -15,6 +15,10 @@ _PERIOD = re.compile(r"P(?:(\d{1,9})Y)?(?:(\d{1,9})M)?(?:(\d{1,9})D)?"
 _PATTERNS = {"ScheduleByDay": "Daily", "ScheduleByWeek": "Weekly",
              "ScheduleByMonth": "Monthly", "ScheduleByMonthDayOfWeek": "Monthly by weekday"}
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = ("January", "February", "March", "April", "May", "June",
+           "July", "August", "September", "October", "November", "December")
+_MONTH_DAYS = (*map(str, range(1, 32)), "Last")
+_WEEKS = ("1", "2", "3", "4", "Last")
 _TIMED = ("CalendarTrigger", "TimeTrigger")
 _DELAYED = ("BootTrigger", "RegistrationTrigger", "EventTrigger", "LogonTrigger", "SessionStateChangeTrigger")
 _CONDITIONS = ("Subscription", "UserId", "StateChange", "ValueQueries", "PeriodOfOccurrence",
@@ -65,6 +69,35 @@ def _mixed(node):
             or any((child.tail or "").strip() for child in node))
 
 
+def _selection(pattern, tag, options, issue, flag, *, item=None):
+    """Keep XML order. Never turn an absent or disputed list into a wildcard."""
+    groups = pattern.findall(tag)
+    label = "weekdays" if tag == "DaysOfWeek" else tag
+    if not groups:
+        flag(f"No {label} recorded.")
+        return
+    group = groups[0]
+    if len(groups) == 1 and 0 < len(group) <= len(options) and not _mixed(group):
+        values = []
+        for child in group:
+            if len(child) or child.attrib:
+                break
+            if item is None:
+                if _mixed(child):
+                    break
+                token = child.tag
+            else:
+                if child.tag != item:
+                    break
+                token = child.text
+            if token not in options or token in values:
+                break
+            values.append(token)
+        else:
+            return values
+    issue(f"Invalid or ambiguous {label} omitted.")
+
+
 def _calendar(node, result, issue, value, flag):
     patterns = [c for c in node if c.tag in _PATTERNS]
     if len(patterns) != 1:
@@ -76,11 +109,24 @@ def _calendar(node, result, issue, value, flag):
     pattern = patterns[0]
     name = _PATTERNS[pattern.tag]
     result["pattern"] = name
-    if name.startswith("Monthly"):
-        flag("Monthly recurrence details are not interpreted.")
-        return
     if _mixed(pattern):
         issue("Invalid calendar fields omitted.")
+        return
+    if name.startswith("Monthly"):
+        by_day = name == "Monthly"
+        allowed = ("DaysOfMonth", "Months") if by_day else ("Weeks", "DaysOfWeek", "Months")
+        if any(c.tag not in allowed for c in pattern):
+            flag("Additional calendar fields are not interpreted.")
+        if months := _selection(pattern, "Months", _MONTHS, issue, flag):
+            result["months"] = months
+        if by_day:
+            if days := _selection(pattern, "DaysOfMonth", _MONTH_DAYS, issue, flag, item="Day"):
+                result["days_of_month"] = days
+        else:
+            if weeks := _selection(pattern, "Weeks", _WEEKS, issue, flag, item="Week"):
+                result["weeks_of_month"] = weeks
+            if days := _selection(pattern, "DaysOfWeek", _DAYS, issue, flag):
+                result["weekdays"] = days
         return
     weekly = name == "Weekly"
     tag, maximum = ("WeeksInterval", 52) if weekly else ("DaysInterval", 365)
@@ -96,17 +142,8 @@ def _calendar(node, result, issue, value, flag):
             issue(f"Invalid {tag} omitted.")
     if not weekly:
         return
-    choices = pattern.findall("DaysOfWeek")
-    if not choices:
-        flag("No weekdays recorded.")
-        return
-    days = choices[0]
-    names = [d.tag for d in days]
-    if (len(choices) != 1 or _mixed(days) or not names or len(set(names)) != len(names)
-            or any(d.tag not in _DAYS or len(d) or _mixed(d) for d in days)):
-        issue("Invalid or ambiguous weekdays omitted.")
-    else:
-        result["weekdays"] = names
+    if days := _selection(pattern, "DaysOfWeek", _DAYS, issue, flag):
+        result["weekdays"] = days
 
 
 def parse(node, number, kind, warn):

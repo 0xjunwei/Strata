@@ -507,6 +507,23 @@ def _finding(number, entry):
             transcript_fields({"kind": record["kind"], "clock": clock}))
         # Retain any other stored fields, including unfamiliar legacy forms.
         details = {k: v for k, v in details.items() if k not in clock or v != clock[k]}
+    if record["kind"] == "Task definitions" and isinstance(details, dict):
+        schedules = details.get("Trigger schedules")
+        if (isinstance(schedules, list) and 1 <= len(schedules) <= 64
+                and all(isinstance(s, dict) and type(s.get("number")) is int and s["number"] == i
+                        and isinstance(s.get("type"), str) for i, s in enumerate(schedules, 1))):
+            # Keep each trigger separate and preserve unfamiliar legacy keys.
+            labels = {"type": "Trigger type", "enabled": "Trigger enabled", "months": "Months",
+                      "days_of_month": "Days of month", "weeks_of_month": "Week positions",
+                      "weekdays": "Weekdays", "pattern": "Calendar", "notes": "Parser notes",
+                      "start": "Start boundary", "end": "End boundary", "start_basis": "Start basis",
+                      "end_basis": "End basis", "start_utc": "Start boundary (UTC)", "end_utc": "End boundary (UTC)"}
+            for trigger in schedules:
+                fields = ((labels.get(k, k), ", ".join(v) if isinstance(v, list)
+                           and v and all(isinstance(item, str) for item in v) else v)
+                          for k, v in trigger.items() if k != "number")
+                metadata += f"<h4>Configured trigger {trigger['number']}</h4>" + _fields(fields)
+            details = {k: v for k, v in details.items() if k != "Trigger schedules"}
     if details:
         metadata += "<h4>Parser details</h4>" + _fields(details.items())
     limit = _LIMITS.get(record["kind"])

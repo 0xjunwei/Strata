@@ -8,16 +8,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from strata import case, tasks, task_xml, timeline
+from strata import case, combined, notebook, report, tasks, task_xml, timeline
 from strata.manager import readonly
 
 
 def definition(body):
-    return f"""<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" version="1.3">
+    return b"\xff\xfe" + f"""<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" version="1.3">
         <Triggers>{body}</Triggers>
         <Settings><Enabled>true</Enabled><Hidden>false</Hidden></Settings>
         <Actions><Exec><Command>example.exe</Command><Arguments>private-value</Arguments></Exec></Actions>
-    </Task>""".encode("utf-16")
+    </Task>""".encode("utf-16-le")
 
 
 WEEKLY = """
@@ -33,6 +33,25 @@ WEEKLY = """
     <ScheduleByWeek>
       <WeeksInterval>2</WeeksInterval><DaysOfWeek><Friday/><Monday/></DaysOfWeek>
     </ScheduleByWeek>
+  </CalendarTrigger>"""
+
+
+MONTHLY = """
+  <CalendarTrigger>
+    <StartBoundary>2032-02-12T08:30:00.1234567+05:45</StartBoundary>
+    <ScheduleByMonth>
+      <Months><December/><February/></Months>
+      <DaysOfMonth><Day>31</Day><Day>1</Day><Day>Last</Day></DaysOfMonth>
+    </ScheduleByMonth>
+  </CalendarTrigger>
+  <CalendarTrigger>
+    <StartBoundary>2032-02-12T09:00:00</StartBoundary>
+    <Enabled>false</Enabled>
+    <ScheduleByMonthDayOfWeek>
+      <Weeks><Week>2</Week><Week>Last</Week></Weeks>
+      <DaysOfWeek><Friday/><Tuesday/></DaysOfWeek>
+      <Months><September/></Months>
+    </ScheduleByMonthDayOfWeek>
   </CalendarTrigger>"""
 
 
@@ -150,6 +169,90 @@ class TaskScheduleTests(unittest.TestCase):
         self.assertNotIn("interval", repeated)
         self.assertNotIn("interval", omitted)
         self.assertIn("no interval", omitted["notes"][0])
+
+    def test_monthly_rules_preserve_xml_order_and_independent_clocks(self):
+        (dates, positions), issues = self.parse(MONTHLY)
+        self.assertFalse(issues)
+        self.assertEqual(dates["months"], ["December", "February"])
+        self.assertEqual(dates["days_of_month"], ["31", "1", "Last"])
+        self.assertEqual(dates["start_utc"], "2032-02-12T02:45:00.1234567Z")
+        self.assertNotIn("weeks_of_month", dates)
+        self.assertFalse(positions["enabled"])
+        self.assertNotIn("start_utc", positions)
+        self.assertEqual(positions["start_basis"], "Local")
+        self.assertEqual(positions["months"], ["September"])
+        self.assertEqual(positions["weekdays"], ["Friday", "Tuesday"])
+        self.assertEqual(positions["weeks_of_month"], ["2", "Last"])
+        self.assertNotIn("days_of_month", positions)
+        for item in (dates, positions):
+            self.assertNotIn("notes", item)
+
+    def test_monthly_lists_fail_independently_without_defaults_or_private_values(self):
+        for tag, key, bad in (
+                ("DaysOfMonth", "days_of_month", ["<Day>0</Day>", "<Day>32</Day>", "<Day>01</Day>",
+                 "<Day>1</Day><Day>1</Day>", "<Day>Last</Day><Day>private-value</Day>", "<Day><Last/></Day>"]),
+                ("Weeks", "weeks_of_month", ["<Week>5</Week>", "<Week>last</Week>", "<Week id='a'>2</Week>",
+                                             "<Week>Last</Week>"*6, "<Week>1</Week>private-value"]),
+                ("DaysOfWeek", "weekdays", ["<Monday/><Monday/>", "<Sunday>private-value</Sunday>"]),
+                ("Months", "months", ["<May/><May/>", "<June id='private-value'/>", "<May/><Other/>",
+                                      "<May xmlns='urn:private-value'/>", "<April><June/></April>"])):
+            pattern = "ScheduleByMonth" if tag == "DaysOfMonth" else "ScheduleByMonthDayOfWeek"
+            valid = "<Months><June/></Months>" if tag != "Months" else "<Weeks><Week>1</Week></Weeks>"
+            for body in [f"<{tag}>{v}</{tag}>" for v in bad] + [f"<{tag}/>", f"<{tag}/><{tag}/>"]:
+                with self.subTest(tag=tag, body=body):
+                    (entry,), warnings = self.parse(
+                        f"<CalendarTrigger><{pattern}>{valid}{body}</{pattern}></CalendarTrigger>")
+                    self.assertTrue(warnings)
+                    self.assertNotIn(key, entry)
+                    self.assertEqual(entry["months"] if tag != "Months" else entry["weeks_of_month"],
+                                     ["June"] if tag != "Months" else ["1"])
+        (empty,), warnings = self.parse("<CalendarTrigger><ScheduleByMonth/></CalendarTrigger>")
+        self.assertFalse(warnings)
+        self.assertNotIn("months", empty)
+        self.assertNotIn("days_of_month", empty)
+        self.assertIn("No Months recorded.", empty["notes"])
+
+    def test_monthly_search_findings_and_exports_are_configuration_only(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        paths = []
+        notes = notebook.Notebook(root / "library")
+        for name, body in (("first", MONTHLY), ("second", WEEKLY)):
+            source = root / name / "Windows" / "System32" / "Tasks" / "Snapshot"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(definition(body))
+            paths.append(root / (name + ".sqlite"))
+            case.build(root / name, paths[-1])
+        initial = [p.read_bytes() for p in paths]
+        digest = hashlib.sha256(definition(MONTHLY)).hexdigest()
+        with closing(readonly(paths[0])) as db:
+            for term in ("Month September", "February", "Day Last", "Week Last", "Tuesday", "Day 31"):
+                group, = tasks.page(db, {"q": term})["items"]
+                self.assertEqual((group["starts"], group["events"]), (0, 0))
+            self.assertEqual(tasks.page(db, {"q": "Week 5"})["total"], 0)
+            filters = {"activity": "tasks", "time_scope": "undated"}
+            hit, = timeline.page(db, filters)["records"]
+            self.assertIsNone(hit["time"])
+            self.assertFalse(timeline.page(db, {"activity": "tasks", "start": "2032-01-01T00:00"})["total"])
+            notes.save(paths[0], hit["id"], "Verify logged starts")
+            for fmt in ("csv", "json"):
+                for data in (tasks.export(db, {"q": "Day Last"}, fmt), timeline.export(db, filters, fmt)):
+                    payload = b"".join(data)
+                    for item in ("days_of_month", "weeks_of_month", "September", "Last", digest):
+                        self.assertIn(item.encode(), payload)
+                    self.assertNotIn(b"private-value", payload)
+        html = report.render(notes.report(paths[0]))
+        for value in ("Configured trigger 2", "Week positions", "Days of month", "Verify logged starts", digest):
+            self.assertIn(value.encode(), html)
+        args = dict(filters, scope="findings")
+        page = combined.page(paths, args, lambda _: notes)
+        record, = page["records"]
+        self.assertIsNone(record["time"])
+        for fmt in ("csv", "json"):
+            data = b"".join(combined.export(paths, args, lambda _: notes, fmt, page["fingerprint"]))
+            self.assertIn(b"Verify logged starts", data)
+            self.assertIn(b"September", data)
+            self.assertNotIn(b"private-value", data)
+        self.assertEqual(initial, [p.read_bytes() for p in paths])
 
     def test_invalid_calendar_and_weekday_combinations(self):
         for body in ("<ScheduleByDay/><ScheduleByWeek/>", "<ScheduleByDay/><ScheduleByDay/>",

@@ -68,7 +68,11 @@
       add("Calendar",scale && Number.isSafeInteger(s.every) && s.every>1?
         "Every "+count(s.every,scale):s.pattern);
     }
-    if(Array.isArray(s.weekdays)) add("Weekdays",s.weekdays.join(", "));
+    for(const [key,label] of [["months","Months"],["days_of_month","Days of month"],
+        ["weeks_of_month","Week positions"],["weekdays","Weekdays"]]){
+      if(Array.isArray(s[key]) && s[key].length<=32 && s[key].every(v=>typeof v==="string"))
+        add(label,s[key].join(", "));
+    }
     for(const key of ["start","end"]){
       if(!s[key]) continue;
       const label=key==="start"?"Start boundary":"End boundary";
@@ -103,7 +107,7 @@
       const name=triggerNames.get(s.type) || s.type;
       const fields=scheduleFields(s);
       const detail=([k,v])=>{
-        const wide=k.includes("boundary") || k==="Parser notes";
+        const wide=k.includes("boundary") || ["Parser notes","Months","Days of month","Weekdays","Week positions"].includes(k);
         return '<dt'+(wide?' class="taskWide"':'')+'>'+esc(k)+'</dt><dd>'+field(v)+'</dd>';
       };
       return '<div class="taskTrigger"><div><strong>Trigger '+esc(s.number)+' · '+field(name)+'</strong>'+

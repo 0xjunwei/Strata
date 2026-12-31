@@ -110,6 +110,27 @@ test("Journal labels keep reception distinct from transport and boot-relative ti
   assert.doesNotMatch(page.journalContext({"Sequence number":"<img>"}).join(" "),/<img>/);
 });
 
+test("Monthly task detail groups preserve trigger order, literal Last values and disabled state", () => {
+  const context={window:{},$:()=>({before(){}}),document:{createElement:()=>({setAttribute(){}})}};
+  runInNewContext(readFileSync(join(__dirname,"../strata/static/tasks.js"),"utf8"),context);
+  const base={type:"CalendarTrigger"};
+  const groups=context.window.taskTriggerGroups({"Trigger schedules":[
+    {...base,number:1,pattern:"Monthly",months:["December","May"],days_of_month:["2","Last"]},
+    {...base,number:2,enabled:false,pattern:"Monthly by weekday",weeks_of_month:["Last"],weekdays:["Tuesday"]},
+    {...base,number:3,pattern:"Monthly",notes:["Monthly recurrence details are not interpreted."]}
+  ]});
+  const days=Object.fromEntries(groups[0][1]), week=Object.fromEntries(groups[1][1]);
+  assert.equal(days.Months,"December, May");
+  assert.equal(days["Days of month"],"2, Last");
+  assert.equal(days["Week positions"],undefined);
+  assert.equal(groups[1][0],"Configured trigger 2");
+  assert.equal(week["Trigger enabled"],false);
+  assert.equal(week["Week positions"],"Last");
+  assert.equal(week.Weekdays,"Tuesday");
+  assert.equal(week.Months,undefined);
+  assert.match(Object.fromEntries(groups[2][1])["Parser notes"],/not interpreted/);
+});
+
 test("Cron rows keep the spool filename separate from the configured user field", () => {
   const label=(details,path)=>page.eventLabel({kind:"Linux cron",action:"Schedule",path,details:JSON.stringify(details)},true);
   const spool=label({"Spool filename":"example",Schedule:"@hourly"},"example");
