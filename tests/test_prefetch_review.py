@@ -7,7 +7,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
-from strata import assistant, case, combined, investigation, notebook, programs, report, timeline
+from strata import assistant, case, combined, indicators, investigation, notebook, observables, programs, report, timeline
 from strata.manager import readonly
 from tests.test_prefetch import compressed, sample
 
@@ -22,7 +22,7 @@ class SlotCoverage(unittest.TestCase):
         self.notes = notebook.Notebook(self.root / "reviews")
         self.file = self.root / "collection" / "Trial.exe-01020304.pf"
         self.file.parent.mkdir()
-        self.raw = compressed(sample(runs=RUNS, paths=(r"\Volume{demo}\Trial.exe", r"\Other\OMIT_PRIVATE")))
+        self.raw = compressed(sample(runs=RUNS, paths=(r"\Device\HarddiskVolume4\Trial.exe", r"\Other\OMIT_PRIVATE")))
         self.file.write_bytes(self.raw)
         self.path = self.root / "a.sqlite"
         self.source, = case.build(self.file.parent, self.path)["sources"]
@@ -51,16 +51,43 @@ class SlotCoverage(unittest.TestCase):
             self.assertIn("No UTC", row["meaning"])
             self.assertEqual(row["location_type"], "Name only")
             self.assertNotIn("Candidate executable path", row["event"])
+            self.assertEqual(row["event"]["Decoded path offset"], 296)
+            self.assertEqual(row["event"]["Matching entries"], 1)
             hit, = programs.page(db, dict(filters, category="Launch trace"))["records"]
             self.assertEqual(hit["id"], dated["id"])
             for fmt in ("csv", "json"):
                 for raw in (b"".join(timeline.export(db, {"time_scope": "undated"}, fmt)),
                             b"".join(programs.export(db, dict(filters, category="Metadata"), fmt))):
                     self.assertIn(BAD.encode(), raw)
+                    self.assertIn(b"Decoded path offset", raw)
+                    self.assertIn(b"Path bytes (UTF-16LE)", raw)
                     self.assertIn(b"decoded offset 128", raw)
                     self.assertNotIn(b"decoded offset 144", raw)
                     self.assertIn(self.source["sha256"].encode(), raw)
                     self.assertNotIn(b"OMIT_PRIVATE", raw)
+
+    def test_path_indicator_matches_and_legacy_unicode_disagreement(self):
+        before = self.path.read_bytes()
+        query = observables.parse(r"path,\Device\HarddiskVolume4\Trial.exe")
+        scan, = indicators.scan([self.path], query)["cases"]
+        hit, = scan["results"]
+        self.assertEqual(hit["count"], 2)
+        self.assertTrue(any("accessed names" in note for note in scan["warnings"]))
+        for item in hit["samples"]:
+            self.assertEqual(item["prefetch"]["Decoded path offset"], 296)
+            self.assertEqual(item["sha256"], self.source["sha256"])
+            self.assertNotIn("Candidate executable path", item["prefetch"])
+        self.assertEqual(self.path.read_bytes(), before)
+        legacy = self.root / "older.sqlite"
+        legacy.write_bytes(before)
+        with closing(sqlite3.connect(legacy)) as db, db:
+            db.execute("UPDATE events SET name=?, path=?, details=?", ("STRASSE.exe", "STRASSE.exe",
+                       json.dumps({"Candidate executable path": r"\Device\HarddiskVolume4\Straße.exe"})))
+        saved = legacy.read_bytes()
+        query = observables.parse(r"path,\Device\HarddiskVolume4\Straße.exe")
+        result, = indicators.scan([legacy], query)["cases"][0]["results"]
+        self.assertEqual(result["count"], 0)
+        self.assertEqual(legacy.read_bytes(), saved)
 
     def test_immutable_legacy_program_index(self):
         # Earlier cases classified the count-only observation as a launch trace.
@@ -95,10 +122,14 @@ class SlotCoverage(unittest.TestCase):
         page = combined.page(paths, query, lambda _: self.notes)
         for fmt in ("csv", "json"):
             payload = b"".join(combined.export(paths, query, lambda _: self.notes, fmt, page["fingerprint"]))
-            for term in (BAD.encode(), b"Verify raw clock", b"decoded offset 128", b"MAM XPRESS Huffman"):
+            for term in (BAD.encode(), b"Verify raw clock", b"decoded offset 128", b"MAM XPRESS Huffman",
+                         b"Decoded path offset", b"Path bytes (UTF-16LE)"):
                 self.assertIn(term, payload)
             self.assertNotIn(b"decoded offset 144", payload)
-        self.assertIn(BAD.encode(), report.render(self.notes.report(self.path)))
+        finding = report.render(self.notes.report(self.path))
+        self.assertIn(BAD.encode(), finding)
+        self.assertIn(b"Decoded path offset", finding)
+        self.assertIn(self.source["sha256"].encode(), finding)
         rows = investigation.scan(paths, "filename", "trial.exe")["records"]
         self.assertEqual(len(rows), 4)
         for row in rows:
@@ -107,7 +138,9 @@ class SlotCoverage(unittest.TestCase):
                 self.assertEqual(row["details"]["FILETIME"], BAD)
                 self.assertEqual(row["details"]["Decoded slot offset"], "128")
         args = {"scope": "findings"}
-        self.assertNotIn(BAD, json.dumps(assistant.preview(self.path, self.notes, args)))
+        masked = json.dumps(assistant.preview(self.path, self.notes, args))
+        self.assertNotIn(BAD, masked)
+        self.assertNotIn("HarddiskVolume4", masked)
         detail = json.dumps(assistant.preview(self.path, self.notes, dict(args, details=True)))
         self.assertIn(BAD, detail)
         self.assertNotIn("Verify raw clock", detail)

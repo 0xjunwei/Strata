@@ -751,6 +751,12 @@ test("Prefetch separates retained slots from recorded counts and keeps untrusted
   const labels=page.prefetchLabels({"Run slot":8, "Run count":0, "FILETIME status":"<untrusted>"}).join(" ");
   assert.match(labels,/Slot 8/);
   assert.match(labels,/Recorded count 0/);
+  for(const [review,label] of [["One candidate","Candidate path"],["Multiple paths","Ambiguous paths"],
+                              ["Unicode mismatch","Unicode mismatch"],["Invalid filename section","Invalid filename section"]]){
+    const text=page.prefetchLabels({"Path review":review,"Candidate executable path":"PRIVATE"}).join(" ");
+    assert.equal(text,label);
+  }
+  assert.equal(page.prefetchLabels({"Path review":"<untrusted>"}).length,0);
   assert.match(labels,/&lt;untrusted&gt;/);
   assert.doesNotMatch(labels,/<untrusted>/);
 });
