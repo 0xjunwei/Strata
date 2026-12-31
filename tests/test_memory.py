@@ -136,7 +136,10 @@ class MemoryTests(unittest.TestCase):
                    b"10,1,app.exe /sensitive,-\n"
                    b"11,1,app.exe,2026-01-01T12:00:00+00:99\n"
                    b"10,1,ok.exe,-\n")
-        self.assertEqual([event[0] for event in self.events], ["ok.exe"])
+        self.assertEqual([event[0] for event in self.events], ["sensitive.exe", "app.exe", "ok.exe"])
+        self.assertEqual([event[3].get("Creation time status") for event in self.events],
+                         ["Invalid clock", "Invalid clock", None])
+        self.assertTrue(all(event[-1] is None for event in self.events))
         self.assertEqual(len(self.errors), 6)
         self.assertNotIn("sensitive", json.dumps(self.errors))
         self.parse(NETWORK + b"0,0,TCPv4,127.0.0.1,70000,*,0,LISTENING,4,System,-\n")

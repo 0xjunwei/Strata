@@ -70,7 +70,7 @@ $("families").addEventListener("click",event=>{
 // restrictions keep their own source controls above the form.
 const timelineFieldLabels={
   q:"Search",kind:"Artifact",activity:"Activity",status:"Path evidence",start:"From UTC",end:"To UTC",
-  reference:"NTFS reference",time_scope:"Time coverage",zone_id:"Zone ID",host_label:"Host label",
+  reference:"NTFS reference",time_scope:"Time coverage",memory_clock:"Memory CSV clocks",zone_id:"Zone ID",host_label:"Host label",
   pid:"Process ID",uid:"Unix UID",principal:"Account or SID",ip:"IP address",detail:"Details",
   usn_file_id:"USN v3 file ID",inode_owner:"Inode ownership",family:"Event family",event_id:"Event IDs",
   record_id:"EVTX record ID",computer:"Computer"
@@ -405,6 +405,7 @@ $("families").addEventListener("click",event=>{
   initTimeline();
   clearFilters();
   logScope={memory_source:String(source.id),kind:source.kind};
+  if(button.hasAttribute("data-unresolved")) $("filters").elements.memory_clock.value="unresolved";
   $("kind").value=source.kind;
   $("kind").disabled=true;
   $("sourceScopeName").textContent="Source "+source.id+" · "+source.path;

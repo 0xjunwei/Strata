@@ -500,7 +500,8 @@
 .clockSource .memoryCSV{margin-block:6px;min-width:0;overflow-wrap:anywhere}
 .clockSource .memoryCSV ul{margin-top:5px}
 .clockSource .memoryCSV p{margin:5px 0;color:#455f78}
-.clockSource .memoryCSV button{margin-top:6px;min-height:36px;padding:7px 12px;background:white;color:#234b71;border:1px solid var(--field);border-radius:6px}
+.clockSource .csvReview{display:flex;flex-wrap:wrap;gap:8px;margin:9px 0}
+.clockSource .memoryCSV button{max-width:100%;min-height:40px;padding:7px 12px;background:white;color:#234b71;border:1px solid var(--field);border-radius:6px}
 .clockSource .clockCounts strong{font-variant-numeric:tabular-nums}
 .recordGroup:last-child{margin-bottom:24px}
 .recordGroup h3{color:#203c58;font-size:15px;letter-spacing:-.2px;margin:0 0 7px}

@@ -10,7 +10,7 @@ def large_csv():
     header = b"\xef\xbb\xbfPID,PPID,ImageFileName,CreateTime,CommandLine\r\n"
     first = b'41,1,first.exe,2025-02-03T04:05:06Z,"OMIT_ONE\r\ncontinued"\r\n'
     oversized = (b'42,1,large.exe,-,"' + b"X"*70000 + b'\r\n999,1,decoy.exe,-,OMIT_TWO\r\n""end"""\r\n')
-    last = b'43,1,after.exe,-,"OMIT_THREE"\r\n'
+    last = b'43,1,after.exe,2025-02-30T04:05:06Z,"OMIT_THREE"\r\n'
     return header + first + oversized + last
 
 

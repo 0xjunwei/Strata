@@ -2663,7 +2663,18 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("stopped at line 2", failed.inner_text())
                 self.assertEqual(failed.locator("button[data-memory-source]").count(), 0)
                 self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
-                card.locator("button[data-memory-source]").press("Enter")
+                self.assertIn("1 indexed row has unresolved clocks", card.inner_text())
+                review = card.locator("button[data-unresolved]")
+                review.focus()
+                self.assertTrue(review.evaluate("e=>e.matches(':focus') && e.getBoundingClientRect().width<=e.parentNode.clientWidth"))
+                review.press("Enter")
+                page.wait_for_selector('#json[href*="memory_source="][href*="memory_clock=unresolved"]')
+                rows = page.locator("#results button.event")
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("Creation · Invalid clock", rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                page.locator('#selectedFilters [data-remove-filter="memory_clock"]').press("Enter")
+                page.wait_for_selector('#json[href*="memory_source="]:not([href*="memory_clock="])')
                 page.wait_for_selector('#json[href*="memory_source="]')
                 self.assertIn("first-pslist.csv", page.inner_text("#sourceScope"))
                 rows = page.locator("#results button.event")
@@ -2673,7 +2684,8 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
                 rows.last.press("Enter")
                 record = page.locator("#record[open]")
-                for text in ("CSV row 7", "CSV location", "CSV row bytes", str(raw.index(b"43,1,after")), source["sha256"]):
+                for text in ("CSV row 7", "CSV location", "CSV row bytes", str(raw.index(b"43,1,after")),
+                             "2025-02-30T04:05:06Z", "Invalid clock", source["sha256"]):
                     self.assertIn(text, record.inner_text())
                 self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 page.keyboard.press("Escape")
@@ -2686,6 +2698,22 @@ class WorkbenchLayout(unittest.TestCase):
                 page.wait_for_selector('#json[href*="pid=43"]:not([href*="memory_source="])')
                 self.assertEqual(rows.count(), 2)
                 self.assertNotIn("OMIT_", page.locator("body").inner_text())
+
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedMore summary", "Enter")
+                page.press("#combinedForm [name=memory_clock] + .ftChoice", "Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#combinedForm [name=memory_clock]"), "unresolved")
+                page.press("#combinedRun:enabled", "Enter")
+                merged = page.locator("#combinedRows details")
+                merged.first.wait_for()
+                self.assertEqual(merged.count(), 1)
+                self.assertIn("Creation · Invalid clock", merged.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
     def choose_trace_mode(self, page, mode):
         # Exercise the keyboard path without assuming a fixed menu order.

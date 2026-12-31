@@ -1065,6 +1065,15 @@ test("CSV coverage separates skipped and unexamined data and escapes source name
   const render=changes=>page.memoryCSVReport({...source,memory_csv:{...r,...changes}});
   assert.match(render({}),/data-memory-source="7"/);
   assert.match(render({}),/Oversized <strong>1/);
+  assert.doesNotMatch(render({}),/data-unresolved/);
+  assert.match(render({unresolved:1}),/1<\/strong> indexed row has unresolved clocks/);
+  assert.match(render({unresolved:2}),/data-memory-source="7" data-unresolved/);
+  assert.doesNotMatch(render({unresolved:2}),/<img/);
+  for(const unresolved of [3, -1, false, "1", null, 0.5])
+    assert.match(render({unresolved}),/inconsistent/);
+  assert.deepEqual([...page.memoryClockContext({"Creation time status":"Invalid clock",
+    "Exit time status":"Zone unspecified","Inode modified time status":"<invalid>"})],
+    ["Creation · Invalid clock","Exit · Zone unspecified","Inode modified · &lt;invalid&gt;"]);
   assert.doesNotMatch(render({status:"<script>"}),/<img|<script>/);
   assert.match(render({next_byte:"99"}),/inconsistent/);
   for(const bad of [{indexed:3},{next_byte:"1e3"},{invalid:-1},{next_line:0},{excluded:false}])

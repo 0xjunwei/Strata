@@ -33,8 +33,10 @@ class MemoryCSV(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ["first.exe", "after.exe"])
         self.assertEqual([r[2] for r in rows], ["CSV row 2", "CSV row 7"])
         self.assertEqual(stats, {"next_line": 8, "next_byte": str(len(raw)), "indexed": 2,
-                                 "oversized": 1, "invalid": 0, "excluded": 0, "status": "End of file"})
-        self.assertEqual(len(issues), 1)
+                                 "oversized": 1, "invalid": 0, "unresolved": 1, "excluded": 0, "status": "End of file"})
+        self.assertEqual(len(issues), 2)
+        self.assertIn("CSV row 7", issues[1])
+        self.assertIn("Invalid clock", issues[1])
         self.assertIn("CSV row 4", issues[0])
         self.assertIn("through line 6", issues[0])
         self.assertNotIn("decoy", str((rows, issues)))

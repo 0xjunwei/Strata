@@ -482,7 +482,7 @@ function memoryClockContext(data){
   }
   if(data["Lifetime warning"]) items.push(esc(data["Lifetime warning"]));
   if(data.Direction) items.push("Direction · "+esc(data.Direction));
-  for(const role of ["Creation","Load","Exit"]){
+  for(const role of ["Creation","Load","Exit","Inode changed","Inode modified","Inode accessed"]){
     const status=data[role+" time status"];
     if(status) items.push(role+" · "+esc(status));
   }
@@ -1624,18 +1624,27 @@ function memoryCSVReport(s){
   if(!r || s.kind!=="Memory observations") return "";
   const counters=[["Indexed",r.indexed],["Oversized",r.oversized],["Invalid",r.invalid],["Excluded",r.excluded]];
   const complete=r.status==="End of file";
+  const unresolved=r.unresolved===undefined?0:r.unresolved;
   if(!counters.every(([,n])=>Number.isSafeInteger(n) && n>=0) || r.indexed!==s.n ||
+     !Number.isSafeInteger(unresolved) || unresolved<0 || unresolved>r.indexed ||
      !Number.isSafeInteger(s.bytes) || s.bytes<0 || !Number.isSafeInteger(r.next_line) || r.next_line<1 || typeof r.status!=="string" ||
      typeof r.next_byte!=="string" || !/^\d{1,19}$/.test(r.next_byte) || BigInt(r.next_byte)>BigInt(s.bytes) ||
      (complete && r.next_byte!==String(s.bytes)))
     return '<p class="warning">CSV coverage is inconsistent. Check the original export.</p>';
   const label=complete?"Reached end of CSV":esc(r.status)+" · stopped at line "+num(r.next_line)+" · byte "+r.next_byte;
-  const action=s.n && Number.isSafeInteger(s.id) && s.id>0?
-    '<button type="button" data-memory-source="'+s.id+'" aria-label="Review indexed rows for '+esc(s.path)+'">Review indexed rows ›</button>':"";
+  let actions="";
+  if(s.n && Number.isSafeInteger(s.id) && s.id>0){
+    const button=(title,attr="")=>'<button type="button" data-memory-source="'+s.id+'" '+attr+
+      ' aria-label="'+title+' for '+esc(s.path)+'">'+title+' ›</button>';
+    actions='<div class="csvReview">'+(unresolved?button("Review unresolved clocks","data-unresolved"):"")+
+      button("Review indexed rows")+'</div>';
+  }
+  const clocks=unresolved?'<p><strong>'+num(unresolved)+'</strong> indexed '+
+    (unresolved===1?"row has":"rows have")+' unresolved clocks. Check each timestamp separately.</p>':"";
   return '<div class="memoryCSV"><strong>'+label+'</strong>'+
     '<ul class="clockCounts" aria-label="CSV data rows">'+counters.map(([k,n])=>
-      '<li>'+k+' <strong>'+num(n)+'</strong></li>').join("")+'</ul>'+
-    '<p>Lines start at 1. Byte offsets start at 0 in the CSV, separate from memory addresses.</p>'+action+'</div>';
+      '<li>'+k+' <strong>'+num(n)+'</strong></li>').join("")+'</ul>'+clocks+actions+
+    '<p>Lines start at 1. Byte offsets start at 0 in the CSV, separate from memory addresses.</p></div>';
 }
 function minidumpSystem(report){
   if(typeof report?.Layout!=="string" || !report.Layout.startsWith("Minidump · ")) return "";

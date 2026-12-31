@@ -358,6 +358,8 @@ def _csv_boundaries(root):
         rows = timeline.page(db, {"memory_source": str(source["id"])})["records"]
         check([row["name"] for row in rows] == ["first.exe", "after.exe"]
               and source["memory_csv"]["oversized"] == 1 and rows[-1]["locator"] == "CSV row 7"
+              and source["memory_csv"]["unresolved"] == 1 and rows[-1]["time"] is None
+              and timeline.page(db, {"memory_clock": "unresolved"})["records"] == [rows[-1]]
               and int(json.loads(rows[-1]["details"])["CSV byte offset"]) == raw.index(b"43,1,after"),
               "oversized Volatility CSV boundary")
 
