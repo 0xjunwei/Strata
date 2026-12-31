@@ -214,6 +214,9 @@ def _search(db, wanted, progress, stopped):
                 if index is not None and index not in matched:
                     _record(result[index], kind, row, value, field, info)
                     matched.add(index)
+    if any("Candidate executable path" in b["by_field"] for b in result):
+        warnings.append("Prefetch paths are accessed names. Several run slots can cite the same entry. "
+                        "Verify the executable location independently.")
     if any("Client filename" in b["by_field"] for b in result):
         warnings.append(TRANSFER_CAUTION)
     if any("Module name" in b["by_field"] or "Module path" in b["by_field"] for b in result):

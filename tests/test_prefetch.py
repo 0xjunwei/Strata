@@ -61,6 +61,76 @@ class PrefetchTests(unittest.TestCase):
         self.assertEqual(second[4], "1970-01-01T00:00:00.0000000Z")
         self.assertEqual(self.warnings, [])
 
+    def test_decoded_path_coordinates_and_repeated_spelling(self):
+        prefix = "\\Device\\\U0001f4c1\\Other.exe"
+        first = "\\Volume\\\U0001f680\\TRIAL.EXE"
+        for version, metrics in ((17, 152), (23, 240), (26, 304), (30, 304), (30, 296), (31, 296)):
+            raw = sample(version, metrics, runs=(), paths=(prefix, "", first, first.lower(), first))
+            for data in (raw, compressed(raw)):
+                row, = self.parse(data)
+                meta = row[3]
+                self.assertFalse(self.warnings)
+                self.assertEqual(meta["Candidate executable path"], first)
+                self.assertEqual(meta["Matching entries"], 3)
+                self.assertTrue(prefetch.matches_candidate("Trial.exe", meta))
+                self.assertFalse(prefetch.matches_candidate("Trial.exe", {**meta, "Path review": "Multiple paths"}))
+                self.assertFalse(prefetch.matches_candidate("Trial.exe", {**meta, "Path bytes (UTF-16LE)": 12}))
+                start, length = meta["Decoded path offset"], meta["Path bytes (UTF-16LE)"]
+                self.assertEqual(start, metrics + len((prefix + "\0\0").encode("utf-16-le")))
+                self.assertEqual(raw[start:start+length].decode("utf-16-le"), first)
+                self.assertEqual(raw[start+length:start+length+2], b"\0\0")
+                fields = prefetch.citation("Prefetch", meta)
+                self.assertNotIn(first, str(fields))
+                self.assertEqual(fields["Decoded path offset"], start)
+                self.assertEqual(fields, prefetch.citation("Prefetch", fields))
+                for key, value in (("Decoded path offset", 121), ("Decoded path offset", 20),
+                                   ("Path bytes (UTF-16LE)", 65536), ("Path bytes (UTF-16LE)", length-1),
+                                   ("Matching entries", True), ("Matching entries", prefetch.LIMIT),
+                                   ("Path review", ["private"])):
+                    citation = prefetch.citation("Prefetch", {**meta, key: value})
+                    self.assertNotIn("Decoded path offset", citation)
+                    self.assertEqual(citation["Run count"], 11)
+
+    def test_unicode_near_matches_never_supply_a_path(self):
+        for header, name in (("STRASSE.exe", "Straße.exe"), ("Key.exe", "\u212aey.exe")):
+            for valid in (False, True):
+                paths = ["\\Private\\" + name]
+                if valid:
+                    paths.append("\\Demo\\" + header)
+                raw = bytearray(sample(paths=paths))
+                raw[16:76] = header.encode("utf-16-le").ljust(60, b"\0")
+                for data in (bytes(raw), compressed(raw)):
+                    row, = self.parse(data)
+                    self.assertNotIn("Private", str((self.warnings, row)))
+                    if valid:
+                        self.assertEqual(row[3]["Candidate executable path"], paths[-1])
+                        self.assertEqual(row[3]["Matching entries"], 1)
+                    else:
+                        self.assertEqual(row[3]["Path review"], "Unicode mismatch")
+                        self.assertNotIn("Candidate executable path", row[3])
+                        self.assertEqual(len(self.warnings), 1)
+        row, = self.parse(sample(paths=(r"\Straße\Trial.exe", r"\Strasse\Trial.exe")))
+        self.assertEqual(row[3]["Path review"], "Multiple paths")
+        self.assertNotIn("Decoded path offset", row[3])
+        self.assertNotIn("Stra", str((row, self.warnings)))
+
+    def test_invalid_path_sections_preserve_slot_independently(self):
+        for prefix in ("x"*32768, "\U0001f680"*16384):
+            row, = self.parse(sample(paths=("\\"+prefix+"\\Trial.exe", r"\Other\Trial.exe")))
+            self.assertEqual(row[3]["Path review"], "Invalid filename section")
+            self.assertNotIn("Candidate executable path", row[3])
+        raw = sample(paths=(r"\Example\Trial.exe",))
+        for offset, size, end in ((128, 12, b"\0\0"), (297, 6, b"\0\0"),
+                                  (296, len(raw)-296, b"x\0"), (296, len(raw)-296, b"\0\xd8")):
+            changed = bytearray(raw)
+            struct.pack_into("<II", changed, 100, offset, size)
+            changed[-2:] = end
+            row, = self.parse(bytes(changed))
+            self.assertEqual(row[3]["Path review"], "Invalid filename section")
+            self.assertNotIn("Candidate executable path", row[3])
+            self.assertEqual(row[4], "1970-01-01T00:00:00.1234567Z")
+            self.assertEqual(len(self.warnings), 1)
+
     def test_huffman_overlap_match_and_invalid_reference(self):
         def encode(symbols, length):
             # All 512 symbols have nine-bit codes. Symbol 256 repeats the

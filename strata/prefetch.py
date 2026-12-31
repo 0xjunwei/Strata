@@ -6,6 +6,7 @@ import struct
 
 from dissect.util.compression import lzxpress_huffman as xpress
 
+from .observables import windows_key
 from .readers import _filetime, utc
 
 
@@ -75,31 +76,95 @@ def _inflate(payload, size, check):
     return output
 
 
-def _candidate(raw, executable, warn, check):
+_SINGLE = "One candidate"
+_MULTIPLE = "Multiple paths"
+_INVALID = "Invalid filename section"
+_UNICODE = "Unicode mismatch"
+_ABSENT = "No matching path"
+
+
+def _candidate(raw, executable, minimum, warn, check):
+    """Cite the first spelling in the decoded filename section, never a run path."""
+    def reject(message, status=_INVALID):
+        warn(message)
+        return {"Path review": status}
+
     offset, size = struct.unpack_from("<II", raw, 100)
     if not size:
-        return
-    if offset < 84 or offset + size > len(raw) or size % 2:
-        warn("Invalid Prefetch filename section")
-        return
+        return {}
+    if offset < minimum or offset % 2 or offset + size > len(raw) or size % 2:
+        return reject("Invalid Prefetch filename section")
     try:
         names = raw[offset:offset + size].decode("utf-16-le")
     except UnicodeDecodeError:
-        warn("Invalid UTF-16 in Prefetch filename section")
-        return
+        return reject("Invalid UTF-16 in Prefetch filename section")
+    if not names.endswith("\0"):
+        return reject("Unterminated Prefetch filename section")
+
+    key = windows_key(executable)
+    folded = executable.casefold()
     candidate = None
-    # Avoid constructing a list of all paths from an untrusted file.
+    matches = 0
+    mismatch = False
     for match in re.finditer(r"[^\0]+", names):
         check()
         path = match.group()
-        if len(path) > 32767 or "\\" not in path:
+        if len(path) > 32767:
+            return reject("Oversized Prefetch filename entry")
+        if "\\" not in path:
             continue
-        if ntpath.basename(path).casefold() == executable.casefold():
-            if candidate and candidate.casefold() != path.casefold():
-                warn("Multiple accessed paths match the Prefetch executable")
-                return
+        basename = ntpath.basename(path)
+        if basename.casefold() != folded:
+            continue
+        if windows_key(basename) != key:
+            mismatch = True
+            continue
+        if len(path.encode("utf-16-le")) > 65534:
+            return reject("Oversized Prefetch candidate path")
+        if candidate is None:
             candidate = path
-    return candidate
+            path_key = windows_key(path)
+            # Python indexes code points. Supplementary characters take two UTF-16 units.
+            start = offset + len(names[:match.start()].encode("utf-16-le"))
+        elif windows_key(path) != path_key:
+            return reject("Multiple accessed paths match the Prefetch executable", _MULTIPLE)
+        matches += 1
+    if candidate is None:
+        if mismatch:
+            return reject("Prefetch name differs under conservative Unicode comparison", _UNICODE)
+        return {"Path review": _ABSENT}
+    return {"Path review": _SINGLE, "Candidate executable path": candidate,
+            "Decoded path offset": start, "Path bytes (UTF-16LE)": len(candidate.encode("utf-16-le")),
+            "Matching entries": matches}
+
+
+def _path_citation(details, minimum):
+    """Only share bounded coordinates and known outcomes, even on re-citation."""
+    status = details.get("Path review")
+    if status in (_MULTIPLE, _UNICODE, _INVALID, _ABSENT):
+        return {"Path review": status}
+    start = details.get("Decoded path offset")
+    length = details.get("Path bytes (UTF-16LE)")
+    matches = details.get("Matching entries")
+    if (status == _SINGLE and type(start) is int and minimum <= start < LIMIT and start % 2 == 0
+            and type(length) is int and 4 <= length <= 65534 and length % 2 == 0
+            and type(matches) is int and 1 <= matches <= (LIMIT - start) // (length + 2)):
+        return {"Path review": status, "Decoded path offset": start,
+                "Path bytes (UTF-16LE)": length, "Matching entries": matches}
+    return {}
+
+
+def matches_candidate(name, details):
+    """Recheck legacy basenames and withhold contradictory path citations."""
+    path = details.get("Candidate executable path")
+    if (not isinstance(name, str) or not name or not isinstance(path, str) or len(path) > 32767
+            or "\\" not in path or windows_key(ntpath.basename(path)) != windows_key(name)):
+        return False
+    if "Path review" not in details:
+        return True
+    fields = citation("Prefetch", details)
+    return (fields.get("Path review") == _SINGLE
+            and fields["Path bytes (UTF-16LE)"] == len(path.encode("utf-16-le", "surrogatepass")))
 
 
 def citation(kind, details):
@@ -117,6 +182,7 @@ def citation(kind, details):
     offset = details.get("Decoded run count offset")
     if type(offset) is int and (offset == count_offset or version == 30 and offset == 200):
         fields["Decoded run count offset"] = offset
+    fields.update(_path_citation(details, fields.get("Decoded run count offset", count_offset) + 4))
     slot, ticks = details.get("Run slot"), details.get("FILETIME")
     if slot is None and ticks is None:
         if details.get("FILETIME status") == "No populated run slots":
@@ -183,9 +249,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None):
             meta["Filename hash suffix"] = suffix[1].upper()
             if suffix[1].upper() != identifier:
                 warn("Prefetch filename suffix differs from its header hash")
-    candidate = _candidate(raw, executable, warn, check)
-    if candidate:
-        meta["Candidate executable path"] = candidate
+    meta.update(_candidate(raw, executable, max(metrics, count_offset + 4), warn, check))
     populated = False
     for slot in range(slots):
         check()

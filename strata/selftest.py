@@ -620,6 +620,9 @@ def run():
             check(pf["event"]["FILETIME"] == str(sample.stamp("09:10:00"))
                   and pf["event"]["Decoded slot offset"] == 128 and pf["event"]["Decoded run count offset"] == 200,
                   "Prefetch run slot clock and offsets")
+            check(pf["event"]["Decoded path offset"] == 296 and pf["event"]["Matching entries"] == 1
+                  and "Candidate executable path" not in pf["event"] and pf["location_type"] == "Name only",
+                  "Prefetch accessed path citation")
         _network_settings(out)
         _profile_events(root)
         from .assistant import Assistant

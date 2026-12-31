@@ -318,11 +318,13 @@ def _transcription(profile):
 def generate(root):
     root.mkdir()
     _tasks(root)
-    pf = bytearray(296)
+    names = wide(r"\Device\HarddiskVolume42\Demo\EXAMPLE.EXE" + "\0")
+    pf = bytearray(296) + names
     pack_into("<I4sII", pf, 0, 30, b"SCCA", 0, len(pf))
     pf[16:38] = wide("EXAMPLE.EXE")
     pack_into("<I", pf, 76, 0x01020304)
-    pack_into("<I", pf, 84, len(pf))
+    pack_into("<I", pf, 84, 296)
+    pack_into("<II", pf, 100, 296, len(names))
     pack_into("<Q", pf, 128, stamp("09:10:00"))
     pack_into("<I", pf, 200, 1)
     (root / "EXAMPLE.EXE-01020304.pf").write_bytes(pf)

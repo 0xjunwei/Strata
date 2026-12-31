@@ -638,9 +638,14 @@ function privacyLabels(d){
     d["Time status"]==="Row modified"?"Row modified":"Undated"].filter(Boolean);
 }
 function prefetchLabels(data){
+  const review=data["Path review"];
+  const path=review==="One candidate"?"Candidate path":
+    review==="Multiple paths"?"Ambiguous paths":
+    review==="Unicode mismatch"?"Unicode mismatch":
+    review==="Invalid filename section"?"Invalid filename section":null;
   return [data["Run slot"]!=null && "Slot "+data["Run slot"],
     data["FILETIME status"]!=="Recorded UTC" && data["FILETIME status"],
-    data["Run count"]!=null && "Recorded count "+data["Run count"]].filter(Boolean).map(esc);
+    data["Run count"]!=null && "Recorded count "+data["Run count"],path].filter(Boolean).map(esc);
 }
 function profileEventLabels(data){
   if(data.Category!=="Network profile") return [];

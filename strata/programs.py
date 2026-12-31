@@ -421,6 +421,8 @@ def _cited(db, observations, *, export=False):
                 fields = case.prefetch.citation(e["kind"], e["details"])
                 if fields.get("FILETIME status") == "Outside supported UTC range":
                     item["meaning"] = f"Slot {fields['Run slot']} has an out-of-range FILETIME. No UTC time assigned."
+                if fields.get("Path review") == "One candidate":
+                    item["meaning"] += " The path is an accessed name. Verify execution independently."
                 if not export:
                     item["event"] = fields
             if e["kind"] == case.MEMORY:

@@ -6828,7 +6828,9 @@ class WorkbenchLayout(unittest.TestCase):
 
         folder = self.case_file.parent / "slots"
         folder.mkdir()
-        (folder / "Trial.exe-01020304.pf").write_bytes(compressed(prefetch(runs=(2**64-1, 0, 116444736001234567))))
+        target = r"\Device\Demo\TRIAL.EXE"
+        data = prefetch(runs=(2**64-1, 0, 116444736001234567), paths=(target, target))
+        (folder / "Trial.exe-01020304.pf").write_bytes(compressed(data))
         dest = folder.with_suffix(".sqlite")
         source, = case.build(folder, dest)["sources"]
         url = self.base + self.app.register(dest)
@@ -6848,6 +6850,8 @@ class WorkbenchLayout(unittest.TestCase):
                 rows = page.locator("#results button.event")
                 rows.nth(1).wait_for()
                 self.assertIn("Slot 3", rows.first.inner_text())
+                self.assertIn("Candidate path", rows.first.inner_text())
+                self.assertNotIn(target, rows.first.inner_text())
                 self.assertIn("Slot 1", rows.last.inner_text())
                 self.assertIn("Outside supported UTC range", rows.last.inner_text())
                 self.navigate(page, "programs")
@@ -6861,7 +6865,8 @@ class WorkbenchLayout(unittest.TestCase):
                 hit = page.locator(".programObservation")
                 hit.locator("summary").press("Enter")
                 for text in ("No UTC", "18446744073709551615", "decoded offset 128", "Decoded run count offset",
-                             "MAM XPRESS Huffman", source["sha256"]):
+                             "MAM XPRESS Huffman", "Decoded path offset", "Matching entries", "One candidate",
+                             "Path bytes (UTF-16LE)", "Verify execution independently", source["sha256"]):
                     self.assertIn(text, hit.inner_text())
                 self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(hit.locator(".reviewSource dl").evaluate("""(dl, narrow) =>
@@ -6873,6 +6878,8 @@ class WorkbenchLayout(unittest.TestCase):
                 record = page.locator("#record[open]")
                 record.wait_for()
                 self.assertIn("18446744073709551615", record.inner_text())
+                self.assertIn(target, record.inner_text())
+                self.assertIn("Decoded path offset", record.inner_text())
                 self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 page.keyboard.press("Escape")
                 self.navigate(page, "combined")
@@ -6885,6 +6892,7 @@ class WorkbenchLayout(unittest.TestCase):
                 merged.nth(1).wait_for()
                 self.assertEqual(merged.count(), 2)
                 self.assertIn("Slot 3", merged.first.inner_text())
+                self.assertIn("Candidate path", merged.first.inner_text())
                 self.assertIn("Outside supported UTC range", merged.last.inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 

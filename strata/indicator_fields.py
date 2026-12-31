@@ -661,7 +661,7 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
         yield from _file(kinds, _text(details, "Current path"), "Current path")
         if "ip" in kinds or "domain" in kinds:
             yield from url_hosts(kinds, details)
-    elif source_kind == case.PREFETCH and _text(details, "Candidate executable path"):
+    elif source_kind == case.PREFETCH and case.prefetch.matches_candidate(name, details):
         yield from _path(kinds, details["Candidate executable path"], "Candidate executable path")
     elif source_kind == case.SRUM and "account" in kinds and action in (None, srum.ACTION):
         if sid := srum.user_sid(details.get("UserID")):
