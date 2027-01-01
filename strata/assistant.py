@@ -327,9 +327,37 @@ def _groups(records, values, field, prefix):
                 item[field] = prefix + str(n)
 
 
+def _citation_key(row, digest):
+    """Group by recorded coordinates, without copying a locator into a preview."""
+    locator = row.get("locator")
+    if (digest and digest != "0"*64 and isinstance(locator, str) and 1 <= len(locator) <= 4096
+            and locator.isprintable() and locator.strip().lower() not in ("", "-", "—", "unknown", "n/a")):
+        return row["kind"], digest, locator
+
+
+def _citation_review(records):
+    """Summarize only retained labels and canonical indexed times, including after narrowing."""
+    groups = {}
+    for row in records:
+        if label := row.get("citation_group"):
+            groups.setdefault(label, []).append(row)
+    return {
+        "groups": [{"label": label, "kind": rows[0]["kind"], "records": len(rows),
+                    "cases": len({r["case"] for r in rows}),
+                    "utc_readings": len({r["time"] for r in rows if r["time"]}),
+                    "undated": sum(r["time"] is None for r in rows)}
+                   for label, rows in groups.items()],
+        "limits": ("L labels match artifact family, source SHA-256 and exact locator text across cases "
+                   "in this selection. Multiple observations can share a locator. Check clock roles, "
+                   "companion files, volumes and import settings. A match cannot establish event identity "
+                   "or independent corroboration. Missing labels cannot rule out overlap.")
+    }
+
+
 def combined_preview(paths, book, args):
     """Rebuild one reviewed page locally. No client-provided evidence or arbitrary projection."""
-    if set(args) != {"peers", "filters", "rows"}:
+    compare = args.get("compare_citations", False)
+    if type(compare) is not bool or set(args) - {"compare_citations"} != {"peers", "filters", "rows"}:
         raise ValueError("Preview one combined page without additional fields.")
     filters, expected = args["filters"], args["rows"]
     if (not isinstance(filters, dict) or not isinstance(filters.get("reviewed"), str)
@@ -361,6 +389,10 @@ def combined_preview(paths, book, args):
                      "limits": "Cite case letter and row ID together. Groups mark exact source hash or recorded "
                                "computer text shared across cases on this page only. They cannot prove host "
                                "identity, independent evidence or causation. Check original clocks."}}
+    if compare:
+        keys = (_citation_key(row, digest) for row, digest in zip(rows, digests))
+        _groups(records, keys, "citation_group", "L")
+        snapshot["combined"]["citation_review"] = _citation_review(records)
     if len(json.dumps(snapshot).encode()) > MAX_BYTES:
         raise ValueError("Selection exceeds 96 KiB. Narrow the combined timeline.")
     return snapshot
@@ -382,11 +414,13 @@ def _subset(snapshot, indexes):
         for row in records:
             letter = row["case"]
             counts[letter] = counts.get(letter, 0) + 1
-        for field, prefix in (("source_group", "S"), ("host_group", "H")):
+        for field, prefix in (("source_group", "S"), ("host_group", "H"), ("citation_group", "L")):
             values = [row.pop(field, None) for row in records]
             _groups(records, values, field, prefix)
         result["scope"] = "Masked combined selection"
         result["combined"] = {"case_counts": counts, "limits": snapshot["combined"]["limits"]}
+        if "citation_review" in snapshot["combined"]:
+            result["combined"]["citation_review"] = _citation_review(records)
     if len(json.dumps(result).encode()) > MAX_BYTES:
         raise ValueError("Selection exceeds 96 KiB. Choose fewer records.")
     return result

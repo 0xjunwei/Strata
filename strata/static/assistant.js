@@ -46,6 +46,10 @@ const reviewSelection=(()=>{
           <option id="aiCombined" value="combined" hidden>Masked combined page</option>
         </select></label>
         <p id="aiCombinedHelp" hidden>Local MCP link only. Timestamps and matching labels can still reveal sensitive patterns. Clients may send data to a provider. Inspect the JSON and verify retention before connecting.</p>
+        <div id="aiCitationOption" hidden>
+          <label class="aiCheck"><input id="aiCompareCitations" type="checkbox" autocomplete="off" aria-describedby="aiCompareHint">Compare masked citations</label>
+          <p id="aiCompareHint">Refresh to label records that share a source, artifact family and locator. Labels reveal overlap across cases. Hashes and locator text stay private.</p>
+        </div>
         <div id="aiProjection">
           <label class="aiCheck"><input type="checkbox" id="aiPaths">Include full file paths</label>
           <label class="aiCheck"><input type="checkbox" id="aiCitations">Include source hashes and locators</label>
@@ -70,6 +74,11 @@ const reviewSelection=(()=>{
               <button id="aiCancel">Cancel</button>
             </div>
           </div>
+          <details id="aiRepeated" hidden>
+            <summary id="aiRepeatedTitle"></summary>
+            <p id="aiRepeatedHelp"></p>
+            <div id="aiRepeatedGroups"></div>
+          </details>
           <div id="aiRows"></div>
           <details id="aiClocks" hidden>
             <summary>Clock coverage in this preview</summary>
@@ -172,6 +181,9 @@ const reviewSelection=(()=>{
     const count=snapshot?.records.length || 0;
     $("aiChoose").hidden=picking || !count || (count===1 && !snapshot.coverage.length);
     $("aiChoose").disabled=pending || linked;
+    $("aiCompareCitations").disabled=pending || picking || linked;
+    for(const button of $("aiRepeatedGroups").querySelectorAll("article>button"))
+      button.disabled=pending || picking || linked;
     $("aiChoose").textContent=linked?"Disconnect before choosing records":"Choose records";
     if(picking){
       const kept=checkedPositions().length;
@@ -222,7 +234,7 @@ const reviewSelection=(()=>{
         const ref=document.createElement("strong"), delta=document.createElement("code"), time=document.createElement("span");
         ref.textContent=nearRef(row)+" · "+row.kind;
         delta.textContent=row.difference_seconds+" s";
-        time.textContent=[row.time,row.source_group,row.host_group].filter(Boolean).join(" · ");
+        time.textContent=[row.time,row.source_group,row.host_group,row.citation_group].filter(Boolean).join(" · ");
         b.append(ref,delta,time);
         const position=positionOf(row);
         b.onclick=()=>snapshot.combined?openCombined(position):openEvidence(row.id);
@@ -340,7 +352,11 @@ const reviewSelection=(()=>{
     $("aiJSON").textContent="";
     $("aiRaw").hidden=$("aiAnswer").hidden=true;
     $("aiProjection").hidden=isScope("coverage") || isScope("combined");
-    $("aiCombinedHelp").hidden=!isScope("combined");
+    $("aiCombinedHelp").hidden=$("aiCitationOption").hidden=!isScope("combined");
+    $("aiRepeated").hidden=true;
+    $("aiRepeatedGroups").replaceChildren();
+    pickerOrigin=null;
+    if(!isScope("combined")) $("aiCompareCitations").checked=false;
     $("aiProviders").disabled=$("aiProviders").hidden=isScope("combined");
     if(isScope("combined")){
       for(const id of ["aiPaths","aiCitations","aiDetails","aiCoverage"]) $(id).checked=false;
@@ -386,8 +402,11 @@ const reviewSelection=(()=>{
     $("aiPicker").hidden=true;
     $("aiPickRows").replaceChildren();
   }
-  $("aiChoose").onclick=()=>{
-    if(!ticket || pending || linked) return;
+  let pickerOrigin=null;
+  $("aiChoose").onclick=()=>chooseRecords(null,$("aiChoose"));
+  function chooseRecords(group,origin){
+    if(!ticket || pending || linked || !$("aiPicker").hidden) return;
+    pickerOrigin=origin;
     $("aiAnswer").hidden=true;
     message();
     snapshot.records.forEach((item,i)=>{
@@ -395,23 +414,25 @@ const reviewSelection=(()=>{
       input.type="checkbox";
       input.autocomplete="off";
       input.value=String(i);
+      input.checked=group!==null && item.citation_group===group;
       label.className="aiCheck";
       const text=document.createElement("span");
       const ref=(item.case?"Case "+item.case+" · ":"")+"R"+item.id;
       text.textContent=[ref,item.time || "Undated",item.kind,item.action,item.path,
-        item.source_group,item.host_group].filter(Boolean).join(" · ");
+        item.source_group,item.host_group,item.citation_group].filter(Boolean).join(" · ");
       label.append(input,text);
       $("aiPickRows").append(label);
     });
     $("aiPicker").hidden=false;
     resetAck();
-    $("aiPickRows").querySelector("input").focus();
-  };
+    $("aiPickRows").querySelector(group?"input:checked":"input").focus();
+  }
   $("aiPickRows").onchange=controls;
   $("aiCancel").onclick=()=>{
     closePicker();
     resetAck();
-    $("aiChoose").focus();
+    (pickerOrigin || $("aiChoose")).focus();
+    pickerOrigin=null;
   };
   $("aiKeep").onclick=()=>{
     const prior=ticket, indexes=checkedPositions();
@@ -437,6 +458,46 @@ const reviewSelection=(()=>{
     const original=combinedPage?.args.rows.findIndex(([c,id])=>String.fromCharCode(65+c)===item.case && id===item.id);
     if(original>=0) combinedPage.open(original);
   }
+  function renderCitationReview(review){
+    if(!review) return;
+    const groups=review.groups, panel=$("aiRepeated"), list=$("aiRepeatedGroups");
+    panel.hidden=false;
+    panel.open=true;
+    $("aiRepeatedTitle").textContent="Shared citations · "+quantity(groups.length,"group");
+    $("aiRepeatedHelp").textContent=groups.length?
+      "L labels match family, source hash and locator across cases. Check for repeated evidence before treating records as independent. Select a group to review which rows to keep.":
+      "No shared citations found in this selection. Missing or unusable locators and records outside the page can hide overlap.";
+    for(const group of groups){
+      const article=document.createElement("article");
+      const title=document.createElement("strong");
+      title.textContent=group.label+" · "+group.kind;
+      const pick=document.createElement("button");
+      pick.type="button";
+      pick.textContent="Select "+group.label;
+      pick.onclick=()=>chooseRecords(group.label,pick);
+      const counts=document.createElement("span");
+      counts.textContent=quantity(group.records,"record")+" in "+quantity(group.cases,"case")+" · "+
+        quantity(group.utc_readings,"UTC reading")+" · "+group.undated+" undated";
+      if(group.utc_readings>1){
+        counts.className="aiDifferent";
+        counts.textContent+=" · Check differing times";
+      }
+      const refs=document.createElement("div");
+      snapshot.records.forEach((row,index)=>{
+        if(row.citation_group!==group.label) return;
+        const button=document.createElement("button");
+        button.type="button";
+        const time=document.createElement("code");
+        time.textContent=row.time || "Undated";
+        button.append(row.case+" · R"+row.id,time);
+        button.setAttribute("aria-label","Verify case "+row.case+", record "+row.id+", "+(row.time || "undated"));
+        button.onclick=()=>openCombined(index);
+        refs.append(button);
+      });
+      article.append(title,pick,counts,refs);
+      list.append(article);
+    }
+  }
   function render(result,narrowed=false){
     ({ticket,snapshot}=result);
     const count=snapshot.records.length;
@@ -454,6 +515,7 @@ const reviewSelection=(()=>{
     $("aiRaw").open=(check("aiDetails") || check("aiCitations")) && !!count;
     const root=$("aiRows");
     if(snapshot.combined){
+      renderCitationReview(snapshot.combined.citation_review);
       const {first,more,case_counts}=snapshot.combined;
       $("aiCount").textContent=quantity(count,"record");
       const range=first?" · "+num(first)+"–"+num(first+count-1):"";
@@ -468,7 +530,7 @@ const reviewSelection=(()=>{
         const ref=document.createElement("strong");
         ref.textContent=item.case+" · R"+item.id;
         const value=document.createElement("span");
-        value.textContent=[item.kind,item.source_group,item.host_group].filter(Boolean).join(" · ");
+        value.textContent=[item.kind,item.source_group,item.host_group,item.citation_group].filter(Boolean).join(" · ");
         const time=document.createElement("span");
         time.textContent=item.time || "Undated";
         line.append(ref,value,time);
@@ -505,7 +567,9 @@ const reviewSelection=(()=>{
       if(isScope("combined")){
         const selection=combinedPage;
         if(!selection) throw new Error("Build and review a combined timeline page first.");
-        const result=await post("combined",selection.args);
+        const args={...selection.args};
+        if(check("aiCompareCitations")) args.compare_citations=true;
+        const result=await post("combined",args);
         if(combinedPage===selection) render(result);
         return;
       }
@@ -526,6 +590,7 @@ const reviewSelection=(()=>{
     if(pending) return;
     if(selection){
       combinedPage=selection;
+      $("aiCompareCitations").checked=false;
       $("aiCombined").hidden=false;
       if(!agent()) $("aiClient").value="mcp";
       connection();
@@ -653,6 +718,7 @@ const reviewSelection=(()=>{
     preview();
   };
   for(const id of ["aiPaths","aiCitations","aiDetails","aiCoverage"]) $(id).onchange=invalidate;
+  $("aiCompareCitations").onchange=invalidate;
   $("aiConsent").onchange=controls;
   $("aiDuration").onchange=$("aiCallLimit").onchange=resetAck;
   $("aiBase").oninput=forget;

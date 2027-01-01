@@ -2121,6 +2121,14 @@ The preview contains only the current page (up to 75 records and 96 KiB). Each r
 
 Labels appear only for values shared across cases on this page. They are leads and can change with each selection. A missing label cannot rule out a match elsewhere. Changing the page clears approval for a new preview. An existing link keeps its frozen selection until disconnected or either link limit is reached.
 
+### Check shared citations without exposing locators
+
+In the masked combined preview, turn on **Compare masked citations** and choose **Refresh preview**. This optional check runs locally without a client or model. **Shared citations** shows the UTC readings and undated observations for each group. Use a case and record button to check the original clock and source. **Select L2**, for example, checks that group's rows in the picker. Review the selection before **Keep selected**. Labels are assigned again using only retained rows. A group disappears when it no longer spans cases. Narrowing retires the prior preview without extending its expiry.
+
+An `L` label means the artifact family, source SHA-256 and exact locator text match across cases. STRATA skips missing or invalid hashes, blank or common placeholder locators, nonprintable text and locators over 4,096 characters. One locator can describe several observations. Check clock roles, import settings, companion files and volumes before judging whether evidence is independent. No events are merged or retimed.
+
+If you approve a link, these labels reveal overlap even though hashes and locators remain masked. `strata_summary` reports group counts in `combined.citation_review.groups`. Use `strata_search` with `{"citation_group":"L1","case":"A"}` to restrict results. `strata_nearby` also includes matching labels on dated rows.
+
 ### Use an existing Codex or Claude Code login
 
 Choose **Codex**, **Claude Code** or **Other MCP client**. Review the masked selection and set **Private link limits** before approving. Choose 1, 5 or 15 minutes and 1, 5, 20 or 100 tool requests. The defaults are 15 minutes and 20 requests. Changing either limit clears consent.

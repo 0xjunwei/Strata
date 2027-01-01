@@ -87,6 +87,124 @@ class CombinedMCP(unittest.TestCase):
                        dict(inode="1"), dict(source_sha256=digest)):
             self.assertEqual(self.call(token, **hidden)["total"], 0)
 
+    def test_opt_in_citation_labels_are_frozen_and_never_disclose_coordinates(self):
+        args = self.review()
+        original = self.preview(args)
+        self.assertEqual(original, self.preview(dict(args, compare_citations=False)))
+        self.assertNotIn("citation_review", original["combined"])
+        for invalid in (0, 1, "true", {}, [], None):
+            with self.assertRaises(ValueError):
+                self.preview(dict(args, compare_citations=invalid))
+        with self.assertRaises(ValueError):
+            self.preview(dict(args, compare_citations=True, locator="OMIT"))
+        snap = self.preview(dict(args, compare_citations=True))
+        rows = snap["records"]
+        self.assertEqual([r["citation_group"] for r in rows], ["L1", "L1", "L2", "L2"])
+        self.assertEqual([r["source_group"] for r in rows], ["S1"]*4)
+        groups = snap["combined"]["citation_review"]["groups"]
+        self.assertEqual(groups, [
+            dict(label="L1", kind="Linux authentication", records=2, cases=2, utc_readings=1, undated=0),
+            dict(label="L2", kind="Linux authentication", records=2, cases=2, utc_readings=0, undated=2)])
+        ticket = self.app.remember("local", snap)["ticket"]
+        self.assertFalse(self.action("status")["active"])
+        with self.assertRaises(ValueError):
+            self.action("attach", client="mcp", ticket=ticket)
+        with patch.object(assistant.providers, "complete", side_effect=AssertionError("Contacted provider")):
+            with self.assertRaises(ValueError):
+                self.action("ask", ticket=ticket, acknowledged=True)
+        token = self.action("attach", ticket=ticket, client="mcp", acknowledged=True)["token"]
+        self.assertEqual(self.call(token, "strata_summary")["combined"], snap["combined"])
+        self.assertEqual(self.call(token, citation_group="L1", source_group="S1", case="B",
+                                   citations=True)["records"], [rows[1]])
+        self.assertEqual(self.call(token, citation_group="L2", time_scope="undated")["records"], rows[2:])
+        self.assertEqual(self.call(token, citation_group="L2", time_scope="dated")["total"], 0)
+        self.assertEqual(self.call(token, citation_group="L3")["total"], 0)
+        for label in ("L01", "S1", "l1", "L0", "L1\n", True):
+            self.call(token, error=True, citation_group=label)
+        nearby = self.call(token, "strata_nearby", case="A", id=1, radius_seconds=0)
+        self.assertEqual(nearby["anchor"]["citation_group"], "L1")
+        self.assertEqual(nearby["records"][0]["citation_group"], "L1")
+        emitted = json.dumps([snap, nearby, self.call(token, citations=True)])
+        for private in (hashlib.sha256(DATED+UNDATED).hexdigest(), "byte offset", "auth.log", "River",
+                        "labhost", "192.0.2.9", "OMIT", str(self.root), '"locator"', '"details"'):
+            self.assertNotIn(private, emitted)
+        self.action("disconnect")
+        with self.assertRaises(PermissionError):
+            self.app.access(token)
+
+    def test_narrow_citation_groups_rebuilt_without_removed_peers(self):
+        snap = self.preview(dict(self.review(), compare_citations=True))
+        with patch.object(assistant.time, "monotonic", return_value=0):
+            ticket = self.app.remember("local", snap)["ticket"]
+        with patch.object(assistant.time, "monotonic", return_value=assistant.TTL-1):
+            with patch.object(combined, "page", side_effect=AssertionError("Reopened selection")):
+                kept = self.action("subset", ticket=ticket, indexes=[0, 2, 3])
+                single = self.action("subset", ticket=kept["ticket"], indexes=[1])
+            with self.assertRaises(ValueError):
+                self.action("attach", ticket=ticket, client="mcp", acknowledged=True)
+        with patch.object(assistant.time, "monotonic", return_value=assistant.TTL):
+            with self.assertRaises(ValueError):
+                self.action("attach", ticket=single["ticket"], client="mcp", acknowledged=True)
+        self.assertEqual([r.get("citation_group") for r in kept["snapshot"]["records"]], [None, "L1", "L1"])
+        group, = kept["snapshot"]["combined"]["citation_review"]["groups"]
+        self.assertEqual((group["label"], group["undated"], group["records"]), ("L1", 2, 2))
+        self.assertEqual(snap["records"][-1]["citation_group"], "L2")
+        final = single["snapshot"]
+        self.assertEqual(final["combined"]["citation_review"]["groups"], [])
+        self.assertEqual(final["combined"]["case_counts"], {"A": 1})
+        for field in ("citation_group", "source_group", "host_group"):
+            self.assertNotIn(field, final["records"][0])
+
+    def test_citation_groups_require_exact_usable_coordinates_across_cases(self):
+        args = dict(self.review(), compare_citations=True)
+        page = combined.page(self.paths, args["filters"], self.book)
+        first, peer, other, _ = page["records"]
+        peer["sha256"] = first["sha256"].upper()
+        peer["time"] = "2025-01-01T18:30:01.123456788Z"
+        with patch.object(combined, "page", return_value=page):
+            groups = self.preview(args)["combined"]["citation_review"]["groups"]
+            self.assertEqual(groups[0]["utc_readings"], 2)
+            for field, invalid in (("locator", first["locator"].lower()), ("locator", first["locator"]+" "),
+                                   ("kind", case.EVENTS), ("sha256", "b"*64)):
+                with patch.dict(peer, {field: invalid}):
+                    a, b, c, d = self.preview(args)["records"]
+                    self.assertNotIn("citation_group", a)
+                    self.assertNotIn("citation_group", b)
+                    self.assertEqual((c["citation_group"], d["citation_group"]), ("L1", "L1"))
+            for field, invalid in (("sha256", None), ("sha256", "0"*64), ("sha256", "a"*63),
+                                   ("locator", ""), ("locator", " "), ("locator", "—"), ("locator", None),
+                                   ("locator", 2), ("locator", "bad\nfield"), ("locator", "x"*4097)):
+                with patch.dict(first, {field: invalid}), patch.dict(peer, {field: invalid}):
+                    a, b, *_ = self.preview(args)["records"]
+                    self.assertNotIn("citation_group", a)
+                    self.assertNotIn("citation_group", b)
+            with patch.dict(other, locator=first["locator"]):
+                g, = self.preview(args)["combined"]["citation_review"]["groups"]
+                self.assertEqual((g["records"], g["cases"], g["undated"]), (3, 2, 1))
+
+    def test_repeated_transcript_citations_retain_different_and_unresolved_clocks(self):
+        from tests.test_transcript_zones import FILENAME, transitions
+        folder = self.root / "transcripts"
+        folder.mkdir()
+        raw = transitions()
+        (folder / FILENAME).write_bytes(raw)
+        self.paths = []
+        for i, offset in enumerate(("-05:00", "-04:00", None)):
+            path = self.root / f"clock{i}.sqlite"
+            case.build(folder, path, transcript_offset=offset)
+            self.paths.append(path)
+        before = [p.read_bytes() for p in self.paths]
+        snap = self.preview(dict(self.review(activity="transcript"), compare_citations=True))
+        groups = snap["combined"]["citation_review"]["groups"]
+        self.assertEqual(len(groups), 6)
+        for group in groups:
+            self.assertEqual((group["utc_readings"], group["undated"], group["cases"]), (2, 1, 3))
+        for hidden in ("Avery", FILENAME, "OMIT", hashlib.sha256(raw).hexdigest(), "Session offset"):
+            self.assertNotIn(hidden, json.dumps(snap))
+        undated = self.preview(dict(self.review(time_scope="undated"), compare_citations=True))
+        self.assertEqual(undated["combined"]["citation_review"]["groups"], [])
+        self.assertEqual([p.read_bytes() for p in self.paths], before)
+
     def test_clock_coverage_reuses_only_the_frozen_selection(self):
         snap = self.preview(self.review())
         with patch.object(assistant.time, "monotonic", return_value=0):

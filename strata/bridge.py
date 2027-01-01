@@ -24,7 +24,7 @@ _INSTRUCTIONS = (
     "A missing match in the preview does not establish absence in the case. "
     "For combined pages cite case letter and ID together. Shared labels are leads only."
 )
-_FIELDS = ("id", "time", "kind", "action", "path", "entity", "path_status", "case", "source_group", "host_group")
+_FIELDS = ("id", "time", "kind", "action", "path", "entity", "path_status", "case", "source_group", "host_group", "citation_group")
 _CASE = {"type": "string", "maxLength": 1, "enum": list("ABCDEFGH"),
          "description": "Case letter on a masked combined page. IDs are local to each case."}
 _ID = {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}
@@ -48,6 +48,9 @@ _TOOLS = {
             "case": _CASE,
             "source_group": {"type": "string", "maxLength": 3,
                              "description": "Page-local source SHA-256 match label, e.g. S1."},
+            "citation_group": {"type": "string", "maxLength": 3,
+                               "description": "Optional masked family, source hash and locator match, e.g. L1. "
+                                              "See strata_summary for groups. Verify independence separately."},
             "host_group": {"type": "string", "maxLength": 3,
                            "description": "Page-local recorded computer text match, e.g. H1. Verify identity."},
             "query": {"type": "string", "maxLength": 512,
@@ -130,7 +133,7 @@ def _utc(value, end=False):
 
 def _search(records, args):
     query = args.get("query", "").casefold()
-    for field, prefix in (("host_group", "H"), ("source_group", "S")):
+    for field, prefix in (("host_group", "H"), ("source_group", "S"), ("citation_group", "L")):
         if field in args and not re.fullmatch(prefix + "[1-9][0-9]?", args[field]):
             raise _InputError("Use an exact group label from this page.")
     start = _utc(args["start"]) if "start" in args else None
@@ -153,7 +156,7 @@ def _search(records, args):
         records = [r for r in records if r.get("entity") == f"ntfs:{number}:{sequence}"]
     matches = []
     for row in records:
-        if any(field in args and row.get(field) != args[field] for field in ("case", "source_group", "host_group")):
+        if any(field in args and row.get(field) != args[field] for field in ("case", "source_group", "host_group", "citation_group")):
             continue
         if "kind" in args and row["kind"] != args["kind"]:
             continue
@@ -258,7 +261,7 @@ def _nearby(records, anchor, args):
     center = _reading(anchor["time"])
     if center is None:
         raise _InputError("Choose a record with a resolved UTC time in this preview.")
-    fields = ("case", "id", "kind", "time", "source_group", "host_group")
+    fields = ("case", "id", "kind", "time", "source_group", "host_group", "citation_group")
 
     def citation(row):
         return {k: row[k] for k in fields if k in row}

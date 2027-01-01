@@ -117,13 +117,21 @@ def _transcript_zone(root):
         nearby = bridge.preview_nearby(preview, 0, 60, 0)
         check(nearby["unresolved"] == 2 and nearby["total"] == 0 and nearby["included"] == 4,
               "preview keeps ambiguous and skipped clocks out of proximity results")
-    from . import combined
+    from . import assistant, combined
     fixed = root / "fixed-transcript.sqlite"
-    case.build(source, fixed, transcript_offset="-05:00")
+    case.build(source, fixed, transcript_offset="-04:00")
     diff = combined.page([output, fixed], {"source_match": "clocks"}, None)
     check(diff["source_match"]["clocks"]["differing_markers"] == 4 and len(diff["records"]) == 8
           and sum(row["time"] is None for row in diff["records"]) == 2,
           "compare transcript clock interpretations without resolving skipped or repeated times")
+    masked = assistant.combined_preview([output, fixed], None, {
+        "peers": ["peer"], "filters": {"source_match": "clocks", "offset": 0, "reviewed": diff["fingerprint"]},
+        "rows": [[row["case_index"], row["id"]] for row in diff["records"]], "compare_citations": True})
+    groups = masked["combined"]["citation_review"]["groups"]
+    check(len(groups) == 4 and all(g["cases"] == g["records"] == 2 for g in groups)
+          and sum(g["undated"] for g in groups) == 2 and sum(g["utc_readings"] == 2 for g in groups) == 2
+          and all("locator" not in r and "sha256" not in r for r in masked["records"]),
+          "masked citations preserve alternate UTC readings and unresolved observations")
 
 
 def _journal_v3(root):
