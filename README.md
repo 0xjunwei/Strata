@@ -700,6 +700,24 @@ python -m strata trace ./capture.sqlite --mode windows-modules --value base:0xff
 
 The review checks up to 128 Windows module exports and 20,000 rows per case. Narrow the result to at most 2,000 records and 12 MiB. These limits apply to this comparison.
 
+### Compare Windows process lists and pool scans
+
+Import one Volatility 3 `windows.pslist.PsList.csv` and one `windows.psscan.PsScan.csv` in the same artifact folder per capture. Short forms such as `windows.pslist.csv` and `windows.psscan.csv` also work. Use the same folder and exact prefix for both files. In **Combined timeline → Investigation**, select **Windows · process list vs scan** and **Compare processes**. A single case works. Each additional case gets its own comparison.
+
+- Choose **Differences and gaps** to omit rows where the indexed fields agree. Expand a row to inspect source hashes, CSV byte spans, recorded clocks, virtual or physical offsets and the other export's citation. Choose **Review PID** to see that number across the selected cases.
+- Open **Matches by case** to check how the exports were paired. **CSV labels only** means STRATA could check the names and folder but could not confirm a shared capture. **Shared capture hash** requires matching capture digests from the offline runner. Verify the acquisition, symbols and plugin filters independently.
+- **List only** and **Scan only** describe a PID in the compared exports. A pool scan may include stale or exited processes. These results cannot prove concealment or current activity. STRATA flags repeated PIDs, PID zero and unresolved lifetimes separately. A PID can be reused even on the same machine.
+- For one row per method at a PID, compare indexed process basenames, creation and exit UTC, parent PID and session ID. Offsets can refer to different address spaces. The comparison never uses offset equality. Confirm the original fields and precision before inferring a common lifetime.
+
+The review checks all process rows before applying a PID filter. Incomplete, duplicated or conflicting sources and older cases without the required coverage prevent one-sided conclusions. The review accepts up to 128 process exports and 20,000 rows per case, with 2,000 results or 12 MiB overall. Use **Memory processes (Windows)** under **Activity** in either timeline to filter individual observations by UTC, including separate process-tree rows. The full comparison excludes process trees and rejects UTC bounds. Existing cases stay read-only.
+
+```sh
+python -m strata trace ./capture.sqlite --mode windows-processes --value :review
+python -m strata trace ./capture.sqlite --mode windows-processes --value 1044 --format csv
+```
+
+Windows process names remain masked in AI previews unless you explicitly include details. Check the preview and any tool's retention settings before sharing. Argument columns and dump output stay excluded.
+
 ### Review memory processes
 
 Open **Combined timeline → Investigation → Memory · processes**. Search by PID or leave it blank. Verify the CSV digest, row, offset, clock basis and identifiers in **Source and verification**. Only explicit offsets or UTC markers enter the UTC sequence at representable precision. Kernel names are mutable labels. Do not infer a user, an executable path, a unique lifetime or a link between captures from a label or numeric ID. The parser excludes argument columns and dump output. Explicit AI details can include sensitive task names and numeric IDs.

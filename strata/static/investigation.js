@@ -265,6 +265,7 @@ function investigationReviews(){
       ["memory-ranges","Memory · address range coverage","Start address · decimal or 0x hex","physical virtual mapped gaps"],
       ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
       ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
+      ["windows-processes","Windows · process list vs scan","Decimal PID (optional)","memory pslist psscan pool process visibility"],
       ["windows-modules","Windows · module list vs scan","Exact name or base:0x… (optional)","memory kernel modules modscan pool"],
       ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
       ["memory","Memory · all observations","PID (optional)","pid"],
@@ -389,6 +390,10 @@ function investigationPanel(cases,openRecord){
       empty:"No matching node or path. Check the selected volumes and log coverage.",
       labels:["Recorded path","Record","Node or file ID","Comparison"],
       values:(d,r)=>[r.path,d.Layout?"FSEvents":"APFS",d["Node ID"] || d.Inode || d["Referenced file ID"] || "—",d.Comparison]},
+    "windows-processes":{action:"Compare processes",title:"Process list vs scan",style:"crashLine moduleLine",
+      labels:["Process · method","PID","Created (UTC)","Comparison"],
+      empty:"No matching processes. Check the export pair, PID and coverage warnings.",
+      values:(d,r)=>[d.Process,d.PID,r.time?r.time.slice(0,10):"Undated",d.Comparison]},
     "windows-modules":{action:"Compare exports",title:"Module list vs scan",style:"crashLine moduleLine",
       labels:["Module","Method","Image base","Comparison"],
       values:d=>[d["Kernel module"],d["CSV method"]==="modules"?"List":"Pool scan",d["Module base"],d.Comparison]},
@@ -445,7 +450,7 @@ function investigationPanel(cases,openRecord){
     reset();
     value.value="";
     value.disabled=shared.checked=exact.checked=moduleReview.checked=false;
-    $("moduleReviewOnly").hidden=mode.value!=="windows-modules";
+    $("moduleReviewOnly").hidden=!["windows-modules","windows-processes"].includes(mode.value);
     $("exactFileName").hidden=mode.value!=="memory-file";
     $("captureShared").hidden=mode.value!=="memory-captures";
     value.required=mode.value.endsWith("-owner") || !/^(journal-sequences|audit-sessions|logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
@@ -523,6 +528,8 @@ function investigationPanel(cases,openRecord){
           tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
         '<p>'+num(c.direct)+countLabel+
         (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>')+
+      (c.process_pair?'<p'+(c.process_pair==="Paired exports"?"":' class="warning"')+'>'+esc(c.process_pair)+
+        (c.process_basis?" · "+esc(c.process_basis):"")+'</p>':"")+
       (c.module_pair?'<p'+(c.module_pair==="Paired exports"?"":' class="warning"')+'>'+esc(c.module_pair)+'</p>':"")+
       (c.legacy_names?'<p class="warning">'+tally(c.legacy_names,"older File handle")+
         ' with unverified name spacing. Excluded from exact searches. Reimport into a new case to verify.</p>':"")+
@@ -743,6 +750,15 @@ function investigationPanel(cases,openRecord){
         const basis=d["Target basis"]==="Filename default"?"Default":d["Target locator"]?.split(" · ")[0];
         notes[3]=[basis,d["Service record"]?"Service lead R"+d["Service record"]:""].filter(Boolean).join(" · ");
       }
+      const processes=result.mode==="windows-processes";
+      if(processes){
+        notes[0]=d["CSV method"]+" · "+r.locator;
+        notes[1]=d.PPID!=null?"PPID "+d.PPID:"No PPID";
+        notes[2]=r.time?r.time.slice(11,-1):d["Creation time status"] || "No clock";
+        notes[3]=d["Differing fields"] || d["Lifetime warning"] ||
+          (d["List rows at PID"]!=null?"List "+d["List rows at PID"]+" · Scan "+d["Scan rows at PID"]:"Check coverage");
+        if(d["Exited (UTC)"]) notes[3]+=" · Exit recorded";
+      }
       const modules=result.mode==="windows-modules";
       if(modules){
         notes[0]=r.locator;
@@ -770,7 +786,8 @@ function investigationPanel(cases,openRecord){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=modules?(d.Comparison==="Fields agree"?"":" byteWarning"):
+      const review=processes?(d.Comparison==="Indexed fields agree"?"":" byteWarning"):
+        modules?(d.Comparison==="Fields agree"?"":" byteWarning"):
         unified?(r.time?"":" needsReview")+(d["Distinct UTC readings"]>1?" byteWarning":""):
         sequences?(r.time?"":" needsReview")+
         (d["Conflicting fields"] || d.Comparison==="Unassigned" || d.Comparison==="Incomplete readings"?" byteWarning":""):
@@ -787,7 +804,7 @@ function investigationPanel(cases,openRecord){
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const extra=modules || unified || crash || wer || quarantine || guids || tasks || pam || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
+      const extra=processes || modules || unified || crash || wer || quarantine || guids || tasks || pam || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
       if(starts) Object.assign(extra,{"Source ID":r.source_id,"PID":r.pid,"Creation UTC":r.utc || "Unresolved",
         "Comparison":r.comparison});
       if(stopCode){
@@ -813,10 +830,12 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
-      const compare=modules && d["Module base"] && !result.value.startsWith("base:")?
+      const compare=processes && (!result.value || result.value===":review")?
+        '<button type="button" class="uuidCompare">Review PID '+esc(d.PID)+'</button>':
+        modules && d["Module base"] && !result.value.startsWith("base:")?
         '<button type="button" class="uuidCompare">Review this image base</button>':
         unified && unifiedSearch(d,result.value)?
         '<button type="button" class="uuidCompare">'+(result.value.includes("@")?"Review this boot":"Compare this boot and tick")+'</button>':
@@ -975,15 +994,16 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
         const field={"audit-sessions":"Audit session","logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
-        if(result.mode==="windows-modules") moduleReview.checked=value.disabled=false;
-        value.value=result.mode==="windows-modules"?"base:"+details["Module base"]:
+        if(["windows-modules","windows-processes"].includes(result.mode)) moduleReview.checked=value.disabled=false;
+        value.value=result.mode==="windows-processes"?String(details.PID):
+          result.mode==="windows-modules"?"base:"+details["Module base"]:
           result.mode==="macos-unified"?unifiedSearch(details,result.value):
           result.mode==="windows-dump-process"?String(slice[i].pid):
           result.mode==="windows-stop-codes"?slice[i].hex_code:
@@ -1102,7 +1122,8 @@ function investigationPanel(cases,openRecord){
           '<summary>Case coverage · '+result.cases.length+' selected'+(excluded?' · Check exclusions or conflicts':'')+
           '</summary><ul class="captureScope">'+casesHTML+'</ul></details>';
       }else if(view){
-        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names || c.module_pair && c.module_pair!=="Paired exports");
+        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names ||
+          c.process_pair && c.process_pair!=="Paired exports" || c.module_pair && c.module_pair!=="Paired exports");
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
           ' · '+num(c.direct)+'</span>').join(" ");
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+

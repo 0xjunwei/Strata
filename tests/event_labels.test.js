@@ -171,7 +171,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 63);
+  assert.equal(entries.length, 64);
+  assert.deepEqual(find("psscan visibility"), ["windows-processes"]);
   assert.deepEqual(find("pslist effective"), ["linux-task-ids"]);
   assert.deepEqual(find("pslist minidump"), ["windows-dump-process"]);
   assert.deepEqual(find("modscan"), ["windows-modules"]);
@@ -1265,6 +1266,15 @@ test("Unix UID labels distinguish the recorded role and preserve PAM digits", ()
   assert.equal(task({Platform:"Linux",EUID:42}),"");
   assert.equal(task({Platform:"macOS",UID:42}),"");
   assert.equal(task({Platform:"Linux",UID:42,EUID:"<script>"}),"Task UID 42");
+});
+
+test("Windows process context identifies the recorded view and exit separately", ()=>{
+  const label=(method,exit)=>page.memoryClockContext({Process:"worker.exe","CSV method":method,
+    "Exit evidence":exit,Args:"OMIT_ARGS"}).join(" / ");
+  assert.equal(label("psscan","Recorded exit"),"Pool scan · may be stale / Exit recorded");
+  assert.equal(label("pslist","No exit recorded"),"pslist");
+  assert.equal(label("pstree","<i>"),"pstree");
+  assert.equal(label("<i>","Recorded exit"),"");
 });
 
 test("Linux task IDs keep zero, missing and reserved IDs separate", ()=>{

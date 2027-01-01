@@ -6601,6 +6601,75 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 self.assertEqual(remote, [])
 
+    def test_windows_process_comparison(self):
+        from hashlib import sha256
+        from tests.test_process_review import build, LIST, SCAN
+
+        path = build(self.case_file.parent / "process-review")
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.type("memory")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "windows-processes")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=windows-processes"]')
+                events = page.locator("#results button.event")
+                self.assertEqual(events.count(), 3)
+                self.assertIn("Pool scan", events.filter(has_text="other.exe").inner_text())
+                self.assertIn("Exit recorded", events.filter(has_text="other.exe").inner_text())
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("psscan visibility")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "windows-processes")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                self.assertIn("Indexed fields agree", rows.first.inner_text())
+                self.assertIn("Scan only", rows.last.inner_text())
+                self.assertIn("Exit recorded", rows.last.inner_text())
+                page.press("#traceCoverage summary", "Enter")
+                self.assertIn("CSV labels only", page.inner_text("#traceCoverage"))
+                for item in rows.locator("summary").all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.first.locator("summary").press("Enter")
+                for label in ("0xffffabcd12345678", "CSV row 2", sha256(SCAN).hexdigest(), "00.0000001 +0200"):
+                    self.assertIn(label, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.locator(".uuidCompare").press("Enter")
+                page.wait_for_selector("#inventoryTitle:has-text('2 records')")
+                self.assertEqual(page.input_value("#traceValue"), "42")
+                page.press("#moduleReviewOnly input", "Space")
+                self.assertTrue(page.is_disabled("#traceValue"))
+                page.press("#traceRun", "Enter")
+                page.wait_for_selector("#inventoryTitle:has-text('1 record')")
+                self.assertEqual(rows.count(), 1)
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for value in ("other.exe", "CSV row 3", "Scan only", sha256(LIST).hexdigest(), "Recorded exit"):
+                        self.assertIn(value.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                    self.assertNotIn(b"example.exe", data)
+                rows.first.locator("summary").press("Enter")
+                rows.first.get_by_role("button", name="Open record in case A").press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for marker in ("other.exe", "CSV row 3", "psscan", "stale", sha256(SCAN).hexdigest()):
+                    self.assertIn(marker, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_windows_module_comparison(self):
         from hashlib import sha256
         from tests.test_module_review import build, BASE, LIST, SCAN
