@@ -3222,6 +3222,64 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn(str(2**64-1), results.last.locator(".mergeEvidence").inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_linux_inode_review(self):
+        from tests.test_linux_inodes import pair, HEADER, FIRST, sample
+
+        disk, memory = pair(self.case_file.parent)
+        url = self.base + self.app.register(disk)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 910})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(memory))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("lsof ext4")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "linux-inodes")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                self.assertTrue(page.locator("#traceValue").evaluate("e=>e.required"))
+                page.fill("#traceValue", "/auth.log")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                self.assertEqual(rows.count(), 3)
+                self.assertIn("Mixed results", rows.first.inner_text())
+                self.assertIn("Device 8:1", rows.nth(1).inner_text())
+                self.assertIn("Fields agree", rows.nth(1).inner_text())
+                self.assertIn("Device 8:2", rows.last.inner_text())
+                self.assertIn("Inode differs", rows.last.inner_text())
+                rows.nth(1).locator("summary").press("Enter")
+                for label in ("CSV row 2", "CSV byte offset", str(len(HEADER)), str(len(FIRST)),
+                              "2025-04-01T19:17:03.123456789Z", "Zone unspecified", "Undated"):
+                    self.assertIn(label, rows.nth(1).inner_text())
+                rows.nth(1).locator(".inodeCompare").press("Enter")
+                rows.nth(1).locator("summary").filter(has_text="/linked.log").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), "11")
+                self.assertEqual(rows.count(), 3)
+                self.assertIn("Path differs", rows.nth(1).inner_text())
+                rows.first.locator("summary").press("Enter")
+                for label in (sample.UUID_TEXT, "Inode 11 · volume byte 18944", "2024-07-03T09:46:42.123456700Z"):
+                    self.assertIn(label, rows.first.inner_text())
+                for node in [rows.first, *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in ("/linked.log", "Path differs", "CSV row 2", sample.UUID_TEXT, "8:1"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"socket:[11]", data)
+                rows.first.locator(".inodeCompare").press("Enter")
+                page.locator("#traceRows").get_by_text("Device 8:2", exact=True).wait_for()
+                self.assertEqual(page.input_value("#traceValue"), "/auth.log")
+
     def test_download_hash_review(self):
         from tests.test_download_review import pair, HASH, PAYLOAD
 

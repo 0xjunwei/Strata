@@ -482,6 +482,22 @@ python -m strata trace capture.sqlite --mode memory-file --value 73 --format jso
 
 Check **Source and verification** for the CSV locator and hash. A descriptor can refer to a socket, pipe or device. A shared number or name across snapshots cannot establish identity. Compare the host, capture and filesystem independently. Linux changed, modified and accessed clocks describe the inode. Only explicit clock offsets permit UTC conversion. The descriptor stays undated, even when all inode times resolve. Neither those times nor granted rights can prove an open, read, write or deletion by that process. CSV and JSON exports can include sensitive names. AI previews omit descriptor paths, task names and handle labels.
 
+### Compare Linux memory descriptors with ext4 names
+
+Select the relevant cases under **Combined timeline → Investigation → Linux · lsof and ext4**. Use an exact absolute path to check for conflicting inode numbers. Expand a row and choose **Compare this inode** to look for other names, including hard links. **Compare this path** returns to a literal name. General file and timeline searches also recognize forward slashes in memory cases, but those searches are case-insensitive.
+
+```sh
+python -m strata trace memory.sqlite disk.sqlite --mode linux-inodes --value /var/log/auth.log
+python -m strata trace memory.sqlite disk.sqlite --mode linux-inodes --value 12345 --format csv
+```
+
+- The review compares each regular Linux lsof descriptor with the selected regular ext4 names and vice versa. **Fields agree** means the exact path, decimal inode number and byte count agree. A size comparison requires the path and inode to agree first. Expand **Mixed results** for counts by outcome. Repeated observations remain separate.
+- Verify the host, capture, mount namespace and filesystem before drawing conclusions. The descriptor's device number has no automatic mapping to the filesystem UUID. The review flags multiple device numbers for an inode within the selected rows of a single CSV. A reused PID or inode, an identical file size or a shared pathname cannot identify the file or establish access.
+- The comparison retains literal spelling, including a trailing ` (deleted)` label. An escaped disk name can appear in an inode search but cannot equal a CSV path. Ambiguous directory entries and rows missing required citations are excluded. Check **Matches by case** and **Evidence coverage**. A missing result cannot establish absence.
+- The ext4 modification field supplies one citation per name. Use **Linux · ext4 inode times** for all clocks. Inode clocks on a descriptor never date the open. The comparison takes no UTC bounds. Both CSV and JSON retain available raw clocks, identifiers, source hashes and locators. Treat paths and task names as sensitive.
+
+### Review memory kernel modules
+
 For **Memory · kernel modules**, import one of the following Volatility 3 CSV layouts. The renderer's TreeDepth column is optional. Use the listed filename or include the class suffix before `.csv` (for example `windows.modules.Modules.csv`). An optional host prefix with a separator is allowed. Keep the original header. Extra columns or a platform mismatch reject the layout.
 
 | Plugin and filename | Required columns | Retained fields |

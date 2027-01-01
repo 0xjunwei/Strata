@@ -18,6 +18,15 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("Linux inode pivots retain decimal text and refuse escaped or relative path labels", () => {
+  const row = {details:{Inode:"18446744073709551615"},path:"/Report (deleted)"};
+  assert.equal(page.inodeSearch(row,row.path), row.details.Inode);
+  assert.equal(page.inodeSearch(row,"11"), row.path);
+  for(const path of ["bytes /%FF.log","file.txt","socket:[11]"]){
+    assert.equal(page.inodeSearch({...row,path},"11"), null);
+  }
+});
+
 test("Download comparison retains exact byte counts and separates snapshots", () => {
   const download = {"Received bytes":"9223372036854775807","Size comparison":"Received size differs"};
   assert.deepEqual(Array.from(page.downloadHashValues(download,{path:"copy.exe"})),
@@ -36,7 +45,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 49);
+  assert.equal(entries.length, 50);
+  assert.deepEqual(find("lsof ext4"), ["linux-inodes"]);
   assert.deepEqual(find("chromium ntfs"), ["download-hashes"]);
   assert.equal(entries.find(r => /^c/i.test(r.label)).id, "hostnames");
   assert.deepEqual(find("quarantine uuid"), ["macos-quarantine"]);
