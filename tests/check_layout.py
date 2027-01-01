@@ -51,6 +51,9 @@ class WorkbenchLayout(unittest.TestCase):
         self.addCleanup(self.browser.close)
 
     def navigate(self, page, tab):
+        # Both screens have a sidebar. After View case, the new tab buttons
+        # can be visible before the deferred scripts register their handlers.
+        page.locator("#caseTitle").wait_for()
         if not page.locator("#ftRail").is_visible():
             page.click("#ftToggle")
         page.click("#" + tab)
