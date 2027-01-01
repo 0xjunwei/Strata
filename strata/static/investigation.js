@@ -66,8 +66,7 @@ function investigationReviews(){
       ["path","File history · path","Exact recorded path"],
       ["sha256","File history · SHA-256","File hash, 64 hex digits","hash"],
       ["account","Account","Account or SID","sid"],
-      ["unix-uid","Unix UID · accounts, logins and memory","Decimal UID, e.g. 501","linux macos"],
-      ["download-hashes","Chromium downloads · NTFS hashes","Download SHA-256 (optional) · UTC filters download starts","browser bytes disk"]
+      ["unix-uid","Unix UID · accounts, logins and memory","Decimal UID, e.g. 501","linux macos"]
     ]],
     ["Network and transfers",[
       ["ip","IP address","IPv4 or IPv6"],
@@ -127,6 +126,9 @@ function investigationReviews(){
       ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
       ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
       ["memory","Memory · all observations","PID (optional)","pid"]
+    ]],
+    ["Browser and disk",[
+      ["download-hashes","Chromium downloads · NTFS hashes","Download SHA-256 (optional) · UTC filters download starts","browser bytes disk"]
     ]]
   ];
 }
@@ -142,7 +144,7 @@ function investigationPanel(cases){
     '<label id="captureShared" hidden><input type="checkbox"> Shared only</label>'+
     '<details><summary>UTC range</summary><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
     '<label>To (UTC)<input id="traceEnd" type="datetime-local" step="1"></label>'+
-    '<p>Bounds include both whole seconds and exclude undated observations.</p></details>'+
+    '<p id="traceRangeHint"></p></details>'+
     '<button id="traceRun" type="submit">Trace evidence</button>'+
     '<button type="button" id="traceStop" hidden>Cancel</button></form>'+
     '<p role="status" tabindex="-1" id="traceStatus"></p>'+
@@ -240,6 +242,9 @@ function investigationPanel(cases){
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
     if(inventory || mode.value==="download-hashes") value.required=false;
     $("traceStart").closest("details").hidden=inventory;
+    $("traceRangeHint").textContent=mode.value==="download-hashes"?
+      "Bounds include both whole seconds. Only dated download starts qualify. Matching NTFS snapshots stay undated.":
+      "Bounds include both whole seconds and exclude undated observations.";
     $("traceStart").disabled=$("traceEnd").disabled=inventory;
     run.textContent=view?.action || (inventory?"Build inventory":"Trace evidence");
     $("traceLabel").textContent=mode.selectedOptions[0].dataset.hint;

@@ -38,6 +38,7 @@ test("Review discovery searches only grouped catalog metadata and retains filter
   };
   assert.equal(entries.length, 49);
   assert.deepEqual(find("chromium ntfs"), ["download-hashes"]);
+  assert.equal(entries.find(r => /^c/i.test(r.label)).id, "hostnames");
   assert.deepEqual(find("quarantine uuid"), ["macos-quarantine"]);
   assert.equal(new Set(find("")).size, entries.length);
   assert.equal(entries[0].id, "filename");
