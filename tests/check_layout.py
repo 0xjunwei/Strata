@@ -3222,6 +3222,55 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn(str(2**64-1), results.last.locator(".mergeEvidence").inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_download_hash_review(self):
+        from tests.test_download_review import pair, HASH, PAYLOAD
+
+        disk, browser = pair(self.case_file.parent)
+        url = self.base + self.app.register(browser)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 910})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(disk))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("chromium ntfs")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "download-hashes")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(3).wait_for()
+                self.assertIn("No indexed match", rows.nth(2).inner_text())
+                self.assertIn("NTFS snapshot", rows.last.inner_text())
+                self.assertIn("Received size differs", rows.nth(1).inner_text())
+                self.assertIn("Below total · 106", rows.nth(1).inner_text())
+                rows.nth(1).locator("summary").press("Enter")
+                for label in ("Interrupted", "Main database SHA-256", HASH, "downloads.id=2", "NTFS stream bytes"):
+                    self.assertIn(label, rows.nth(1).inner_text())
+                rows.nth(1).locator(".hashCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="Download hashes · 3 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), HASH)
+                self.assertEqual(rows.count(), 3)
+                self.assertEqual(rows.locator(".hashCompare").count(), 0)
+                rows.last.locator("summary").press("Enter")
+                for label in ("MFT source SHA-256", "FILE 7 · offset 7168", "ntfs:7:1", str(len(PAYLOAD)), "Undated"):
+                    self.assertIn(label, rows.last.inner_text())
+                for node in [rows.last, *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in (HASH, "Received size differs", "File SHA-256", "ntfs:7:1", "Interrupted"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"OMIT_SECRET", data)
+
     def test_apfs_quarantine_uuid_review(self):
         from tests.test_quarantine_attr import EVENT, pair
 
