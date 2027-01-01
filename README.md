@@ -906,12 +906,19 @@ Export the check before clearing it. JSON uses `elf_signal` and CSV uses `elf_si
 
 #### Locate a mapped file in a Linux core
 
-Under **Evidence coverage → Memory observations → Verify capture…**, select **Look up a Linux file mapping**. Enter one virtual address in decimal or hexadecimal. To check the recorded fault address instead, also select **Review Linux signal note** and **Use fault address from signal note**. If the signal has no supported fault address, the lookup stays unresolved.
+Under **Evidence coverage → Memory observations → Verify capture…**, select **Look up a Linux file mapping**. Choose the **Address source** with the arrow keys.
+
+- **Enter address** accepts a decimal or hexadecimal virtual address.
+- **Program entry (AT_ENTRY)** checks the entry address in the Linux [auxiliary vector](https://man7.org/linux/man-pages/man3/getauxval.3.html). An entry address alone cannot establish execution or identify the current instruction. Review any load that lacks execute permission at capture time.
+- **Fault address from signal note** becomes available with **Review Linux signal note**. If the signal has no supported fault address, the lookup stays unresolved.
 
 ```sh
 python -m strata verify-memory ./core.sqlite ./process.core --elf-mapping 0x400123
+python -m strata verify-memory ./core.sqlite ./process.core --elf-mapping entry
 python -m strata verify-memory ./core.sqlite ./process.core --elf-signal --elf-mapping fault --format csv
 ```
+
+For a program entry lookup, expand **Program entry source** for the CORE / NT_AUXV note, word width, pair index, exact field offsets and PT_NOTE index hash. STRATA requires one vector of up to 128 complete pairs including a final AT_NULL and exactly one AT_ENTRY. It reads the tags and only the entry value, skipping unrelated IDs and pointers. The address is used as recorded, including any architecture-specific bits. Missing or ambiguous entries leave the lookup unresolved. A missing NT_FILE note still allows an independent capture offset. JSON uses `elf_entry` and CSV repeats `elf_entry_` fields as capture context on thread and range rows.
 
 **Mapped file offset** is the byte position implied by [Linux CORE / NT_FILE](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c). STRATA multiplies the recorded page offset by the recorded page unit and adds the distance from the mapping start. The end address is exclusive. **Capture offset** comes independently from PT_LOAD and appears only for a stored byte. Either coordinate can exist without the other. Neither proves that a particular file was executed, that the byte matches a disk copy, or that the recorded file still exists.
 

@@ -8,6 +8,52 @@ from .memory_layout import _read
 NT_FILE = 0x46494C45
 MAX_DESCRIPTOR = 4 << 20
 MAX_MAPPINGS = 65536
+NT_AUXV = 6
+AT_ENTRY = 9
+AT_NULL = 0
+MAX_AUX_PAIRS = 128
+
+
+def program_entry(stream, layout, check):
+    """Resolve just AT_ENTRY from one complete Linux CORE/NT_AUXV vector."""
+    result, matches = elf_signal.scan(stream, layout, check, NT_AUXV)
+    if "status" in result:
+        return result
+    if len(matches) != 1:
+        return dict(result, status="Multiple auxiliary vectors" if matches else "No auxiliary vector")
+    result.update(matches[0])
+    word = result["address_bits"] // 8
+    start = int(result["descriptor_offset"])
+    count, remainder = divmod(result["descriptor_bytes"], 2 * word)
+    if remainder:
+        return dict(result, status="Partial auxiliary pair")
+    if count > MAX_AUX_PAIRS:
+        return dict(result, status="Auxiliary vector limit exceeded")
+    result["pairs"] = count
+    selected = None
+    # Read tags first. Skip all unrelated values, including pointers and IDs.
+    for index in range(count):
+        check()
+        pos = start + index * 2 * word
+        tag = int.from_bytes(_read(stream, pos, word), "little")
+        if tag == AT_NULL:
+            if index != count - 1:
+                return dict(result, status="Data after AT_NULL", stopped_offset=str(pos))
+            result["terminator_offset"] = str(pos)
+            break
+        if tag == AT_ENTRY:
+            if selected is not None:
+                return dict(result, status="Multiple AT_ENTRY pairs", stopped_offset=str(pos))
+            selected = index, pos
+    else:
+        return dict(result, status="Missing AT_NULL")
+    if selected is None:
+        return dict(result, status="No AT_ENTRY pair")
+    check()
+    index, pos = selected
+    address = int.from_bytes(_read(stream, pos + word, word), "little")
+    return dict(result, status="Recorded", pair_index=index, tag_offset=str(pos),
+                address_offset=str(pos + word), address=hex(address))
 
 
 def _coverage(layout, start, end, check):
@@ -37,6 +83,8 @@ def review(stream, layout, check, address, basis):
     if "file_offset" in load:
         load["capture_offset"] = load.pop("file_offset")
     result.update(load)
+    if basis == "NT_AUXV" and "permissions" in load and "x" not in load["permissions"]:
+        result["review"] = "The load containing AT_ENTRY lacks execute permission in this core"
     if "status" in result:
         return result
     if len(matches) != 1:

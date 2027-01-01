@@ -3,13 +3,16 @@
 function addressControls(elf,exception=false){
   const field=elf?"elfMapping":"dumpRegion";
   const label=elf?"Look up a Linux file mapping":"Look up a minidump region and module";
-  const help=elf?"Check NT_FILE for one address. Reports include a sensitive hash of the recorded pathname. "+
+  const help=elf?"Reports include the address and a sensitive pathname hash when available. "+
     "STRATA never opens the mapped file.":
     "Compare region and module ranges with stored bytes. Reports include sensitive addresses and numeric image fields. Module names are excluded.";
   return '<div class="signalOpt"><label class="hashOpt"><input name="'+field+'" type="checkbox" '+
     'aria-controls="mappingSelection"> '+label+'</label></div>'+
-    '<fieldset id="mappingSelection" hidden disabled><legend>'+(elf?"Mapped file":"Virtual memory region")+'</legend>'+
-    (elf?'<label hidden><input type="checkbox" name="useFault"> Use fault address from signal note</label>':
+    '<fieldset id="mappingSelection" hidden disabled><legend>'+(elf?"Address source":"Virtual memory region")+'</legend>'+
+    (elf?'<label><input type="radio" name="elfSource" value="manual" checked> Enter address</label>'+
+      '<label><input type="radio" name="elfSource" value="entry" aria-describedby="entryHelp"> Program entry (AT_ENTRY)</label>'+
+      '<label hidden><input type="radio" name="elfSource" value="fault" disabled> Fault address from signal note</label>'+
+      '<p id="entryHelp" hidden>Read AT_ENTRY from NT_AUXV. The current instruction can differ.</p>':
       exception?'<label><input type="checkbox" name="useException"> Use recorded exception location</label>':"")+
     '<div class="capturePick"><label>Virtual address to look up<input name="mappingAddress" required '+
     'maxlength="20" spellcheck="false" placeholder="Decimal or 0x hex"></label></div>'+
@@ -112,7 +115,24 @@ function elfSignalResult(s){
     '<p>Program header indexes and file offsets start at zero.</p></details></section>';
 }
 
-function elfMappingResult(m){
+function entrySources(e,line){
+  if(!e || e.status==="Withheld") return "";
+  const location=e.program_header_index==null?"":line("PT_NOTE index "+e.program_header_index,
+    "Header offset "+e.header_offset,"Segment offset "+e.note_segment_offset,e.note_segment_bytes+" bytes");
+  const note=e.note_offset==null?"":line("Note offset "+e.note_offset,
+    "Descriptor offset "+e.descriptor_offset,e.descriptor_bytes+" bytes");
+  return (e.status==="Recorded"?'<p>This lookup cannot confirm file identity, execution or the current instruction.</p>':
+    '<p class="warning">Program entry · '+esc(e.status)+'</p>')+
+    '<details><summary>Program entry source</summary>'+line("CORE / NT_AUXV",e.address_bits+"-bit words")+
+    line("Notes checked "+e.notes_checked,"Matching notes seen "+e.matches_seen,
+      e.stopped_offset!=null && "Stopped at offset "+e.stopped_offset)+location+note+
+    (e.pairs==null?"":line("Pairs "+e.pairs,e.terminator_offset!=null && "AT_NULL offset "+e.terminator_offset))+
+    (e.status==="Recorded"?line("Pair index "+e.pair_index,"AT_ENTRY offset "+e.tag_offset,
+      "Address offset "+e.address_offset):"")+
+    line("PT_NOTE index SHA-256 "+e.note_index_sha256)+'<p>Indexes and file offsets start at zero.</p></details>';
+}
+
+function elfMappingResult(m,entrySource){
   if(!m) return "";
   if(m.status==="Withheld") return '<p class="warning">File mapping withheld. Verify the capture and map first.</p>';
   const field=(label,value)=>value==null?"":'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>';
@@ -133,10 +153,13 @@ function elfMappingResult(m){
     field("Outside PT_LOAD",m.outside_declared_bytes)+'</dl></div>':"";
   return '<section class="dumpException elfSignal" aria-label="Linux file mapping">'+
     '<h4'+(recorded?"":' class="warning"')+'>Linux file mapping · '+esc(m.status)+'</h4>'+
-    (m.address==null?"":'<dl>'+field(m.basis==="NT_SIGINFO"?"Fault address":"Virtual address",m.address)+
+    (m.address==null?"":'<dl>'+field(m.basis==="NT_SIGINFO"?"Fault address":
+      m.basis==="NT_AUXV"?"Program entry":"Virtual address",m.address)+
       field("Mapped file offset",m.mapped_file_offset)+field("Capture offset",m.capture_offset)+
-      field("Address coverage",m.mapping)+'</dl>')+extent+
-    (recorded?'<p>The recorded name cannot confirm file identity or execution.</p>':"")+
+      field("Address coverage",m.mapping)+field("Load permissions",m.permissions)+'</dl>')+extent+
+    (m.review?'<p class="warning">'+esc(m.review)+'.</p>':"")+
+    (recorded && !entrySource?'<p>The recorded name cannot confirm file identity or execution.</p>':"")+
+    entrySources(entrySource,line)+
     (m.notes_checked==null?"":'<details><summary>File mapping coverage</summary><code>CORE / NT_FILE</code>'+
       line("Notes checked "+m.notes_checked,"Matching notes seen "+m.matches_seen,
         m.stopped_offset!=null && "Stopped at offset "+m.stopped_offset)+note+source+
@@ -375,7 +398,7 @@ function captureCheckResult(data,job){
     (flat?'No indexed map. The reader choice cannot establish the host, OS or input type.':
       'Segment headers · '+esc(data.segment_check))+'</p>'+
     '<p>This check cannot establish acquisition completeness or case authenticity.</p>'+
-    elfSignalResult(data.elf_signal)+elfMappingResult(data.elf_mapping)+
+    elfSignalResult(data.elf_signal)+elfMappingResult(data.elf_mapping,data.elf_entry)+
     dumpRegionResult(data.minidump_region)+dumpModuleResult(data.minidump_module)+
     elfThreadResult(data.elf_threads)+dumpThreadResult(data.minidump_threads)+
     machThreadResult(data.mach_threads)+captureRangeResult(data.range)+
@@ -410,23 +433,28 @@ function setupCaptureCheck(){
   }
   const selection=$("hashSelection"), mapping=$("mappingSelection");
   const lookup=fields.elfMapping || fields.dumpRegion;
-  const useRecorded=fields.useFault || fields.useException;
+  const source=fields.elfSource;
+  const recorded=()=>fields.useException?.checked?"exception":source && source.value!=="manual"?source.value:null;
   function mappingFields(){
     if(!mapping) return;
     mapping.hidden=!lookup.checked;
     mapping.disabled=busy || mapping.hidden;
-    if(fields.useFault){
-      if(!fields.elfSignal.checked) fields.useFault.checked=false;
-      fields.useFault.parentElement.hidden=!fields.elfSignal.checked;
+    if(source){
+      const fault=mapping.querySelector('input[value="fault"]');
+      if(!fields.elfSignal.checked && fault.checked) source.value="manual";
+      fault.disabled=fault.parentElement.hidden=!fields.elfSignal.checked;
+      $("entryHelp").hidden=source.value!=="entry";
     }
-    fields.mappingAddress.disabled=fields.mappingAddress.closest(".capturePick").hidden=!!useRecorded?.checked;
+    fields.mappingAddress.disabled=fields.mappingAddress.closest(".capturePick").hidden=!!recorded();
   }
   if(mapping){
     if(fields.elfSignal) fields.elfSignal.onchange=mappingFields;
-    if(useRecorded) useRecorded.onchange=mappingFields;
+    if(fields.useException) fields.useException.onchange=mappingFields;
+    if(source) for(const radio of source) radio.onchange=mappingFields;
     lookup.onchange=()=>{
       mappingFields();
-      if(!mapping.hidden && !useRecorded?.checked) fields.mappingAddress.focus();
+      if(!mapping.hidden && source) mapping.querySelector("input:checked").focus();
+      else if(!mapping.hidden && !recorded()) fields.mappingAddress.focus();
     };
   }
   function reset(){
@@ -498,7 +526,7 @@ function setupCaptureCheck(){
     if(fields.elfThreads?.checked) request.elf_threads=true;
     if(lookup?.checked){
       const key=fields.dumpRegion?"minidump_region":"elf_mapping";
-      if(useRecorded?.checked) request[key]=fields.dumpRegion?"exception":"fault";
+      if(recorded()) request[key]=recorded();
       else{
         try{memoryNumber(fields.mappingAddress.value);}
         catch(error){
@@ -546,6 +574,7 @@ function setupCaptureCheck(){
           (state.result.segments===null?"File size and SHA-256 matched.":"Capture and map matched."):state.result.result+".";
         const signal=state.result.elf_signal;
         if(signal) status.textContent+=signal.status==="Recorded"?" Signal fields available.":" Signal review · "+signal.status+".";
+        if(state.result.elf_entry) status.textContent+=" Program entry · "+state.result.elf_entry.status+".";
         if(state.result.elf_mapping) status.textContent+=" File mapping · "+state.result.elf_mapping.status+".";
         const region=state.result.minidump_region;
         if(region) status.textContent+=" Minidump region · "+(region.review || region.status)+".";

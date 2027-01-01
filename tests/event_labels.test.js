@@ -1335,6 +1335,22 @@ test("Linux file mappings distinguish capture bytes, recorded file offsets and u
   assert.doesNotMatch(render({status:"No resolved fault address"}),/undefined|Mapped file offset/);
 });
 
+test("Linux program entry retains its own citation when NT_FILE is missing or ambiguous", () => {
+  const source={status:"Recorded",address_bits:32,notes_checked:1,matches_seen:1,pairs:2,
+    pair_index:0,tag_offset:"276",address_offset:"280",terminator_offset:"284",note_index_sha256:"<test>"};
+  const m={basis:"NT_AUXV",address:"0x0",status:"No matching note",mapping:"Unbacked",
+    permissions:"rw-",review:"<warning>"};
+  const html=page.elfMappingResult(m,source);
+  assert.match(html,/Program entry.*0x0.*Unbacked.*rw-.*&lt;warning&gt;/);
+  assert.match(html,/CORE \/ NT_AUXV.*32-bit.*AT_NULL offset 284.*Pair index 0.*Address offset 280.*&lt;test&gt;/);
+  assert.doesNotMatch(html,/undefined|<test>|<warning>|Mapped file offset|Fault address/);
+  const unresolved=page.elfMappingResult({status:"No resolved entry address"},
+    {...source,status:"Multiple AT_ENTRY pairs",stopped_offset:"292"});
+  assert.match(unresolved,/Multiple AT_ENTRY pairs.*Stopped at offset 292/);
+  assert.doesNotMatch(unresolved,/Pair index|Address offset|undefined/);
+  assert.doesNotMatch(page.elfMappingResult({status:"Withheld"},source),/AT_ENTRY|Program entry source/);
+});
+
 test("Thread review is opt-in, escapes citations and keeps zero separate from missing fields", () => {
   page.location.pathname="/token/view/case-id/";
   try{
