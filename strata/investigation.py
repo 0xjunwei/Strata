@@ -560,6 +560,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise ValueError("Select one to eight distinct cases.")
     if not isinstance(value, str) or len(value) > 4096:
         raise ValueError("Invalid investigation value.")
+    if mode == "windows-stop-codes":
+        from . import stop_codes
+        return stop_codes.scan(paths, value, start, end, progress, stopped, LIMIT, MAX_BYTES)
     if mode == "memory-ranges":
         from . import capture_ranges
         return capture_ranges.scan(paths, value, start, end, progress, stopped)

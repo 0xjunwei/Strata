@@ -173,7 +173,10 @@ function selectCapture(){
     const detail=exception?.status==="Recorded"?
       "Exception "+exception.code+" · "+exception.mapping+". ":
       exception && exception.status!=="Absent"?"Exception unresolved ("+exception.status.toLowerCase()+"). ":"";
-    const scope=windows?physical+reported+detail+"No payload scan or timeline events.":
+    const header=layout["Windows dump header"];
+    const stop=header?"Header stop code "+header["Stop code"]+" ("+header["Code status"]+"). "+
+      "Header clock · "+(header["Header UTC"] || header["Clock status"])+". Verify writer and timing separately. ":"";
+    const scope=windows?physical+stop+reported+detail+"No payload scan or timeline events.":
       "Scan each segment separately for undated kernel banners.";
     $("captureHelp").textContent=layout.Layout+" · "+layout.Segments+" segments · "+
       layout["File-backed bytes"]+" file-backed bytes. "+

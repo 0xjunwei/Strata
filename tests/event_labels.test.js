@@ -18,6 +18,18 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("Stop codes show only opposite source cases and preserve exclusion reasons", () => {
+  const row={status:"Recorded",kind:"Dump header",counterpart_cases:[1,7]};
+  assert.equal(page.stopCodePeers(row),"Event 41 · B, H");
+  assert.equal(page.stopCodePeers({...row,kind:"Event 41",counterpart_cases:[0]}),"Dump · A");
+  assert.equal(page.stopCodePeers({...row,counterpart_cases:[]}),"No match");
+  for(const status of ["Zero","Unavailable","Possible fill","Conflicting codes","Incomplete citation"]){
+    assert.equal(page.stopCodePeers({...row,status}),status);
+  }
+  assert.match(page.dumpHeader({"Dump signature":"PAGEDU64"}),/not indexed/);
+  assert.equal(page.dumpHeader({Layout:"LiME v1"}),"");
+});
+
 test("GPT inspection preserves exact byte offsets and leaves deferred checks unresolved", () => {
   const values = [];
   const context = { document: { createElement: () => ({
@@ -120,7 +132,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 57);
+  assert.equal(entries.length, 58);
+  assert.deepEqual(find("bugcheck 41"), ["windows-stop-codes"]);
   assert.deepEqual(find("physical virtual gaps"), ["memory-ranges"]);
   assert.deepEqual(find("systemd seqnum"), ["journal-sequences"]);
   assert.deepEqual(find("handles ntfs"), ["windows-handles"]);

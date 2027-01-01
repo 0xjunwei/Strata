@@ -55,7 +55,7 @@ class BitmapDump(unittest.TestCase):
         raw = sample_tasks.bitmap_dump(b"\0\x80\xff\x03\0")
         class Metadata(BytesIO):
             def read(stream, n=-1):
-                self.assertIn((stream.tell(), n), {(0, 8), (48, 4), (3992, 16), (4168, 4),
+                self.assertIn((stream.tell(), n), {(0, 8), (48, 4), (56, 4), (4008, 8), (3992, 16), (4168, 4),
                                                     (8192, 8), (8224, 24), (8248, 2), (8250, 2), (8252, 1)})
                 return super().read(n)
 
