@@ -1565,6 +1565,33 @@ test("Linux program entry retains its own citation when NT_FILE is missing or am
   assert.doesNotMatch(page.elfMappingResult({status:"Withheld"},source),/AT_ENTRY|Program entry source/);
 });
 
+test("Linux process note review requires an indexed core and exposes only recorded PID searches", () => {
+  page.location.pathname="/token/view/case-id/";
+  try{
+    assert.doesNotMatch(page.captureCheckControls("Virtual address"),/elfProcess/);
+    assert.doesNotMatch(page.captureCheckControls(null,{"PT_NOTE index SHA-256":"a"}),/elfProcess/);
+    const controls=page.captureCheckControls("Virtual address",{"PT_NOTE index SHA-256":"a"});
+    assert.match(controls,/name="elfProcess" type="checkbox"/);
+    assert.doesNotMatch(controls,/name="elfProcess"[^>]*checked/);
+  }finally{page.location.pathname="/";}
+  assert.equal(page.elfProcessResult(null),"");
+  assert.doesNotMatch(page.elfProcessResult({status:"Withheld",pr_pid:1234}),/1234|journal-pid|PT_NOTE/);
+  const p={status:"Recorded",notes_checked:2,matches_seen:1,address_bits:32,account_id_bits:16,
+    note_index_sha256:"<svg>",limits:"<script>",pr_pid:1234,pr_ppid:0,pr_uid:0,pr_gid:3,pr_pgrp:10,pr_sid:10,
+    pr_pid_offset:"288",pr_ppid_offset:"292",pr_uid_offset:"284",pr_gid_offset:"286",pr_pgrp_offset:"296",
+    pr_sid_offset:"300",tids_checked:1,equal_tid_notes:0};
+  const html=page.elfProcessResult(p);
+  assert.match(html,/data-journal-pid/);
+  assert.match(html,/pr_pid 288/);
+  assert.match(html,/0 of 1 usable IDs/);
+  assert.match(html,/UID<\/dt><dd>0/);
+  assert.match(html,/&lt;svg&gt;/);
+  assert.doesNotMatch(html,/<svg>|<script>|undefined/);
+  for(const pr_pid of [null,0,-1,"1234",2147483648,"<img>"])
+    assert.doesNotMatch(page.elfProcessResult({...p,pr_pid}),/data-journal-pid|<img>/);
+  assert.doesNotMatch(page.elfProcessResult({...p,status:"Multiple matching notes"}),/1234|journal-pid|pr_uid/);
+});
+
 test("Thread review is opt-in, escapes citations and keeps zero separate from missing fields", () => {
   page.location.pathname="/token/view/case-id/";
   try{

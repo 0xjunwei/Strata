@@ -155,6 +155,8 @@ def main():
                         help="Review a Linux CORE/NT_SIGINFO note after capture and map verification")
     verify.add_argument("--elf-mapping", metavar="ADDRESS",
                         help="Check Linux NT_FILE for an address, 'entry' (AT_ENTRY), or 'fault' with --elf-signal")
+    verify.add_argument("--elf-process", action="store_true",
+                        help="Review Linux CORE/NT_PRPSINFO numeric IDs after capture and map verification")
     verify.add_argument("--elf-threads", action="store_true",
                         help="Review Linux CORE/NT_PRSTATUS IDs and signals on a verified process core")
     verify.add_argument("--minidump-region", metavar="ADDRESS",
@@ -203,7 +205,7 @@ def main():
         result = capture_check.verify(args.case, args.capture, selection or None, review_signal=args.elf_signal,
                                       review_threads=args.elf_threads, review_minidump_threads=args.minidump_threads,
                                       review_mach_threads=args.mach_threads, mapping=args.elf_mapping,
-                                      region=args.minidump_region)
+                                      region=args.minidump_region, review_process=args.elf_process)
         sys.stdout.buffer.write(capture_check.export(result, args.format))
         if result["result"] != "Matched":
             raise SystemExit(1)

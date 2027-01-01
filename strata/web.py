@@ -6,6 +6,7 @@ import socket
 import sqlite3
 import time
 from contextlib import closing
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -542,7 +543,7 @@ def server(path=None, port=0, *, manager=None):
                             return self.respond(searches.action(view, args["job"], args["action"]))
                         if operation == "capture-check":
                             from . import capture_check
-                            options = ("elf_signal", "elf_threads", "minidump_threads", "mach_threads")
+                            options = ("elf_signal", "elf_threads", "elf_process", "minidump_threads", "mach_threads")
                             required = set(args) - set(options) - {"selection", "elf_mapping", "minidump_region"}
                             if (required != {"action", "capture"}
                                     or any(type(args.get(k, False)) is not bool for k in options)
@@ -555,9 +556,14 @@ def server(path=None, port=0, *, manager=None):
                                 capture_check.validate_mapping(args["elf_mapping"], args.get("elf_signal", False))
                             if "selection" in args:
                                 capture_check.validate_selection(args["selection"])
-                            return self.respond(searches.start(view, capture_check.verify, source, args["capture"],
-                                                               args.get("selection"), *(args.get(k, False) for k in options),
-                                                               args.get("elf_mapping"), args.get("minidump_region")))
+                            verify = partial(capture_check.verify,
+                                             review_signal=args.get("elf_signal", False),
+                                             review_threads=args.get("elf_threads", False),
+                                             review_process=args.get("elf_process", False),
+                                             review_minidump_threads=args.get("minidump_threads", False),
+                                             review_mach_threads=args.get("mach_threads", False),
+                                             mapping=args.get("elf_mapping"), region=args.get("minidump_region"))
+                            return self.respond(searches.start(view, verify, source, args["capture"], args.get("selection")))
                         if operation == "disk-check":
                             from . import disk_check
                             if (set(args) != {"action", "file", "part", "expected"}

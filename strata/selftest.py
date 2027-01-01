@@ -719,7 +719,8 @@ def _task_exports(root):
           "ELF32 ARM address provenance and final virtual byte")
     source = root / "linux.core"
     source.write_bytes(sample_tasks.elf(notes=sample_tasks.signal_note() + sample_tasks.thread_note()
-                                        + sample_tasks.mapping_note() + sample_tasks.entry_note()))
+                                        + sample_tasks.mapping_note() + sample_tasks.entry_note()
+                                        + sample_tasks.process_note()))
     dest = root / "elf.sqlite"
     case.build(source, dest, fmt="memory", memory_os="linux")
     hit, = investigation.scan([dest], "memory-banner")["records"]
@@ -730,7 +731,12 @@ def _task_exports(root):
     check(entry["elf_entry"]["address"] == "0xffff800000001007" and "OMIT_" not in str(entry)
           and entry["elf_mapping"]["mapped_file_offset"] == "8199"
           and entry["elf_mapping"]["capture_offset"] == "4103", "Linux AT_ENTRY and independent offsets")
-    verified = capture_check.verify(dest, source, review_signal=True, review_threads=True, mapping="fault")
+    verified = capture_check.verify(dest, source, review_signal=True, review_threads=True, mapping="fault",
+                                    review_process=True)
+    process = verified["elf_process"]
+    check(process["pr_pid"] == 417 and process["pr_uid"] == 1000 and process["equal_tid_notes"] == 1
+          and int(process["pr_pid_offset"]) == int(process["descriptor_offset"]) + 24 and "OMIT_" not in str(verified),
+          "Linux process IDs and thread comparison without names or arguments")
     mapping = verified["elf_mapping"]
     check(mapping["mapped_file_offset"] == "8195" and mapping["capture_offset"] == "4099"
           and "OMIT_MAPPED_NAME" not in str(mapping), "Independent NT_FILE and capture offsets")

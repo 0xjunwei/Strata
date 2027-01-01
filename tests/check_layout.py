@@ -2582,6 +2582,80 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(address.input_value(), "")
         self.assertEqual((source.read_bytes(), path.read_bytes()), (raw, before))
 
+    def test_verify_elf_process_and_prepare_journal_search(self):
+        from hashlib import sha256
+        from strata import sample_tasks
+        from tests.test_core_report import fixtures, NATIVE
+
+        root = self.case_file.parent
+        journal, _ = fixtures(root / "journal")
+        raw = sample_tasks.elf(notes=sample_tasks.process_note(pid=7351, uid=4000000123, gid=0) +
+                               sample_tasks.thread_note(tid=7351) + sample_tasks.thread_note(tid=10087))
+        source, path = root / "OMIT_PROCESS.core", root / "process.sqlite"
+        source.write_bytes(raw)
+        case.build(source, path, fmt="memory", memory_os="linux", title="Process review")
+        before = path.read_bytes()
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 940})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                if not page.locator(".memoryMap").is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                page.get_by_role("button", name="Verify capture…").press("Enter")
+                form = page.locator("#captureForm")
+                option = form.get_by_role("checkbox", name="Review Linux process note")
+                self.assertFalse(option.is_checked())
+                form.get_by_label("Local capture path").fill(str(source))
+                option.press("Space")
+                form.get_by_role("checkbox", name="Review Linux thread notes").press("Space")
+                form.get_by_role("button", name="Start verification").press("Enter")
+                panel = form.get_by_role("region", name="Linux process review")
+                panel.wait_for()
+                self.assertIn("1 of 2 usable IDs", panel.inner_text())
+                panel.locator("summary").press("Enter")
+                for text in ("7351", "4000000123", "pr_pid 300", "Descriptor offset 276",
+                             "CORE / NT_PRPSINFO", "Notes checked 3", "Namespace"):
+                    self.assertIn(text, panel.inner_text())
+                self.assertNotIn("OMIT_", panel.inner_text())
+                for element in (form, panel):
+                    self.assertTrue(element.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt).press("Enter")
+                    blob = download.value.path().read_bytes()
+                    self.assertIn(sha256(raw).hexdigest().encode(), blob)
+                    self.assertNotIn(b"OMIT_", blob)
+                    if fmt == "CSV":
+                        records = list(csv.DictReader(io.StringIO(blob.decode("utf-8-sig"))))
+                        self.assertEqual([r["elf_process_pr_pid"] for r in records], ["7351", "7351"])
+                    else:
+                        self.assertEqual(json.loads(blob)["elf_process"]["pr_pid_offset"], "300")
+                panel.get_by_role("button", name="Prepare journal search").press("Enter")
+                page.wait_for_selector("#traceValue:focus")
+                self.assertEqual(page.input_value("#traceMode"), "linux-coredumps")
+                self.assertEqual(page.input_value("#traceValue"), "PID 7351")
+                self.assertIn("namespace", page.inner_text("#traceSpacing"))
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.fill("#combinedPath", str(journal))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#traceRun:enabled", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("Editor Worker", rows.first.inner_text())
+                self.assertIn("Viewer", rows.last.inner_text())
+                rows.first.locator("summary").press("Enter")
+                self.assertIn(sha256(NATIVE).hexdigest(), rows.first.inner_text())
+                self.assertNotIn("OMIT_", rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertEqual(path.read_bytes(), before)
+                self.assertEqual(source.read_bytes(), raw)
+
     def test_verify_elf_threads(self):
         from hashlib import sha256
         from strata import sample_tasks
@@ -2874,7 +2948,8 @@ class WorkbenchLayout(unittest.TestCase):
         from threading import Event
         from strata import jobs, sample_tasks
 
-        def slow_check(*args, progress, stopped):
+        def slow_check(*args, progress, stopped, **options):
+            self.assertFalse(options["review_process"])
             progress(1, "Hashing capture", 25)
             timer = Event()
             for _ in range(200):
