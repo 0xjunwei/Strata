@@ -5794,11 +5794,16 @@ class WorkbenchLayout(unittest.TestCase):
                 page.locator("#view").wait_for()
                 page.press("#view", "Enter")
                 self.navigate(page, "coverage")
-                inventory = page.locator(".historyInventory")
-                inventory.wait_for(state="attached")
-                if not inventory.is_visible():
-                    page.locator("#families summary").filter(has_text=family).first.press("Enter")
-                inventory.locator("summary").press("Enter")
+                # A nested summary can be attached while its family is still
+                # closed. Wait for each disclosure before sending the next key.
+                heading = page.locator("#families > details > summary").filter(has_text=family)
+                heading.wait_for()
+                heading.press("Enter")
+                inventory = page.locator("#families > details[open] .historyInventory")
+                files = inventory.locator("summary")
+                files.wait_for()
+                files.press("Enter")
+                inventory.locator("details[open] .historyFacts").wait_for()
                 for field in ("Committed WAL", sidecar, "Reconstructed view", "Changed from main"):
                     self.assertIn(field, inventory.inner_text())
                 self.assertTrue(inventory.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
