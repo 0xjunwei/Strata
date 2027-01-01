@@ -1,4 +1,5 @@
 """Windows minidump file coverage from bounded, top-level stream descriptors only."""
+from datetime import datetime, timedelta
 from hashlib import sha256
 import json
 import sqlite3
@@ -113,6 +114,51 @@ def _validate_exception(info, streams, table, ranges):
         raise ValueError("Inconsistent minidump exception citation.")
 
 
+def misc_info(streams, table, read):
+    """MINIDUMP_MISC_INFO. Read only the declared parts of the 24-byte prefix."""
+    matches = [(i, s) for i, s in enumerate(streams) if s.tag == 15]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        return dict(count=len(matches), status="Multiple streams")
+    index, stream = matches[0]
+    pos = stream.pos
+    info = dict(count=1, directory_index=index, directory_offset=str(table + index * ENTRY.size),
+                stream_offset=str(pos), stream_bytes=str(stream.width))
+    if stream.width < 24:
+        return dict(info, status="Short stream")
+    size = read("size", pos)
+    info.update(size=size)
+    if size != stream.width:
+        return dict(info, status="Size mismatch")
+    flags = read("flags", pos + 4)
+    info.update(flags=flags, status="Recorded" if flags & 3 else "Process fields absent")
+    if flags & 1:
+        pid = read("pid", pos + 8)
+        info.update(pid=pid, pid_offset=str(pos + 8))
+    if flags & 2:
+        seconds = read("creation_seconds", pos + 12)
+        # The other two counters are CPU durations, never timestamps.
+        utc = (datetime(1970, 1, 1) + timedelta(seconds=seconds)).isoformat() + "Z" if seconds else None
+        info.update(creation_seconds=seconds, creation_offset=str(pos + 12), creation_utc=utc,
+                    user_seconds=read("user_seconds", pos + 16), kernel_seconds=read("kernel_seconds", pos + 20))
+    return info
+
+
+def _validate_misc(info, streams, table):
+    def read(key, _):
+        value = info.get(key)
+        if type(value) is not int or not 0 <= value < 1 << 32:
+            raise ValueError("Invalid minidump process field.")
+        return value
+
+    if not isinstance(info, dict):
+        raise ValueError("Invalid minidump process summary.")
+    expected = misc_info(streams, table, read)
+    if info != expected or any(type(info[k]) is not type(v) for k, v in expected.items()):
+        raise ValueError("Inconsistent minidump process citation.")
+
+
 def summary(streams):
     digest = sha256()
     for stream in streams:
@@ -151,7 +197,7 @@ def validate(db, sid, coverage, size, ranges):
     from .memory_layout import _disjoint
 
     table = db.execute("SELECT type FROM sqlite_master WHERE name='memory_minidump_streams' COLLATE NOCASE").fetchone()
-    if not table and "ExceptionStream" not in coverage and not any(k in coverage for k in summary(())):
+    if not table and "MiscInfoStream" not in coverage and "ExceptionStream" not in coverage and not any(k in coverage for k in summary(())):
         return None
     if (not table or table[0] != "table" or not coverage["Layout"].startswith("Minidump")
             or coverage.get("Map checksum version") != 1 or "SystemInfoStream" not in coverage):
@@ -185,6 +231,8 @@ def validate(db, sid, coverage, size, ranges):
         raise ValueError("Inconsistent minidump directory.")
     if "ExceptionStream" in coverage:
         _validate_exception(coverage["ExceptionStream"], streams, table_start, ranges)
+    if "MiscInfoStream" in coverage:
+        _validate_misc(coverage["MiscInfoStream"], streams, table_start)
     return streams
 
 
@@ -222,6 +270,8 @@ def export(db, args, fmt):
     data = review(db, args, full=True)
     report = data["coverage"]
     extra = {}
+    if "MiscInfoStream" in report:
+        extra["misc_info_json"] = json.dumps(report["MiscInfoStream"], separators=(",", ":"))
     if "ExceptionStream" in report:
         extra["exception_json"] = json.dumps(report["ExceptionStream"], separators=(",", ":"))
     return core_file.export(data, fmt, COLUMNS, directory_start=report["Directory start"],

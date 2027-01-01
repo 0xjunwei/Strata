@@ -590,6 +590,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise ValueError("Select one to eight distinct cases.")
     if not isinstance(value, str) or len(value) > 4096:
         raise ValueError("Invalid investigation value.")
+    if mode == "windows-dump-process":
+        from . import minidump_starts
+        return minidump_starts.scan(paths, value, start, end, progress, stopped, LIMIT, MAX_BYTES)
     if mode == "windows-stop-codes":
         from . import stop_codes
         return stop_codes.scan(paths, value, start, end, progress, stopped, LIMIT, MAX_BYTES)

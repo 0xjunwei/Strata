@@ -298,6 +298,17 @@ def region_dump(*regions, wide=True, exception_address=None, threads=None):
     return bytes(result + data)
 
 
+def process_dump(*, wide=True, flags=3, pid=1044, seconds=1773306600):
+    """Synthetic MiscInfoStream with an uninterpreted extension."""
+    import struct
+
+    raw = bytearray(minidump(wide=wide))
+    struct.pack_into("<I", raw, 8, 4)
+    struct.pack_into("<III", raw, 68, 15, 44, 384)
+    fields = struct.pack("<6I", 44, flags, pid, seconds, 24, 7)
+    return bytes(raw).ljust(384, b"\0") + fields + b"OMIT_EXTENSION".ljust(20, b"\0")
+
+
 def minidump(*, wide=True, system_info=False, exception_address=None, threads=None, extended=False):
     """Synthetic memory list with two disjoint virtual ranges in descending order."""
     import struct

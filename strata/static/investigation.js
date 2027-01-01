@@ -257,6 +257,7 @@ function investigationReviews(){
     ["Memory",[
       ["memory-process","Memory · processes","PID (optional)","pid"],
       ["memory-region","Memory · flagged regions","PID (optional)","pid"],
+      ["windows-dump-process","Windows · minidump process starts","Decimal PID from a minidump (optional)","miscinfostream memory process pid creation pslist psscan pstree"],
       ["windows-stop-codes","Windows · dump and Event 41 stop codes","Decimal or hex code, e.g. 159 or 0x9F (optional)","kernel bugcheck memory crash bsod evtx"],
       ["memory-captures","Memory · capture comparison","Full capture SHA-256 (optional)","sha256 hash minidump elf mach-o"],
       ["memory-ranges","Memory · address range coverage","Start address · decimal or 0x hex","physical virtual mapped gaps"],
@@ -344,6 +345,10 @@ function investigationPanel(cases,openRecord){
     for(const fmt of ["CSV","JSON"]) $("trace"+fmt).removeAttribute("href");
   }
   const inventories={
+    "windows-dump-process":{action:"Compare starts",title:"Minidump process starts",
+      empty:"No usable minidump PID in the selected cases. Check coverage and the PID filter.",
+      style:"crashLine stopLine",labels:["Source","PID","Creation (UTC)","Comparison"],
+      values:(d,r)=>[r.kind,r.pid,r.utc?.slice(0,10) || "Unresolved",r.comparison]},
     "windows-stop-codes":{action:"Compare codes",title:"Windows stop codes",empty:"No matching stop codes. Check case coverage.",
       style:"crashLine stopLine",labels:["Source","Stop code","Field UTC","Same code in"],
       values:(d,r)=>[r.kind,r.hex_code,r.utc?.slice(0,10),stopCodePeers(r)]},
@@ -479,6 +484,10 @@ function investigationPanel(cases,openRecord){
   const tally=(n,label,plural=label+"s")=>num(n)+" "+(n===1?label:plural);
   function coverage(c,i){
     if(result.mode==="memory-ranges") return "";
+    if(result.mode==="windows-dump-process"){
+      return '<li>'+letter(i)+literal(c.title)+'<span>'+tally(c.checked,"Windows process row")+' checked · '+
+        num(c.direct)+' shown</span>'+c.warnings.map(w=>'<span class="warning">'+esc(w)+'</span>').join("")+'</li>';
+    }
     if(result.mode==="windows-stop-codes"){
       return '<li>'+letter(i)+literal(c.title)+'<span>'+tally(c.headers,"dump header")+' · '+
         tally(c.events,"Event 41 record")+' · '+num(c.direct)+' shown</span>'+
@@ -713,6 +722,14 @@ function investigationPanel(cases,openRecord){
         notes[2]=d["Module size"]?"Size "+d["Module size"]:"Size unavailable";
         notes[3]=d["List rows at base"]!=null?"List "+d["List rows at base"]+" · Scan "+d["Scan rows at base"]:"Check source coverage";
       }
+      const starts=result.mode==="windows-dump-process";
+      if(starts){
+        notes[0]=d.Process || "MiscInfoStream";
+        notes[1]=r.id?r.locator:"Byte "+d["PID offset"];
+        notes[2]=r.utc?r.utc.slice(11):d["Creation time status"];
+        notes[3]=d["Comparison caution"] || (r.comparison==="Mixed readings"?"Review each citation":
+          d[r.comparison]?.split(", ").slice(0,3).join(", "));
+      }
       const stopCode=result.mode==="windows-stop-codes";
       if(stopCode){
         notes[0]=r.id?r.computer || "Unknown computer":"Type "+d["Dump type"];
@@ -741,6 +758,8 @@ function investigationPanel(cases,openRecord){
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
       const extra=modules || unified || crash || wer || quarantine || guids || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
+      if(starts) Object.assign(extra,{"Source ID":r.source_id,"PID":r.pid,"Creation UTC":r.utc || "Unresolved",
+        "Comparison":r.comparison});
       if(stopCode){
         Object.assign(extra,{"Source ID":r.source_id,"Recorded decimal":r.recorded,"Code status":r.status,
           "Computer":r.computer,"Same code in":stopCodePeers(r),"Citation copies":r.citation_copies});
@@ -764,13 +783,14 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(modules || unified || quarantine) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(modules || unified || quarantine || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
       const compare=modules && d["Module base"] && !result.value.startsWith("base:")?
         '<button type="button" class="uuidCompare">Review this image base</button>':
         unified && unifiedSearch(d,result.value)?
         '<button type="button" class="uuidCompare">'+(result.value.includes("@")?"Review this boot":"Compare this boot and tick")+'</button>':
+        starts && !result.value?'<button type="button" class="uuidCompare">Filter to PID '+esc(r.pid)+'</button>':
         stopCode && r.code!=null && !result.value?
         '<button type="button" class="uuidCompare">Filter to '+esc(r.hex_code)+'</button>':
         sequences && sequenceSearch(d,result.value)?
@@ -796,7 +816,7 @@ function investigationPanel(cases,openRecord){
         core && d["Boot ID"] && !r.matches["Boot ID"]?
         '<button type="button" class="bootCompare">Compare this boot ID</button>':"";
       return '<details class="reviewSource interfaceRow"><summary class="'+style+review+'">'+
-        '<span>'+letter(r.case_index)+(stopCode && !r.id?' S'+r.source_id:' R'+r.id)+'</span>'+cells+warning+
+        '<span>'+letter(r.case_index)+((stopCode || starts) && !r.id?' S'+r.source_id:' R'+r.id)+'</span>'+cells+warning+
         '</summary>'+open+compare+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
     }).join("");
   }
@@ -921,7 +941,7 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["windows-modules","macos-unified","windows-stop-codes","journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
@@ -931,6 +951,7 @@ function investigationPanel(cases,openRecord){
         if(result.mode==="windows-modules") moduleReview.checked=value.disabled=false;
         value.value=result.mode==="windows-modules"?"base:"+details["Module base"]:
           result.mode==="macos-unified"?unifiedSearch(details,result.value):
+          result.mode==="windows-dump-process"?String(slice[i].pid):
           result.mode==="windows-stop-codes"?slice[i].hex_code:
           result.mode==="journal-sequences"?sequenceSearch(details,result.value):
           result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
@@ -1028,9 +1049,11 @@ function investigationPanel(cases,openRecord){
           (result.common_bytes==null?"Two included maps are needed for comparison.":'<strong>'+esc(result.common_bytes)+' bytes backed in every included map</strong>')+
           '<span class="backed">File-backed</span><span class="unbacked">Unbacked</span><span class="outside">Outside declared ranges</span></div>'+
           '<p>Only here counts file-backed bytes missing from every other included map. Expand a case for exact intervals and decimal file offsets.</p>';
-      }else if(result.mode==="windows-stop-codes"){
-        const codes=new Set(result.records.filter(r=>r.counterpart_cases.length).map(r=>r.code));
-        $("inventoryTitle").textContent=tally(count,"record")+" · "+tally(codes.size,"code")+" in both sources";
+      }else if(result.mode==="windows-stop-codes" || result.mode==="windows-dump-process"){
+        if(result.mode==="windows-stop-codes"){
+          const codes=new Set(result.records.filter(r=>r.counterpart_cases.length).map(r=>r.code));
+          $("inventoryTitle").textContent=tally(count,"record")+" · "+tally(codes.size,"code")+" in both sources";
+        }
         const warnings=result.cases.some(c=>c.warnings.length);
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+
           '<summary>Case coverage · '+result.cases.length+' selected'+(warnings?' · Check warnings':'')+

@@ -362,8 +362,8 @@
 .ftShell .fieldFilter input{background:#f3f6f9;padding:10px 13px;font-size:14px;border:1px solid transparent}
 .recordGroup{margin:23px 24px 10px;scroll-margin-top:68px}
 .clockSource .memoryMap{min-width:0;margin-top:8px;overflow-wrap:anywhere}
-.memoryMap button{padding:8px 12px;min-height:36px;margin:0 8px 6px 0;border-radius:5px;background:#e7eff8;color:#153d65;font-weight:600}
-.memoryMap :focus-visible{outline:2px solid #2866a6;outline-offset:2px;scroll-margin:80px}
+.memoryMap button,.dumpProcess button{padding:8px 12px;min-height:36px;margin:0 8px 6px 0;border-radius:5px;background:#e7eff8;color:#153d65;font-weight:600}
+.memoryMap :focus-visible,.dumpProcess button:focus-visible{outline:2px solid #2866a6;outline-offset:2px;scroll-margin:80px}
 .memoryMap button[aria-pressed=true]{background:#194973;color:#fff}
 .memoryMap article{padding:10px 0;border-top:1px solid #d9e3ed}
 .memoryMap p{margin:4px 0 8px}
@@ -439,7 +439,11 @@
 @container families (max-width:440px){
  .dumpException dl{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:8px 12px}
 }
-.dumpException details p{margin:6px 0}
+.dumpException details p,.dumpProcess p{margin:6px 0}
+.dumpProcess button{margin:6px 0 0;white-space:normal}
+.ftShell #inventory .dumpProcess details>summary{padding-block:6px}
+.dumpProcess [role=status]{font-size:13px;color:#48627b}
+@media(max-width:560px){.dumpProcess dl{grid-template-columns:1fr}}
 .memorySource>code bdi{display:inline-block;vertical-align:top;max-width:100%}
 @media(max-width:540px){.memorySource>code bdi{max-width:min(100%,32ch)}}
 .mapLookup{background:#f0f5fa;padding:12px;border-radius:6px;margin:6px 0 12px}
