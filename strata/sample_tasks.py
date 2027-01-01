@@ -247,6 +247,19 @@ def dump_thread_list(*records, extended=False):
     return bytes(data)
 
 
+def module_dump(*modules, regions=(), **options):
+    """Replace the synthetic comment stream with a packed MINIDUMP_MODULE_LIST."""
+    import struct
+
+    raw = bytearray(region_dump(*regions, **options))
+    pos = len(raw)
+    raw.extend(struct.pack("<I", len(modules)))
+    for base, size in modules:
+        raw.extend(struct.pack("<QIIII84s", base, size, 0xabcd0123, 0xffffffff, 160, b"OMIT_DEBUG"))
+    struct.pack_into("<III", raw, 32, 4, len(raw)-pos, pos)
+    return bytes(raw)
+
+
 def region_dump(*regions, wide=True, exception_address=None, threads=None):
     """Synthetic MemoryInfoListStream in the unused second directory slot."""
     import struct

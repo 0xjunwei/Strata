@@ -2191,7 +2191,8 @@ class WorkbenchLayout(unittest.TestCase):
         from strata import sample_tasks
 
         source = self.case_file.parent / "OMIT_region.dmp"
-        raw = sample_tasks.region_dump((0x4000, 4096, 0x1000, 0x20000), exception_address=0x4001)
+        raw = sample_tasks.module_dump((0x4000, 8192), regions=[(0x4000, 4096, 0x1000, 0x20000)],
+                                       exception_address=0x4001)
         source.write_bytes(raw)
         path = source.with_suffix(".sqlite")
         case.build(source, path, fmt="memory", memory_os="windows", title="Region review")
@@ -2222,6 +2223,9 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("MEM_COMMIT", report.inner_text())
                 self.assertIn("Not stored", report.locator("dl").first.inner_text())
                 self.assertEqual(report.locator(".mappingExtent dd").all_text_contents(), ["6", "4090"])
+                module = form.get_by_role("region", name="Minidump module review")
+                self.assertIn("0x6", module.inner_text())
+                self.assertEqual(module.locator(".mappingExtent dd").all_text_contents(), ["6", "8186"])
                 form.get_by_role("checkbox", name="Use recorded exception location").press("Space")
                 self.assertTrue(address.is_hidden())
                 self.assertTrue(report.is_hidden())
@@ -2230,15 +2234,19 @@ class WorkbenchLayout(unittest.TestCase):
                 for label in ("Exception location", "0x4001", "270", "MEM_PRIVATE", "MemoryInfoListStream",
                               "Address field offset 408", "Record offset 1040", "State field offset 1072"):
                     self.assertIn(label, report.inner_text())
-                self.assertNotIn("OMIT_", report.inner_text())
-                for node in [form, report, *report.locator("dl>div").all()]:
+                module.locator("summary").press("Enter")
+                for term in ("0x1", "ModuleListStream", "Record offset 1092", "4294967295", "0xabcd0123",
+                             "does not report MEM_IMAGE", "cannot prove module identity", "Directory SHA-256"):
+                    self.assertIn(term, module.inner_text())
+                self.assertNotIn("OMIT_", report.inner_text()+module.inner_text())
+                for node in [form, module, report, *report.locator("dl>div").all(), *module.locator("dl>div").all()]:
                     self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 for fmt in ("CSV", "JSON"):
                     with page.expect_download() as download:
                         form.get_by_role("link", name="Export capture check as "+fmt).press("Enter")
                     data = download.value.path().read_bytes()
-                    for field in (b"MEM_COMMIT", b"omitted_bytes", b"4090"):
+                    for field in (b"MEM_COMMIT", b"omitted_bytes", b"4090", b"8186", b"timestamp_raw"):
                         self.assertIn(field, data)
                     self.assertNotIn(b"OMIT_", data)
                 form.get_by_role("button", name="Clear").press("Enter")

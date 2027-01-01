@@ -155,7 +155,7 @@ def main():
     verify.add_argument("--elf-threads", action="store_true",
                         help="Review Linux CORE/NT_PRSTATUS IDs and signals on a verified process core")
     verify.add_argument("--minidump-region", metavar="ADDRESS",
-                        help="Look up a virtual address or 'exception' in a verified minidump memory info list")
+                        help="Compare a virtual address or 'exception' with verified minidump region and module ranges")
     verify.add_argument("--minidump-threads", action="store_true",
                         help="Compare Windows minidump thread IDs and stack descriptors with the verified map")
     verify.add_argument("--mach-threads", action="store_true",

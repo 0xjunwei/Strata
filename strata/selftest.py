@@ -537,10 +537,15 @@ def _task_exports(root):
           and signal["file_offset"] == "4099" and signal["load_index"] == 2,
           "Opt-in Linux signal fields and fault address mapping")
     source = root / "region.dmp"
-    source.write_bytes(sample_tasks.region_dump((0x4000, 4096, 0x1000, 0x20000), exception_address=0x4001))
+    source.write_bytes(sample_tasks.module_dump((0x4000, 8192), regions=[(0x4000, 4096, 0x1000, 0x1000000)],
+                                                exception_address=0x4001))
     dest = root / "region.sqlite"
     case.build(source, dest, fmt="memory", memory_os="windows")
-    region = capture_check.verify(dest, source, region="exception")["minidump_region"]
+    review = capture_check.verify(dest, source, region="exception")
+    region, module = review["minidump_region"], review["minidump_module"]
+    check(module["image_relative_offset"] == "0x1" and module["omitted_bytes"] == "8186"
+          and module["timestamp_raw"] == "4294967295" and "OMIT_" not in str(review),
+          "Verified minidump module extent without nested data")
     check(region["state"] == "MEM_COMMIT" and region["capture_offset"] == "270"
           and region["captured_bytes"] == "6" and region["omitted_bytes"] == "4090",
           "Minidump region declaration and independently stored bytes")

@@ -1388,6 +1388,18 @@ test("Minidump region review is explicit and retains capture coverage without an
   assert.doesNotMatch(incomplete,/Region state|undefined|Full region/);
 });
 
+test("Minidump module fields stay separate from region evidence and escape case text", () => {
+  const render=page.dumpModuleResult;
+  assert.equal(render({status:"Withheld",address:"hidden"}),"");
+  assert.equal(render({status:"No resolved exception location"}),"");
+  assert.match(render({status:"No module list"}),/No module list/);
+  const html=render({status:"Overlapping module ranges",list_streams:1,directory_index:0,
+    directory_offset:"32",stream_offset:"100",stream_bytes:"220",address:"hidden",start:"hidden"});
+  assert.match(html,/Overlapping module ranges.*ModuleListStream.*Directory index 0/);
+  assert.doesNotMatch(html,/hidden|undefined|Declared image/);
+  assert.match(render({status:"<test>",list_streams:2}),/&lt;test&gt;/);
+});
+
 test("Minidump thread review is separate from ELF and shows conflicting map coordinates safely", () => {
   assert.equal(page.captureCheckControls("Virtual address",{"Minidump directory SHA-256":"a"}),"");
   page.location.pathname="/token/view/case-id/";
