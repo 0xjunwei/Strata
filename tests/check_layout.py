@@ -2948,7 +2948,8 @@ class WorkbenchLayout(unittest.TestCase):
         from threading import Event
         from strata import jobs, sample_tasks
 
-        def slow_check(*args, progress, stopped):
+        def slow_check(*args, progress, stopped, **options):
+            self.assertFalse(options["review_process"])
             progress(1, "Hashing capture", 25)
             timer = Event()
             for _ in range(200):
