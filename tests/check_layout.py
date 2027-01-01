@@ -3222,6 +3222,73 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn(str(2**64-1), results.last.locator(".mergeEvidence").inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_apfs_quarantine_uuid_review(self):
+        from tests.test_quarantine_attr import EVENT, pair
+
+        first, second = pair(self.case_file.parent)
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 900})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+
+                def select(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    page.keyboard.type("apfs")
+                    page.keyboard.press("ArrowDown")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "apfs-quarantine")
+
+                select("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=apfs-quarantine"]')
+                row = page.locator("#results button.event")
+                self.assertIn("Flags 0083", row.inner_text())
+                row.press("Enter")
+                dialog = page.locator("#record[open]")
+                for term in (EVENT, "Quarantine metadata", "Embedded attribute", "Attribute SHA-256",
+                             "66851e00", "Clock byte offset", "a lead only"):
+                    self.assertIn(term, dialog.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                select("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                matches = page.locator("#combinedRows details")
+                matches.first.wait_for()
+                self.assertEqual(matches.count(), 1)
+                self.assertIn(EVENT, matches.first.inner_text())
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "macos-quarantine")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                record = rows.filter(has_text="APFS attribute")
+                record.locator("summary").press("Enter")
+                self.assertIn("container byte", record.inner_text())
+                record.locator(".uuidCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="Quarantine UUIDs · 2 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), EVENT)
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("Launch Services", rows.first.inner_text())
+                record.locator("summary").press("Enter")
+                for node in [record, *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in (EVENT, EVENT.lower(), "66851e00", "Attribute SHA-256", "Quarantine rowid"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+
     def test_apfs_directory_review(self):
         from strata import sample_apfs
 

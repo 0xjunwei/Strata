@@ -315,7 +315,11 @@ def _apfs(root):
               and "MBR partition 2 omitted" in disk.warnings[0], "APFS selectors reserve omitted partitions")
 
     path = root / "apfs.raw"
-    path.write_bytes(sample_apfs.image(second=True))
+    from struct import pack
+    event_id = "bb221100-ccdd-4012-9234-000000000007"
+    value = b"0083;66851e00;OMIT_AGENT;" + event_id.encode()
+    attribute = (17, b"com.apple.quarantine\0", pack("<HH", 2, len(value)) + value)
+    path.write_bytes(sample_apfs.image(second=True, attributes=[attribute]))
     output = root / "apfs.sqlite"
     summary = case.build(path, output, volume=1)
     check(summary["image"]["serial"] == sample_apfs.UUID_TEXT, "APFS volume")
@@ -330,6 +334,9 @@ def _apfs(root):
         check(fields["Parent inode"] == "16" and fields["Directory time (raw)"] == "1720000000000000000"
               and int(fields["Clock byte offset"]) == fields["Directory entry offset"]+8
               and entry["time"] == "2024-07-03T09:46:40.0000000Z", "APFS directory entry clock")
+    row, = investigation.scan([output], "macos-quarantine", event_id.upper())["records"]
+    check(row["time"] == "2024-07-03T09:46:40.0000000Z" and "OMIT_AGENT" not in str(row)
+          and row["details"]["Event identifier"] == event_id, "APFS quarantine attribute and UUID lookup")
     from . import disk_compare
     other = root / "sibling.sqlite"
     case.build(path, other, volume=2)

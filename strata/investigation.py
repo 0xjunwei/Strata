@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_cron, mac_crashes, mac_interfaces, owner_inventory, quarantine, systemd_timers, unix_accounts, wer
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_cron, mac_crashes, mac_interfaces, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -115,6 +115,11 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == quarantine_attr.MODE:
+        event = data.get("Event identifier")
+        if not quarantine_attr.identifier(event) or key and key != event.lower():
+            return {}
+        return {"Event identifier": event}
     if mode == "unix-uid":
         role = timeline.uid_role(kind, action, data, key, row[5], row[6], path)
         if not role:
@@ -411,6 +416,8 @@ def _record(index, row, data, roles, mode):
                         if k in case.unix_artifacts.fsevents.FIELDS and type(v) in (str, int)})
     if kind == quarantine.KIND:
         details.update({k: data[k] for k in quarantine.FIELDS if isinstance(data.get(k), str)})
+    if kind == case.apfs.KIND and action == quarantine_attr.ACTION:
+        details.update({k: str(data[k]) for k in quarantine_attr.FIELDS if type(data.get(k)) in (int, str)})
     if kind == case.apfs.KIND and action == case.apfs.ENTRY:
         details.update({k: data[k] for k in case.apfs.ENTRY_FIELDS if isinstance(data.get(k), str)})
     if kind in (case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
@@ -541,6 +548,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if value and (len(value) > 255 or not value.isprintable()):
             raise ValueError("Use a WER application, event type, fault module, exception code or report ID.")
         key = observables.windows_key(value)
+    elif mode == quarantine_attr.MODE:
+        key = quarantine_attr.identifier(value)
+        if value and not key:
+            raise ValueError("Use a complete, nonzero quarantine event UUID or leave the field empty.")
     elif mode == mac_crashes.MODE:
         if value and (len(value) > 255 or not value.isprintable()):
             raise ValueError("Use an exact process name, incident ID, exception, signal or PID label.")
@@ -652,7 +663,16 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         stats["ambiguous"] += 1
                         continue
                     validator = None
-                    if row[4] == core_report.ACTION and mode in (core_report.MODE, "linux"):
+                    if mode == quarantine_attr.MODE:
+                        if not quarantine_attr.identifier(data.get("Event identifier")):
+                            continue
+                        if (not isinstance(row[11], str) or not re.fullmatch("[0-9a-fA-F]{64}", row[11])
+                                or not isinstance(row[10], str) or not row[10]
+                                or not (quarantine_attr.verified(data, row[5], row[6]) if row[1] == case.apfs.KIND
+                                        else quarantine.verified_row(data, row[5], row[6], case.unix_artifacts._apple_time))):
+                            stats["ambiguous"] += 1
+                            continue
+                    elif row[4] == core_report.ACTION and mode in (core_report.MODE, "linux"):
                         native = row[1] == case.unix_artifacts.NATIVE_JOURNAL
                         if (not (native or row[1] == case.unix_artifacts.JOURNAL)
                                 or not core_report.verified(data, row[5], native=native)):
@@ -738,6 +758,14 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         results.append(record)
                         stats["direct"] += 1
                         stats["undated"] += 1
+                elif mode == quarantine_attr.MODE:
+                    consume(db.execute("""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
+                                         CASE WHEN length(CAST(e.details AS BLOB))<=8192 THEN e.details END,
+                                         NULL,NULL,s.path,s.sha256,e.entity
+                                         FROM sources s CROSS JOIN events e ON e.source_id=s.id
+                                         WHERE (s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?)
+                                         ORDER BY s.id,e.id""", (case.apfs.KIND, quarantine_attr.ACTION,
+                                                                quarantine.KIND, quarantine.ACTION)))
                 elif mode in (core_report.MODE, "linux"):
                     consume(journal_clock.linux_rows(db, case.unix_artifacts.LINUX if mode == "linux" else None))
                 elif mode == "host-label":
@@ -844,6 +872,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
         limits = wer.CONTEXT + " Counts compare only the filtered rows. UTC bounds exclude undated reports."
+    if mode == quarantine_attr.MODE:
+        limits = ("Only complete nonzero event UUIDs are compared, ignoring letter case. "
+                  "UTC bounds exclude undated observations. " + quarantine_attr.CAUTION)
     if mode == mac_crashes.MODE:
         limits = mac_crashes.CONTEXT + " UTC bounds exclude undated observations."
     if mode == launchd.MODE:
@@ -889,7 +920,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")
     if any(r["kind"] == quarantine.KIND for r in results):
-        limits += " " + quarantine.CAUTION + " Main database only. Check WAL coverage."
+        if mode != quarantine_attr.MODE:
+            limits += " " + quarantine.CAUTION
+        limits += " Main database only. Check WAL coverage."
     if any(r["kind"] == case.unix_artifacts.AUDIT for r in results):
         limits += (" Audit results are reports. A matching account, node or address cannot establish "
                    "a common identity or a completed session.")

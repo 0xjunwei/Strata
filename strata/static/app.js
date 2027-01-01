@@ -538,6 +538,7 @@ function browserExportWarning(filters){
   if(filters.kind==="Windows DHCP settings" || filters.activity==="dhcp") return " Addresses and interface identifiers can be sensitive. Verify network use separately.";
   if(filters.activity==="linux-coredumps") return " Process labels and boot IDs may be sensitive. UTC filters use reception time.";
   if(filters.kind==="Windows Error Reporting" || filters.activity==="wer") return " Application names and report identifiers can be sensitive.";
+  if(filters.activity==="apfs-quarantine") return " File paths and event UUIDs may be sensitive.";
   if(filters.kind==="macOS crash reports" || filters.activity==="macos-crashes") return " Process names and incident IDs may be sensitive.";
   if(filters.kind==="macOS launchd" || filters.activity==="launchd-schedules") return " Job labels and settings can be sensitive. Verify execution separately.";
   if(filters.kind==="Linux cron") return " User fields, filenames and schedules may be sensitive.";
@@ -553,6 +554,11 @@ function browserExportWarning(filters){
 function lastlog2Labels(data){
   return [data["PAM service"] && "PAM · "+data["PAM service"],data.Terminal,
     data["Remote host"] && "Remote · "+data["Remote host"],data["Time status"],"Main database only"].filter(Boolean);
+}
+
+function attributeLabels(data){
+  return [data["Quarantine flags (hex)"] && "Flags "+data["Quarantine flags (hex)"],
+    data["Time status"],data["Identifier status"] || data["Event identifier"]].filter(Boolean).map(esc);
 }
 
 function quarantineLabels(data){
@@ -777,6 +783,8 @@ function eventLabel(e, related) {
     catch{context.push("Ownership unavailable");}
   }
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
+  if(e.kind==="macOS APFS metadata" && e.action==="APFS quarantine attribute")
+    context.push(...attributeLabels(JSON.parse(e.details)));
   if(e.kind==="macOS APFS metadata" && e.action==="APFS directory entry added")
     context.push(...apfsEntryContext(JSON.parse(e.details)));
   if(e.kind==="PowerShell transcripts") context.push(...transcriptContext(JSON.parse(e.details)));
@@ -1187,6 +1195,14 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["Source process",["SourceImage","SourceProcessId","SourceProcessGuid","SourceUser"]],
                  ["Target process",["TargetImage","TargetProcessId","TargetProcessGuid","TargetUser"]],
                  ["Reported operation",["GrantedAccess","Sysmon fields omitted"]]);
+  }
+  if(row.kind==="macOS APFS metadata" && row.action==="APFS quarantine attribute"){
+    hint="The attribute can be copied or edited. Hard links share its inode. A matching UUID is a lead only. Verify receipt and execution independently.";
+    special.push(["Quarantine metadata",["Event identifier","Identifier status","Quarantine flags (hex)",
+                  "Time status","Recorded timestamp","Time basis","Precision"]],
+                 ["Embedded attribute",["Inode","Inode byte offset","Attribute value offset","Payload offset",
+                  "Clock byte offset","Event UUID offset","Attribute flags","Attribute bytes","Attribute SHA-256","Directory entry offset",
+                  "Filesystem UUID","Container UUID","Checkpoint XID","Volume XID"]]);
   }
   if(row.kind==="macOS APFS metadata" && row.action==="APFS directory entry added"){
     hint="This clock belongs to one name in its parent directory. It cannot prove file creation, a move or execution. Offsets and the source hash refer to the shared APFS container.";

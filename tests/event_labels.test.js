@@ -27,7 +27,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 47);
+  assert.equal(entries.length, 48);
+  assert.deepEqual(find("quarantine uuid"), ["macos-quarantine"]);
   assert.equal(new Set(find("")).size, entries.length);
   assert.equal(entries[0].id, "filename");
   assert.ok(entries.every(r => r.hint && r.label && r.group));
@@ -261,6 +262,14 @@ test("SRUM context keeps exact integer digits and the recorded SID", () => {
     assert.match(text,/0 B received/);
     assert.doesNotMatch(text,/B sent/);
   }
+});
+
+test("APFS quarantine labels escape values and keep missing UUIDs separate", () => {
+  assert.equal(page.attributeLabels({"Quarantine flags (hex)":"0083","Event identifier":"<tag>"}).join(" · "),
+               "Flags 0083 · &lt;tag&gt;");
+  assert.equal(page.attributeLabels({"Time status":"Zero clock","Identifier status":"No event UUID",
+    "Event identifier":"hidden"}).join(" · "),"Zero clock · No event UUID");
+  assert.match(page.browserExportWarning({activity:"apfs-quarantine"}),/sensitive/);
 });
 
 test("APFS directory clocks distinguish parents and keep case text inert", () => {

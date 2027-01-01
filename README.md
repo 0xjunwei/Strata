@@ -245,6 +245,20 @@ Import an artifact folder or supported APFS image. Select **Case timeline → Ar
 * The rowid identifies a row in the hashed main database. Write-ahead log changes are excluded. Check **Recorded timestamp** for seconds since 2001-01-01 UTC and **Date bits** for the SQLite floating-point value in big-endian hexadecimal. Missing, invalid, out-of-range or finer-than-nanosecond clocks stay undated. Clear UTC bounds to see these rows.
 * Treat hosts in findings and exports as sensitive. AI previews omit the two quarantine host fields. Existing cases stay unchanged. Import the source into a new case to index these fields.
 
+#### Compare file attributes with Launch Services
+
+Import a supported APFS volume into a new case. In **Case timeline** or **Combined timeline**, choose **Activity → APFS quarantine attributes**. Expand a path to see the raw flags and clock, inode, attribute hash, container offsets and checkpoint. **Attribute SHA-256** covers the entire embedded payload including the omitted agent field. The source hash covers the container partition. Neither digest identifies the file contents.
+
+In **Combined timeline → Investigation → macOS · quarantine UUIDs**, add the cases containing the APFS volume and the Launch Services database. Leave the field empty to list observations with complete nonzero UUIDs. Expand one and choose **Compare this event UUID**, or enter a full UUID. Matching ignores letter case and keeps every matching row. Clear UTC bounds to include undated records.
+
+```sh
+python -m strata trace ./volume.sqlite ./database.sqlite --mode macos-quarantine --value A9BBD301-1000-4100-AA00-000000000001
+```
+
+- The two clocks have different origins. STRATA interprets the second field of `com.apple.quarantine` as hexadecimal Unix seconds. Missing, zero, malformed and out-of-range values remain undated. The main database uses seconds since 2001. Inspect each clock separately.
+- The [APFS reader](#inspect-an-apfs-container) accepts only embedded attributes up to 1,024 bytes with four hexadecimal flag digits, a clock and an agent field, optionally followed by an event UUID. It omits the agent text and leaves flags uninterpreted. Missing or invalid UUIDs stay out of UUID comparisons. Duplicate attributes, external streams and malformed layouts produce warnings. Folder imports do not inspect host filesystem attributes.
+- A shared UUID is a lead. Hard links share the inode and can repeat a single attribute under several paths. Copied or edited metadata can also repeat. Verify host, file identity, network activity, receipt and execution independently. Findings and CSV/JSON exports can contain sensitive identifiers and paths. AI previews omit quarantine event IDs.
+
 ### Compare declared operating system versions
 
 In a fresh demo, open **Case timeline → Activity → OS versions** and apply the filter. Open the undated Windows record to see each value and the source key. For a comparison across cases, open **Combined timeline → Investigation**, choose **OS versions · Windows, Linux and macOS** and clear UTC bounds. Leave the value blank to list files across cases, or enter an exact, case-sensitive name, ID, version, codename or build. Open **Source and verification** for the original file, SHA-256 and field locations.
@@ -425,7 +439,7 @@ To find unresolved targets, enter `Inode unavailable` in **Details contain**. Op
 
 - The [Apple File System Reference](https://developer.apple.com/support/downloads/Apple-File-System-Reference.pdf) defines `j_drec_val_t.date_added` at byte +8 of the directory record value. **Directory time (raw)** preserves all 64 bits as decimal text in nanoseconds since the Unix epoch. **Clock byte offset** is relative to the APFS container. Add the partition start for the location in the logical disk image.
 - STRATA sequences positive readings through 2⁶³−1 nanoseconds. Zero may be unset or the epoch. A high bit can give conflicting signed and unsigned readings. STRATA retains both categories under **Undated only** with coverage warnings. Check the raw value before drawing conclusions.
-- CSV and JSON retain the source hash, volume and container UUIDs, transaction IDs and locator. The same fields appear in **Investigation → macOS · APFS inode and directory times** and the CLI trace above.
+- CSV and JSON retain the source hash, volume and container UUIDs, transaction IDs and locator. The same fields appear in **Investigation → macOS · APFS inode, directory and attribute times** and the CLI trace above.
 
 The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmlink merging, symlink targets, compressed and sparse file contents, and deleted files. It does not validate the complete container or replay transactions. Check import warnings for skipped volumes and files. Large or unsupported trees can stop import. Limits include 100,000 names and inodes each, 64 directory levels, 500,000 records per tree, 65,536 metadata block reads per pass, 64 MiB per selected file and 1 GiB of selected file contents. Tests use synthetic structures, including sibling volumes and GPT and MBR partitions. Independent validation on a populated production macOS filesystem is still needed.
 

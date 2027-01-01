@@ -37,6 +37,7 @@ ACTIONS = {
     "timezone-setting": (case.clock_settings.ACTION,),
     "configured-name": (case.configured_names.ACTION,),
     "apfs-entry": (case.apfs.ENTRY,),
+    "apfs-quarantine": (case.apfs.quarantine_attr.ACTION,),
     "zone": (zone.ACTION,),
     "launch": ("Prefetch run", "PCA application launch", "UserAssist activity", "Process created",
                "BAM activity", "DAM activity"),
@@ -57,7 +58,7 @@ ACTIONS = {
     "tasks": ("Scheduled task definition", "TaskCache tree entry", "TaskCache task entry",
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
-_ACTIVITY_SOURCES = {"apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
+_ACTIVITY_SOURCES = {"apfs-quarantine": case.apfs.KIND, "apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
                      case.wer.MODE: case.wer.KIND,
                      case.unix_artifacts.mac_crashes.MODE: case.unix_artifacts.mac_crashes.KIND,
                      case.unix_artifacts.launchd.MODE: case.unix_artifacts.LAUNCH,

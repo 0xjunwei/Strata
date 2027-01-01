@@ -10,13 +10,13 @@ import stat
 from struct import unpack_from
 from uuid import UUID
 
-from . import unix_artifacts
+from . import quarantine_attr, unix_artifacts
 
 KIND = unix_artifacts.APFS
 ENTRY = "APFS directory entry added"
 ENTRY_FIELDS = ("Clock field", "Directory time (raw)", "Clock byte offset", "Target status", "Referenced file ID")
-SCOPE = ("Current APFS directory records only. A target inode can be unavailable. "
-         "Source hash covers the shared container partition. "
+SCOPE = ("Current APFS records only. A target inode can be unavailable. "
+         "Source hash covers the shared container partition. Only embedded com.apple.quarantine values are reviewed. "
          "Directory entry clocks describe individual names. They cannot prove file creation, a move or execution. "
          "No snapshots, sealed or encrypted volumes, "
          "firmlink merging, symlink traversal, compressed content or deleted-file recovery. "
@@ -305,6 +305,7 @@ def _index(fs, volume, warn):
     mapping = fs.omap(_u64(volume, 128), version)
     inodes, links, runs = {}, defaultdict(list), defaultdict(list)
     names = set()
+    attributes = {}
     for key, val, pos in fs.tree(_u64(volume, 136), version, mapping):
         oid = _u64(key, 0)
         kind, num = oid >> 60, oid & _MASK
@@ -312,6 +313,14 @@ def _index(fs, volume, warn):
             if len(key) != 8 or len(val) < 92 or num in inodes:
                 raise ValueError("Invalid or duplicate APFS inode")
             inodes[num] = val, pos
+        elif kind == 4 and key[10:].split(b"\0", 1)[0] == quarantine_attr.NAME[:-1]:
+            if num in attributes:
+                warn(f"Inode {num} · container byte {pos} · duplicate quarantine attributes withheld")
+                attributes[num] = None
+            else:
+                if len(attributes) >= MAX_NODES:
+                    raise ValueError("APFS quarantine attribute limit exceeded")
+                attributes[num] = quarantine_attr.decode(num, key, val, pos, warn)
         elif kind == 9 and num != 1:
             start = 12 if hashed else 10
             if len(key) < start or len(val) < 18:
@@ -334,7 +343,7 @@ def _index(fs, volume, warn):
             runs[num].append((_u64(key, 8), *unpack_from("<QQQ", val)))
         if len(inodes) > MAX_NODES or len(names) > MAX_NODES:
             raise ValueError("APFS name or inode limit exceeded")
-    return inodes, links, runs
+    return inodes, links, runs, attributes
 
 
 def read(stream, emit, warn, *, check, artifact, volume_uuid):
@@ -343,7 +352,8 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
     if len(selected) != 1:
         raise ValueError("Selected APFS volume is missing or unsupported")
     volume, = selected
-    inodes, links, runs = _index(fs, volume, warn)
+    inodes, links, runs, attributes = _index(fs, volume, warn)
+    observed = set()
     queue = deque([(2, (), None, None, None)])
     visited = set()
     while queue:
@@ -375,6 +385,10 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
             emit(path, ENTRY, loc, {**meta, **details}, identity=str(number) if resolved else None, time=when)
         if not resolved:
             continue
+        if attribute := attributes.get(number):
+            observed.add(number)
+            loc, fields, when = attribute
+            emit(path, quarantine_attr.ACTION, loc, {**meta, **fields}, identity=str(number), time=when)
         ownership = _ownership(inode, number, pos, warn)
         for field, base in _CLOCKS:
             when, details = _clock(unpack_from("<q", inode, base)[0], "APFS inode · Unix UTC")
@@ -399,5 +413,7 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
                 warn(f"Inode {number} · {exc}")
                 continue
             artifact(kind, path, raw, meta)
+    if any(record and number not in observed for number, record in attributes.items()):
+        warn("Some quarantine attributes had no reachable inode and were omitted.")
     if links.keys()-visited:
         warn("Some directory records were outside the reachable APFS root or omitted.")

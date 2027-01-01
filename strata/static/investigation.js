@@ -91,8 +91,9 @@ function investigationReviews(){
     ]],
     ["macOS",[
       ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501","uid gid"],
-      ["apfs","macOS · APFS inode and directory times","Exact path or filename (optional)"],
+      ["apfs","macOS · APFS inode, directory and attribute times","Exact path or filename (optional)"],
       ["macos","macOS · FSEvents, Safari, privacy and system records","Exact user, UID 501, path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)","quarantine downloads tcc"],
+      ["macos-quarantine","macOS · quarantine UUIDs","Complete event UUID (optional)","apfs launch services quarantine"],
       ["network-interfaces","macOS · network interfaces","BSD name or MAC address (optional)"],
       ["launchd-schedules","macOS · launchd schedules","Exact job label, plist name, directory or trigger (optional)","plist"],
       ["macos-crashes","macOS · crash reports","Process, incident ID, exception, signal or PID followed by a number (optional)","ips pid"]
@@ -190,6 +191,10 @@ function investigationPanel(cases){
     wer:{action:"Compare reports",title:"Windows error reports",dated:true,style:"crashLine werLine",
       labels:["Application","Report type","Event (UTC)","Fault module"],
       values:(d,r)=>[d.Application,d.EventType,r.time?r.time.slice(0,10):"Undated",d["Fault Module Name"]||"—"]},
+    "macos-quarantine":{action:"Compare UUIDs",title:"Quarantine UUIDs",dated:true,style:"crashLine quarantineLine",
+      labels:["File or agent","Record","Time (UTC)","Event UUID"],
+      values:(d,r)=>[r.path,r.kind==="macOS quarantine"?"Launch Services":"APFS attribute",
+        r.time?r.time.slice(0,10):"Undated",d["Event identifier"]]},
     "macos-crashes":{action:"Review crashes",title:"Crash reports",dated:true,style:"crashLine",
       labels:["Process","Observation","Time (UTC)","Exception"],
       values:(d,r)=>[d.Process,d["Clock field"]==="procLaunch"?"Launch":"Crash",
@@ -342,7 +347,10 @@ function investigationPanel(cases){
         if(variants>1) notes[1]="Same ID · "+variants+" hashes";
         if(d["Exception Code"]) notes[3]="Code "+d["Exception Code"];
       }
+      const quarantine=result.mode==="macos-quarantine";
+      if(quarantine) notes[1]=d["Quarantine rowid"]?"Row "+d["Quarantine rowid"]:"Inode "+d.Inode;
       if(crash || wer) notes[2]=r.time?r.time.slice(11,-1):d["Time basis"];
+      if(quarantine) notes[2]=r.time?r.time.slice(11,d.Precision==="seconds"?19:-1):d["Time status"];
       if(crash){
         if(d.PID) notes[0]="PID "+d.PID;
         notes[1]=d["Clock review"] || d["Clock field"];
@@ -364,7 +372,7 @@ function investigationPanel(cases){
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
       const review=core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const extra=crash || wer?{"Time (UTC)":r.time || "Undated"}:{};
+      const extra=crash || wer || quarantine?{"Time (UTC)":r.time || "Undated"}:{};
       if(core){
         extra["Reception UTC"]=r.time || "Undated";
         for(const key of ["Crash UTC","Crash clock","Clock review","COREDUMP_TIMESTAMP","Boot ID"])
@@ -375,7 +383,9 @@ function investigationPanel(cases){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const compare=wer && d.ReportIdentifier && !r.matches.ReportIdentifier?
+      const compare=quarantine && !result.value?
+        '<button type="button" class="uuidCompare">Compare this event UUID</button>':
+        wer && d.ReportIdentifier && !r.matches.ReportIdentifier?
         '<button type="button" class="werCompare">Compare this report ID</button>':
         core && d["Boot ID"] && !r.matches["Boot ID"]?
         '<button type="button" class="bootCompare">Compare this boot ID</button>':"";
@@ -478,10 +488,11 @@ function investigationPanel(cases){
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
       result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
-    if(["wer","linux-coredumps"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
-      const button=el.querySelector(".werCompare,.bootCompare");
+    if(["wer","linux-coredumps","macos-quarantine"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+      const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare");
       if(button) button.onclick=()=>{
-        value.value=result.mode==="wer"?slice[i].details.ReportIdentifier:slice[i].details["Boot ID"];
+        const field={"wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
+        value.value=slice[i].details[field[result.mode]];
         value.focus();
         value.form.requestSubmit();
       };
