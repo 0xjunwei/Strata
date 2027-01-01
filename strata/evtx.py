@@ -240,6 +240,9 @@ def _normalize(row):
         if not provider.isascii() or not _uint32(raw_id):
             kind = "service" if service else "logon" if logon else "task" if task else "Sysmon"
             raise ValueError(f"Invalid or ambiguous {kind} record header")
+    if key == directory.PROVIDER and event_id in GUID_ROLES and not _unsigned_id(
+            _plain(row["EventRecordID"]), 64, minimum=1):
+        raise ValueError("Invalid Security record ID")
     if key == network_profiles.PROVIDER and not _unsigned_id(_plain(row["EventRecordID"]), 64, minimum=1):
         raise ValueError("Invalid network profile record ID")
     if (key, event_id) in REQUIRED_CHANNELS and not _uint32(raw_id):
@@ -259,6 +262,12 @@ def _normalize(row):
     if fields is None:
         fields = {str(key): _plain(value) for key, value in row.items()
                   if key not in SYSTEM and (not private or key in CLIENT_CONTEXT)}
+    # Retain conflicts even when a null substitution disappears below.
+    if key == directory.PROVIDER and event_id in GUID_ROLES:
+        role = GUID_ROLES[event_id]
+        if names.get(role.lower(), role) != role:
+            omitted.add(role)
+            fields.pop(role, None)
     if (key, event_id) in COMMAND_ROLES and not _uint32(raw_id):
         # int() above can coerce malformed IDs. Such a value must not authorize
         # recording private text even during an opted-in import.
@@ -736,9 +745,12 @@ def _field_names(data):
     return names
 
 
+GUID_ROLES = {4624: "LogonGuid", 4648: "TargetLogonGuid", 4769: "LogonGuid"}
+
+
 def _logon_fields(code):
     if code == 4624:
-        return (*_LOGON_FIELDS, "ElevatedToken")
+        return (*_LOGON_FIELDS, "ElevatedToken", "LogonGuid")
     if code in (4625, "4625"):
         return (*_TARGET_ACCOUNT, *_SUBJECT_ACCOUNT, "SubjectLogonId", "LogonType", "IpAddress",
                 "AuthenticationPackageName", "Status", "SubStatus")
@@ -1695,6 +1707,17 @@ def compact(event, *, command_lines=False, warn=lambda message: None):
                 continue
             if isinstance(value, (int, str)) and re.fullmatch(pattern, str(value), re.I):
                 meta[key] = value
+    if provider == directory.PROVIDER and event["event_id"] in GUID_ROLES:
+        role = GUID_ROLES[event["event_id"]]
+        prior = event.get("omitted_fields")
+        rejected = isinstance(prior, list) and role in prior
+        if rejected or (role in meta and not recorded_guid(meta[role])):
+            meta.pop(role, None)
+            missing = meta.get("Logon fields omitted", "").split(", ")
+            meta["Logon fields omitted"] = ", ".join(sorted({role, *filter(None, missing)}))
+        elif role in meta:
+            # Older imports may have silently selected the first of two GUIDs.
+            meta["Logon GUID field"] = role
     preferred = {
         "Logon": ("TargetUserName", "SubjectUserName", "AccountName"),
         "RDP": ("TargetServerName", "User", "AccountName", "Address"),

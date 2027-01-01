@@ -98,7 +98,8 @@ function investigationReviews(){
       ["service","Service","Service name"],
       ["registry","Registry","Registry key"],
       ["artifacts","Windows · artifact inventory","Name, path or recorded host (optional)"],
-      ["wer","Windows · error reports","Application, report ID, event type, fault module or exception code (optional)","crash"]
+      ["wer","Windows · error reports","Application, report ID, event type, fault module or exception code (optional)","crash"],
+      ["logon-guids","Windows · logon GUIDs","Complete logon GUID (optional)","4624 4648 4769 kerberos ticket"]
     ]],
     ["Linux",[
       ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)","systemd journalctl"],
@@ -216,6 +217,10 @@ function investigationPanel(cases){
       labels:["Process","Signal","Received (UTC)","Crash (UTC)"],
       values:(d,r)=>[d.COREDUMP_COMM||"Unavailable",d.COREDUMP_SIGNAL_NAME||"—",
         r.time?r.time.slice(0,10):"Undated",d["Crash UTC"]?d["Crash UTC"].slice(0,10):"Unresolved"]},
+    "logon-guids":{action:"Compare GUIDs",title:"Windows logon GUIDs",dated:true,style:"crashLine guidLine",
+      labels:["Computer · target","Security event","Logged (UTC)","Comparison GUID"],
+      values:(d,r)=>[r.host,d["Event ID"]+" · "+({"4624":"Logon","4648":"Attempt","4769":"Request"})[d["Event ID"]],
+        r.time?r.time.slice(0,10):"Undated",d["Comparison GUID"]]},
     wer:{action:"Compare reports",title:"Windows error reports",dated:true,style:"crashLine werLine",
       labels:["Application","Report type","Event (UTC)","Fault module"],
       values:(d,r)=>[d.Application,d.EventType,r.time?r.time.slice(0,10):"Undated",d["Fault Module Name"]||"—"]},
@@ -262,7 +267,7 @@ function investigationPanel(cases){
     value.value="";
     value.disabled=shared.checked=false;
     $("captureShared").hidden=mode.value!=="memory-captures";
-    value.required=mode.value.endsWith("-owner") || !/^(wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
+    value.required=mode.value.endsWith("-owner") || !/^(logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
     if(inventory || mode.value==="download-hashes") value.required=["linux-inodes","macos-nodes"].includes(mode.value);
@@ -304,6 +309,8 @@ function investigationPanel(cases){
           tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
         '<p>'+num(c.direct)+countLabel+
         (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>')+
+      (c.guid_absent?'<p>'+num(c.guid_absent)+' with missing or zero GUID in time range</p>':"")+
+      (c.guid_legacy?'<p class="warning">'+num(c.guid_legacy)+' without verified GUID fields. Reimport into a new case to compare.</p>':"")+
       (c.entries!=null?'<p>'+tally(c.entries,"APFS name")+' · '+tally(c.events,"event")+
         (c.unresolved?' · '+num(c.unresolved)+' outside comparison':"")+'</p>':"")+
       (c.disk_names!=null?'<p>'+tally(c.disk_names,"ext4 name")+' · '+tally(c.descriptors,"descriptor")+'</p>':"")+
@@ -393,6 +400,13 @@ function investigationPanel(cases){
         if(variants>1) notes[1]="Same ID · "+variants+" hashes";
         if(d["Exception Code"]) notes[3]="Code "+d["Exception Code"];
       }
+      const guids=result.mode==="logon-guids";
+      if(guids){
+        notes[0]=d.TargetUserName || "Target unavailable";
+        notes[1]=d["Ticket status"] || (d["Event ID"]==="4624"?"Succeeded":"Explicit credentials");
+        notes[2]=r.time?r.time.slice(11,-1):d.creation_status;
+        notes[3]=tally(d["Rows with this GUID"],"row")+" · "+tally(d["Distinct computer labels"],"computer label");
+      }
       const nodes=result.mode==="macos-nodes";
       if(nodes){
         const conflicts=d["Same ID with conflicting type (rows)"];
@@ -445,14 +459,16 @@ function investigationPanel(cases){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=nodes && (d["Same ID with conflicting type (rows)"] || d.Comparison!=="ID and path agree")?" byteWarning":
+      const review=guids?(r.time?"":" needsReview")+
+        (d["Ticket status"] && d["Ticket status"]!=="Zero status"?" ticketWarning":""):
+        nodes && (d["Same ID with conflicting type (rows)"] || d.Comparison!=="ID and path agree")?" byteWarning":
         inodes && (d["Devices for inode in selected export rows"]>1 ||
         d["Rows compared"] && d.Comparison!=="Fields agree")?" byteWarning":
         hashes && (["Above","Below"].includes(d["Received versus total"]) || d["Download time status"] || d["Size comparison"]==="Received size differs" ||
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const extra=crash || wer || quarantine?{"Time (UTC)":r.time || "Undated"}:{};
+      const extra=crash || wer || quarantine || guids?{"Time (UTC)":r.time || "Undated"}:{};
       if(inodes || nodes){
         extra["Recorded path"]=r.path;
         extra["Record type"]=r.action;
@@ -472,7 +488,9 @@ function investigationPanel(cases){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const compare=nodes && nodeSearch(r,result.value)?
+      const compare=guids && !result.value?
+        '<button type="button" class="uuidCompare">Compare only this GUID</button>':
+        nodes && nodeSearch(r,result.value)?
         '<button type="button" class="inodeCompare">'+(result.value.startsWith("/")?"Compare this ID":"Compare this path")+'</button>':
         inodes && inodeSearch(r,result.value)?
         '<button type="button" class="inodeCompare">'+(result.value.startsWith("/")?"Compare this inode":"Compare this path")+'</button>':
@@ -583,10 +601,10 @@ function investigationPanel(cases){
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
       result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
-    if(["wer","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
-        const field={"wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
+        const field={"logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
         value.value=result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
           result.mode==="linux-inodes"?inodeSearch(slice[i],result.value):
@@ -676,7 +694,7 @@ function investigationPanel(cases){
           '<summary>Case coverage · '+result.cases.length+' selected'+(excluded?' · Check exclusions or conflicts':'')+
           '</summary><ul class="captureScope">'+casesHTML+'</ul></details>';
       }else if(view){
-        const warnings=result.cases.some(c=>c.warnings || c.ambiguous);
+        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.guid_legacy);
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
           ' · '+num(c.direct)+'</span>').join(" ");
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+

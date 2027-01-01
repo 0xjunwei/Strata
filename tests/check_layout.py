@@ -3224,6 +3224,59 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn(str(2**64-1), results.last.locator(".mergeEvidence").inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_logon_guid_review(self):
+        from tests.test_logon_guids import GUID, RAW, pair
+
+        client, logs = pair(self.case_file.parent)
+        url = self.base + self.app.register(client)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 910})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(logs))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("kerberos 4648")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "logon-guids")
+                self.assertFalse(page.locator("#traceValue").evaluate("e=>e.required"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(4).wait_for()
+                self.assertEqual(rows.count(), 5)
+                self.assertIn("2 with missing or zero GUID", page.inner_text("#traceCoverage"))
+                self.assertIn("1 unusable metadata row", page.inner_text("#traceCoverage"))
+                self.assertIn("4648 · Attempt", rows.first.inner_text())
+                self.assertIn("Nonzero status", rows.nth(1).inner_text())
+                self.assertIn("Undated", rows.last.inner_text())
+                self.assertIn("4 rows · 2 computer labels", rows.first.inner_text())
+                rows.first.locator("summary").press("Enter")
+                for label in (RAW, "TargetLogonGuid", "EVTX record 501", "Security.evtx", "SHA-256"):
+                    self.assertIn(label, rows.first.inner_text())
+                for node in [rows.first, *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.locator(".uuidCompare").press("Enter")
+                page.wait_for_selector("#inventoryTitle", state="visible")
+                page.locator("#inventoryTitle").filter(has_text="4 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), GUID)
+                self.assertEqual(rows.count(), 4)
+                self.assertEqual(rows.locator(".uuidCompare").count(), 0)
+                rows.nth(1).locator("summary").press("Enter")
+                self.assertIn("0x12", rows.nth(1).inner_text())
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in (RAW, "Nonzero status", "TargetLogonGuid", "EVTX record 601", "Finer than 100 ns"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+
     def test_mac_node_review(self):
         from tests.test_mac_nodes import pair, DIRECTORY, sample_apfs
 

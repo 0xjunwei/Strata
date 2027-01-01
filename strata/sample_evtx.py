@@ -31,7 +31,7 @@ def uint32(value):
     return _Substitution(0x08, struct.pack("<I", value))
 
 
-def _record(start, number, code, values, timestamp, entry_provider=None, *, provider, channel):
+def _record(start, number, code, values, timestamp, entry_provider=None, *, provider, channel, computer):
     """Use a template for typed fields and string-array substitutions."""
     body = bytearray(b"\x0f\x01\x01\0")
     values = tuple(values)
@@ -92,7 +92,7 @@ def _record(start, number, code, values, timestamp, entry_provider=None, *, prov
         tag("TimeCreated", attrs={"SystemTime": timestamp})
         tag("EventRecordID", number)
         tag("Channel", channel)
-        tag("Computer", "demo.invalid")
+        tag("Computer", computer)
 
     def data():
         for key, text in values:
@@ -116,7 +116,8 @@ def _record(start, number, code, values, timestamp, entry_provider=None, *, prov
     return struct.pack("<IIQQ", 0x2a2a, length, number, _ticks(timestamp)) + body + struct.pack("<I", length)
 
 
-def generate(entries=DEMO, *, scheduler=False, provider="Microsoft-Windows-Security-Auditing", channel="Security"):
+def generate(entries=DEMO, *, scheduler=False, provider="Microsoft-Windows-Security-Auditing", channel="Security",
+             computer="demo.invalid"):
     """One synthetic EVTX chunk. An entry's optional fifth field overrides its provider."""
     if scheduler:
         provider, channel = "Microsoft-Windows-TaskScheduler", "Microsoft-Windows-TaskScheduler/Operational"
@@ -126,7 +127,7 @@ def generate(entries=DEMO, *, scheduler=False, provider="Microsoft-Windows-Secur
     chunk = bytearray(65536)
     offset = 512
     for entry in entries:
-        item = _record(offset, *entry, provider=provider, channel=channel)
+        item = _record(offset, *entry, provider=provider, channel=channel, computer=computer)
         last = offset
         offset += len(item)
         if offset > len(chunk):
