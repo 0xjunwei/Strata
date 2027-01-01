@@ -273,6 +273,7 @@ function investigationReviews(){
       ["memory-ranges","Memory · address range coverage","Start address · decimal or 0x hex","physical virtual mapped gaps"],
       ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
       ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
+      ["windows-process-clocks","Windows · event and memory clocks","Process ID in decimal or hex, e.g. 42 or 0x2a","pid sysmon 1 security 4688 evtx process creation pslist pstree psscan"],
       ["windows-processes","Windows · process list vs scan","Decimal PID (optional)","memory pslist psscan pool process visibility"],
       ["windows-modules","Windows · module list vs scan","Exact name or base:0x… (optional)","memory kernel modules modscan pool"],
       ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
@@ -398,6 +399,10 @@ function investigationPanel(cases,openRecord){
       empty:"No matching node or path. Check the selected volumes and log coverage.",
       labels:["Recorded path","Record","Node or file ID","Comparison"],
       values:(d,r)=>[r.path,d.Layout?"FSEvents":"APFS",d["Node ID"] || d.Inode || d["Referenced file ID"] || "—",d.Comparison]},
+    "windows-process-clocks":{action:"Compare clocks",title:"Event and memory clocks",style:"crashLine processClockLine",
+      labels:["Process · PID","Clock source","Compared UTC","Event − creation (s)"],
+      empty:"No readings for this PID. Check process creation events and Windows memory exports.",
+      values:d=>[d.Process,d["Clock source"],d["Comparison UTC"]?.slice(0,10) || "—",d.Comparison]},
     "windows-processes":{action:"Compare processes",title:"Process list vs scan",style:"crashLine moduleLine",
       labels:["Process · method","PID","Created (UTC)","Comparison"],
       empty:"No matching processes. Check the export pair, PID and coverage warnings.",
@@ -430,7 +435,7 @@ function investigationPanel(cases,openRecord){
       labels:["Process","Subsystem","UTC","Boot and tick"],
       values:(d,r)=>[d.Process,d.Subsystem,r.time?.slice(0,10) || "Undated",
         d["Rows at boot and tick"]?tally(d["Rows at boot and tick"],"row"):"Incomplete"]},
-    "macos-process-starts":{action:"Compare starts",title:"macOS process starts",style:"crashLine macStartLine",
+    "macos-process-starts":{action:"Compare starts",title:"macOS process starts",style:"crashLine processClockLine",
       labels:["Process · PID","Source field","Start (UTC)","Clock comparison"],
       empty:"No rows for this PID. Check IPS launch and mac.pslist coverage.",
       values:d=>[d.Process || d["Task name"] || "Unnamed",d["Start field"],d["Start UTC"]?.slice(0,10) || "—",d.Comparison]},
@@ -468,7 +473,7 @@ function investigationPanel(cases,openRecord){
     value.required=mode.value.endsWith("-owner") || !/^(journal-sequences|audit-sessions|logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
-    if(inventory || mode.value==="download-hashes") value.required=["macos-process-starts","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(mode.value);
+    if(inventory || mode.value==="download-hashes") value.required=["windows-process-clocks","macos-process-starts","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(mode.value);
     const range=mode.value==="memory-ranges";
     $("rangeAxis").hidden=$("rangeAxis").disabled=$("rangeLength").hidden=$("traceBytes").disabled=!range;
     $("traceBytes").value="";
@@ -501,7 +506,9 @@ function investigationPanel(cases,openRecord){
     if(shared.checked) value.value="";
   };
   function showSpacing(){
-    $("traceSpacing").textContent=mode.value==="macos-process-starts"?
+    $("traceSpacing").textContent=mode.value==="windows-process-clocks"?
+      "Compare Security 4688 and Sysmon 1 with pslist, psscan or pstree. Confirm the host and boot for each source.":
+      mode.value==="macos-process-starts"?
       "Compare IPS launch and mac.pslist start clocks for one PID across the selected cases. PIDs can recur.":
       mode.value==="linux-coredumps"?
       "Check the selected cases, boot and PID namespace. Numbers can recur.":
@@ -545,6 +552,10 @@ function investigationPanel(cases,openRecord){
       (c.no_pid?'<p>'+tally(c.no_pid,"IPS report")+' without an indexed PID</p>':"")+
       (c.ips_rows!=null?'<p>'+tally(c.ips_rows,"IPS report")+' · '+tally(c.task_rows,"pslist row")+
         ' · '+tally(c.unresolved_starts,"unresolved start")+'</p>':"")+
+      (c.start_events!=null?'<p>'+tally(c.start_events,"creation event")+' · '+tally(c.memory_rows,"memory row")+
+        ' · '+tally(c.unresolved_clocks,"unresolved clock")+'</p>':"")+
+      (c.incomplete_exports?'<p class="warning">'+tally(c.incomplete_exports,"incomplete or older process export")+
+        '. Check coverage before interpreting missing rows.</p>':"")+
       (c.process_pair?'<p'+(c.process_pair==="Paired exports"?"":' class="warning"')+'>'+esc(c.process_pair)+
         (c.process_basis?" · "+esc(c.process_basis):"")+'</p>':"")+
       (c.module_pair?'<p'+(c.module_pair==="Paired exports"?"":' class="warning"')+'>'+esc(c.module_pair)+'</p>':"")+
@@ -774,6 +785,13 @@ function investigationPanel(cases,openRecord){
         notes[2]=macStartTime(d);
         notes[3]=d["Label comparison"] && d["Label comparison"]+" · "+tally(d["Other rows at PID"],"peer");
       }
+      const clocks=result.mode==="windows-process-clocks";
+      if(clocks){
+        notes[0]="PID "+d.PID;
+        notes[1]=d["Clock field"]+" · "+(d.Computer || r.locator);
+        notes[2]=d["Comparison UTC"]?.slice(11,-1) || d["Clock issue"];
+        notes[3]=d["Compared rows"]?tally(d["Compared rows"],"comparison"):"Check coverage";
+      }
       const processes=result.mode==="windows-processes";
       if(processes){
         notes[0]=d["CSV method"]+" · "+r.locator;
@@ -810,7 +828,9 @@ function investigationPanel(cases,openRecord){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=macStarts?(d["Start UTC"]?"":" needsReview")+
+      const review=clocks?(d["Clock issue"]?" needsReview":"")+
+        (d.Comparison==="Mixed readings" || d.Comparison==="Unresolved" || !d["Compared rows"]?" byteWarning":""):
+        macStarts?(d["Start UTC"]?"":" needsReview")+
         (d.Comparison==="Same UTC" && d["Label comparison"]==="Same label"?"":" byteWarning"):
         processes?(d.Comparison==="Indexed fields agree"?"":" byteWarning"):
         modules?(d.Comparison==="Fields agree"?"":" byteWarning"):
@@ -857,9 +877,11 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
+      const eventClocks=processes && d.PID>0?
+        '<button type="button" class="clockCompare">Compare event clocks for PID '+esc(d.PID)+'</button>':"";
       const compare=crash && Number.isInteger(d.PID)?
         '<button type="button" class="uuidCompare">Compare starts for PID '+esc(d.PID)+'</button>':
         processes && (!result.value || result.value===":review")?
@@ -899,7 +921,7 @@ function investigationPanel(cases,openRecord){
         '<button type="button" class="bootCompare">Compare this boot ID</button>':"";
       return '<details class="reviewSource interfaceRow"><summary class="'+style+review+'">'+
         '<span>'+letter(r.case_index)+((stopCode || starts) && !r.id?' S'+r.source_id:' R'+r.id)+'</span>'+cells+warning+
-        '</summary>'+open+compare+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
+        '</summary>'+open+compare+eventClocks+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
     }).join("");
   }
   function item(r){
@@ -1023,9 +1045,17 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["macos-crashes","macos-process-starts","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
+      const compareClocks=el.querySelector(".clockCompare");
+      if(compareClocks) compareClocks.onclick=()=>{
+        mode.value="windows-process-clocks";
+        mode.dispatchEvent(new Event("change",{bubbles:true}));
+        value.value=String(slice[i].details.PID);
+        value.focus();
+        value.form.requestSubmit();
+      };
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
         const field={"audit-sessions":"Audit session","logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
@@ -1164,13 +1194,16 @@ function investigationPanel(cases,openRecord){
           '<summary>Case coverage · '+result.cases.length+' selected'+(excluded?' · Check exclusions or conflicts':'')+
           '</summary><ul class="captureScope">'+casesHTML+'</ul></details>';
       }else if(view){
-        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names || c.unresolved_starts ||
+        const hosts=result.mode==="windows-process-clocks" && result.records[0]?.details["Distinct event computer labels"];
+        const hostWarning=hosts>1?'<p class="warning">'+num(hosts)+
+          ' different computer labels in the events. Verify which capture belongs to each host.</p>':"";
+        const warnings=hostWarning || result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names || c.unresolved_starts || c.unresolved_clocks || c.incomplete_exports ||
           c.process_pair && c.process_pair!=="Paired exports" || c.module_pair && c.module_pair!=="Paired exports");
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
           ' · '+num(c.direct)+'</span>').join(" ");
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+
           '<summary><span>Matches by case '+scope+(warnings?" · Check warnings":"")+'</span></summary>'+
-          '<div class="caseScope">'+casesHTML+'</div></details>';
+          hostWarning+'<div class="caseScope">'+casesHTML+'</div></details>';
       }else $("traceCoverage").innerHTML=casesHTML;
       $("traceFlows").hidden=!result.flows.length;
       $("traceFlows").querySelector("div").innerHTML=result.flows.map(f=>'<article>'+

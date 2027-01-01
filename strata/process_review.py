@@ -16,7 +16,7 @@ CONTEXT = ("Compare indexed process labels, creation and exit UTC, parent PID an
            "A pool scan can include exited or stale entries. A one-sided PID cannot establish a hidden or live process. "
            "Offsets may use different address spaces and are not compared.")
 MAX_ROWS = 20_000
-_EXPORT = re.compile(r"(?:^|[._ -])(pslist|psscan)(?:\.\1)?\.csv\Z", re.ASCII | re.I)
+_EXPORT = re.compile(r"(?:^|[._ -])(pslist|psscan|pstree)(?:\.\1)?\.csv\Z", re.ASCII | re.I)
 _PLUGINS = {"pslist": "windows.pslist.PsList", "psscan": "windows.psscan.PsScan"}
 _RUN = ("Capture SHA-256", "Plugin", "Mode", "Volatility version", "Plugin version")
 _PAIRED = "Paired exports"
@@ -33,12 +33,12 @@ def query(value, start, end):
     raise ValueError("Enter a decimal PID, :review or leave the field empty.")
 
 
-def _source(label):
+def _source(label, *, include_tree=False):
     if not isinstance(label, str) or len(label) > 4096 or not label.isprintable() or memory.pslist_platform(label):
         return
     name = ntpath.basename(label)
     match = _EXPORT.search(name)
-    if match:
+    if match and (include_tree or match[1].lower() != "pstree"):
         return label[:len(label)-len(name)+match.start(1)], match[1].lower()
 
 
@@ -117,7 +117,8 @@ def _fields(data, method, name, stamp):
     return fields
 
 
-def _read(db, stats, index, progress, stopped):
+def read_exports(db, stats, index, progress, stopped, *, for_clocks=False):
+    """Clock reviews include trees and require any claimed offline run to be verifiable."""
     tables = {name for name, in db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_csv','memory_runs')")}
     sources, groups = [], defaultdict(list)
@@ -126,7 +127,7 @@ def _read(db, stats, index, progress, stopped):
             "SELECT id,path,bytes,sha256,issues FROM sources WHERE kind=? ORDER BY id", (case.MEMORY,)):
         if stopped():
             raise jobs.Cancelled
-        source = _source(label)
+        source = _source(label, include_tree=for_clocks)
         if not source:
             continue
         if len(sources) >= 128:
@@ -143,8 +144,12 @@ def _read(db, stats, index, progress, stopped):
             stats["ambiguous"] += 1
             continue
         info["digest"] = digest
-        valid = run is None or (run.get("Status") == "Parsed" and provenance.get("Plugin") == _PLUGINS[method]
+        plugin = "windows.pstree.PsTree" if method == "pstree" else _PLUGINS[method]
+        valid = run is None or (run.get("Status") == "Parsed" and provenance.get("Plugin") == plugin
                                 and all(k in provenance for k in _RUN))
+        if for_clocks and not valid:
+            stats["ambiguous"] += 1
+            continue
         count, last, end = 0, 1, 0
         for eid, name, path, action, stamp, locator, raw in db.execute("""
                 SELECT id,name,path,action,time,locator,
@@ -213,7 +218,7 @@ def compare(files, cases, key, progress, stopped, make_record, limit, budget):
             db.set_progress_handler(lambda: int(stopped()), 5000)
             db.execute("BEGIN")
             try:
-                sources, groups = _read(db, stats, index, progress, stopped)
+                sources, groups = read_exports(db, stats, index, progress, stopped)
             except sqlite3.OperationalError:
                 if stopped():
                     raise jobs.Cancelled from None

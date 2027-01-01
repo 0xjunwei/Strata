@@ -5401,7 +5401,7 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("Zone unspecified", rows.last.inner_text())
                 for item in rows.locator("summary").all():
                     self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
-                rows.first.locator("summary.macStartLine").press("Enter")
+                rows.first.locator("summary.processClockLine").press("Enter")
                 for label in ("B R1 · Different label", "/captureTime", sha256(IPS).hexdigest(), "00.123456789 +0545"):
                     self.assertIn(label, rows.first.inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
@@ -6657,6 +6657,63 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 self.assertEqual(remote, [])
+
+    def test_windows_process_clocks(self):
+        from hashlib import sha256
+        from tests.test_process_clocks import pair, SEC, PAYLOAD, LIST
+
+        first, second = pair(self.case_file.parent / "process-clocks")
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "windows-processes")
+                page.press("#moduleReviewOnly input", "Space")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.first.locator("summary").press("Enter")
+                rows.first.get_by_role("button", name="Compare event clocks for PID 88").press("Enter")
+                page.wait_for_selector("#inventoryTitle:has-text('1 record')")
+                self.assertEqual(page.input_value("#traceMode"), "windows-process-clocks")
+                self.assertIn("No event row", rows.first.inner_text())
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.fill("#traceValue", "0x2a")
+                page.press("#traceRun", "Enter")
+                rows.nth(3).wait_for()
+                self.assertIn("2 different computer labels", page.inner_text("#traceCoverage"))
+                self.assertIn("2 creation events", page.text_content("#traceCoverage"))
+                self.assertIn("2 memory rows", page.text_content("#traceCoverage"))
+                for label in ("one.invalid", "Security 4688", "+0.0000001"):
+                    self.assertIn(label, rows.first.inner_text())
+                self.assertIn("-0.0000001", rows.nth(1).inner_text())
+                self.assertIn("Mixed readings", rows.last.inner_text())
+                for item in rows.locator("summary").all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.nth(1).locator("summary").press("Enter")
+                for label in (PAYLOAD, "Logged minus UtcTime", "+0.0000002", "B R1 · pslist"):
+                    self.assertIn(label, rows.nth(1).inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for value in ("CSV row 2", "EVTX record 11", "-0.0000001", sha256(SEC).hexdigest(), sha256(LIST).hexdigest()):
+                        self.assertIn(value.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                rows.nth(1).get_by_role("button", name="Open record in case A").press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for marker in ("two.invalid", "EVTX record 23", PAYLOAD):
+                    self.assertIn(marker, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
     def test_windows_process_comparison(self):
         from hashlib import sha256

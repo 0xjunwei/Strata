@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_review, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -117,7 +117,7 @@ def _stages(kind, action, data, roles):
 
 MEMORY_FILES = ("memory-file", "memory-file-name")
 ROLE_REVIEWS = {m.MODE: m for m in (linux_pam, linux_task_ids)}
-CASE_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles, module_review, process_review, mac_starts)}
+CASE_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles, module_review, process_review, mac_starts, process_clocks)}
 
 
 def _match(mode, key, row, data):
