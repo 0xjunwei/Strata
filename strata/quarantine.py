@@ -17,6 +17,36 @@ _COLUMNS = ("LSQuarantineEventIdentifier", "LSQuarantineAgentName", "LSQuarantin
 _URLS = ("LSQuarantineOriginURLString", "LSQuarantineDataURLString")
 
 
+def verified_row(data, stamp, loc, convert_time):
+    """Check a saved Launch Services citation before comparing UUIDs."""
+    rid = data.get("Quarantine rowid")
+    if (not isinstance(rid, str) or not re.fullmatch(r"-?(?:0|[1-9][0-9]{0,18})", rid)
+            or not -(1 << 63) <= int(rid) < 1 << 63 or loc != f"LSQuarantineEvent · rowid {rid}"
+            or data.get("Database view") != "Main database only · WAL excluded"
+            or data.get("Time basis") != "LSQuarantineTimeStamp · seconds since 2001-01-01 UTC"):
+        return False
+    raw = data.get("Recorded timestamp")
+    if raw is None:
+        return stamp is None and bool(data.get("Time status"))
+    if not isinstance(raw, str) or not 0 < len(raw) <= 32:
+        return False
+    try:
+        if data.get("Clock storage") == "real":
+            value = float(raw)
+            if data.get("Date bits") != struct.pack(">d", value).hex():
+                return False
+        elif data.get("Clock storage") == "integer":
+            value = int(raw)
+            if not -(1 << 63) <= value < 1 << 63:
+                return False
+        else:
+            return False
+    except ValueError:
+        return False
+    return (str(value) == raw and math.isfinite(value) and convert_time(value, {}) == stamp
+            and bool(data.get("Time status")) == (stamp is None))
+
+
 def hosts(data):
     """Keep the columns distinct even when both point to the same host."""
     for role in ROLES:

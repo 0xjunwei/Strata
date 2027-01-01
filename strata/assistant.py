@@ -142,7 +142,8 @@ def _record(row, args):
                         row["action"], row["time"], row["locator"], row["path"], data)
                 else:
                     result["details"] = {key: val for key, val in data.items()
-                                         if key in case.unix_artifacts.FIELDS and type(val) in (str, int, bool)}
+                                         if key in case.unix_artifacts.FIELDS and key != "Event identifier"
+                                         and type(val) in (str, int, bool)}
                     if row["kind"] == case.configured_names.WINDOWS:
                         result["details"].update(report.hive_fields(data, "SYSTEM"))
         return result

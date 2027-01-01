@@ -96,7 +96,7 @@ def inventory(db, selected, index, stats, progress, stopped, limit, max_bytes):
 
     for row, data in rows(tuple(inode_owners.READERS)):
         _, kind, _, path, action, stamp, locator, _, _, _, _, digest, _, sid = row
-        if kind == apfs.KIND and action == apfs.ENTRY:
+        if kind == apfs.KIND and action in (apfs.ENTRY, apfs.quarantine_attr.ACTION):
             continue
         uid = data.get("Owner UID") if data else None
         identity = _identity(data) if data else None

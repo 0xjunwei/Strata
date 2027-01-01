@@ -341,10 +341,10 @@
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .crashLine>span,.crashLine bdi {min-width:0}
 @container (min-width:481px) {
-  #traceRows .werLine~dl,#traceRows .coreLine~dl {grid-template-columns:minmax(140px,200px) minmax(0,1fr)}
+  #traceRows :is(.werLine,.coreLine,.quarantineLine)~dl {grid-template-columns:minmax(140px,200px) minmax(0,1fr)}
 }
-#traceRows .werCompare,#traceRows .bootCompare {margin:10px 6px;max-width:calc(100% - 12px);color:#174f80;white-space:normal}
-#traceRows .werCompare:hover,#traceRows .bootCompare:hover {background:#eaf2fa}
+#traceRows :is(.werCompare,.bootCompare,.uuidCompare) {margin:10px 6px;max-width:calc(100% - 12px);color:#174f80;white-space:normal}
+#traceRows :is(.werCompare,.bootCompare,.uuidCompare):hover {background:#eaf2fa}
 .werLine>span:nth-child(3) small {color:#834208;font-weight:600}
 .werLine>span:last-child small {font-family:var(--mono)}
 .crashLine>span:nth-child(3) bdi {font:600 13px/1.6 var(--sans,system-ui)}

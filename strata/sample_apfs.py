@@ -28,7 +28,7 @@ def mixed_disk():
 
 
 def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.plist", payload=PLIST,
-          added=1720000000000000000, other_link=None, target=17):
+          added=1720000000000000000, other_link=None, target=17, attributes=()):
     if len(payload) > BLOCK:
         raise ValueError("Fixture exceeds its data block")
     data = bytearray(BLOCK*24)
@@ -110,6 +110,8 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
             rows.extend([link(parent, 16, directory.split("/")[-1]), inode(16, parent, 0o40755),
                          link(16, 17, name, added), inode(17, 16, 0o100600),
                          (pack("<QQ", (8 << 60) | 17, 0), pack("<QQQ", BLOCK, 8, 0))])
+            for number, label, value in attributes:
+                rows.append((pack("<QH", (4 << 60) | number, len(label)) + label, value))
             if other_link is not None:
                 rows.append(link(2, 17, "alias.bin", other_link))
         tree(i+3, 2000+slot, rows)
