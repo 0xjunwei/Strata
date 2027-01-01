@@ -97,7 +97,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 56);
+  assert.equal(entries.length, 57);
+  assert.deepEqual(find("physical virtual gaps"), ["memory-ranges"]);
   assert.deepEqual(find("systemd seqnum"), ["journal-sequences"]);
   assert.deepEqual(find("handles ntfs"), ["windows-handles"]);
   assert.deepEqual(find("auditd user_start"), ["audit-sessions"]);
@@ -1550,6 +1551,21 @@ test("Minidump thread review is separate from ELF and shows conflicting map coor
   assert.doesNotMatch(page.dumpThreadResult({...info,status:"Withheld"}),/2314|Exact TID/);
   assert.match(page.dumpThreadResult({...info,records:null,status:"List size differs"}),/No thread fields decoded/);
   assert.match(page.dumpThreadRows([{...row,exception_tid_match:null}]),/Exception TID<\/small>—/);
+});
+
+test("Range diagrams keep integer proportions and interval labels remain escaped", () => {
+  const parts=[{bytes:"9223372036854775807",status:"File-backed",address_start:"0x0",
+    address_end:"0x7ffffffffffffffe",file_offset:"0",file_end:"9223372036854775806",
+    segment:1,header_offset:"128"},{bytes:"9223372036854775808",status:"<gap>",
+      address_start:"0x7fffffffffffffff",address_end:"0xfffffffffffffffe"}];
+  const diagram=page.addressStrip(parts,"18446744073709551615");
+  assert.match(diagram,/x="0" width="4999"/);
+  assert.match(diagram,/x="4999" width="5001"/);
+  assert.equal(page.addressStrip(Array(257).fill(parts[0]),"12"),"");
+  const list=page.rangeParts(parts,0);
+  assert.match(list,/&lt;gap&gt;/);
+  assert.match(list,/9223372036854775806/);
+  assert.doesNotMatch(list,/<gap>|undefined|null/);
 });
 
 test("Capture inventory cites source IDs and exact hashes independently of event rows", () => {

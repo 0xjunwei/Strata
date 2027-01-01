@@ -768,6 +768,9 @@ def _task_exports(root):
     compared = investigation.scan([root / "list.sqlite", dest, second], "memory-captures", "shared")
     check([r["case_index"] for r in compared["records"]] == [1, 2]
           and compared["records"][0]["same_map_indexes"] == [2], "Capture comparison without timeline rows")
+    span = investigation.scan([root / "list.sqlite", dest], "memory-ranges", "virtual 0x3fff 8")
+    check(span["common_bytes"] == "6" and [r["parts"][1]["file_offset"] for r in span["records"]] == ["208", "269"]
+          and "OMIT_" not in json.dumps(span), "Cross-case address coverage and separate file offsets")
     source = root / "complete.dmp"
     source.write_bytes(sample_tasks.complete_dump())
     dest = root / "complete.sqlite"

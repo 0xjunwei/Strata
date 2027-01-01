@@ -2952,6 +2952,86 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.is_hidden("#traceStart"))
                 self.assertEqual(page.inner_text("#traceLabel"), "Full capture SHA-256 (optional)")
 
+    def test_memory_range_comparison(self):
+        from strata import sample_tasks
+
+        paths = []
+        for label, system, data in (
+                ("Intake", "windows", sample_tasks.minidump()),
+                ("Peer", "windows", sample_tasks.minidump(wide=False)),
+                ("Physical", "linux", sample_tasks.lime([(0x4000+2*i, b"x") for i in range(10)]))):
+            source = self.case_file.parent / f"OMIT_{label}.raw"
+            source.write_bytes(data)
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, fmt="memory", memory_os=system, title=label)
+            source.rename(source.with_suffix(".moved"))
+            paths.append(path)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                for index, path in enumerate(paths[1:], 1):
+                    page.fill("#combinedPath", str(path))
+                    page.press("#combinedPath", "Enter")
+                    page.locator("#combinedCases [role=listitem]").nth(index).wait_for()
+                    page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "memory-ranges")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.fill("#traceValue", "0x3fff")
+                page.press("#traceValue", "Tab")
+                self.assertEqual(page.evaluate("document.activeElement.id"), "traceBytes")
+                page.fill("#traceBytes", "8")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                self.assertIn("6 bytes backed in every included map", page.inner_text("#traceCoverage"))
+                self.assertIn("Address role differs", rows.last.inner_text())
+                self.assertEqual(page.locator(".addressStrip").count(), 2)
+                for summary in rows.locator("summary").all():
+                    self.assertTrue(summary.evaluate("e=>e.scrollHeight<=e.clientHeight+1"))
+                rows.first.locator("summary").press("Enter")
+                for marker in ("0x4000", "0x4005", "File 269", "Header byte 128", "Map SHA-256", "Outside declared ranges"):
+                    self.assertIn(marker, rows.first.inner_text())
+                self.assertNotIn("OMIT_", page.inner_text("#traceReport"))
+                for el in [rows.first, *rows.locator("summary").all(), page.locator("#investigation form")]:
+                    self.assertTrue(el.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertNotIn(b"OMIT_", data)
+                    if fmt == "CSV":
+                        entries = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+                        self.assertEqual((len(entries), entries[1]["file_offset"]), (7, "269"))
+                    else:
+                        report = json.loads(data)
+                        self.assertEqual(report["common_bytes"], "6")
+                        self.assertEqual(report["records"][1]["parts"][1]["file_offset"], "208")
+                page.press('#rangeAxis [value="virtual"]', "ArrowRight")
+                self.assertTrue(page.is_hidden("#traceReport"))
+                self.assertIsNone(page.get_attribute("#traceCSV", "href"))
+                page.fill("#traceBytes", "21")
+                page.press("#traceBytes", "Enter")
+                rows.last.wait_for()
+                rows.last.locator("summary").press("Enter")
+                parts = rows.last.locator(".addressParts")
+                self.assertEqual(parts.locator("li").count(), 8)
+                parts.get_by_role("button", name="Next").press("Enter")
+                self.assertIn("9–16 of 21", parts.inner_text())
+                parts.get_by_role("button", name="Next").press("Enter")
+                self.assertIn("17–21 of 21", parts.inner_text())
+                self.assertTrue(parts.get_by_role("button", name="Previous").evaluate("e=>e===document.activeElement"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                self.choose_trace_mode(page, "memory-captures")
+                self.assertTrue(page.is_hidden("#traceBytes"))
+                self.assertTrue(page.is_hidden("#rangeAxis"))
+
     def test_native_capture_comparison_without_events(self):
         from hashlib import sha256
         from strata import sample_tasks
