@@ -59,6 +59,8 @@ class DiskComparison(unittest.TestCase):
         self.assertEqual(cc["disk"]["sha256"], sha256(raw).hexdigest())
         ab, ac, bc = report["comparisons"]
         self.assertEqual(ab["physical"], "All inputs match in order")
+        self.assertEqual([p["selection"] for p in (ab, ac, bc)],
+                         ["Different ranges", "Same selection", "Different ranges"])
         for pair in (ac, bc):
             self.assertEqual((pair["shared_inputs"], pair["disk"]), (0, "Matched"))
         for fmt in ("json", "csv"):
@@ -73,6 +75,90 @@ class DiskComparison(unittest.TestCase):
         self.assertEqual(len(combined.page(paths, {}, None)["records"]), 15)
         self.assertEqual(before, [sha256(p.read_bytes()).digest() for p in paths])
 
+    def test_apfs_selection_uses_slots_and_uuids_without_exporting_identifiers(self):
+        image = self.root / "OMIT_SOURCE.raw"
+        image.write_bytes(sample_apfs.mixed_disk())
+        paths = []
+        for name, volume in zip("ABC", (1, 3, 3)):
+            path = self.root / (name + ".sqlite")
+            case.build(image, path, volume=volume, title="OMIT_TITLE")
+            paths.append(path)
+        image.unlink()
+        # A previous selector for the same slot must not change the comparison.
+        with closing(sqlite3.connect(paths[2])) as db:
+            saved = json.loads(db.execute("SELECT image FROM provenance").fetchone()[0])
+            saved["volume"] = 2
+            db.execute("UPDATE provenance SET image=?", (json.dumps(saved),))
+            db.commit()
+        before = [p.read_bytes() for p in paths]
+        result = disk_compare.compare(paths)
+        self.assertEqual([c["volume"]["apfs_slot"] for c in result["cases"]], ["0", "1", "1"])
+        self.assertEqual([p["disk"] for p in result["comparisons"]], ["Matched"]*3)
+        self.assertEqual([p["selection"] for p in result["comparisons"]],
+                         ["Different APFS volumes", "Different APFS volumes", "Same selection"])
+        self.assertEqual([p.read_bytes() for p in paths], before)
+        for fmt in ("csv", "json"):
+            body = disk_compare.export(result, fmt)
+            for secret in (sample_apfs.UUID_TEXT, sample_apfs.SECOND, "OMIT", self.root.name):
+                self.assertNotIn(secret.encode(), body)
+            for text in ("apfs_slot", "Different APFS volumes", "Same selection", "selection_basis"):
+                self.assertIn(text.encode(), body)
+
+    def test_selection_fails_closed_and_review_includes_comparison(self):
+        common = dict(format="Raw", disk_size=8192, size=8192, offset=0, volume=1,
+                      serial=sample_apfs.UUID_TEXT, filesystem="APFS", scheme="Standalone 1 · APFS slot 0")
+
+        def write(name, **fields):
+            return self.manifest(name, [part("b", 8192)], **(common | fields))
+
+        a = write("a")
+        for i, changes in enumerate(({"scheme": "=OMIT · APFS slot 0"}, {"scheme": "MBR 1 · APFS slot 100"},
+                                     {"serial": None}, {"serial": "0"*36}, {"serial": "OMIT"},
+                                     {"serial": "00000000-0000-0000-0000-000000000000"},
+                                     {"offset": True}, {"size": 1}, {"shadow": {}}, {"filesystem": []})):
+            with self.subTest(i=i):
+                result = disk_compare.compare([a, write(str(i), **changes)])
+                self.assertEqual(result["comparisons"][0]["selection"], "Unresolved")
+                self.assertNotIn("OMIT", str(result))
+        b = write("b", serial=sample_apfs.SECOND)
+        c = write("c", scheme="Standalone 1 · APFS slot 1")
+        d = write("d", filesystem="ext4")
+        pairs = disk_compare.compare([a, b, c, d])["comparisons"]
+        self.assertEqual([p["selection"] for p in pairs[:3]], ["Conflicting metadata"]*3)
+        with patch.object(combined, "_stamps", return_value=[(1,), (2,)]):
+            same = disk_compare.compare([a, write("same")])
+            conflict = disk_compare.compare([a, b])
+            self.assertEqual(same["cases"], conflict["cases"])
+            self.assertNotEqual(same["fingerprint"], conflict["fingerprint"])
+
+    def test_ext4_id_and_ntfs_shadow_selection(self):
+        serial = "000000000000002A"
+
+        def saved(name, **fields):
+            values = dict(format="Raw", disk_size=8192, size=8192, volume=1, offset=0, serial=serial)
+            return self.manifest(name, [part("b", 8192)], **(values | fields))
+
+        shadow = dict(id=sample_apfs.UUID_TEXT, size=8192, filetime="116444736000000000",
+                      created="1970-01-01T00:00:00.0000000Z")
+        a = saved("a", shadow=shadow)
+        cases = [a, saved("live"), saved("same", serial=serial.lower(), shadow=shadow),
+                 saved("other", shadow=dict(shadow, id=sample_apfs.SECOND)),
+                 saved("conflict", shadow=dict(shadow, size=4096)), saved("bad", shadow=dict(shadow, created=None)),
+                 saved("wrong", serial="000000000000002B"), saved("empty", serial="0"*16)]
+        result = disk_compare.compare(cases)
+        self.assertEqual([p["selection"] for p in result["comparisons"][:7]],
+                         ["Different views", "Same selection", "Different shadow copies", "Conflicting metadata",
+                          "Unresolved", "Conflicting metadata", "Unresolved"])
+        for fmt in ("csv", "json"):
+            body = disk_compare.export(result, fmt)
+            for value in (serial, serial.lower(), sample_apfs.UUID_TEXT, sample_apfs.SECOND, shadow["filetime"]):
+                self.assertNotIn(value.encode(), body)
+        paths = [saved("ext"+str(i), filesystem="ext4", serial=ident)
+                 for i, ident in enumerate((sample_ext4.UUID_TEXT, sample_ext4.UUID_TEXT, sample_apfs.SECOND))]
+        pairs = disk_compare.compare(paths)["comparisons"]
+        self.assertEqual([p["selection"] for p in pairs], ["Same selection", "Conflicting metadata",
+                                                          "Conflicting metadata"])
+
     def test_repeated_segment_counts_and_permutations(self):
         a, b, c = part("A"), part("b"), part("C")
         inventories = [[a, a, b], [b, a, a], [a, b, c], [part("a"), a, b]]
@@ -83,7 +169,8 @@ class DiskComparison(unittest.TestCase):
         self.assertEqual((ac["physical"], ac["shared_inputs"]), ("Some inputs match", 2))
         self.assertEqual(ad["physical"], "All inputs match in order")
         self.assertEqual(result["cases"][0]["inputs"][1]["peer_cases"], ["B", "C", "D"])
-        self.assertTrue(all(p["disk"] == "Unavailable" for p in result["comparisons"]))
+        self.assertTrue(all(p["disk"] == "Unavailable" and p["selection"] == "Not compared"
+                            for p in result["comparisons"]))
         self.assertNotIn("OMIT", str(result))
 
     def test_descriptor_and_extents_do_not_supply_a_disk_hash(self):
@@ -166,6 +253,7 @@ class DiskComparison(unittest.TestCase):
                 return body
 
         data = json.loads(get(peer))
+        self.assertEqual(data["comparisons"][0]["selection"], "Not compared")
         query = peer+"&reviewed="+data["fingerprint"]
         self.assertEqual(json.loads(get(".json"+query)), data)
         self.assertIn(b"No shared inputs", get(".csv"+query))
