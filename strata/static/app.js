@@ -490,6 +490,11 @@ function ext4OwnerContext(data){
 
 function memoryClockContext(data){
   const items=[];
+  if(data["Kernel module"]){
+    items.push(esc(data.Platform),esc(data["CSV method"]));
+    if(data["Module base"]) items.push("Base "+esc(data["Module base"]));
+    if(data["CSV method"]==="modscan") items.push("Pool scan · may be stale");
+  }
   if(data["CSV method"]==="lsof" && data.FD!=null){
     items.push(esc(data.Platform),"FD "+esc(data.FD),"Open time unknown");
   }
@@ -534,6 +539,7 @@ function recentDocsLabels(data){
   return labels;
 }
 function browserExportWarning(filters){
+  if(filters.activity==="kernel-modules") return " Module names and addresses may be sensitive.";
   if(filters.kind==="Linux login accounting" || filters.activity==="linux-login-conflicts")
     return " Login names, host text and address bytes may be sensitive.";
   if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Verify the selected database view.";
@@ -1268,6 +1274,11 @@ function evidenceDetails(container, row, data, caseLabel) {
       special.push(["Windows File handle",["Process","PID","Handle","Object name","Object name basis",
         "Name length","Name spacing","Offset","Granted access","Context"]]);
     }
+    if(row.action==="Kernel module observed"){
+      hint="Method comes from the CSV filename. Verify the capture and symbols. A pool scan can return stale entries. Neither method establishes execution or load time.";
+      special.push(["Kernel module",["Platform","CSV method","Kernel module","Module name basis",
+        "Offset","Module base","Module size","Code size","Size (bytes)"]]);
+    }
     if(row.action==="Memory descriptor observed"){
       special.push(["Descriptor snapshot",["Platform","Task name","PID","TID","FD","Device","Inode","Inode type",
         "File mode","Size (bytes)","Context"]]);
@@ -1521,7 +1532,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.kind==="macOS Unified Log" || e.action==="launchd schedule setting" || e.kind==="Linux cron" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.action==="Kernel module observed" || e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.kind==="macOS Unified Log" || e.action==="launchd schedule setting" || e.kind==="Linux cron" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

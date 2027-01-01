@@ -6047,6 +6047,79 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 self.assertEqual(remote, [])
 
+    def test_windows_module_comparison(self):
+        from hashlib import sha256
+        from tests.test_module_review import build, BASE, LIST, SCAN
+
+        path = build(self.case_file.parent/"review")
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                family = page.locator("#families > details > summary").filter(has_text="Memory observations")
+                family.wait_for()
+                family.press("Enter")
+                for raw in (LIST, SCAN):
+                    self.assertIn(sha256(raw).hexdigest(), page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.type("kernel")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "kernel-modules")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=kernel-modules"]')
+                events = page.locator("#results button.event")
+                self.assertEqual(events.count(), 3)
+                self.assertIn("Pool scan", events.filter(has_text="PoolOnly.sys").inner_text())
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("modscan")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "windows-modules")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                self.assertIn("Fields agree", rows.first.inner_text())
+                self.assertIn("Scan only", rows.last.inner_text())
+                for item in rows.locator("summary").all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.first.locator("summary").press("Enter")
+                rows.first.locator(".uuidCompare").wait_for()
+                self.assertIn(sha256(SCAN).hexdigest(), rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.locator(".uuidCompare").press("Enter")
+                page.wait_for_selector("#inventoryTitle:has-text('2 records')")
+                self.assertEqual(page.input_value("#traceValue"), "base:"+BASE)
+                page.press("#moduleReviewOnly input", "Space")
+                self.assertTrue(page.is_disabled("#traceValue"))
+                page.press("#traceRun", "Enter")
+                page.wait_for_selector("#inventoryTitle:has-text('1 record')")
+                self.assertEqual(rows.count(), 1)
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for value in ("PoolOnly.sys", "CSV row 3", "Scan only", sha256(LIST).hexdigest()):
+                        self.assertIn(value.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                    self.assertNotIn(b"Example.sys", data)
+                rows.first.locator("summary").press("Enter")
+                rows.first.get_by_role("button", name="Open record in case A").press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                for marker in ("PoolOnly.sys", "CSV row 3", "modscan", "stale", sha256(SCAN).hexdigest()):
+                    self.assertIn(marker, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_linux_login_addresses(self):
         from hashlib import sha256
         from tests.test_login_addresses import fixtures, HOST, IP, V6, PLAIN, FAILED

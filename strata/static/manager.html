@@ -166,7 +166,7 @@
           <label><input type="checkbox" id="attachMemory">Add Volatility CSVs from the same host <span>Optional</span></label>
           <div id="memoryOptions" hidden>
             <p>Select Volatility 3 CSVs from the same host. Use linux.pslist.csv for Linux tasks or mac.pslist.csv for macOS processes. Windows exports include processes, DLLs, sessions, handles, services, malfind and network observations. STRATA checks this folder only.</p>
-            <p>For undated kernel modules use windows.modules.csv, linux.lsmod.csv or mac.lsmod.csv.</p>
+            <p>For undated kernel modules use windows.modules.csv, windows.modscan.csv, linux.lsmod.csv or mac.lsmod.csv. Keep each capture in its own case.</p>
             <p>For descriptors use linux.lsof.csv or mac.lsof.csv. Review these alongside windows.handles.csv in Investigation. Inode clocks do not date an open.</p>
             <p>For TCP and UDP sockets use linux.sockstat.csv or mac.netstat.csv. Socket rows alone cannot establish traffic direction.</p>
             <div class="inputRow">

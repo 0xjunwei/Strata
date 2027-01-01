@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, module_review, owner_inventory, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -116,7 +116,7 @@ def _stages(kind, action, data, roles):
 
 
 MEMORY_FILES = ("memory-file", "memory-file-name")
-PATH_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles)}
+CASE_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles, module_review)}
 
 
 def _match(mode, key, row, data):
@@ -611,8 +611,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = linux_audit.query(value)
     elif mode == logon_guids.MODE:
         key = logon_guids.query(value)
-    elif mode in PATH_REVIEWS:
-        key = PATH_REVIEWS[mode].query(value, start, end)
+    elif mode in CASE_REVIEWS:
+        key = CASE_REVIEWS[mode].query(value, start, end)
     elif mode == mac_nodes.MODE:
         key = mac_nodes.query(value, start, end)
     elif mode == linux_inodes.MODE:
@@ -713,7 +713,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 if provenance and (image := review.unique_metadata(provenance[0])):
                     stats["shadow"] = image.get("shadow")
             cases.append(stats)
-            if mode == download_review.MODE or mode in PATH_REVIEWS:
+            if mode == download_review.MODE or mode in CASE_REVIEWS:
                 continue
 
             unified_sizes = {}
@@ -944,10 +944,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 if stopped():
                     raise jobs.Cancelled from None
                 raise
-    if mode in PATH_REVIEWS:
-        results = PATH_REVIEWS[mode].compare(paths, cases, key, progress, stopped, _record, LIMIT, MAX_BYTES)
+    if mode in CASE_REVIEWS:
+        results = CASE_REVIEWS[mode].compare(paths, cases, key, progress, stopped, _record, LIMIT, MAX_BYTES)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
-            raise ValueError("Over 12 MiB. Select fewer cases or one exact path.")
+            raise ValueError("Over 12 MiB. Narrow the filter or select fewer cases.")
     if mode == download_review.MODE:
         results = download_review.compare(paths, cases, key, first, last, progress, stopped, _record, LIMIT, MAX_BYTES)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
@@ -956,7 +956,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise jobs.Cancelled
     if stamps != combined._stamps(paths):
         raise ValueError("A selected case changed during review. Run the investigation again.")
-    if mode != owner_inventory.MODE and mode not in PATH_REVIEWS:
+    if mode != owner_inventory.MODE and mode not in CASE_REVIEWS:
         results.sort(key=lambda r: (r["time"] is None, instants.key(r["time"]), r["case_index"], r["id"]))
     _process_views(results)
     stages, limits = [], LIMITS
@@ -974,7 +974,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                    "or sockets. Inode times and granted rights cannot establish an open, read or write time. "
                    "Check capture, process lifetime and filesystem separately. PIDs and descriptors can be reused.")
     if mode in ("memory", "memory-kernel"):
-        limits += (" Kernel module lists are undated snapshots. Clear UTC bounds to include them. "
+        limits += (" Kernel module lists and scans are undated. Scan hits can be stale. Clear UTC bounds to include them. "
                    "Verify symbols and the capture before comparing names. A list entry cannot establish execution or integrity.")
     if mode in FILE_TYPES:
         stages = list(STAGES)
@@ -1030,8 +1030,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Select fewer cases or use the timeline.")
         limits = comparison.CONTEXT
-    if mode in PATH_REVIEWS:
-        limits = PATH_REVIEWS[mode].CONTEXT
+    if mode in CASE_REVIEWS:
+        limits = CASE_REVIEWS[mode].CONTEXT
     if mode == download_review.MODE:
         limits = download_review.CONTEXT
     if mode == quarantine_attr.MODE:

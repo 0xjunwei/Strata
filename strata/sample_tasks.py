@@ -34,6 +34,12 @@ MODULES = {
 }
 
 
+WINDOWS_SCAN = (
+    b"TreeDepth,Offset,Base,Size,Name,Path,File output\r\n"
+    b"0,0xabc,0xFFFFABCD12345678,0x2000,Example.sys,OMIT_PATH,OMIT_DUMP\r\n"
+    b"0,0xdef,0xffffabcd1234a000,0x4000,PoolOnly.sys,OMIT_PATH,OMIT_DUMP\r\n")
+
+
 def modules(root):
     for name, raw in MODULES.items():
         folder = root / (name.split(".")[0] + "-modules")

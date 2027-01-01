@@ -624,6 +624,15 @@ def _task_exports(root):
     check(len(modules) == 3 and all(m["time"] is None for m in modules)
           and {m["details"]["Platform"] for m in modules} == {"Windows", "Linux", "macOS"},
           "Kernel module lists from three platforms")
+    pair = root / "module-exports"
+    pair.mkdir()
+    (pair / "windows.modules.csv").write_bytes(sample_tasks.MODULES["windows.modules.Modules.csv"])
+    (pair / "windows.modscan.csv").write_bytes(sample_tasks.WINDOWS_SCAN)
+    dest = pair.with_suffix(".sqlite")
+    case.build(pair, dest)
+    pool, = investigation.scan([dest], "windows-modules", ":review")["records"]
+    check(pool["details"]["Comparison"] == "Scan only" and pool["locator"] == "CSV row 3"
+          and pool["details"]["CSV method"] == "modscan", "Windows kernel module scan review")
     for name, data in sample_tasks.SOCKETS.items():
         folder = root / (name.split(".")[0] + "-sockets")
         folder.mkdir()

@@ -236,7 +236,7 @@ def identify(p):
         return PCA
     if prefetch.supported(name):
         return PREFETCH
-    if name.endswith(".csv") and memory.supported(name):
+    if name.endswith(".csv") and memory.supported(p.name):
         return MEMORY
     if name.endswith(".evtx"):
         return EVENTS
