@@ -452,7 +452,8 @@ function investigationPanel(cases){
       result.mode==="unix-uid"?[...Object.entries(r.matches).map(([role,value])=>role+" "+value),
         d.User && d.User!==r.path && "User · "+d.User,d.Terminal,d["Remote host"]]:
       ["linux","macos","ext4","apfs"].includes(result.mode)?
-      [d.Inode && "Inode "+d.Inode,d["Clock field"]==="date_added" && "Parent inode "+d["Parent inode"],
+      [d["Target status"]==="Inode unavailable" && "Inode unavailable",
+        d.Inode && "Inode "+d.Inode,d["Clock field"]==="date_added" && "Parent inode "+d["Parent inode"],
         d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
         d.Terminal,d["Remote host"],d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
       [r.stages.join(" · "),fields,...(packet?packetLabels(d):[]),packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,

@@ -420,6 +420,7 @@ function journalContext(data){
 }
 function apfsEntryContext(data){
   const items=[];
+  if(data["Target status"]==="Inode unavailable") items.push("Inode unavailable");
   if(data["Parent inode"]!=null) items.push("Parent inode "+esc(data["Parent inode"]));
   if(data["Time status"]) items.push(esc(data["Time status"]));
   return items;
@@ -1189,9 +1190,11 @@ function evidenceDetails(container, row, data, caseLabel) {
   }
   if(row.kind==="macOS APFS metadata" && row.action==="APFS directory entry added"){
     hint="This clock belongs to one name in its parent directory. It cannot prove file creation, a move or execution. Offsets and the source hash refer to the shared APFS container.";
+    if(data["Target status"]==="Inode unavailable")
+      hint="STRATA could not resolve the file ID in this volume. The record alone cannot establish that the target was present or deleted. "+hint;
     special.push(["Directory entry clock",["Time status","Recorded timestamp","Time basis","Precision","Clock field",
                   "Directory time (raw)","Unix seconds","Nanoseconds"]],
-                 ["Directory record",["Parent inode","Inode","Directory entry offset","Clock byte offset",
+                 ["Directory record",["Target status","Referenced file ID","Parent inode","Inode","Directory entry offset","Clock byte offset",
                   "Filesystem UUID","Container UUID","Checkpoint XID","Volume XID"]]);
   }
   if(row.kind==="Cloud transfers"){

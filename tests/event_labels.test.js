@@ -267,6 +267,10 @@ test("APFS directory clocks distinguish parents and keep case text inert", () =>
   const items=page.apfsEntryContext({"Parent inode":"1152921504606846975","Time status":"<synthetic>"});
   assert.equal(items.join(" · "),"Parent inode 1152921504606846975 · &lt;synthetic&gt;");
   assert.equal(page.apfsEntryContext({}).length,0);
+  assert.equal(page.apfsEntryContext({"Target status":"<text>"}).length,0);
+  assert.equal(page.apfsEntryContext({"Target status":"Inode unavailable","Parent inode":"16",
+    "Referenced file ID":"<unsafe>","Time status":"Zero directory clock"}).join(" · "),
+    "Inode unavailable · Parent inode 16 · Zero directory clock");
   assert.equal(page.evidenceText("macOS APFS metadata","Recorded timestamp","2024-07-03T09:46:40Z<test>"),
                "2024-07-03<wbr>T09:46:40Z&lt;test&gt;");
 });

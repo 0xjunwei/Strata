@@ -14,8 +14,9 @@ from . import unix_artifacts
 
 KIND = unix_artifacts.APFS
 ENTRY = "APFS directory entry added"
-ENTRY_FIELDS = ("Clock field", "Directory time (raw)", "Clock byte offset")
-SCOPE = ("Current allocated APFS names only. Source hash covers the shared container partition. "
+ENTRY_FIELDS = ("Clock field", "Directory time (raw)", "Clock byte offset", "Target status", "Referenced file ID")
+SCOPE = ("Current APFS directory records only. A target inode can be unavailable. "
+         "Source hash covers the shared container partition. "
          "Directory entry clocks describe individual names. They cannot prove file creation, a move or execution. "
          "No snapshots, sealed or encrypted volumes, "
          "firmlink merging, symlink traversal, compressed content or deleted-file recovery. "
@@ -348,28 +349,32 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
     while queue:
         check()
         number, parts, parent, entry, added = queue.popleft()
-        if number not in inodes:
-            if not parts:
-                raise ValueError("Missing APFS root")
-            warn(f"Container byte {entry} · APFS inode unavailable")
-            continue
-        inode, pos = inodes[number]
-        mode = unpack_from("<H", inode, 80)[0]
-        directory = stat.S_ISDIR(mode)
-        if not parts and not directory:
-            raise ValueError("Invalid APFS root")
         path = "/" + "/".join(parts)
         meta = {"Filesystem UUID": volume_uuid, "Container UUID": fs.uuid, "Checkpoint XID": str(fs.xid),
-                "Volume XID": str(_u64(volume, 16)), "Inode": str(number), "Inode byte offset": pos,
-                "Mode": oct(mode), "Directory": directory}
+                "Volume XID": str(_u64(volume, 16))}
+        resolved = number in inodes
+        if resolved:
+            inode, pos = inodes[number]
+            mode = unpack_from("<H", inode, 80)[0]
+            directory = stat.S_ISDIR(mode)
+            if not parts and not directory:
+                raise ValueError("Invalid APFS root")
+            meta.update({"Inode": str(number), "Inode byte offset": pos, "Mode": oct(mode), "Directory": directory})
+        elif not parts:
+            raise ValueError("Missing APFS root")
+        else:
+            # file_id is a reference in the directory value, not a verified inode.
+            meta.update({"Target status": "Inode unavailable", "Referenced file ID": str(number)})
+            warn(f"Container byte {entry} · APFS inode unavailable · directory record only")
         if parts:
             meta.update({"Parent inode": str(parent), "Directory entry offset": entry})
-            # Emit for this path, even if another link shares the same inode.
             when, details = _entry_clock(added, entry)
             loc = f"Parent inode {parent} · directory record · container byte {entry} · date_added +8"
             if when is None:
                 warn(f"{loc} · {details['Time status']} · kept undated")
-            emit(path, ENTRY, loc, {**meta, **details}, identity=str(number), time=when)
+            emit(path, ENTRY, loc, {**meta, **details}, identity=str(number) if resolved else None, time=when)
+        if not resolved:
+            continue
         ownership = _ownership(inode, number, pos, warn)
         for field, base in _CLOCKS:
             when, details = _clock(unpack_from("<q", inode, base)[0], "APFS inode · Unix UTC")
