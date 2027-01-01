@@ -1,4 +1,4 @@
-"""Select a source-scoped, read-only SQLite view for browser history or Linux lastlog2.
+"""Select a source-scoped, read-only SQLite view for history, lastlog2 or Launch Services.
 
 Only private, inert copies are passed to the page readers. Copied sidecars
 never receive a SQLite-recognized companion name. The main database and the
@@ -11,9 +11,11 @@ import json
 import os
 from typing import Callable
 
-from . import downloads, history_journal, history_wal, visits
+from . import downloads, history_journal, history_wal, quarantine, visits
 
 NAMES = ("history-wal", "history-journal")
+QUARANTINE = quarantine.NAME.casefold()
+QUARANTINE_NAMES = tuple(name.casefold() for name in quarantine.SIDECARS)
 SAFARI_NAMES = ("history.db-wal", "history.db-journal")
 LASTLOG2_NAMES = ("lastlog2.db-wal", "lastlog2.db-journal")
 LIMIT = 512 * 1024 * 1024
@@ -74,6 +76,10 @@ def _check_database(snapshot, check, allowed):
             from .unix_artifacts import lastlog2_schema
             lastlog2_schema(db)
             yield {"lastlog2"}
+            return
+        if allowed == QUARANTINE_NAMES:
+            quarantine.schema(db)
+            yield {"LSQuarantineEvent"}
             return
         if allowed == SAFARI_NAMES:
             from .unix_artifacts import safari_schema
@@ -164,6 +170,7 @@ def prepare(main, inputs, mode, check, *, allowed=NAMES):
         return baseline(f"{names} present. Main database only selected. Sidecars were not read.", skipped=True)
     if (not inputs.unique or len({s["name"].casefold() for s in sidecars}) != len(sidecars)
             or any(s["name"].casefold() not in allowed for s in sidecars)
+            or (allowed == QUARANTINE_NAMES and any(s["name"] not in quarantine.SIDECARS for s in sidecars))
             or (allowed == LASTLOG2_NAMES and any(s["name"] not in allowed for s in sidecars))):
         return baseline(f"{names} present. Ambiguous names or unresolved parent. No pairing.", skipped=True)
     if main.size > LIMIT:
@@ -235,7 +242,7 @@ def prepare(main, inputs, mode, check, *, allowed=NAMES):
     fields.update({"History view": LABELS[state], "History view SHA-256": selected.sha256,
                    "History sidecar": item["name"], "History sidecar SHA-256": item["sha256"],
                    "History caution": reason})
-    if allowed in (SAFARI_NAMES, LASTLOG2_NAMES):
+    if allowed in (SAFARI_NAMES, LASTLOG2_NAMES, QUARANTINE_NAMES):
         fields["Database view"] = LABELS[state]
         if item.get("reference"):
             fields["History sidecar reference"] = item["reference"]
@@ -258,17 +265,24 @@ def compare(db, sid, first, view, visit_reader, incomplete, check, *, allowed=NA
     if allowed == LASTLOG2_NAMES:
         return _compare_accounts(db, sid, first, view, check)
     safari = allowed == SAFARI_NAMES
+    launch_services = allowed == QUARANTINE_NAMES
 
     def stop(message):
         raise ValueError("Cannot establish a complete baseline")
 
     def number(locator):
+        if launch_services:
+            return int(locator.rsplit(" ", 1)[1])
         if safari:
             # The joined history item can change without changing the visit ID.
             return int(locator.split("=", 1)[1].split(" ", 1)[0])
         return int(locator.rsplit("=", 1)[1])
 
     def baseline(conn, warn, check):
+        if launch_services:
+            from .unix_artifacts import _events
+            yield from _events(conn, warn, check)
+            return
         if safari:
             from .unix_artifacts import _safari_rows
             yield from _safari_rows(conn, warn, check)
@@ -301,12 +315,12 @@ def compare(db, sid, first, view, visit_reader, incomplete, check, *, allowed=NA
                 else:
                     prior_path, _, _, meta, prior_time = old
                     keys = (current.keys() - view.fields.keys()) | meta.keys()
-                    if safari:
+                    if safari or launch_services:
                         keys -= {"Database view", *(provenance or {})}
                         if locator != old[2]:
                             current["Main History locator"] = old[2]
                     changes = sorted(k for k in keys if k not in current or k not in meta or current[k] != meta[k])
-                    if not visit_reader and not safari and prior_path != path:
+                    if not (visit_reader or safari or launch_services) and prior_path != path:
                         changes.append("Recorded path")
                     if time != prior_time:
                         changes.append("Event time (UTC)")

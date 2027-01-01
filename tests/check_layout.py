@@ -6085,7 +6085,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#traceRun", "Enter")
                 hit = page.locator("#traceRows article")
                 hit.locator("summary").press("Enter")
-                for label in ("Review.Example", "Origin URL host", "Data URL host", "Source SHA-256",
+                for label in ("Review.Example", "Origin URL host", "Data URL host", "Main database SHA-256",
                               "Source computer unrecorded", "Main database only"):
                     self.assertIn(label, hit.inner_text())
                 self.assertNotIn("OMIT_", hit.inner_text())
@@ -6213,6 +6213,20 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
                 self.assertEqual(remote, [])
 
+    def test_quarantine_history_recovery(self):
+        from strata import quarantine, sample_apfs, sample_unix
+
+        root = self.case_file.parent
+        main, wal = sample_unix.quarantine_wal(root / "generated")
+        folder = root / "launch-services"
+        sample_unix.put(folder, quarantine.NAME, main)
+        sample_unix.put(folder, quarantine.SIDECARS[0], wal)
+        image = root / "quarantine.raw"
+        image.write_bytes(sample_apfs.image(directory="Library/Preferences", name=quarantine.NAME, payload=main,
+                                           sidecar=(quarantine.SIDECARS[0], wal)))
+        self.check_sqlite_recovery(folder, image, quarantine.KIND, quarantine.SIDECARS[0], "Launch Services events",
+                                   ("LSQuarantineEvent · rowid -4", "changed.example", "Launch Services database"))
+
     def test_safari_history_recovery(self):
         from strata import sample_apfs, sample_unix
 
@@ -6287,6 +6301,9 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.get_attribute("#timeline", "aria-current"), "page")
                 self.assertEqual(page.evaluate("document.activeElement.id"), "removeLogScope")
                 self.assertIn(scope, page.inner_text("#sourceScopeProvider"))
+                if family == "macOS quarantine":
+                    self.assertIn("Quarantine timeline", inventory.text_content())
+                    self.assertIn("IDs can be reused", page.inner_text("#historyCompare"))
                 if family == "Linux lastlog2":
                     self.assertIn("Account timeline", inventory.text_content())
                     self.assertIn("exact account names", page.inner_text("#historyCompare"))

@@ -370,6 +370,9 @@ test("Quarantine labels escape both host roles and distinguish legacy records", 
   assert.match(html,/Data host · a&amp;b/);
   assert.doesNotMatch(html,/<bad>|not indexed/);
   assert.match(row({}),/URL roles not indexed/);
+  const wal=row({"History view":"Committed WAL", "History comparison":"<changed>"});
+  assert.match(wal,/Committed WAL · &lt;changed&gt;/);
+  assert.doesNotMatch(wal,/Main database only|<changed>/);
   assert.match(page.browserExportWarning({kind:"macOS quarantine"}),/sensitive/);
 });
 

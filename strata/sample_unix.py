@@ -122,6 +122,32 @@ def safari(path):
             """)
 
 
+def quarantine_wal(root):
+    """Capture a changed row, a new event and an unchanged row before checkpoint."""
+    root.mkdir(parents=True, exist_ok=True)
+    database = root / "launch.sqlite"
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            PRAGMA page_size=512;
+            CREATE TABLE LSQuarantineEvent(LSQuarantineTimeStamp REAL, LSQuarantineEventIdentifier TEXT,
+                LSQuarantineAgentBundleIdentifier TEXT, LSQuarantineOriginURLString TEXT,
+                LSQuarantineDataURLString TEXT);
+            INSERT INTO LSQuarantineEvent(rowid, LSQuarantineTimeStamp, LSQuarantineOriginURLString)
+                VALUES(-4, -0.125, 'https://before.example/OMIT_TOKEN'), (8, 12, NULL);
+            PRAGMA journal_mode=WAL;
+            PRAGMA wal_autocheckpoint=0;
+            BEGIN;
+            UPDATE LSQuarantineEvent SET LSQuarantineOriginURLString='https://changed.example/OMIT_TOKEN'
+                WHERE rowid=-4;
+            INSERT INTO LSQuarantineEvent(rowid,LSQuarantineTimeStamp,LSQuarantineEventIdentifier,
+                LSQuarantineAgentBundleIdentifier,LSQuarantineDataURLString) VALUES
+                (9007199254740993, 757382400.125, 'ab000001-3333-4000-8000-000000000001',
+                 'org.example.sample', 'https://OMIT_USER@wal.example/OMIT_TOKEN?OMIT_QUERY');
+            COMMIT;
+        """)
+        return database.read_bytes(), database.with_suffix(".sqlite-wal").read_bytes()
+
+
 def safari_wal(root):
     """Capture the main and committed WAL before the last connection checkpoints them."""
     database = root / "synthetic.sqlite"

@@ -131,7 +131,7 @@ def identify(parts):
         return INSTALL
     if tuple(parts[-4:]) == ("Library", "Application Support", "com.apple.TCC", "TCC.db"):
         return PRIVACY
-    if name == "com.apple.LaunchServices.QuarantineEventsV2":
+    if name == quarantine_events.NAME:
         return QUARANTINE
     if tuple(parts[-2:]) == ("Safari", "Downloads.plist"):
         return DOWNLOADS

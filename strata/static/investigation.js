@@ -682,7 +682,9 @@ function investigationPanel(cases,openRecord){
           d["Download time status"] || (d["NTFS stream bytes"]!=null?"NTFS · "+d["NTFS stream bytes"]+" bytes":"");
       }
       const quarantine=result.mode==="macos-quarantine";
-      if(quarantine) notes[1]=d["Quarantine rowid"]?"Row "+d["Quarantine rowid"]:"Inode "+d.Inode;
+      if(quarantine) notes[1]=d["Quarantine rowid"]?
+        ["Row "+d["Quarantine rowid"],d["History view"] || d["Database view"],d["History comparison"]].filter(Boolean).join(" · "):
+        "Inode "+d.Inode;
       if(crash || wer) notes[2]=r.time?r.time.slice(11,-1):d["Time basis"];
       if(quarantine) notes[2]=r.time?r.time.slice(11,d.Precision==="seconds"?19:-1):d["Time status"];
       if(quarantine && d["Related quarantine UUID"]){
@@ -845,7 +847,7 @@ function investigationPanel(cases,openRecord){
       r.kind==="Hosts file mappings"?mappingLabels(d):
       r.kind==="macOS network interfaces"?interfaceLabels(d):
       r.kind==="macOS privacy settings"?privacyLabels(d):
-      r.kind==="macOS quarantine"?[...quarantineLabels(d),"Main database only"]:
+      r.kind==="macOS quarantine"?quarantineLabels(d):
       r.kind==="macOS FSEvents"?[...fsEventLabels(d),d.Flags]:
       r.kind==="macOS Safari downloads"?safariDownloadLabels(d):
       r.kind==="macOS Safari history"?

@@ -24,8 +24,8 @@ _LIMITS = {
                              "Scheduled expiry cannot establish a disconnect.",
     "Windows shutdown clock": "One stored SYSTEM value. Verify the hive view and computer independently. "
                               "The clock cannot establish a clean shutdown or identify the next boot.",
-    "macOS quarantine": "Launch Services main database only. Verify file receipt, network activity and execution "
-                        "independently. Origin and data hosts can differ.",
+    "macOS quarantine": "Check the selected Launch Services view and sidecar pairing. Verify file receipt, "
+                        "network activity and execution independently. Origin and data hosts can differ.",
     "Linux native journal": "Entry realtime is the reception clock. Verify the boot and clock independently. "
                             "Compressed fields are omitted and journal seals are not checked.",
     "Linux Audit authentication": "Session IDs can recur across boots and hosts. Verify the node, clock and account. "
@@ -75,7 +75,7 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
-    if kind in ("macOS Safari history", "Linux lastlog2"):
+    if kind in ("macOS Safari history", "Linux lastlog2", "macOS quarantine"):
         return "Main database SHA-256"
     if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles", "Windows DHCP settings", "Windows shutdown clock", "Windows timezone settings"):
         return "Main hive SHA-256"
@@ -444,7 +444,8 @@ def history_citation(kind, details):
     """Project only the reconstruction fields into bounded samples and path exports."""
     safari = kind == "macOS Safari history"
     accounts = kind == "Linux lastlog2"
-    if not isinstance(details, dict) or not (accounts or safari or kind in ("Browser downloads", "Browser visits")):
+    launch_services = kind == "macOS quarantine"
+    if not isinstance(details, dict) or not (accounts or safari or launch_services or kind in ("Browser downloads", "Browser visits")):
         return {}
     view = details.get("History view")
     if view not in ("Committed WAL", "Rollback candidate"):
@@ -454,13 +455,22 @@ def history_citation(kind, details):
     if comparison in ("View only", "Changed from main", "Same as main"):
         citation["History comparison"] = comparison
     sidecar = details.get("History sidecar")
+    if safari or launch_services:
+        reference = details.get("History sidecar reference")
+        if isinstance(reference, str) and re.fullmatch(r"APFS inode [0-9]{1,20} · directory record · container byte [0-9]{1,20}", reference):
+            citation["History sidecar reference"] = reference
     if safari:
-        for key, pattern in (("History sidecar reference", r"APFS inode [0-9]{1,20} · directory record · container byte [0-9]{1,20}"),
-                             ("Main History locator", r"history_visits\.id=-?[0-9]{1,19}( · history_items\.id=-?[0-9]{1,19})?")):
-            value = details.get(key)
-            if isinstance(value, str) and re.fullmatch(pattern, value):
-                citation[key] = value
+        locator = details.get("Main History locator")
+        if isinstance(locator, str) and re.fullmatch(r"history_visits\.id=-?[0-9]{1,19}( · history_items\.id=-?[0-9]{1,19})?", locator):
+            citation["Main History locator"] = locator
     names = ("history.db-wal", "history.db-journal") if safari else ("history-wal", "history-journal")
+    if launch_services:
+        from .quarantine import COMPARABLE, SIDECARS
+        names = tuple(n.casefold() for n in SIDECARS)
+        changed = details.get("Changed History fields")
+        if (isinstance(changed, list) and 1 <= len(changed) <= len(COMPARABLE)
+                and all(k in COMPARABLE for k in changed)):
+            citation["Changed History fields"] = changed
     if accounts:
         names = ("lastlog2.db-wal", "lastlog2.db-journal")
         reference = details.get("History sidecar reference")
