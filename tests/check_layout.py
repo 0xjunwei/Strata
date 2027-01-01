@@ -2191,6 +2191,71 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertEqual((parts[0]["header_offset"], parts[2]["page_count"]), ("152", "2"))
                     self.assertIn(sha256(raw).hexdigest(), payload)
 
+    def test_minidump_process_starts(self):
+        from hashlib import sha256
+        from strata import memory, sample_tasks
+
+        root = self.case_file.parent
+        folder = root / "process-exports"
+        folder.mkdir()
+        (folder / "pslist.csv").write_bytes(memory.sample())
+        (folder / "psscan.csv").write_bytes(memory.sample().replace(b"09:10:00", b"10:10:00"))
+        peer = root / "process.sqlite"
+        case.build(folder, peer)
+        for width in (320, 1366):
+            raw = sample_tasks.process_dump(wide=width == 1366)
+            source = root / f"process{width}.dmp"
+            source.write_bytes(raw)
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 910})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base)
+                self.enter_memory_path(page, source)
+                page.press("#inspect", "Enter")
+                page.wait_for_selector("#capturePanel")
+                self.assertIn("PID 1044", page.inner_text("#captureHelp"))
+                self.assertIn("2026-03-12T09:10:00Z", page.inner_text("#captureHelp"))
+                page.fill("#name", f"Starts {width}")
+                page.press("#create", "Enter")
+                page.wait_for_selector("#view")
+                page.press("#view", "Enter")
+                self.navigate(page, "coverage")
+                panel = page.get_by_role("region", name="Minidump process")
+                if not panel.is_visible():
+                    page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                panel.locator("summary").press("Enter")
+                for text in ("1044", "Creation offset 396", "Unix seconds 1773306600", "User CPU 24 s"):
+                    self.assertIn(text, panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                panel.locator("button").press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "windows-dump-process")
+                self.assertEqual(page.input_value("#traceValue"), "1044")
+                self.assertEqual(page.evaluate("document.activeElement.id"), "traceValue")
+                page.fill("#combinedPath", str(peer))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                for term in ("Mixed readings", "Same second", "Different second", "example.exe"):
+                    self.assertIn(term, page.inner_text("#traceRows"))
+                rows.first.locator("summary").press("Enter")
+                for term in ("PID byte 392", "Map SHA-256", "B R1", "B R2", sha256(raw).hexdigest()):
+                    self.assertIn(term, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for term in ("Mixed readings", "Different second", "1773306600", sha256(raw).hexdigest()):
+                        self.assertIn(term.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                rows.nth(1).locator("summary").press("Enter")
+                rows.nth(1).get_by_role("button", name="Open record in case B").press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("example.exe", page.inner_text("#record"))
+
     def test_minidump_exception_location(self):
         from hashlib import sha256
         from strata import sample_tasks

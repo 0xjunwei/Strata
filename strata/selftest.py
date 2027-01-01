@@ -843,6 +843,18 @@ def _task_exports(root):
     span = investigation.scan([root / "list.sqlite", dest], "memory-ranges", "virtual 0x3fff 8")
     check(span["common_bytes"] == "6" and [r["parts"][1]["file_offset"] for r in span["records"]] == ["208", "269"]
           and "OMIT_" not in json.dumps(span), "Cross-case address coverage and separate file offsets")
+    from . import memory
+    process_dump, process_db = root / "process.dmp", root / "process-dump.sqlite"
+    process_dump.write_bytes(sample_tasks.process_dump())
+    case.build(process_dump, process_db, fmt="memory")
+    folder = root / "process-rows"
+    folder.mkdir()
+    (folder / "pslist.csv").write_bytes(memory.sample())
+    rows_db = root / "process-rows.sqlite"
+    case.build(folder, rows_db)
+    dump, process = investigation.scan([process_db, rows_db], "windows-dump-process", "1044")["records"]
+    check(dump["comparison"] == "Same second" and process["details"]["Same second"] == "A S1"
+          and dump["details"]["Creation offset"] == "396", "Minidump and CSV process start citations")
     source = root / "complete.dmp"
     from struct import pack_into
     from . import sample_evtx

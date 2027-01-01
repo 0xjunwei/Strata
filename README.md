@@ -884,7 +884,7 @@ Select **New case → Memory capture** and inspect the file. Choose Windows for 
 
 | Input | Address meaning and coverage |
 | --- | --- |
-| Windows [minidump](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_header) | Little-endian MDMP, format version 42899. Maps virtual ranges from exactly one [MemoryListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_list) or [Memory64ListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory64_list). Optional reported system details. No payload scan. |
+| Windows [minidump](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_header) | Little-endian MDMP, format version 42899. Maps virtual ranges from exactly one [MemoryListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_list) or [Memory64ListStream](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory64_list). Optional numeric system, exception and process fields. No payload scan. |
 | Windows [complete memory dump](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/complete-memory-dump) | Conventional x64 type 1 layout. Maps physical page runs to file offsets. No page content scan. |
 | Windows x64 bitmap dump | Type 5 or 6 with a supported summary header. Maps set and clear page runs and preserves the starting bitmap byte and bit. |
 | [Linux LiME v1](https://github.com/504ensicsLabs/LiME/blob/master/src/lime.h) | Little-endian, 32-byte headers with zero reserved bytes. The recorded range includes the final physical byte. Ranges must be ordered and disjoint. Gaps are left unknown. |
@@ -914,7 +914,23 @@ If exactly one [SystemInfoStream](https://learn.microsoft.com/en-us/windows/win3
 
 An absent, short or duplicate system stream leaves the reported system unresolved. A structurally valid memory map remains usable. Older indexes show that system information was not indexed. Import the original into a new case to inspect it. The JSON coverage and full CSV map’s `coverage_json` preserve the stream status and available fields. Selected range CSVs include `system_info_json` for new minidump indexes. The reader skips CPU details, service pack strings and nested references.
 
-The reader hashes the entire file and indexes the map without scanning minidump contents for firewall rows, strings or process data. The header field shared by TimeDateStamp and Reserved stays raw. The map contributes no timeline records or findings. Verify the originating system, capture clock and process independently.
+The reader hashes the entire file and indexes the map without scanning memory payloads for firewall rows, strings or process data. The header field shared by TimeDateStamp and Reserved stays raw. The map contributes no timeline records or findings. Verify the originating system, capture clock and process independently.
+
+### Compare a Windows minidump with process CSVs
+
+A Windows minidump may record a process start even when the executable name is unavailable. In a **new Windows memory case**, open **Evidence coverage → Memory observations → Minidump process**. Expand **Process clock and source** to verify the directory entry, stream and field offsets. The map creates no timeline event. Older cases retain their original coverage.
+
+1. Choose **Prepare process comparison**. STRATA fills in the PID under **Combined timeline → Investigation → Windows · minidump process starts**. Add cases containing Windows Volatility 3 `pslist`, `pstree` or `psscan` CSVs. You can also use CSVs already attached to the case.
+2. Choose **Compare starts**. The review compares each indexed minidump with Windows CSV rows for its nonzero PID. Clear the PID to review all selected minidumps. The review includes unresolved times and has no UTC range filter.
+3. Expand a row to see the source hash, locator and opposite citations. **A S1** means source 1 in case A. **B R2** means record 2 in case B. Use **Open record** on a CSV row to inspect or save a finding. CSV and JSON exports preserve both sources and their clock precision.
+
+**Same second** means the UTC second agrees, including when the CSV has a fractional time. **Different second** can indicate PID reuse, clock disagreement or unrelated hosts. **Mixed readings** means the comparisons differ across the listed citations. Missing clocks and inconsistent lifetimes stay **Unresolved**. Verify host, boot and capture origin separately. PIDs can recur, scans can return stale records and even matching starts cannot establish identity.
+
+```sh
+python -m strata trace ./dump.sqlite ./processes.sqlite --mode windows-dump-process --value 1044 --format csv
+```
+
+STRATA reads the 24-byte prefix of a single [MINIDUMP_MISC_INFO](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_misc_info) stream when its declared size agrees with the directory. The `Flags1` bits independently govern PID and process times. Creation is an unsigned count of Unix seconds. A zero clock stays unresolved. User and kernel CPU counters are durations. Extension data is skipped. Duplicate, short or inconsistent streams leave the process unresolved. Review the JSON coverage or full map CSV’s `coverage_json` for the stored fields. Range and stream CSVs include `misc_info_json` when indexed.
 
 ### Locate a Windows minidump exception
 

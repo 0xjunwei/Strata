@@ -1842,6 +1842,49 @@ function minidumpSystem(report){
     line("Architecture code "+field(info.architecture_code),"Processors "+field(info.processors),
       "Product type "+field(info.product_type),"Platform ID "+field(info.platform_id))+locator);
 }
+function minidumpProcess(report){
+  const info=report?.MiscInfoStream;
+  if(!info || !report.Layout?.startsWith("Minidump · ")) return "";
+  const field=(name,value)=>'<div><dt>'+name+'</dt><dd>'+esc(String(value))+'</dd></div>';
+  const line=(...items)=>'<code>'+items.filter(Boolean).map(text=>'<span>'+esc(text)+'</span>').join("")+'</code>';
+  const loc=info.count===1?line("Entry "+info.directory_index+" at offset "+info.directory_offset,
+    "Stream offset "+info.stream_offset,info.stream_bytes+" bytes",info.size!=null && "SizeOfInfo "+info.size):"";
+  if(info.status!=="Recorded"){
+    const reason=info.status==="Multiple streams"?info.count+" streams. No process selected":info.status;
+    return '<p class="dumpExceptionNote"><strong class="warning">MiscInfoStream · '+esc(reason)+'</strong>'+loc+'</p>';
+  }
+  const usable=Number.isInteger(info.pid) && info.pid>0 && info.pid<2**32;
+  const start=info.creation_utc?.replace("T"," ").replace("Z","") || (info.creation_seconds===0?"Zero clock":"Flag clear");
+  return '<section class="dumpException dumpProcess" aria-label="Minidump process">'+
+    '<h4>Minidump process</h4><dl>'+field("PID",usable?info.pid:info.pid===0?"0 · Unresolved":"Flag clear")+
+    field("Creation (UTC)",start)+'</dl>'+
+    '<details><summary>Process clock and source</summary>'+loc+
+    line("Flags1 "+info.flags,info.pid!=null && "PID offset "+info.pid_offset)+
+    (info.creation_seconds!=null?line("Unix seconds "+info.creation_seconds,"Creation offset "+info.creation_offset)+
+      line("User CPU "+info.user_seconds+" s","Kernel CPU "+info.kernel_seconds+" s"):"")+
+    '<p>The clock has whole-second precision. CPU counters are durations. PIDs can recur across boots and hosts.</p></details>'+
+    (usable?'<button type="button" data-dump-pid="'+info.pid+'">Prepare process comparison</button>'+
+      '<p role="status">Add cases with Windows process CSVs in Combined timeline.</p>':"")+'</section>';
+}
+
+$("families").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-dump-pid]");
+  if(!button) return;
+  if($("traceRun").disabled){
+    button.nextElementSibling.textContent="Finish the current investigation before preparing a comparison.";
+    return;
+  }
+  $("combined").click();
+  $("combinedControls").open=true;
+  $("investigation").querySelector("details").open=true;
+  const mode=$("traceMode"), value=$("traceValue");
+  mode.value="windows-dump-process";
+  mode.dispatchEvent(new Event("change",{bubbles:true}));
+  value.value=button.dataset.dumpPid;
+  value.focus();
+  value.scrollIntoView({block:"center"});
+});
+
 function minidumpException(report){
   if(!report?.Layout?.startsWith("Minidump · ")) return "";
   const info=report.ExceptionStream;
@@ -1904,7 +1947,7 @@ function coverageSource(s){
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
     const report=gzip?'<p class="clockBasis">Size and SHA-256 cover the gzip file. Byte offsets refer to the decoded log.</p>':
-      s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream" && k!=="ExceptionStream" && k!=="Windows dump header").map(([label,value])=>
+      s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream" && k!=="ExceptionStream" && k!=="MiscInfoStream" && k!=="Windows dump header").map(([label,value])=>
       '<code>'+esc(label)+' · '+coverageValue(value)+'</code>').join(""):sourceClockCoverage(s);
     return '<div class="'+sourceClass+'"><span><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
       ' bytes</span><code>SHA-256 '+coverageValue(s.sha256 || "Unavailable")+'</code>'+
@@ -1912,7 +1955,7 @@ function coverageSource(s){
       (s.memory_map_error?'<p class="warning mapError" role="alert">Memory map unavailable. The saved index or report '+
         'failed validation. Check the original capture and case before relying on addresses. '+
         'Reimport into a separate case to rebuild the map.</p>':"")+
-      memoryCSVReport(s)+(map?dumpHeader(s.memory_run)+minidumpSystem(s.memory_run)+minidumpException(s.memory_run)+
+      memoryCSVReport(s)+(map?dumpHeader(s.memory_run)+minidumpSystem(s.memory_run)+minidumpProcess(s.memory_run)+minidumpException(s.memory_run)+
         memoryMapControls(s.memory_run)+
         '<div class="mapMetrics">'+report+'</div>':report)+
       (s.memory_csv?"":sourceReview(s))+

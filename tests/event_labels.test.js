@@ -18,6 +18,17 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("Minidump process flags keep zero and absent clocks out of the PID pivot", () => {
+  const render=MiscInfoStream=>page.minidumpProcess({Layout:"Minidump · MemoryListStream",MiscInfoStream});
+  assert.equal(render(undefined),"");
+  assert.match(render({status:"Size mismatch",count:1}),/Size mismatch/);
+  assert.doesNotMatch(render({status:"Recorded",pid:0}),/data-dump-pid/);
+  const html=render({status:"Recorded",pid:26,creation_seconds:0,stream_offset:"<bad>",count:1});
+  assert.match(html,/Zero clock/);
+  assert.match(html,/data-dump-pid="26"/);
+  assert.doesNotMatch(html,/<bad>|1970/);
+});
+
 test("WhereFroms labels keep position, escape text and omit other attribute data", () => {
   const labels = page.whereFromsLabels({"Item 1 status":"Empty", "Item 2 host":"<img>",
     "Quarantine locator":"OMIT_LOCATOR", "URL":"https://example.org/OMIT_PATH"});
@@ -160,7 +171,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 60);
+  assert.equal(entries.length, 61);
+  assert.deepEqual(find("pslist minidump"), ["windows-dump-process"]);
   assert.deepEqual(find("modscan"), ["windows-modules"]);
   assert.deepEqual(find("ndjson boot"), ["macos-unified"]);
   assert.deepEqual(find("bugcheck 41"), ["windows-stop-codes"]);
@@ -182,7 +194,7 @@ test("Review discovery searches only grouped catalog metadata and retains filter
   assert.deepEqual(find("  sha-256  FILE  "), ["sha256"]);
   assert.deepEqual(find("safari downloads"), ["macos"]);
   assert.deepEqual(find("memory Mach-O"), ["memory-captures"]);
-  assert.deepEqual(find("minidump"), ["memory-captures"]);
+  assert.deepEqual(find("minidump"), ["windows-dump-process", "memory-captures"]);
   assert.deepEqual(find("cron spool"), ["linux-cron"]);
   assert.deepEqual(find("Linux core"), ["linux-coredumps"]);
   assert.deepEqual(find("WER windows"), ["wer"]);

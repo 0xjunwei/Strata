@@ -1345,7 +1345,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                                              "Declared ranges cannot establish full RAM coverage."}
                         elif isinstance(layout, memory_layout.Minidump):
                             info = {"Platform selected": "Windows", "Mode": "Minidump · metadata only",
-                                    "Scope": "Memory list and optional numeric system fields. No payload scan or "
+                                    "Scope": "Memory list and optional system, exception and process fields. No payload scan or "
                                              "timeline events. Verify host, OS and process separately."}
                         else:
                             info = {"Platform selected": raw_memory.PLATFORMS[system],

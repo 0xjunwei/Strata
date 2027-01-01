@@ -450,6 +450,7 @@ function memoryRangeCSV(data){
   if(data.coverage["Mach-O command index SHA-256"]) common.command_index_sha256=data.coverage["Mach-O command index SHA-256"];
   if(data.coverage["Minidump directory SHA-256"]) common.directory_sha256=data.coverage["Minidump directory SHA-256"];
   if(data.coverage.SystemInfoStream) common.system_info_json=JSON.stringify(data.coverage.SystemInfoStream);
+  if(data.coverage.MiscInfoStream) common.misc_info_json=JSON.stringify(data.coverage.MiscInfoStream);
   if(data.coverage.ExceptionStream) common.exception_json=JSON.stringify(data.coverage.ExceptionStream);
   const lines=[Object.keys({...common,part_number:1,...data.parts[0]}).join(",")];
   for(const [i,part] of data.parts.entries()) lines.push(Object.values({...common,part_number:i+1,...part}).map(localCSVCell).join(","));
