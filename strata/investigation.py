@@ -217,7 +217,7 @@ def _match(mode, key, row, data):
         return {data["Setting"]: path} if not key or key == path else {}
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
-    host_search = kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.DOWNLOADS, case.unix_artifacts.LASTLOG2, quarantine.KIND) and mode in ("ip", "domain")
+    host_search = kind in (case.unix_artifacts.SESSIONS, case.unix_artifacts.SAFARI, case.unix_artifacts.DOWNLOADS, case.unix_artifacts.LASTLOG2, quarantine.KIND) and mode in ("ip", "domain")
     audit_address = kind == case.unix_artifacts.AUDIT and mode == "ip"
     if not (host_search or audit_address) and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
                             or kind in (case.configured_names.WINDOWS, case.registry_version.KIND)):
@@ -275,6 +275,10 @@ def _match(mode, key, row, data):
             return {role: data[role] for role in ("Web host", "Destination name") if data.get(role) == key}
         values = {"Name": name, "Source": row[10], "Target": path, **{k: data.get(k) for k in (
             "Computer", "User", "Remote host", "SourceIp", "Label", "Agent", "Agent bundle ID")}}
+        if kind == case.unix_artifacts.SESSIONS:
+            login = case.unix_artifacts.linux_login
+            if login.verified(action, row[6], data):
+                values.update({field: data[field] for field in login.CANDIDATES if field in data})
         if kind == case.ext4.KIND and data.get("Path display"):
             # An escaped basename can be a different entry's literal name.
             values.pop("Name")
@@ -360,7 +364,7 @@ def _match(mode, key, row, data):
         return {"Observation": action}
     matches = {}
     for field_type, value, role in indicator_fields.fields(
-            frozenset([mode]), kind, name, path, historical, status, data, entity=entity, action=action):
+            frozenset([mode]), kind, name, path, historical, status, data, entity=entity, action=action, locator=row[6], time=row[5]):
         try:
             if field_type == mode and observables.key(mode, value) == key:
                 matches[role] = value
@@ -440,7 +444,11 @@ def _record(index, row, data, roles, mode):
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
     if action == core_report.ACTION and mode in (core_report.MODE, "linux"):
         details.update({k: data[k] for k in core_report.FIELDS if k in data})
-    if kind == linux_audit.KIND:
+    if kind == case.unix_artifacts.SESSIONS:
+        login = case.unix_artifacts.linux_login
+        if login.verified(action, locator, data):
+            details.update({k: str(data[k]) for k in login.FIELDS if k in data})
+    if kind in (linux_audit.KIND, case.unix_artifacts.SESSIONS):
         details.update({k: str(data[k]) for k in ("Compression", "Hash scope", "Decoded bytes", "Decoded SHA-256")
                         if type(data.get(k)) in (int, str)})
     if kind == case.unix_artifacts.JOURNAL:
@@ -1095,6 +1103,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if any(r["kind"] == case.unix_artifacts.SAFARI for r in results):
         limits += (" Check the selected Safari history view and any sidecar pairing. A URL host is a mention. "
                    "Verify load flags, synchronization and device of origin separately.")
+    if any(r["kind"] == case.unix_artifacts.SESSIONS for r in results):
+        limits += " " + case.unix_artifacts.linux_login.CAUTION
     if any(r["kind"] == case.unix_artifacts.LASTLOG2 for r in results):
         limits += (" Lastlog2 compares editable entries by exact account name. Check the database view, "
                    "WAL or journal pairing, account reuse and session logs independently.")

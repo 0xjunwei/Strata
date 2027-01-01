@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, core_report, evtx, indicator_fields, inode_owners, instants, review, srum, unix_accounts, zone
+from . import __version__, case, core_report, evtx, indicator_fields, inode_owners, instants, linux_login, review, srum, unix_accounts, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
@@ -25,6 +25,7 @@ ACTIONS = {
     "download": ("Browser download", *case.unix_artifacts.safari_downloads.ACTIONS.values()),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
     core_report.MODE: (core_report.ACTION,),
+    linux_login.MODE: tuple(linux_login.ACTIONS),
     case.wer.MODE: tuple(case.wer.ACTIONS.values()),
     case.unix_artifacts.unified_log.MODE: (case.unix_artifacts.unified_log.ACTION,),
     case.unix_artifacts.mac_crashes.MODE: tuple(case.unix_artifacts.mac_crashes.ACTIONS.values()),
@@ -61,6 +62,7 @@ ACTIONS = {
 }
 _ACTIVITY_SOURCES = {"apfs-quarantine": case.apfs.KIND, "apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
                      case.wer.MODE: case.wer.KIND,
+                     linux_login.MODE: case.unix_artifacts.SESSIONS,
                      case.unix_artifacts.unified_log.MODE: case.unix_artifacts.unified_log.KIND,
                      case.unix_artifacts.mac_crashes.MODE: case.unix_artifacts.mac_crashes.KIND,
                      case.unix_artifacts.launchd.MODE: case.unix_artifacts.LAUNCH,
@@ -155,12 +157,12 @@ def _log_match(raw, source, key, needle, path, action, time=None, locator=None):
         return int(key == "principal" and path == needle and
                    unix_accounts.verified(source, action, time, locator, path, fields))
     if (source in indicator_fields.LINK_SOURCES or source in (case.packets.KIND, case.unix_artifacts.SAFARI, case.unix_artifacts.DOWNLOADS, case.unix_artifacts.QUARANTINE)
-            or (source == case.unix_artifacts.LASTLOG2 and key == "ip")):
+            or (source in (case.unix_artifacts.LASTLOG2, case.unix_artifacts.SESSIONS) and key == "ip")):
         # Keep literal IP mentions consistent with the indicator sweep.
         # Arguments, working directories and display text aren't endpoints.
         if key != "ip":
             return 0
-        hosts = indicator_fields.fields({"ip"}, source, "", path, None, None, fields, action=action)
+        hosts = indicator_fields.fields({"ip"}, source, "", path, None, None, fields, action=action, locator=locator)
         return int(any(_address(value) == needle for _, value, _ in hosts))
     if source in (case.ZONE, case.VISITS, case.BROWSER, case.artifact_databases.FIREFOX):
         # A URL host is a mention. Do not treat its query string, userinfo,
@@ -317,6 +319,9 @@ def _filter(db, args, *, times_only=False, coordinates_only=False):
     if network:
         clauses.append("((s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?) OR s.kind=?)")
         params.extend((case.SRUM, srum.ACTION, case.EVENTS, evtx.SYSMON[3][1], case.packets.KIND))
+    if args.get("activity") == linux_login.MODE:
+        db.create_function("login_conflict", 3, linux_login.conflict, deterministic=True)
+        clauses.append(_event_test("login_conflict(e.action,e.locator,e.details)=1"))
     if args.get("activity") == core_report.MODE:
         clauses.append("s.kind IN (?,?)")
         params.extend((case.unix_artifacts.JOURNAL, case.unix_artifacts.NATIVE_JOURNAL))

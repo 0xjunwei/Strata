@@ -802,6 +802,7 @@ function investigationPanel(cases,openRecord){
       r.kind==="Windows network profiles"?[...networkProfileLabels(d),d["Registry view"],d["Hive comparison"]]:
       release?versionLabels(r.kind,d):
       accountListing(r.kind)?accountLabels(d):
+      r.kind==="Linux login accounting"?[]:
       r.kind==="Linux lastlog2"?lastlog2Labels(d):
       r.action==="Core dump reported"?coreLabels(d):
       (r.kind==="Linux journal export" || r.kind==="Linux native journal")?
@@ -854,6 +855,7 @@ function investigationPanel(cases,openRecord){
         r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>')+
       '<div class="traceTarget">'+literal(files && r.action==="Memory handle observed"?
         d["Object name"] || "Object name unavailable":r.historical_path || r.path)+'</div>'+
+      (r.kind==="Linux login accounting"?loginSummary(d):"")+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
       (release || accountListing(r.kind) || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
@@ -861,7 +863,7 @@ function investigationPanel(cases,openRecord){
       (files && d["Object name basis"]==="Older index · spacing unverified"?
         '<p class="nameWarning">Older index · name spacing unverified</p>':"")+
       (pivot?'<button type="button" class="filePivot">'+pivot.label+'</button>':"")+
-      reviewSource({...r,observed:r.kind==="Linux lastlog2"?null:r.path,event})+'</article>';
+      reviewSource({...r,observed:["Linux login accounting","Linux lastlog2"].includes(r.kind)?null:r.path,event})+'</article>';
   }
   function renderPage(n,focus=false){
     offset=n;

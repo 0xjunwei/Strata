@@ -77,6 +77,16 @@ test("File handles keep literal labels separate from PID pivots and escape conte
   assert.equal(page.fileHandleContext(row,row.details).length,0);
 });
 
+test("Login address labels keep remote text and both binary interpretations distinct", () => {
+  const data={"Remote host":"client.example","IPv4 candidate":"192.0.2.9","IPv6 candidate":"c000:209::"};
+  assert.deepEqual(Array.from(page.loginLabels(data)),
+    ["Host text · client.example","IPv4 candidate · 192.0.2.9","IPv6 candidate · c000:209::"]);
+  assert.equal(page.loginLabels({"Address comparison":"All address bytes zero"}).length,0);
+  const html=page.loginSummary({...data,"Remote host":"<tag>","Address comparison":"Different IP literals"});
+  assert.ok(html.includes("&lt;tag&gt;") && !html.includes("<tag>"));
+  assert.ok(html.includes('class="loginConflict"'));
+});
+
 test("Unified Log pivots keep exact tick text and never use a PID as a boot ID", () => {
   const id="12345678-90AB-4def-8456-123456789abc";
   const row={"Boot UUID":id,"Mach timestamp":"18446744073709551615",PID:0};

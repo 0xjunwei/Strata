@@ -512,6 +512,15 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
                        case.unix_artifacts.CRON, case.unix_artifacts.PRIVACY):
         # Bundle identifiers, names and version labels cannot establish a file or network observation.
         return
+    if source_kind == case.unix_artifacts.SESSIONS:
+        login = case.unix_artifacts.linux_login
+        if login.verified(action, locator, details):
+            yield from _host(kinds, _text(details, "Remote host"), "Remote host")
+            if "ip" in kinds:
+                for label in login.CANDIDATES:
+                    if label in details:
+                        yield "ip", details[label], label
+        return
     if source_kind == case.unix_artifacts.LASTLOG2:
         # Only RemoteHost is a host mention. The user, terminal and PAM
         # service may resemble indicators but have different meanings.

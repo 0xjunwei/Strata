@@ -205,6 +205,8 @@ def fixtures(root):
     raw = bytearray(384)
     struct.pack_into("<h2xi", raw, 0, 7, 33)
     raw[44:49] = b"River"
+    raw[76:86] = b"192.0.2.46"
+    raw[348:364] = bytes.fromhex("20010db8000000000000000000000046")
     struct.pack_into("<ii", raw, 340, 1735756204, 456)
     put(linux, "var/log/wtmp", raw)
     put(linux, "var/log/lastlog", bytes(292*42) + struct.pack("<I32s256s", 1735756204, b"pts/1", b"192.0.2.25"))

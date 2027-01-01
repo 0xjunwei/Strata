@@ -178,6 +178,8 @@ def caution(kind, *sources, fields=()):
         note = _CONFIGURATION.get(kind, note)
     if case.BAM in sources:
         note += " BAM/DAM associates activity with a SID but cannot identify the person or prove a start time."
+    if case.unix_artifacts.SESSIONS in sources:
+        note += " " + case.unix_artifacts.linux_login.CAUTION
     if case.unix_artifacts.AUDIT in sources:
         note += " " + case.unix_artifacts.linux_audit.CAUTION
     if case.unix_artifacts.DOWNLOADS in sources:
