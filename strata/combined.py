@@ -14,7 +14,7 @@ from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, case, inode_owners, instants, link_clocks, linux_pam, notebook, report, review, timeline
+from . import __version__, case, inode_owners, instants, link_clocks, linux_pam, linux_task_ids, notebook, report, review, timeline
 from . import transcript_comparison, transcripts
 from .manager import readonly
 
@@ -26,7 +26,7 @@ _HASH_LIMITS = ("Compare recorded source SHA-256 values only across the filtered
                 "A match cannot establish a common host, identical events or independent corroboration. "
                 "Compare database sidecars, hive replay, parser settings and clock interpretations separately.")
 FILTERS = frozenset(("memory_clock", "inode_owner", "ext4_owner", "q", "detail", "kind", "activity", "time_scope", "start", "end", "event_id",
-                     "record_id", "usn_file_id", "family", "pid", "uid", "pam_by", "principal", "ip", "computer", "host_label", "provider"))
+                     "record_id", "usn_file_id", "family", "pid", "uid", "pam_by", "task_ids", "principal", "ip", "computer", "host_label", "provider"))
 _LIMITS = ("UTC ordering uses indexed times, including conversions from local clocks. "
            "Check the recorded clock and time basis. Ties follow case order and then case row ID. "
            "Undated observations follow dated rows. Review clock differences and source coverage. "
@@ -173,6 +173,8 @@ def _selection(paths, args, book):
         if _stamps(paths) != stamps:
             raise ValueError(_CHANGED)
         context["source_match"] = matches.summary()
+    if "task_ids" in filters:
+        context["limits"] += " " + linux_task_ids.CAUTION
     if "pam_by" in filters or filters.get("activity") == linux_pam.MODE:
         context["limits"] += " " + linux_pam.CAUTION
     if "uid" in filters:

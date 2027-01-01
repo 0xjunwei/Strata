@@ -256,6 +256,7 @@ function investigationReviews(){
       ["directory-auth","Directory · authentication","Host, account, SID or IP (optional)","active directory logon"]
     ]],
     ["Memory",[
+      ["linux-task-ids","Linux · Task IDs","different, same, incomplete or EUID 0 (optional)","pslist real effective uid gid euid egid credentials"],
       ["memory-process","Memory · processes","PID (optional)","pid"],
       ["memory-region","Memory · flagged regions","PID (optional)","pid"],
       ["windows-dump-process","Windows · minidump process starts","Decimal PID from a minidump (optional)","miscinfostream memory process pid creation pslist psscan pstree"],
@@ -363,6 +364,13 @@ function investigationPanel(cases,openRecord){
       labels:["Sequence ID","Number","Reception (UTC)","Comparison"],
       values:(d,r)=>[d["Sequence ID"] || "Unavailable",d["Sequence number"] || "—",
         r.time?r.time.slice(0,10):"Undated",d.Comparison]},
+    "linux-task-ids":{action:"Compare IDs",title:"Linux task IDs",dated:true,style:"crashLine taskIdsLine",
+      labels:["Task · PID and TID","Created (UTC)","UID · EUID","GID · EGID"],
+      values:(d,r)=>{
+        const id=v=>v==="4294967295"?"Reserved":v ?? "—";
+        return [d["Task name"] || "Unnamed",r.time?r.time.slice(0,10):"Undated",
+          id(d.UID)+" · "+id(d.EUID),id(d.GID)+" · "+id(d.EGID)];
+      }},
     "linux-pam":{action:"Review sessions",title:"Linux PAM sessions",dated:true,style:"crashLine auditLine",
       labels:["Session user","Host · service","Logged (UTC)","By field"],
       values:(d,r)=>[d.User,d.Computer,r.time?r.time.slice(0,10):"Undated",d["PAM by name"] || d["PAM by status"]]},
@@ -521,6 +529,8 @@ function investigationPanel(cases,openRecord){
       (c.unnamed_handles?'<p>'+tally(c.unnamed_handles,"File handle")+' without a recorded name</p>':"")+
       (c.sequence_conflicts?'<p class="warning">'+tally(c.sequence_conflicts,"entry","entries")+' with conflicting readings</p>':"")+
       (c.unassigned_sequences?'<p>'+num(c.unassigned_sequences)+' without usable sequence metadata in time range</p>':"")+
+      (c.user_differences!=null?'<p>'+tally(c.user_differences,"user ID difference")+' · '+
+        tally(c.group_differences,"group ID difference")+' · '+tally(c.incomplete_tasks,"incomplete row")+'</p>':"")+
       (c.audit_starts!=null?'<p>Successful reports · '+tally(c.audit_starts,"start")+' · '+tally(c.audit_ends,"end")+'</p>'+
         '<p>'+tally(c.audit_failed,"failure")+' · '+num(c.audit_unassigned)+' without usable session ID</p>':"")+
       (c.audit_conflicts?'<p class="warning">'+tally(c.audit_conflicts,"operation conflict")+' · excluded from successful starts and ends</p>':"")+
@@ -635,6 +645,13 @@ function investigationPanel(cases,openRecord){
         notes[3]=d["Conflicting fields"] || (d["Distinct citations"]?
           tally(d["Entries at address"],"entry","entries")+" · "+tally(d["Distinct citations"],"citation"):d["Sequence status"]);
       }
+      const tasks=result.mode==="linux-task-ids";
+      if(tasks){
+        notes[0]="PID "+d.PID+" · TID "+d.TID;
+        notes[1]=r.time?r.time.slice(11,-1):d["Creation time status"] || "No clock";
+        notes[2]=d["User ID comparison"];
+        notes[3]=d["Group ID comparison"];
+      }
       const pam=result.mode==="linux-pam";
       if(pam){
         notes[0]=d.UID && "UID "+d.UID;
@@ -748,7 +765,8 @@ function investigationPanel(cases,openRecord){
         notes[2]=r.utc?r.utc.slice(11):d["Clock status"] || "Undated";
         notes[3]=r.citation_copies>1?tally(r.citation_copies,"copy","copies")+" of citation":"";
       }
-      const cells=values.map((v,i)=>'<span><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+
+      const cells=values.map((v,i)=>'<span'+(tasks && i>=2 && notes[i]!=="Same"?' class="checkPair"':'')+
+        '><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
@@ -769,7 +787,7 @@ function investigationPanel(cases,openRecord){
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const extra=modules || unified || crash || wer || quarantine || guids || pam || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
+      const extra=modules || unified || crash || wer || quarantine || guids || tasks || pam || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
       if(starts) Object.assign(extra,{"Source ID":r.source_id,"PID":r.pid,"Creation UTC":r.utc || "Unresolved",
         "Comparison":r.comparison});
       if(stopCode){
@@ -795,7 +813,7 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(modules || unified || quarantine || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
       const compare=modules && d["Module base"] && !result.value.startsWith("base:")?
@@ -807,6 +825,8 @@ function investigationPanel(cases,openRecord){
         '<button type="button" class="uuidCompare">Filter to '+esc(r.hex_code)+'</button>':
         sequences && sequenceSearch(d,result.value)?
         '<button type="button" class="uuidCompare">'+(result.value.includes(":")?"Show this sequence ID":"Compare this ID and number")+'</button>':
+        tasks && validUnixUid(d.EUID) && !/^EUID /i.test(result.value)?
+        '<button type="button" class="uuidCompare">Filter to EUID '+esc(d.EUID)+'</button>':
         pam && validUnixUid(d["PAM by UID"]) && !result.value?
         '<button type="button" class="uuidCompare">Filter to this “by” UID</button>':
         audit && validUnixUid(d["Audit session"]) && !result.value?
@@ -955,7 +975,7 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
@@ -971,6 +991,7 @@ function investigationPanel(cases,openRecord){
           result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
           result.mode==="windows-handles"?handleSearch(slice[i],result.value):
           result.mode==="macos-descriptors"?descriptorSearch(slice[i],result.value):
+          result.mode==="linux-task-ids"?"EUID "+details.EUID:
           result.mode==="linux-pam"?"by UID "+details["PAM by UID"]:
           result.mode==="linux-inodes"?inodeSearch(slice[i],result.value):
           result.mode==="macos-quarantine" && details["Related quarantine UUID"]?details["Related quarantine UUID"]:

@@ -6,12 +6,12 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, core_report, evtx, indicator_fields, inode_owners, instants, linux_login, linux_pam, review, srum, unix_accounts, zone
+from . import __version__, case, core_report, evtx, indicator_fields, inode_owners, instants, linux_login, linux_pam, linux_task_ids, review, srum, unix_accounts, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"source_id", "memory_source", "memory_clock", "usn_file_id", "host_label", "uid", "pam_by", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+SOURCE_FILTERS = EVENT_FILTERS | {"source_id", "memory_source", "memory_clock", "usn_file_id", "host_label", "uid", "pam_by", "task_ids", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
                                  "link_anchor", "link_key", "ext4_owner", "inode_owner"}
 
 PAGE_SIZE = 75
@@ -344,6 +344,9 @@ def _filter(db, args, *, times_only=False, coordinates_only=False):
                        + host_labels.METADATA_SQL + ",?)")
         params.extend((host_labels.MAX_METADATA, needle))
         conditions["host_label"] = args["host_label"]
+    if "task_ids" in args:
+        linux_task_ids.filter_rows(db, args["task_ids"], clauses, params)
+        conditions["task_ids"] = args["task_ids"]
     if "pam_by" in args:
         linux_pam.filter_rows(db, args["pam_by"], clauses, params)
         conditions["pam_by"] = args["pam_by"]

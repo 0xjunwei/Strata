@@ -56,6 +56,7 @@
             <label>Provider<input name="provider" spellcheck="false" placeholder="Exact provider"></label>
             <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
             <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="combinedUidScope"></label>
+            <label>Linux task IDs<input name="task_ids" placeholder="different or EUID 0" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="combinedTaskIdsHint"></label>
             <label>PAM “by”<input name="pam_by" placeholder="Exact name or UID 42" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="combinedUidScope"></label>
             <label>Account or SID<input name="principal" spellcheck="false" placeholder="Exact name or SID"></label>
             <label>IP address<input name="ip" spellcheck="false" placeholder="IPv4 or IPv6"></label>
@@ -72,6 +73,7 @@
           <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept. For clock differences, compare up to 25,000 PowerShell transcript rows.</p>
           <p id="combinedHostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
           <p id="combinedUidScope">Unix UID matches local account listings, PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate. PAM “by” searches the separate name or UID on session opens.</p>
+          <p id="combinedTaskIdsHint">Linux pslist rows accept different, same, incomplete or a role and number (UID, EUID, GID or EGID).</p>
           <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. USN v3 file IDs are local to a journal. Verify the source before linking matches.</p>
         </details>
         <div class="mergeRun">
@@ -682,6 +684,13 @@
       form.elements.host_label.focus();
       return;
     }
+    if(form.elements.task_ids.value && !validTaskIds(form.elements.task_ids.value.trim())){
+      clear(taskIdsError);
+      controls.open=true;
+      $("combinedMore").open=true;
+      form.elements.task_ids.focus();
+      return;
+    }
     if(form.elements.pam_by.value && !validPamBy(form.elements.pam_by.value.trim())){
       clear(pamError);
       controls.open=true;
@@ -767,7 +776,7 @@
       if(!controls.contains(document.activeElement)) controls.open=false;
       status.textContent="Records "+num(offset+1)+"–"+num(offset+count)+" · "+cases.length+" cases";
       $("combinedNotice").textContent=(data.filters.host_label?"Names can be reused. Confirm host identity separately. ":"")+
-        (data.filters.uid?uidNotice(data.filters.uid):"")+(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"Expand two records to compare times. Check converted clocks and time bases. Ties follow case order. "+
+        (data.filters.task_ids?taskIdsNotice+" ":"")+(data.filters.uid?uidNotice(data.filters.uid):"")+(data.filters.pid?"A PID can recur on one or more hosts. Check which field matched. ":"")+"Expand two records to compare times. Check converted clocks and time bases. Ties follow case order. "+
         "Overlapping evidence can repeat. Exports include all matching "+(data.scope==="findings"?"findings and notes.":"records and their parser details.")+
         browserExportWarning(data.filters)+(data.filters.inode_owner?" "+ownerHint:"");
       $("combinedNotice").hidden=false;

@@ -55,7 +55,8 @@ _LIMITS = {
     "PCA launches": "Compatibility assistant path and time. Corroborate user context independently.",
     "Memory observations": "A kernel banner may be a cached copy. Check Volatility symbols, capture time, host and PID reuse. "
                            "An endpoint alone cannot establish direction or completion. Descriptor and File handle "
-                           "observations cannot date an open, read or write. Module scans may include stale entries.",
+                           "observations cannot date an open, read or write. Module scans may include stale entries. "
+                           "Task creation cannot date an ID change. Verify the user namespace and capture.",
     "Windows events": "Selected Windows logs and event IDs only. Corroborate the host, session, account and logon type before attributing an action.",
     "USN Journal": "A record can combine several reasons. A close flag alone cannot establish user activity.",
     "MFT": "A file record is a snapshot. Its timestamps cannot establish when a deletion occurred.",

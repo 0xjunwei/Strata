@@ -652,10 +652,15 @@ def citation(details):
     return fields
 
 
-def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=None, csv_report=None):
-    """Index only allowlisted fields. Warnings never include input row values."""
+def pslist_platform(filename):
     system = re.search(r"(?:^|[._ -])(linux|mac)\.pslist(?:\.pslist)?\.csv\Z",
                        ntpath.basename(filename or "").casefold())
+    return system[1] if system else None
+
+
+def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=None, csv_report=None):
+    """Index only allowlisted fields. Warnings never include input row values."""
+    system = pslist_platform(filename)
     module = _MODULE_FILE.search(ntpath.basename(filename or ""))
     kernel = (module[1] or module[3]).lower() if module else None
     socket_file = _SOCKET_FILE.search(ntpath.basename(filename or "").casefold())
@@ -694,7 +699,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                 return
             method = module[2].lower() if kernel == "windows" else "lsmod"
         elif system or kinds[0] in UNIX_ACTIONS:
-            if not system or system[1] != kinds[0]:
+            if system != kinds[0]:
                 warn("Use matching linux.pslist.csv or mac.pslist.csv names and Volatility 3 headers.")
                 return
         elif method and expected.get(method, method) != kinds[0]:

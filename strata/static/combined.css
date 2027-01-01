@@ -361,11 +361,15 @@
 #traceRows .stopLine {grid-template-columns:98px minmax(0,1fr) 128px 168px minmax(0,1fr) 14px}
 #traceRows .stopLine small{display:block;font:13px/1.5 var(--mono);color:#475f76}
 #traceRows .openStopEvent{margin:10px 12px;min-height:38px}
+#traceRows .taskIdsLine {grid-template-columns:90px minmax(0,1.3fr) 150px repeat(2,minmax(0,1fr)) 14px}
+#traceRows .taskIdsLine>span:nth-child(3) :is(bdi,small) {font-family:var(--mono);font-weight:400}
+#traceRows .taskIdsLine>span:nth-child(4) small {font-family:var(--sans,system-ui)}
+#traceRows .taskIdsLine .checkPair small {color:#85400c;font-weight:600}
 #traceRows .sequenceLine {grid-template-columns:90px minmax(0,1.5fr) 164px 152px minmax(0,1fr) 14px}
 #traceRows .handleLine {grid-template-columns:92px minmax(0,1.2fr) 118px 208px minmax(0,1fr) 14px}
 #traceRows .guidLine {grid-template-columns:96px minmax(0,1fr) 146px 146px minmax(0,1.6fr) 14px}
 @container (min-width:481px) {
-  #traceRows :is(.werLine,.guidLine,.auditLine,.sequenceLine,.descriptorLine,.coreLine,.quarantineLine,.hashLine,.inodeLine,.nodeLine)~dl {grid-template-columns:minmax(140px,200px) minmax(0,1fr)}
+  #traceRows :is(.werLine,.guidLine,.auditLine,.taskIdsLine,.sequenceLine,.descriptorLine,.coreLine,.quarantineLine,.hashLine,.inodeLine,.nodeLine)~dl {grid-template-columns:minmax(140px,200px) minmax(0,1fr)}
 }
 #traceRows :is(.werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare) {margin:10px 6px;max-width:calc(100% - 12px);color:#174f80;white-space:normal}
 #traceRows :is(.werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare):hover {background:#eaf2fa}

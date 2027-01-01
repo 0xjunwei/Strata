@@ -650,6 +650,9 @@ def _task_exports(root):
         with closing(readonly(path)) as db:
             check(timeline.page(db, {"uid": uid, "pid": "73"})["total"] == 1 and
                   not timeline.page(db, {"uid": "0"})["total"], "Unix process UID field roles")
+    task, = investigation.scan(paths, "linux-task-ids", "EUID 0")["records"]
+    check(task["details"]["User ID comparison"] == task["details"]["Group ID comparison"] == "Different"
+          and task["details"]["TID"] == "81", "Linux pslist recorded and effective IDs")
     rows = investigation.scan(paths, "memory-process", "73")["records"]
     check(len(rows) == 2 and rows[0]["details"]["TID"] == "81" and rows[1]["time"] is None,
           "Linux and macOS memory task clocks")

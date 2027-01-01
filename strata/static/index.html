@@ -244,6 +244,7 @@
             <label>Host label<input name="host_label" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="Full name across sources" aria-describedby="hostHint"></label>
             <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
             <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="uidScope"></label>
+            <label id="taskIdsFilter" hidden>Linux task IDs<input name="task_ids" placeholder="different or EUID 0" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="taskIdsHint"></label>
             <label id="pamFilter" hidden>PAM “by”<input name="pam_by" placeholder="Exact name or UID 42" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="uidScope"></label>
             <label>Account or SID<input name="principal" placeholder="Exact name or SID" spellcheck="false"></label>
             <label>IP address<input name="ip" placeholder="IPv4 or IPv6" spellcheck="false"></label>
@@ -251,6 +252,7 @@
           </div>
           <p id="hostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
           <p id="uidScope">Unix UID matches local account listings, PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate. PAM “by” searches the separate name or UID on session opens.</p>
+          <p id="taskIdsHint" hidden>Linux pslist rows accept different, same, incomplete or a role and number (UID, EUID, GID or EGID).</p>
         </fieldset>
         <fieldset>
           <legend>Windows events</legend>
