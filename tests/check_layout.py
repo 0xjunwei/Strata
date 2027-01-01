@@ -4701,6 +4701,85 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(field, hit.inner_text())
                 self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_linux_task_ids(self):
+        from tests.test_linux_task_ids import pair
+
+        first, second = pair(self.case_file.parent)
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 910})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(url)
+                for tab, form, more, result, export, count in (
+                        ("timeline", "#filters", "#eventFilters", "#results", "#json", 1),
+                        ("combined", "#combinedForm", "#combinedMore", "#combinedRows", "#combinedJson", 2)):
+                    self.navigate(page, tab)
+                    if tab == "combined":
+                        page.fill("#combinedPath", str(second))
+                        page.press("#combinedPath", "Enter")
+                        page.wait_for_selector("#combinedRun:enabled")
+                    page.press(more + " > summary", "Enter")
+                    field = page.locator(form).get_by_label("Linux task IDs", exact=True)
+                    field.fill("UID -1")
+                    field.press("Enter")
+                    page.get_by_text("Use different, same", exact=False).first.wait_for()
+                    self.assertTrue(field.evaluate("e=>document.activeElement===e"))
+                    field.fill("EUID 0")
+                    field.press("Enter")
+                    page.locator(export + '[href*="task_ids="]').wait_for()
+                    self.assertIn("Task UID 1001", page.inner_text(result))
+                    self.assertIn("EUID 0", page.inner_text(result))
+                    with page.expect_download() as download:
+                        page.press(export, "Enter")
+                    data = json.loads(download.value.path().read_bytes())
+                    self.assertEqual(len(data["records"]), count)
+                    if tab == "timeline":
+                        page.press("#results button.event", "Enter")
+                        panel = page.locator("#record[open]")
+                        panel.wait_for()
+                        for label in ("Task snapshot", "User and effective user", "Group and effective group", "CSV row 2", "EUID"):
+                            self.assertIn(label, panel.inner_text())
+                        self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                        page.keyboard.press("Escape")
+                if page.is_hidden("#investigation"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("pslist effective")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "linux-task-ids")
+                self.assertTrue(page.is_enabled("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(4).wait_for()
+                self.assertIn("Incomplete", page.inner_text("#traceRows"))
+                self.assertIn("Undated", rows.last.inner_text())
+                self.assertIn("Reserved", page.inner_text("#traceRows"))
+                self.assertIn("2 user ID differences", page.inner_text("#traceCoverage"))
+                rows.first.locator("summary").press("Enter")
+                for label in ("worker/2:0", "UID", "CSV row 2", "01:02:03.123456789"):
+                    self.assertIn(label, rows.first.inner_text())
+                for node in [rows.first, *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.locator(".uuidCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="2 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), "EUID 0")
+                self.assertIn("Incomplete", rows.last.inner_text())
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    body = download.value.path().read_bytes()
+                    for text in (b"1001", b"EGID", b"User ID comparison", b"CSV row 2"):
+                        self.assertIn(text, body)
+                    self.assertNotIn(b"OMIT_", body)
+                rows.first.locator("summary").press("Enter")
+                rows.first.locator(".openStopEvent").press("Enter")
+                page.locator("#record[open]").wait_for()
+                self.assertIn("worker/2:0", page.inner_text("#record"))
+
     def test_linux_pam_sessions(self):
         from tests.test_linux_pam import pair
 

@@ -766,6 +766,22 @@ function auditLabels(data,target){
 function validUnixUid(text){
   return typeof text==="string" && /^[0-9]{1,10}$/.test(text) && Number(text)<4294967295;
 }
+const taskIdsError="Use different, same, incomplete or a role and decimal ID such as EUID 0.";
+const taskIdsNotice="Task creation cannot date a change in IDs. Check the capture and user namespace before interpreting differences.";
+function validTaskIds(text){
+  return /^(different|same|incomplete)$/i.test(text) || validUnixUid(/^E?[UG]ID +([0-9]+)$/i.exec(text)?.[1]);
+}
+function taskIdContext(fields){
+  const labels=[];
+  const usable=n=>Number.isInteger(n) && n>=0 && n<4294967295;
+  const show=n=>usable(n)?n:n===4294967295?"reserved":"unavailable";
+  for(const role of ["UID","GID"]){
+    const pair=[fields[role],fields["E"+role]];
+    if(pair.every(usable) && pair[0]===pair[1]) labels.push(role+" and E"+role+" "+pair[0]);
+    else labels.push((role==="UID"?"Task ":"")+role+" "+show(pair[0]),"E"+role+" "+show(pair[1]));
+  }
+  return labels;
+}
 const pamError="Enter an exact PAM name or use UID followed by a number from 0 to 4294967294.";
 const pamAccount=/^[A-Za-z0-9_.][A-Za-z0-9_.$@+-]{0,254}$/;
 function validPamBy(text){
@@ -808,6 +824,8 @@ function uidContext(row,fields){
     }
     return labels;
   }
+  if(row.kind==="Memory observations" && row.action==="Linux memory task observed" &&
+      fields?.Platform==="Linux" && fields["CSV method"]==="pslist") return taskIdContext(fields);
   if(!Number.isInteger(value) || value<0 || value>=4294967295) return [];
   if(row.kind==="Linux lastlog" && row.action==="Last login slot recorded") return [esc(row.locator)];
   if(row.kind!=="Memory observations") return [];
@@ -1322,6 +1340,11 @@ function evidenceDetails(container, row, data, caseLabel) {
                                                    "Time basis","Inferred year","Year evidence"]]);
   }
   if(row.kind==="Memory observations"){
+    if(row.action==="Linux memory task observed" && data.Platform==="Linux" && data["CSV method"]==="pslist"){
+      hint=taskIdsNotice+" A missing ID or 4294967295 leaves that pair incomplete.";
+      special.push(["Task snapshot",["Task name","PID","TID","PPID","Offset (V)","CSV method"]],
+                   ["User and effective user",["UID","EUID"]],["Group and effective group",["GID","EGID"]]);
+    }
     if(row.action==="Memory handle observed" && data["Object type"]==="File"){
       hint="The handle offset and CSV byte offset refer to different sources. Granted rights cannot establish a read or write.";
       if(data["Object name"] && !data["Object name basis"]) hint+=" Older index. Verify name spacing in the original CSV.";

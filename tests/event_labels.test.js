@@ -171,7 +171,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 62);
+  assert.equal(entries.length, 63);
+  assert.deepEqual(find("pslist effective"), ["linux-task-ids"]);
   assert.deepEqual(find("pslist minidump"), ["windows-dump-process"]);
   assert.deepEqual(find("modscan"), ["windows-modules"]);
   assert.deepEqual(find("ndjson boot"), ["macos-unified"]);
@@ -1264,6 +1265,17 @@ test("Unix UID labels distinguish the recorded role and preserve PAM digits", ()
   assert.equal(task({Platform:"Linux",EUID:42}),"");
   assert.equal(task({Platform:"macOS",UID:42}),"");
   assert.equal(task({Platform:"Linux",UID:42,EUID:"<script>"}),"Task UID 42");
+});
+
+test("Linux task IDs keep zero, missing and reserved IDs separate", ()=>{
+  for(const raw of ["same","Different","incomplete","uid 0042","EUID 0","GID 4294967294","EGID 1"])
+    assert.ok(page.validTaskIds(raw));
+  for(const raw of ["","all","42","PID 0","EUID 4294967295","uid -1","gid ０","uid 0x10"])
+    assert.equal(page.validTaskIds(raw),false);
+  const row={kind:"Memory observations",action:"Linux memory task observed"};
+  const labels=d=>page.uidContext(row,{Platform:"Linux","CSV method":"pslist",...d}).join(" / ");
+  assert.equal(labels({UID:7,EUID:0,GID:1,EGID:1}),"Task UID 7 / EUID 0 / GID and EGID 1");
+  assert.equal(labels({EUID:0,GID:4294967295,EGID:"<img>"}),"Task UID unavailable / EUID 0 / GID reserved / EGID unavailable");
 });
 
 test("ext4 ownership labels require the stored high and low ID words", () => {

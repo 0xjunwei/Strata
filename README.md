@@ -575,6 +575,30 @@ Use a separate **Artifact folder** per host and capture. Alternatively, inspect 
 | [linux.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/linux/pslist.py) | `linux.pslist.csv` or `linux.pslist.PsList.csv` with OFFSET (V), PID, TID, PPID, COMM, UID, GID, EUID, EGID and CREATION TIME | A task can be a thread. PID filters do not match TID or PPID. Check namespaces and capture context. |
 | [mac.pslist.PsList](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/pslist.py) | `mac.pslist.csv` or `mac.pslist.PsList.csv` with OFFSET, NAME, PID, UID, GID, Start Time and PPID | A zone-free Start Time remains undated. Verify the exporting tool's time handling independently. |
 
+#### Compare Linux task IDs
+
+In **Combined timeline → Investigation**, choose **Linux · Task IDs** and select **Compare IDs**. Each row compares UID with EUID and GID with EGID in a single Linux pslist observation. The review keeps threads and repeated PIDs separate. Expand a row to check its source hash, CSV lines and byte span, virtual offset when available, original creation clock and offline runner provenance when recorded.
+
+Use the same search in **Case timeline → Time & advanced filters** or **Combined timeline → More filters** under **Linux task IDs**. You can narrow it with **Process ID** or the ordinary **Unix UID** filter.
+
+| Search | Includes |
+| --- | --- |
+| `different` | At least one complete pair differs |
+| `incomplete` | Either pair has a missing or reserved value (4294967295) |
+| `same` | Both pairs are complete and equal within each pair |
+| `EUID 0` | The reported effective UID is zero. UID, GID and EGID searches also match only the named role. |
+
+```sh
+python -m strata trace first.sqlite second.sqlite --mode linux-task-ids --value different
+python -m strata trace first.sqlite --mode linux-task-ids --value "EUID 0" --format csv
+```
+
+An observation may match both `different` and `incomplete`. Counts in the review refer to the selected rows. Clear time bounds to include undated tasks. Missing or inconsistent source coordinates, ID types and clocks can exclude older or damaged records from this review. Original cases remain unchanged.
+
+The clock dates task creation. It cannot date a change of IDs. Verify the capture, symbols, user namespace and host before interpreting differences. Even an effective UID of zero alone cannot establish escalation or operator identity.
+
+#### Review memory sockets
+
 To review sockets, import original Volatility 3 CSVs in an **Artifact folder**. These two plugins are CSV-only in STRATA. Keep the listed columns, with optional TreeDepth. A host prefix separated by a dot, space, underscore or hyphen is allowed. Limits are 128 MiB per file, 250,000 data rows and 64 KiB per logical row.
 
 | Export | Required columns | Interpretation |

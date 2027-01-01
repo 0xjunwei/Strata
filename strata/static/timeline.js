@@ -9,6 +9,7 @@ function initTimeline(){
   if($("kind").options.length===1 && info){
     for(const kind of info.kinds) $("kind").add(new Option(kind,kind));
   }
+  $("taskIdsHint").hidden=$("taskIdsFilter").hidden=!info?.kinds.includes("Memory observations");
   $("pamFilter").hidden=!info?.kinds.includes("Linux authentication");
   $("inodeFilter").hidden=!info?.kinds.some(kind=>kind==="Linux ext4 metadata" || kind==="macOS APFS metadata");
   page("timeline");
@@ -80,7 +81,7 @@ $("families").addEventListener("click",event=>{
 const timelineFieldLabels={
   q:"Search",kind:"Artifact",activity:"Activity",status:"Path evidence",start:"From UTC",end:"To UTC",
   reference:"NTFS reference",time_scope:"Time coverage",memory_clock:"Memory CSV clocks",zone_id:"Zone ID",host_label:"Host label",
-  pid:"Process ID",uid:"Unix UID",pam_by:"PAM “by”",principal:"Account or SID",ip:"IP address",detail:"Details",
+  pid:"Process ID",uid:"Unix UID",task_ids:"Linux task IDs",pam_by:"PAM “by”",principal:"Account or SID",ip:"IP address",detail:"Details",
   usn_file_id:"USN v3 file ID",inode_owner:"Inode ownership",family:"Event family",event_id:"Event IDs",
   record_id:"EVTX record ID",computer:"Computer"
 };
@@ -179,6 +180,13 @@ async function timelinePage(offset=0){
     }
     filters.zone_id=String(Number(id));
   }
+  if(filters.task_ids && !validTaskIds(filters.task_ids)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline(taskIdsError);
+    $("filters").elements.task_ids.focus();
+    return;
+  }
   if(filters.pam_by && !validPamBy(filters.pam_by)){
     filterChanged();
     $("eventFilters").open=true;
@@ -264,6 +272,7 @@ async function timelinePage(offset=0){
     activity.draw(filters,total,request);
     if(filters.uid || filters.pid) warnTimeline((filters.uid?uidNotice(filters.uid):"")+
       (filters.pid?"PID "+Number(filters.pid)+" can be reused. Compare the case, host, boot and process GUID. Sysmon 8 and 10 can match either source or target PID. PowerShell and WinRM logs identify event writers. Transcript markers, firewall lines and memory rows have separate sources.":""));
+    if(filters.task_ids) warnTimeline(($("filterWarning").textContent+" "+taskIdsNotice).trim());
     if(filters.inode_owner) warnTimeline(($("filterWarning").textContent+" "+ownerHint).trim());
     const range=num(offset+1)+"–"+num(offset+records.length);
     $("matches").textContent=num(total)+" matching record"+(total===1?"":"s")+

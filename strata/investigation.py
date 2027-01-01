@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, module_review, owner_inventory, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, module_review, owner_inventory, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -116,6 +116,7 @@ def _stages(kind, action, data, roles):
 
 
 MEMORY_FILES = ("memory-file", "memory-file-name")
+ROLE_REVIEWS = {m.MODE: m for m in (linux_pam, linux_task_ids)}
 CASE_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles, module_review)}
 
 
@@ -125,8 +126,8 @@ def _match(mode, key, row, data):
         if data["Sequence status"] != "Recorded":
             return {"Sequence status": data["Sequence status"]}
         return {k: data[k] for k in ("Sequence ID", "Sequence number")}
-    if mode == linux_pam.MODE:
-        return linux_pam.matches(data, key)
+    if mode in ROLE_REVIEWS:
+        return ROLE_REVIEWS[mode].matches(data, key)
     if mode == linux_audit.MODE:
         field = "Audit session" if key is not None else "Record type"
         return {field: data[field]}
@@ -629,8 +630,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = observables.windows_key(value)
     elif mode == journal_sequences.MODE:
         key = journal_sequences.query(value)
-    elif mode == linux_pam.MODE:
-        key = linux_pam.query(value)
+    elif mode in ROLE_REVIEWS:
+        key = ROLE_REVIEWS[mode].query(value)
     elif mode == linux_audit.MODE:
         key = linux_audit.query(value)
     elif mode == logon_guids.MODE:
@@ -776,7 +777,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         if not when or (first and when < first) or (last and when > last):
                             continue
                     data = (inode_owners.owner_metadata(row[7]) if mode in inode_owners.MODES or mode in MEMORY_FILES or mode in (
-                        "unix-uid", linux_inodes.MODE, mac_nodes.MODE, logon_guids.MODE, linux_audit.MODE, linux_pam.MODE)
+                        "unix-uid", linux_inodes.MODE, mac_nodes.MODE, logon_guids.MODE, linux_audit.MODE, *ROLE_REVIEWS)
                             else host_labels.metadata(row[7]) if mode == "host-label" else review.unique_metadata(row[7]))
                     if data is None:
                         stats["ambiguous"] += 1
@@ -793,8 +794,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         if not data:
                             continue
                         row = row[:13]
-                    elif mode == linux_pam.MODE:
-                        data = linux_pam.verified(data, *row[2:7], row[10], row[11], row[13])
+                    elif mode in ROLE_REVIEWS:
+                        data = ROLE_REVIEWS[mode].verified(data, *row[2:7], row[10], row[11], row[13])
                         if not data:
                             stats["ambiguous"] += 1
                             continue
@@ -889,7 +890,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     record = _record(index, row, data, roles, mode)
                     if mode == logon_guids.MODE:
                         record.update(details=data, path=data.get("TargetUserName", row[4]))
-                    if mode in (linux_inodes.MODE, mac_nodes.MODE, linux_audit.MODE, linux_pam.MODE, journal_sequences.MODE):
+                    if mode in (linux_inodes.MODE, mac_nodes.MODE, linux_audit.MODE, *ROLE_REVIEWS, journal_sequences.MODE):
                         record["details"] = {k: str(v) for k, v in data.items()}
                     elif stats.get("shadow"):
                         record["details"]["Shadow store"] = stats["shadow"]["id"]
@@ -909,6 +910,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         # Group inside one case and source only. Preserve all clock observations.
                         owner_inodes.add((row[1], row[10], row[11], data["Inode"], data["Inode byte offset"]))
                         owner_paths.add(row[3])
+                    if mode == linux_task_ids.MODE:
+                        linux_task_ids.count(stats, data)
                     matched.add(row[0])
                     results.append(record)
                     stats["related" if related else "direct"] += 1
@@ -942,8 +945,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 elif mode == journal_sequences.MODE:
                     stats.update(unassigned_sequences=0, sequence_conflicts=0)
                     consume(journal_sequences.rows(db))
-                elif mode == linux_pam.MODE:
-                    consume(linux_pam.rows(db))
+                elif mode in ROLE_REVIEWS:
+                    if mode == linux_task_ids.MODE:
+                        stats.update(user_differences=0, group_differences=0, incomplete_tasks=0)
+                    consume(ROLE_REVIEWS[mode].rows(db))
                 elif mode == linux_audit.MODE:
                     stats.update(audit_starts=0, audit_ends=0, audit_failed=0, audit_unassigned=0, audit_conflicts=0)
                     consume(linux_audit.rows(db))
@@ -1161,8 +1166,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Filter by sequence ID or reception time.")
         limits = journal_sequences.CONTEXT
-    if mode == linux_pam.MODE:
-        limits = linux_pam.CAUTION
+    if mode in ROLE_REVIEWS:
+        limits = ROLE_REVIEWS[mode].CAUTION
     if mode == linux_audit.MODE:
         limits = linux_audit.LIMITS
     elif any(r["kind"] == case.unix_artifacts.AUDIT for r in results):
