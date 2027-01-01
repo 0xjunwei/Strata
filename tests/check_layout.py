@@ -63,6 +63,49 @@ class WorkbenchLayout(unittest.TestCase):
             page.press("#"+button, "Enter")
         page.fill("#sourcePath", str(source))
 
+    def test_ext4_byte_names(self):
+        from strata import sample_ext4
+
+        image = self.case_file.parent / "byte-names.raw"
+        image.write_bytes(sample_ext4.byte_name_image())
+        dest = image.with_suffix(".sqlite")
+        source, = case.build(image, dest)["sources"]
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                escaped = rows.filter(has_text="Escaped path")
+                escaped.nth(3).wait_for()
+                self.assertEqual(escaped.count(), 4)
+                self.assertIn("bytes /%FF.log", escaped.first.inner_text())
+                self.assertEqual(rows.filter(has_text="%FF.log").count(), 8)
+                escaped.first.press("Enter")
+                record = page.locator("#record[open]")
+                for value in ("Directory name", "Non-UTF-8", "Name offset in directory", "ff2e6c6f67",
+                              "Inode clock", "Percent-escaped bytes", source["sha256"]):
+                    self.assertIn(value, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                record.get_by_label("Filter record fields").fill("ff2e6c6f67")
+                self.assertIn("Name bytes (hex)", record.inner_text())
+                record.get_by_label("Filter record fields").fill("")
+                page.keyboard.press("Escape")
+                record.wait_for(state="hidden")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.fill("#combinedForm input[name=q]", "bytes /%FF.log")
+                page.press("#combinedRun:enabled", "Enter")
+                results = page.locator("#combinedRows details")
+                results.nth(3).wait_for()
+                self.assertEqual(results.count(), 4)
+                self.assertIn("Escaped path", results.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_ext4_clock_review(self):
         from strata import sample_ext4
 

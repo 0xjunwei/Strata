@@ -283,6 +283,15 @@ def _ext4(root):
         check(unresolved["total"] == 3, "ext4 invalid fraction on two links and unset root creation")
         check(timeline.page(db, {"ext4_owner": "UID 0", "q": "/linked.log"})["total"] == 4,
               "ext4 inode ownership by path")
+    raw = root / "byte-name.raw"
+    raw.write_bytes(sample_ext4.byte_name_image())
+    dest = root / "byte-name.sqlite"
+    case.build(raw, dest)
+    rows = investigation.scan([dest], "ext4", "bytes /%FF.log")["records"]
+    check(len(rows) == 4 and rows[0]["details"]["Name bytes (hex)"] == "ff2e6c6f67"
+          and rows[0]["details"]["Name offset in directory"] == "32"
+          and len(investigation.scan([dest], "ext4", "%FF.log")["records"]) == 4,
+          "ext4 escaped and literal names remain distinct")
 
 
 def _apfs(root):

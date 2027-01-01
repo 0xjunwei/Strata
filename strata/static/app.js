@@ -434,8 +434,11 @@ function firewallContext(data){
   return items;
 }
 function ext4ClockContext(data){
-  if(data["Time status"]) return [esc(data["Time status"])];
-  return data.Precision==="seconds"?["Whole seconds"]:[];
+  const labels=[];
+  if(data["Path display"]==="Percent-escaped bytes") labels.push("Escaped path");
+  if(data["Time status"]) labels.push(esc(data["Time status"]));
+  else if(data.Precision==="seconds") labels.push("Whole seconds");
+  return labels;
 }
 function transferClockContext(data){
   const items=[];
@@ -1101,6 +1104,11 @@ function evidenceDetails(container, row, data, caseLabel) {
   }
   if(row.kind==="Linux ext4 metadata"){
     hint="Inode clocks can be shared by hard links. Verify the generation and volume. Field offsets start at the inode byte offset. Precision cannot establish clock accuracy.";
+    if(data["Path display"]==="Percent-escaped bytes"){
+      hint="The bytes prefix marks an escaped path. Each %HH represents one byte. Name and entry offsets start at the beginning of the parent directory data. "+hint;
+      special.push(["Directory name",["Path display","Name encoding","Name bytes (hex)","Name length (bytes)",
+                                      "Parent inode","Directory entry offset","Name offset in directory"]]);
+    }
     special.push(["Inode clock",["Time status","Recorded timestamp","Precision","Time basis","Unix seconds","Nanoseconds"]],
                  ["On-disk clock words",["Inode byte offset","i_extra_isize","Seconds offset in inode","Seconds word",
                                          "Extra offset in inode","Extra word","Epoch bits"]]);

@@ -38,6 +38,12 @@ def _identity(data):
             return (ext4.KIND, fs), inode, pos, generation
 
 
+def _disk_path(kind, path, data):
+    if kind == ext4.KIND and "Path display" in data:
+        return bool(ext4.name_citation(path, data))
+    return isinstance(path, str) and path.startswith("/") and len(path) <= 4096
+
+
 def _account_file(path, data):
     # Exclude nested copies such as /backups/etc/passwd, even on the same volume.
     mode = data.get("Mode")
@@ -96,7 +102,7 @@ def inventory(db, selected, index, stats, progress, stopped, limit, max_bytes):
         identity = _identity(data) if data else None
         if (not identity or identity[0][0] != kind or type(uid) is not int or not 0 <= uid < 0xffffffff
                 or not isinstance(digest, str) or not _HASH.fullmatch(digest)
-                or not isinstance(path, str) or not path.startswith("/") or len(path) > 4096
+                or not _disk_path(kind, path, data)
                 or not isinstance(row[10], str) or not isinstance(locator, str)
                 or (stamp is not None and not instants.canonical(stamp))
                 or (kind == apfs.KIND and data.get("Ownership basis") != apfs.OWNER_BASIS)
@@ -115,7 +121,7 @@ def inventory(db, selected, index, stats, progress, stopped, limit, max_bytes):
         if len(inodes) > MAX_INODES:
             raise ValueError("Too many inodes for a disk UID inventory. Use the timeline.")
         # The account file commonly belongs to a different UID. Check it before filtering.
-        if path.endswith(("/passwd", ".plist")) and (family := _account_file(path, data)):
+        if path.startswith("/") and path.endswith(("/passwd", ".plist")) and (family := _account_file(path, data)):
             file_key = family, path, identity
             if file_key not in files:
                 retained += len(path.encode())

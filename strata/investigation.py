@@ -243,6 +243,10 @@ def _match(mode, key, row, data):
             return {role: data[role] for role in ("Web host", "Destination name") if data.get(role) == key}
         values = {"Name": name, "Source": row[10], "Target": path, **{k: data.get(k) for k in (
             "Computer", "User", "Remote host", "SourceIp", "Label", "Agent", "Agent bundle ID")}}
+        if kind == case.ext4.KIND and data.get("Path display"):
+            # An escaped basename can be a different entry's literal name.
+            values.pop("Name")
+            values["Escaped path"] = values.pop("Target")
         if kind == quarantine.KIND and action == quarantine.ACTION:
             values.update({label: host for _, host, label, _ in quarantine.hosts(data)})
         return {role: v for role, v in values.items() if v == key}
@@ -357,6 +361,8 @@ def _record(index, row, data, roles, mode):
                    if k in data}
         details["Context"] = case.registry_version.CONTEXT
         details.update(report.hive_fields(data, "SOFTWARE"))
+    if kind == case.ext4.KIND:
+        details.update(case.ext4.name_citation(path, data))
     if kind in inode_owners.READERS:
         details.update({k: str(v) for k, v in data.items()
                         if k in inode_owners.READERS[kind].OWNER_FIELDS and type(v) in (str, int)})

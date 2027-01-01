@@ -65,6 +65,16 @@ def image(*, payload=AUTH, name=b"auth.log", directory=None):
     return data
 
 
+def byte_name_image():
+    """One inode under a non-UTF-8 name and a literal percent spelling."""
+    data = image(name=b"\xff.log")
+    start = BLOCK*5 + 40
+    literal = b"%FF.log"
+    data[start+6] = len(literal)
+    data[start+8:start+8+len(literal)] = literal
+    return data
+
+
 def clock_image():
     """Seconds-only creation, invalid modification fraction and an unset root clock."""
     data = image()
