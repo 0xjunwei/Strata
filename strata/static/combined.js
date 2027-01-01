@@ -24,7 +24,7 @@
       <div id="investigation"></div>
       <details id="diskComparison" hidden>
         <summary>Compare disk inputs</summary>
-        <p>Check disk hashes and selected volumes across cases. Timeline filters and notes stay separate.</p>
+        <p>Compare disk hashes, selected ranges and volumes across cases. Timeline filters and notes stay separate.</p>
         <div class="diskActions">
           <button type="button" id="diskCompare">Compare saved hashes</button>
           <div class="exports" id="diskCompareExports" hidden>
@@ -131,11 +131,13 @@
     const digest=(item,label)=>'<div><strong>'+esc(label)+'</strong> · '+esc(item.bytes)+
       ' bytes<code>SHA-256 '+esc(item.sha256)+'</code></div>';
     const disk=entry.disk?digest(entry.disk,"Disk · "+entry.disk.basis):"";
+    const range=entry.range_hash?digest(entry.range_hash,entry.range_hash.basis):
+      '<p>Range hash · '+esc(entry.range_status)+'</p>';
     const inputs=entry.inputs.map(p=>digest(p,"Input "+p.input_number+
       (p.peer_cases.length?" · Also in "+p.peer_cases.join(", "):""))).join("");
     return '<details><summary>Case '+esc(entry.case)+' · '+esc(entry.format || entry.status)+
       (inputs?' · '+num(entry.inputs.length)+(entry.inputs.length===1?' input':' inputs'):'')+
-      '</summary><p>'+volume+'</p><p>'+esc(entry.status)+'</p>'+disk+inputs+'</details>';
+      '</summary><p>'+volume+'</p><p>'+esc(entry.status)+'</p>'+range+disk+inputs+'</details>';
   }
   diskRun.onclick=async()=>{
     if(picking || cases.length<2) return;
@@ -155,6 +157,7 @@
         '<article><strong>'+esc(p.left)+' and '+esc(p.right)+'</strong>'+
         '<div>Disk hash · '+esc(p.disk)+'<span>Physical inputs · '+esc(p.physical)+
         (!p.shared_inputs?"":" ("+num(p.shared_inputs)+" shared)")+'</span></div>'+
+        '<div>Range hash · '+esc(p.range_hash)+'<span>'+esc(p.range_basis)+'</span></div>'+
         '<div>Volume · <strong>'+esc(p.selection)+'</strong><span>'+esc(p.selection_basis)+'</span></div></article>'
       ).join("")+'<p>'+esc(data.limits)+'</p>'+data.cases.map(diskInventory).join("");
       query.set("reviewed",data.fingerprint);

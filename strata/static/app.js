@@ -1592,10 +1592,12 @@ function imageDetails(image) {
     part+'">'+label+'</button>';
   const warnings = image.warnings ?? [];
   const bytes = n => n == null ? "Unknown" : esc(num(n))+" bytes";
+  const range=image.range_hash;
+  const rangeBytes=n=>BigInt(n).toLocaleString("en-US")+" bytes";
   const facts = {
     "Disk size":bytes(image.disk_size),
-    "Volume offset":bytes(image.offset),
-    "Volume size":bytes(image.size),
+    "Volume offset":range?rangeBytes(range.offset):bytes(image.offset),
+    "Volume size":range?rangeBytes(range.bytes):bytes(image.size),
     [image.filesystem?"Filesystem UUID":"NTFS serial"]:esc(image.serial)
   };
   if(typeof image.scheme==="string" && image.scheme)
@@ -1612,15 +1614,20 @@ function imageDetails(image) {
     facts["Member CRC-32"]=esc(image.member.crc32);
     facts["Member SHA-256"]=esc(image.member.sha256);
   }
+  if(range){
+    facts["Selected range"]=esc(range.basis);
+    facts["Range SHA-256"]=esc(range.sha256);
+  }else if(image.range_hash===null) facts["Selected range"]="Invalid range metadata";
   if(image.file_hashes){
     const h=image.file_hashes;
     facts["Selected file hashes"]=esc(num(h.hashed)+" hashed · "+num(h.skipped)+" skipped · "+num(h.errors)+" errors");
     facts["Hash scope"]="Selected allocated programs, scripts and archives up to 64 MiB under Users, ProgramData, Tools, Shares and Windows/Temp. Look for File SHA-256 in MFT snapshots.";
   }
   panel.innerHTML = '<details><summary><span><strong>'+esc(image.format)+' disk image</strong>'+
-    '<small>'+esc(image.filesystem||"NTFS")+' volume '+esc(image.volume)+' · '+bytes(image.size)+'</small></span>'+
+    '<small>'+esc(image.filesystem||"NTFS")+' volume '+esc(image.volume)+' · '+facts["Volume size"]+'</small></span>'+
     '<span class="parts-count">'+num(parts.length)+(parts.length===1?" input file":" input files")+'</span></summary>'+
     '<div class="sources"><dl>'+Object.entries(facts).map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join("")+'</dl>'+
+    (image.range_hash?verify("range","Verify range copy…"):"")+
     (image.member?verify("member","Verify extracted member…"):"")+
     parts.map((p,i)=>'<div><strong><bdi>'+esc(p.name)+'</bdi></strong> · '+bytes(p.bytes)+
       '<code>SHA-256 &nbsp;'+esc(p.sha256)+'</code>'+verify(i+1,"Verify input "+(i+1)+"…")+'</div>').join("")+'</div></details>'+

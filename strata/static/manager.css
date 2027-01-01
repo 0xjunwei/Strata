@@ -28,7 +28,7 @@ input:not([type=radio]):not([type=checkbox]){width:100%;min-width:0;border-radiu
 .historyModes{display:flex;align-items:center;gap:0 22px;flex-wrap:wrap;margin-top:4px}
 .historyModes label{display:flex;align-items:center;min-height:34px;gap:8px;margin:0;cursor:pointer;font-weight:500}
 .historyModes input{margin:0;width:16px;height:16px;flex:none;accent-color:var(--green)}
-#historyPanel input:focus-visible,#capturePanel input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#hashDiskRange:focus-visible,#historyPanel input:focus-visible,#capturePanel input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .historyModes label:has(input:checked){color:var(--green);font-weight:600}
 #historyHelp,#captureHelp,#volHint{font-size:12.5px;line-height:1.55;margin-top:3px;max-width:86ch}
 @media(max-width:610px){
@@ -36,11 +36,11 @@ input:not([type=radio]):not([type=checkbox]){width:100%;min-width:0;border-radiu
   .historyModes label{min-height:38px}
   #historyCount:not(:empty){display:block;padding:3px 0 0}
 }
-#commandPanel,#registryPanel,#memoryPanel{margin-top:17px}
-#commandPanel label,#registryPanel label,#memoryPanel label{display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;overflow-wrap:anywhere}
-#commandHelp,#registryHelp,#memoryPanel label span,#memoryPanel p{font-size:12px;color:var(--muted);font-weight:400}
-#commandLines,#registryReplay,#memoryPanel input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--green)}
-#commandHelp,#registryHelp{margin:4px 0 0 24px;line-height:1.5}
+#rangePanel,#commandPanel,#registryPanel,#memoryPanel{margin-top:17px}
+#rangePanel label,#commandPanel label,#registryPanel label,#memoryPanel label{display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;overflow-wrap:anywhere}
+#rangeHelp,#commandHelp,#registryHelp,#memoryPanel label span,#memoryPanel p{font-size:12px;color:var(--muted);font-weight:400}
+#hashDiskRange,#commandLines,#registryReplay,#memoryPanel input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--green)}
+#rangeHelp,#commandHelp,#registryHelp{margin:4px 0 0 24px;line-height:1.5}
 #memoryOptions{margin-top:10px;padding:13px;background:#f4f8f5;border-radius:9px}
 #memoryOptions .inputRow{margin-top:9px;font-size:12px;flex-wrap:wrap}
 #memoryOptions .inputRow input{min-width:135px}

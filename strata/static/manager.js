@@ -239,6 +239,7 @@ function clearSelection(){
   hidden("registryPanel");
   hidden("commandPanel");
   hidden("historyPanel");
+  rangeOption(null);
   resetRecovery();
   hidden("memoryPanel");
   resetMemoryAttachment();
@@ -295,6 +296,15 @@ $("shadowStore").onchange=()=>{
   transcript.reset(true);
   buttons();
 };
+function rangeOption(volume){
+  hidden("rangePanel",!volume);
+  $("hashDiskRange").checked=false;
+  if(!volume) return;
+  const scope=volume.filesystem==="APFS"?"the whole container shared by its APFS volumes":
+    volume.filesystem==="ext4"?"the full ext4 range including any partition tail":
+    "the base NTFS range before shadow replay";
+  $("rangeHelp").textContent="Save SHA-256 for "+scope+". This adds a full read of "+bytes(volume.size)+".";
+}
 function showVolumes(data) {
   const target=$("volumes");
   const status=document.createElement("div");
@@ -316,8 +326,8 @@ function showVolumes(data) {
   }
   if(data.volumes.length>1){
     notes.push(data.volumes.some(v=>!v.filesystem || v.filesystem==="NTFS")?
-      "Switching volumes clears the transcript time setting, command-line opt-in and memory CSV selections.":
-      "Switching volumes clears memory CSV selections.");
+      "Switching volumes clears the transcript time setting, command-line opt-in, range hashing and memory CSV selections.":
+      "Switching volumes clears range hashing and memory CSV selections.");
   }
   if (data.member) notes.unshift("ZIP member · "+data.member+" · STRATA verifies the disk during import without extracting a copy.");
   for (const text of notes) {
@@ -335,6 +345,7 @@ function showVolumes(data) {
     radio.onchange=()=>{
       if(!radio.checked) return;
       showStores(v);
+      rangeOption(v);
       $("commandLines").checked=false;
       resetMemoryAttachment();
       const unix=["ext4","APFS"].includes(v.filesystem);
@@ -390,6 +401,7 @@ async function inspectSource(path) {
     const needsVolume=kind==="image" && result.volumes.length!==1;
     const unix=result.volumes.length===1 && ["ext4","APFS"].includes(result.volumes[0].filesystem);
     transcript.reset(!capture && !needsVolume && !unix);
+    rangeOption(kind==="image" && !needsVolume?result.volumes[0]:null);
     hidden("historyPanel",capture || needsVolume || kind==="folder" && !result.history_mains);
     hidden("registryPanel",capture || unix);
     hidden("commandPanel",capture || needsVolume || unix);
@@ -528,6 +540,7 @@ $("newCase").onsubmit=async e=>{
       registry_replay:$("registryReplay").checked,
       history_mode:historyMode()
     };
+    if(kind==="image" && $("hashDiskRange").checked) options.hash_disk_range=true;
     if(kind==="image" && $("shadowStore").value) options.shadow=$("shadowStore").value;
     if(kind!=="memory") Object.assign(options,transcript.options());
     else if($("runVol").checked) options.volatility=true;

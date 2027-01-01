@@ -14,32 +14,11 @@ from . import __version__, combined, disk_check, readers
 from .manager import readonly
 
 MAX_INPUTS = 1024
-_MIN_VOLUME = {"NTFS": 512, "APFS": 4096, "ext4": 2048}
-RAW = ("Raw", "VMDK (flat, inferred)")
-ZIP = ("ZIP (raw)", "ZIP (flat VMDK, inferred)")
 LIMITS = ("Saved metadata only. Each input occurrence counts. Disk hashes cover raw or flat images "
-          "and extracted ZIP members. Selection compares ranges and identifiers only when disk hashes and sizes "
-          "match. Volume numbers can change. A match cannot establish a common host or acquisition time. "
+          "and extracted ZIP members. Range hashes cover base bytes including any partition tail, "
+          "shared across APFS slots and before shadow replay. Volume numbers can change. "
+          "A match cannot establish a common host or acquisition time. "
           "No files were rehashed and no records were removed.")
-
-
-def _volume(image):
-    number, offset, size, total = (image.get(k) for k in ("volume", "offset", "size", "disk_size"))
-    if (any(type(n) is not int or not 0 <= n < 2**64 for n in (number, offset, size, total))
-            or not number or not size or offset+size > total):
-        return None
-    fs = image.get("filesystem", "NTFS")
-    if not isinstance(fs, str) or fs not in _MIN_VOLUME or size < _MIN_VOLUME[fs]:
-        return None
-    volume = dict(filesystem=fs, volume=str(number), offset=str(offset), volume_bytes=str(size),
-                  view="Shadow copy" if "shadow" in image else "Imported volume")
-    scheme = image.get("scheme")
-    if fs == "APFS" and isinstance(scheme, str):
-        # Only expose the slot, never arbitrary scheme text from a saved case.
-        match = re.fullmatch(r"(?:Standalone|GPT|MBR|APM|BSD) [1-9][0-9]{0,9} · APFS slot (0|[1-9][0-9]?)", scheme)
-        if match:
-            volume["apfs_slot"] = match[1]
-    return volume
 
 
 @dataclass(frozen=True)
@@ -85,13 +64,18 @@ def _selection_key(image, volume):
     return _SelectionKey(serial, store, size, ticks)
 
 
-def _selection(disk, left, right, a, b):
-    if disk != "Matched":
-        return "Not compared", "Requires matching whole-disk hashes and sizes."
+def _selection(disk, span, left, right, a, b):
+    if span == "Invalid range metadata":
+        return "Unresolved", "Review the saved range metadata."
+    if span == "Conflicting metadata" or disk == "Conflicting sizes for one hash":
+        return "Conflicting metadata", "Review the saved hashes and byte counts."
+    if disk != "Matched" and span != "Matched":
+        return "Not compared", "Requires matching disk or range hashes and sizes."
     if not left or not right:
         return "Unresolved", "Missing or invalid volume range."
-    if left["offset"] != right["offset"] or left["volume_bytes"] != right["volume_bytes"]:
+    if disk == "Matched" and (left["offset"] != right["offset"] or left["volume_bytes"] != right["volume_bytes"]):
         return "Different ranges", "The start offset or byte count differs."
+    matched = "Same selection" if disk == "Matched" else "Matching volume metadata"
     fs = left["filesystem"]
     if fs != right["filesystem"]:
         return "Conflicting metadata", "Different filesystems recorded for one range."
@@ -105,7 +89,7 @@ def _selection(disk, left, right, a, b):
             return "Conflicting metadata", "APFS slot and UUID comparisons disagree."
         if not same_slot:
             return "Different APFS volumes", "Same container range, different slots and UUIDs."
-        return "Same selection", "Container range, APFS slot and UUID match."
+        return matched, "Container range, APFS slot and UUID match."
     if a.serial != b.serial:
         return "Conflicting metadata", "Different volume identifiers recorded for one range."
     if left["view"] != right["view"]:
@@ -115,12 +99,13 @@ def _selection(disk, left, right, a, b):
             return "Different shadow copies", "Same NTFS range and serial, different store IDs."
         if a != b:
             return "Conflicting metadata", "One shadow store ID has different sizes or creation times."
-        return "Same selection", "NTFS range, serial, store ID, size and creation time match."
-    return "Same selection", "Range and NTFS serial match." if fs == "NTFS" else "Range and ext4 UUID match."
+        return matched, "NTFS range, serial, store ID, size and creation time match."
+    return matched, "Range and NTFS serial match." if fs == "NTFS" else "Range and ext4 UUID match."
 
 
 def _inventory(db, letter):
-    entry = dict(case=letter, inputs=[], disk=None, volume=None, format=None)
+    entry = dict(case=letter, inputs=[], disk=None, volume=None, format=None,
+                 range_hash=None, range_status="Not recorded")
     try:
         image = disk_check.inventory(db)
         if image is None:
@@ -131,25 +116,48 @@ def _inventory(db, letter):
     except ValueError:
         return dict(entry, status="Invalid disk inventory"), None
     fmt = image.get("format")
-    entry.update(inputs=parts, volume=_volume(image), status="Physical inputs only",
-                 format=fmt if fmt in (*RAW, *ZIP, "VMDK", "E01") else "Unknown")
+    entry.update(inputs=parts, volume=disk_check.volume_details(image), status="Physical inputs only",
+                 format=fmt if fmt in (*disk_check.RAW, *disk_check.ZIP, "VMDK", "E01") else "Unknown")
+    if "range_hash" in image:
+        try:
+            entry["range_hash"] = disk_check.range_hash(image)
+            entry.update(range_status="Recorded", status="Physical inputs and range hash")
+        except ValueError:
+            entry["range_status"] = "Invalid range metadata"
     # Never manufacture an assembled-stream digest by combining segment digests.
-    if fmt in RAW and len(parts) == 1 and "member" not in image:
+    if fmt in disk_check.RAW and len(parts) == 1 and "member" not in image:
         if type(image.get("disk_size")) is not int or str(image["disk_size"]) != parts[0]["bytes"]:
             return dict(entry, status="Invalid raw disk size"), None
         entry["disk"] = dict(basis="Physical input 1", bytes=parts[0]["bytes"], sha256=parts[0]["sha256"])
-    elif fmt in ZIP:
+    elif fmt in disk_check.ZIP:
         try:
             entry["disk"] = dict(basis="Extracted ZIP member", **disk_check.member_hash(image))
         except ValueError:
             return dict(entry, status="Invalid ZIP member metadata"), None
     if entry["disk"]:
         entry["status"] = "Disk hash available"
-    return entry, _selection_key(image, entry["volume"]) if entry["disk"] else None
+    return entry, _selection_key(image, entry["volume"]) if entry["disk"] or entry["range_hash"] else None
 
 
 def _key(item):
     return item["sha256"], item["bytes"]
+
+
+def _ranges(a, b, disk):
+    left, right = a["range_hash"], b["range_hash"]
+    if not left or not right:
+        if "Invalid range metadata" in (a["range_status"], b["range_status"]):
+            return "Invalid range metadata", "Check the saved range bounds and digest."
+        return "Unavailable", "Both cases need a recorded range hash."
+    same_offset = left["offset"] == right["offset"]
+    if _key(left) == _key(right):
+        position = "the same offset" if same_offset else "different disk offsets"
+        return "Matched", f"SHA-256 and byte count match at {position}."
+    if left["sha256"] == right["sha256"]:
+        return "Conflicting metadata", "One range hash has two byte counts."
+    if disk == "Matched" and same_offset and left["bytes"] == right["bytes"]:
+        return "Conflicting metadata", "Range hashes disagree for the same span of a matching disk."
+    return "Different", "Selected range hashes differ."
 
 
 def _pair(a, b, keys):
@@ -174,9 +182,10 @@ def _pair(a, b, keys):
         one, two = _key(a["disk"]), _key(b["disk"])
         disk = ("Matched" if one == two else
                 "Conflicting sizes for one hash" if one[0] == two[0] else "Different")
-    selection, basis = _selection(disk, a["volume"], b["volume"], keys[a["case"]], keys[b["case"]])
+    span, reason = _ranges(a, b, disk)
+    selection, basis = _selection(disk, span, a["volume"], b["volume"], keys[a["case"]], keys[b["case"]])
     return dict(left=a["case"], right=b["case"], physical=physical, shared_inputs=count, disk=disk,
-                selection=selection, selection_basis=basis)
+                selection=selection, selection_basis=basis, range_hash=span, range_basis=reason)
 
 
 def compare(paths):
@@ -218,17 +227,19 @@ def export(data, fmt):
     writer = csv.DictWriter(out, ("row", "case", "format", "status", "filesystem", "volume", "offset",
                                 "volume_bytes", "view", "input_number", "bytes", "sha256", "basis", "peer_cases",
                                 "left", "right", "physical", "shared_inputs", "disk", "limits",
-                                "selection", "selection_basis", "apfs_slot"))
+                                "selection", "selection_basis", "apfs_slot", "range_hash", "range_basis", "range_status"))
     writer.writeheader()
     for pair in data["comparisons"]:
         writer.writerow(dict(row="Comparison", **pair, limits=data["limits"]))
     for entry in data["cases"]:
         letter = entry["case"]
         writer.writerow(dict(row="Case", case=letter, format=entry["format"], status=entry["status"],
-                             **(entry["volume"] or {})))
+                             range_status=entry["range_status"], **(entry["volume"] or {})))
         for part in entry["inputs"]:
             writer.writerow(dict(row="Physical input", case=letter, **part) |
                             {"peer_cases": ", ".join(part["peer_cases"])})
         if entry["disk"]:
             writer.writerow(dict(row="Disk", case=letter, **entry["disk"]))
+        if entry["range_hash"]:
+            writer.writerow(dict(row="Selected range", case=letter, **entry["range_hash"]))
     return out.getvalue().encode("utf-8-sig")
