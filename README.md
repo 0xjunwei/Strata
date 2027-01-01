@@ -745,7 +745,7 @@ python -m strata memory-map ./windows.sqlite --address 0xffff80000000200c --leng
 
 ### Compare a Windows memory region with captured bytes
 
-Open **Evidence coverage → Memory observations → Verify capture…** and choose a local copy of the indexed minidump. Select **Look up a minidump region**. Enter one virtual address or select **Use recorded exception location** when available. The exception location can differ from the address of an attempted memory access. STRATA never follows exception parameters or reads target memory for this lookup.
+Open **Evidence coverage → Memory observations → Verify capture…** and choose a local copy of the indexed minidump. Select **Look up a minidump region and module**. Enter one virtual address or select **Use recorded exception location** when available. The exception location can differ from the address of an attempted memory access. STRATA never follows exception parameters or reads target memory for this lookup.
 
 ```sh
 python -m strata verify-memory ./win.sqlite ./sample.dmp --minidump-region 0x4001
@@ -757,6 +757,10 @@ python -m strata verify-memory ./win.sqlite ./sample.dmp --minidump-region excep
 Expand **Region sources** for zero-based offsets, the original entry index, raw state and applicable [memory information fields](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_memory_info). Free pages omit allocation, protection and type fields. Reserved pages omit current protection. Unknown states retain their code. Missing, duplicate, overlapping or malformed lists leave region attribution unresolved while an independent capture offset can still be available.
 
 The lookup requires an indexed directory and successful size, SHA-256 and map checks. It accepts one 16-byte header followed by up to 65,536 complete 48-byte entries. Other sizes remain unsupported. JSON uses `minidump_region`. CSV repeats `minidump_region_` fields on any thread and range rows without linking them to the selected region. Keep addresses and hashes private. The review leaves the case and its timeline unchanged.
+
+The same lookup checks the [module list](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_module_list) independently of the region state. **Module range** shows inclusive virtual bounds and how many bytes of the declared image the memory list covers. **Offset from image base** measures virtual distance. Use **Capture offset** above to locate a stored byte in the dump. A disagreement with the region type, state or allocation base is a lead for review. Range agreement alone cannot identify a binary, establish execution or attribute a fault.
+
+**Module sources** cites the directory and record offsets. After verification, STRATA accepts one list with a four-byte count and up to 4,096 complete [108-byte records](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_module). It decodes only the first 20 bytes per record. The checksum and TimeDateStamp stay raw. No names, paths or debug records are decoded, and no timeline events are created. Missing, duplicate, oversized, malformed or overlapping lists leave the independent region result available. JSON uses `minidump_module`. CSV repeats `minidump_module_` fields as lookup context on thread and range rows. Keep these numeric image details private.
 
 ### Compare Windows minidump threads and stack locations
 

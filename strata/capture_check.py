@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from . import (__version__, case, elf_mapping, elf_signal, elf_threads, jobs, mach_file, mach_threads,
-               memory_layout, minidump_file, minidump_region, minidump_threads)
+               memory_layout, minidump_file, minidump_module, minidump_region, minidump_threads)
 from .manager import readonly
 
 CHUNK = 1 << 20
@@ -224,6 +224,8 @@ def _compare(data, value, progress, check, ranges, reviews, mapping, region):
         if region is not None:
             progress(1, "Checking minidump region metadata", 100)
             reviews["minidump_region"] = minidump_region.review(stream, fresh, check, region)
+            progress(1, "Checking minidump module ranges", 100)
+            reviews["minidump_module"] = minidump_module.review(stream, fresh, check, reviews["minidump_region"])
         if "minidump_threads" in reviews:
             progress(1, "Checking minidump threads", 100)
             reviews["minidump_threads"] = minidump_threads.review(stream, fresh, check)
@@ -280,7 +282,8 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
     if review_mach_threads and mach_file.MARKER not in data.get("coverage", {}):
         raise ValueError("Thread review requires an indexed Mach-O command table.")
     options = dict(elf_signal=review_signal, elf_threads=review_threads, elf_mapping=mapping is not None,
-                   minidump_region=region is not None, minidump_threads=review_minidump_threads,
+                   minidump_region=region is not None, minidump_module=region is not None,
+                   minidump_threads=review_minidump_threads,
                    mach_threads=review_mach_threads)
     reviews = {key: {"status": "Withheld"} for key, enabled in options.items() if enabled}
     ranges = _RangeHashes(data, selection) if selection is not None else None
@@ -321,7 +324,7 @@ def export(result, fmt):
     out = StringIO(newline="")
     writer = csv.writer(out)
     result = result.copy()
-    for section in ("elf_signal", "elf_mapping", "minidump_region"):
+    for section in ("elf_signal", "elf_mapping", "minidump_region", "minidump_module"):
         fields = result.pop(section, {})
         result.update({section + "_" + key: value for key, value in fields.items()})
     from .timeline import _spreadsheet

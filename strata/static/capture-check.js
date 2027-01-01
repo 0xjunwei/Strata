@@ -2,10 +2,10 @@
 
 function addressControls(elf,exception=false){
   const field=elf?"elfMapping":"dumpRegion";
-  const label=elf?"Look up a Linux file mapping":"Look up a minidump region";
+  const label=elf?"Look up a Linux file mapping":"Look up a minidump region and module";
   const help=elf?"Check NT_FILE for one address. Reports include a sensitive hash of the recorded pathname. "+
     "STRATA never opens the mapped file.":
-    "Compare the recorded region with the bytes stored in the dump. Reports include sensitive addresses.";
+    "Compare region and module ranges with stored bytes. Reports include sensitive addresses and numeric image fields. Module names are excluded.";
   return '<div class="signalOpt"><label class="hashOpt"><input name="'+field+'" type="checkbox" '+
     'aria-controls="mappingSelection"> '+label+'</label></div>'+
     '<fieldset id="mappingSelection" hidden disabled><legend>'+(elf?"Mapped file":"Virtual memory region")+'</legend>'+
@@ -147,11 +147,44 @@ function elfMappingResult(m){
     '</section>';
 }
 
+function dumpSourceLine(...values){
+  return '<code>'+values.map(v=>'<span>'+esc(v)+'</span>').join("")+'</code>';
+}
+
+function dumpField(label,value){
+  return value==null?"":'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>';
+}
+
+function dumpModuleResult(m){
+  if(!m || m.status==="Withheld" || m.status==="No resolved exception location") return "";
+  if(m.status==="No module list") return "<p>No module list recorded for this lookup.</p>";
+  const field=dumpField, line=dumpSourceLine;
+  const recorded=m.status==="Recorded";
+  const image=recorded?'<div class="mappingExtent"><strong>Declared image · '+esc(m.image_bytes)+' bytes</strong>'+
+    '<p>'+esc(m.start)+' – '+esc(m.end_inclusive)+' inclusive</p><dl>'+
+    field("Stored in dump",m.captured_bytes)+field("Not stored",m.omitted_bytes)+'</dl></div>':"";
+  const source=m.directory_index==null?"":line("Directory index "+m.directory_index,"Entry offset "+m.directory_offset,
+    "Stream offset "+m.stream_offset,m.stream_bytes+" bytes");
+  return '<section class="dumpException regionReview" aria-label="Minidump module review">'+
+    '<h4>Module range · '+esc(m.status)+'</h4>'+
+    (recorded?'<dl>'+field("Virtual address",m.address)+field("Offset from image base",m.image_relative_offset)+'</dl>':"")+
+    image+(m.review?'<p class="warning">'+esc(m.review)+'.</p>':"")+
+    (recorded?'<p>Range agreement cannot prove module identity, execution or fault.</p>':"")+
+    '<details><summary>Module sources</summary>'+line("ModuleListStream","Matching lists "+m.list_streams)+source+
+    (m.declared_modules==null?"":line("Declared modules "+m.declared_modules,"Entry bytes "+m.entry_bytes))+
+    (m.stopped_offset==null?"":line("Stopped at offset "+m.stopped_offset))+
+    (recorded?line("Module index "+m.module_index,"Record offset "+m.entry_offset,"Size offset "+m.size_offset,
+      "Checksum offset "+m.checksum_offset,"Timestamp offset "+m.timestamp_offset)+
+      '<dl>'+field("Checksum (raw)",m.checksum_raw)+field("TimeDateStamp (raw)",m.timestamp_raw)+'</dl>':"")+
+    (m.directory_sha256?line("Directory SHA-256 "+m.directory_sha256):"")+
+    '<p>Indexes and file offsets start at zero. The image-relative offset is a virtual distance. '+
+    'No module names or debug records were decoded.</p></details></section>';
+}
+
 function dumpRegionResult(m){
   if(!m) return "";
   if(m.status==="Withheld") return '<p class="warning">Region review withheld. Verify the capture and map first.</p>';
-  const field=(label,value)=>value==null?"":'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>';
-  const line=(...values)=>'<code>'+values.map(v=>'<span>'+esc(v)+'</span>').join("")+'</code>';
+  const field=dumpField, line=dumpSourceLine;
   const recorded=m.status==="Recorded";
   const address=m.address==null?"":'<dl>'+field(m.basis==="ExceptionStream"?"Exception location":"Virtual address",m.address)+
     field("Capture offset",m.address_stored?m.capture_offset:"Not stored")+
@@ -343,7 +376,8 @@ function captureCheckResult(data,job){
       'Segment headers · '+esc(data.segment_check))+'</p>'+
     '<p>This check cannot establish acquisition completeness or case authenticity.</p>'+
     elfSignalResult(data.elf_signal)+elfMappingResult(data.elf_mapping)+
-    dumpRegionResult(data.minidump_region)+elfThreadResult(data.elf_threads)+dumpThreadResult(data.minidump_threads)+
+    dumpRegionResult(data.minidump_region)+dumpModuleResult(data.minidump_module)+
+    elfThreadResult(data.elf_threads)+dumpThreadResult(data.minidump_threads)+
     machThreadResult(data.mach_threads)+captureRangeResult(data.range)+
     '<div class="mapExports"><span>Export check</span>'+link("csv")+link("json")+'</div>'+
     (flat?'<p>Reports include the saved hash and omit file paths.</p>':
@@ -515,6 +549,8 @@ function setupCaptureCheck(){
         if(state.result.elf_mapping) status.textContent+=" File mapping · "+state.result.elf_mapping.status+".";
         const region=state.result.minidump_region;
         if(region) status.textContent+=" Minidump region · "+(region.review || region.status)+".";
+        const module=state.result.minidump_module;
+        if(module && region?.address) status.textContent+=" Module range · "+(module.review || module.status)+".";
         const threads=state.result.elf_threads || state.result.minidump_threads || state.result.mach_threads;
         if(threads) status.textContent+=" Thread review · "+threads.status+".";
         const coverage=state.result.range?.coverage;
