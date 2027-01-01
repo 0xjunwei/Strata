@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_cron, linux_inodes, mac_crashes, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -115,6 +115,9 @@ def _stages(kind, action, data, roles):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == logon_guids.MODE:
+        role = data[logon_guids.BASIS]
+        return {role: data[role]}
     if mode == mac_nodes.MODE:
         if key.startswith("/"):
             return {"Volume path": key}
@@ -557,6 +560,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if value and (len(value) > 255 or not value.isprintable()):
             raise ValueError("Use a WER application, event type, fault module, exception code or report ID.")
         key = observables.windows_key(value)
+    elif mode == logon_guids.MODE:
+        key = logon_guids.query(value)
     elif mode == mac_nodes.MODE:
         key = mac_nodes.query(value, start, end)
     elif mode == linux_inodes.MODE:
@@ -674,13 +679,18 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         when = row[5]
                         if not when or (first and when < first) or (last and when > last):
                             continue
-                    data = (inode_owners.owner_metadata(row[7]) if mode in inode_owners.MODES or mode in ("unix-uid", linux_inodes.MODE, mac_nodes.MODE)
+                    data = (inode_owners.owner_metadata(row[7]) if mode in inode_owners.MODES or mode in (
+                        "unix-uid", linux_inodes.MODE, mac_nodes.MODE, logon_guids.MODE)
                             else host_labels.metadata(row[7]) if mode == "host-label" else review.unique_metadata(row[7]))
                     if data is None:
                         stats["ambiguous"] += 1
                         continue
                     validator = None
-                    if mode == mac_nodes.MODE:
+                    if mode == logon_guids.MODE:
+                        data = logon_guids.project(row, data, key, stats)
+                        if not data:
+                            continue
+                    elif mode == mac_nodes.MODE:
                         data = mac_nodes.project(row, data, key, stats, logs)
                         if not data:
                             continue
@@ -743,6 +753,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     if not roles:
                         continue
                     record = _record(index, row, data, roles, mode)
+                    if mode == logon_guids.MODE:
+                        record.update(details=data, path=data.get("TargetUserName", row[4]))
                     if mode in (linux_inodes.MODE, mac_nodes.MODE):
                         record["details"] = {k: str(v) for k, v in data.items()}
                     elif stats.get("shadow"):
@@ -785,6 +797,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         results.append(record)
                         stats["direct"] += 1
                         stats["undated"] += 1
+                elif mode == logon_guids.MODE:
+                    stats.update(guid_absent=0, guid_legacy=0)
+                    consume(logon_guids.rows(db, case.EVENTS))
                 elif mode == mac_nodes.MODE:
                     stats.update(entries=0, events=0, unresolved=0)
                     logs = {}
@@ -906,11 +921,14 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         limits = (limits + " " if mode == "macos" else "") + mac_interfaces.CONTEXT
     if mode == core_report.MODE:
         limits = core_report.CONTEXT + " PIDs can recur. Check the reporting namespace and signal architecture."
-    if mode == wer.MODE:
-        wer.annotate(results)
+    if mode in (wer.MODE, logon_guids.MODE):
+        comparison = wer if mode == wer.MODE else logon_guids
+        comparison.annotate(results)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
-        limits = wer.CONTEXT + " Counts compare only the filtered rows. UTC bounds exclude undated reports."
+        limits = comparison.CONTEXT
+        if mode == wer.MODE:
+            limits += " Counts compare only the filtered rows. UTC bounds exclude undated reports."
     if mode in (linux_inodes.MODE, mac_nodes.MODE):
         comparison = mac_nodes if mode == mac_nodes.MODE else linux_inodes
         comparison.annotate(results, key)

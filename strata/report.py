@@ -214,8 +214,10 @@ def event_citation(kind, details):
         fields.update(scheduler_citation(details))
     if details.get("Category") in ("Logon", "RDP"):
         from .lead_access import access_citation
+        from .logon_guids import citation
 
         fields.update(access_citation(details))
+        fields.update(citation(details))
     if provider == "microsoft-windows-windows defender":
         from . import defender, evtx
 
@@ -346,7 +348,7 @@ def citation_fields(record):
         from .lead_access import ACCESS_FIELDS
         from .tasks import CITATION_FIELDS as task_fields
 
-        labels = (*_EVENT_FIELDS, "Image", "ProcessId", "ProcessGuid", *NETWORK_ENDPOINT_FIELDS,
+        labels = (*_EVENT_FIELDS, "Logon GUID field", "LogonGuid", "TargetLogonGuid", "Image", "ProcessId", "ProcessGuid", *NETWORK_ENDPOINT_FIELDS,
                   "Network fields omitted", *SERVICE_CITATION_FIELDS, "Service fields omitted",
                   "Service interpretation", *defender_fields, *ACCESS_FIELDS, *task_fields, *PROCESS_ROLE_FIELDS)
         for label in dict.fromkeys(labels):

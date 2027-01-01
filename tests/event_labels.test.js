@@ -54,7 +54,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 51);
+  assert.equal(entries.length, 52);
+  assert.deepEqual(find("kerberos 4648"), ["logon-guids"]);
   assert.deepEqual(find("fsevents apfs"), ["macos-nodes"]);
   assert.deepEqual(find("lsof ext4"), ["linux-inodes"]);
   assert.deepEqual(find("memory linux inode"), ["linux-inodes"]);

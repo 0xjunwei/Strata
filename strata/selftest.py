@@ -400,6 +400,25 @@ def _network_settings(output):
               and "OMIT_TOKEN" not in row["details"], "NetworkList local profile clocks")
 
 
+def _logon_guids(root):
+    from . import sample_evtx
+
+    folder = root / "logon-guids"
+    folder.mkdir()
+    path = root / "logon-guids.sqlite"
+    guid = "01234567-89ab-cdef-0123-456789abcdef"
+    when = "2026-03-12T08:00:15.1234567Z"
+    (folder / "Security.evtx").write_bytes(sample_evtx.generate([
+        (1, 4648, (("TargetLogonGuid", guid),), when),
+        (2, 4624, (("LogonGuid", guid.upper()),), when),
+        (3, 4624, (("LogonGuid", guid), ("LogonGuid", "0"*32)), when)]))
+    case.build(folder, path)
+    review = investigation.scan([path], "logon-guids", guid)
+    check(review["cases"][0]["ambiguous"] == 1 and len(review["records"]) == 2
+          and review["records"][0]["details"]["Event IDs with this GUID"] == "4624, 4648",
+          "Security GUID roles and duplicate exclusion")
+
+
 def _profile_events(root):
     from . import sample_evtx, sample_registry
 
@@ -722,6 +741,7 @@ def run():
                   "Prefetch accessed path citation")
         _network_settings(out)
         _profile_events(root)
+        _logon_guids(root)
         from .assistant import Assistant
         review = Assistant()
         page = review.action("demo", out, None, "preview", {"scope": "timeline", "coverage": True})

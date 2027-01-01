@@ -1617,6 +1617,25 @@ For single-case WinRM leads, STRATA tracks concurrent provider processes separat
 
 Use a new import for cases indexed before 0.15. Existing cases stay readable. Check **Evidence coverage** for omissions. The review reads up to 50,000 boot observations or 32 MiB before filtering. If the limit is exceeded, review a smaller set of logs.
 
+## Compare Windows logon GUIDs
+
+In **Combined timeline → Investigation**, select **Windows · logon GUIDs**. Leave the GUID blank to review the selected cases or enter a complete nonzero GUID. Expand a row to check the recorded spelling, target, source SHA-256, computer, clock and EVTX record number. **Compare only this GUID** narrows the current selection. Clear UTC bounds to include undated records.
+
+| Security event | Compared field | What the record reports |
+| --- | --- | --- |
+| [4648](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4648) | `TargetLogonGuid` | Explicit-credential attempt. The subject GUID has a different role. |
+| [4769](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4769) | `LogonGuid` | Service ticket request. Check the recorded status before drawing conclusions. |
+| [4624](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4624) | `LogonGuid` | Successful logon on the reporting computer. |
+
+```sh
+python -m strata trace ./client.sqlite ./server.sqlite --mode logon-guids --format json
+python -m strata trace ./client.sqlite ./server.sqlite --mode logon-guids --value 01234567-89ab-cdef-0123-456789abcdef --format csv
+```
+
+Comparison ignores paired braces, case and standard GUID dashes. Counts cover the filtered rows. A computer label can recur on different hosts and multiple cases can contain copies of one log. Use the distinct source hashes and event IDs to check repetition. A match alone cannot establish a common user, ticket use or a network connection. Check the account, service, status and relative clocks independently.
+
+Case coverage identifies missing or zero values and prior imports without a verified GUID field. Unusable rows include ambiguous fields and invalid citations. Reimport the original log into a **new** case to check older records. Existing indexes stay unchanged. This review excludes process IDs, local logon IDs, commands and ticket bodies.
+
 ## Review logon sessions
 
 **Did the session end?** Open **Logon sessions** in a fresh demo. STRATA groups observations by recorded computer, logon ID and available startup markers. Inspect each field’s role before attributing activity to an account. A missing, placeholder or malformed computer name keeps the observation separate for review, even when a logon ID repeats. STRATA rechecks affected older indexes in memory. Verify references by case row ID because session group numbers can change.
