@@ -52,6 +52,7 @@ HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
 HISTORY_SIDECARS = history_recovery.NAMES
+HISTORY_FAMILIES = {"history": HISTORY_SIDECARS, "history.db": history_recovery.SAFARI_NAMES}
 EXTRA = {**artifact_databases.READERS, wer.KIND: wer.read, packets.KIND: packets.read, device_history.BAGS: device_history.bags,
          device_history.SYSTEM: device_history.system, ntfs_history.LOG: ntfs_history.logfile,
          ntfs_history.SHADOW: ntfs_history.shadows, ext4.KIND: ext4.read, apfs.KIND: apfs.read, **unix_artifacts.READERS}
@@ -319,11 +320,11 @@ def _open_regular(path):
         return result
 
 
-def _history_inventory(folder):
+def _history_inventory(folder, main="history"):
     """Capture the whole equivalence class, including case-colliding names."""
     files = {}
     for p in folder.iterdir():
-        if p.name.casefold() in ("history", *HISTORY_SIDECARS):
+        if p.name.casefold() in (main, *HISTORY_FAMILIES[main]):
             status = p.lstat()
             if _regular(status) and not _link(p):
                 files[p.name] = _memory_stamp(status)
@@ -331,15 +332,16 @@ def _history_inventory(folder):
 
 
 def _local_history(path):
-    original = _history_inventory(path.parent)
+    main = path.name.casefold()
+    original = _history_inventory(path.parent, main)
 
     def stable():
-        if path.name not in original or _history_inventory(path.parent) != original:
+        if path.name not in original or _history_inventory(path.parent, main) != original:
             raise ValueError("History inputs changed during collection. Records discarded")
 
     entries = [history_recovery.Companion(n, lambda p=path.parent/n: _open_regular(p))
-               for n in sorted(original) if n.casefold() in HISTORY_SIDECARS]
-    mains = sum(n.casefold() == "history" for n in original)
+               for n in sorted(original) if n.casefold() in HISTORY_FAMILIES[main]]
+    mains = sum(n.casefold() == main for n in original)
     return history_recovery.Inputs(entries, mains == 1, stable)
 
 
@@ -392,7 +394,7 @@ def collect(root, *, check=lambda: None, counts=None):
                 if kind == BROWSER and p.parent != root and not _history_candidate(
                         (part.casefold() for part in p.parent.parts), lambda: _open_regular(p)):
                     continue
-                partner = _local_history(p) if kind == BROWSER else _companion(kind, name, siblings)
+                partner = _local_history(p) if kind in (BROWSER, unix_artifacts.SAFARI) else _companion(kind, name, siblings)
                 if kind == TASK_XML:
                     partner = _task_name(p.parts)
                 if kind in HIVES:
@@ -404,7 +406,7 @@ def collect(root, *, check=lambda: None, counts=None):
                 counts["primary"] += 1
                 if kind in HIVES:
                     companions.update(log.name for log in partner)
-                elif kind == BROWSER:
+                elif kind in (BROWSER, unix_artifacts.SAFARI):
                     companions.update(member.name for member in partner.members)
                 elif kind == "Recycle Bin" and isinstance(partner, str):
                     companions.add(partner)
@@ -417,7 +419,7 @@ def collect(root, *, check=lambda: None, counts=None):
                 counts["skipped"] += 1
             else:
                 counts["unrecognized"] += 1
-                sidecar = key in HIVE_LOGS or key in HISTORY_SIDECARS
+                sidecar = key in HIVE_LOGS or key in HISTORY_SIDECARS or key in history_recovery.SAFARI_NAMES
                 counts[folder_coverage.hint(key, in_fsevents, sidecar)] += 1
     if sum(k == "MFT" for k, _, _ in found) > 1 or sum(k == "USN Journal" for k, _, _ in found) > 1:
         raise ValueError("Use one volume per case. Multiple $MFT or $J inputs found")
@@ -648,6 +650,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
     count = 0
     comparison = None
     browser_report = None
+    safari = kind == unix_artifacts.SAFARI
     clock_counts = {}
     clock_basis = {}
 
@@ -744,7 +747,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
         if provenance and (kind in unix_artifacts.READERS or kind == wer.KIND):
             stored = {**meta, **provenance}
         if browser:
-            stored = {**meta, **browser.fields}
+            stored = {**stored, **browser.fields}
         row_id = db.execute("""INSERT INTO events(source_id,entity,name,folded,path,action,time,locator,details)
                        VALUES (?,?,?,?,?,?,?,?,?)""",
                    (sid, entity, name, name.casefold(), path, action, time, locator, json.dumps(stored))).lastrowid
@@ -783,16 +786,18 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                            (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)""")
                 if report["state"] in ("skipped", "partial"):
                     warn(report["reason"])
-            elif kind in (BROWSER, VISITS):
+            elif safari or kind in (BROWSER, VISITS):
                 if browser is None:
+                    if safari and f.seek(0, os.SEEK_END) > artifact_databases.LIMIT:
+                        raise ValueError("Database exceeds 1 GiB")
                     inputs = partner or history_recovery.Inputs([])
                     inputs.verify()
                     main = temporary.enter_context(downloads.snapshot(f, progress.check))
                     if f.seek(0, os.SEEK_END) != main.size:
-                        raise ValueError("Incomplete Chromium History copy")
+                        raise ValueError("Incomplete browser history copy")
                     if inputs.members:
                         progress(f"Checking browser database · {label}", force=False)
-                    browser = history_recovery.prepare(main, inputs, history_mode, progress.check)
+                    browser = history_recovery.prepare(main, inputs, history_mode, progress.check, safari=safari)
                     inputs.verify()
                     if local and _memory_stamp(before) != _memory_stamp(os.fstat(f.fileno())):
                         raise ValueError("Input changed while copying History. Records discarded")
@@ -835,10 +840,11 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 if kind == apfs.KIND:
                     options["volume_uuid"] = volume_uuid
 
-                def artifact(family, path, raw, fields):
+                def artifact(family, path, raw, fields, *, partner=None):
                     details = {k: fields[k] for k in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID",
                                                        "Container UUID", "Checkpoint XID", "Volume XID") if k in fields}
-                    ingest(db, family, path, lambda: BytesIO(raw), progress=progress, provenance=details)
+                    ingest(db, family, path, lambda: BytesIO(raw), partner, progress=progress,
+                           provenance=details, history_mode=history_mode)
 
                 options["artifact"] = artifact
             if kind == ZONE:
@@ -913,8 +919,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 reader(data, emit, warn, **options)
             if browser:
                 browser_report["comparison"] = history_recovery.compare(
-                    db, sid, first, browser, kind == VISITS, issues != prior_issues, progress.check)
-            if local and kind not in (BROWSER, VISITS):
+                    db, sid, first, browser, kind == VISITS, issues != prior_issues, progress.check,
+                    safari=safari, provenance=provenance)
+            if local and not browser:
                 after = os.fstat(f.fileno())
                 if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                     db.execute("DELETE FROM events WHERE source_id=?", (sid,))
@@ -1139,7 +1146,7 @@ def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=Tru
             metadata["warnings"].append(disk.SCOPE)
             ingest(db, disk.KIND, f"{volume.filesystem} volume {volume.number} · {volume.serial}",
                    lambda: nullcontext(RangeStream(image.stream, volume.offset, volume.size)),
-                   progress=progress, volume_uuid=volume.serial)
+                   progress=progress, volume_uuid=volume.serial, history_mode=history_mode)
             _reconstruct(db, progress)
             db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(metadata),))
             return

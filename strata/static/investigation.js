@@ -682,7 +682,7 @@ function investigationPanel(cases){
       r.kind==="macOS Safari history"?
       ["Visit "+d["Visit ID"],d.Scheme,d["Host status"],
        d["Load successful flag"]==="0" && "Load flagged unsuccessful",
-       d["Synthesized flag"]==="1" && "Marked synthesized","Main database only"]:
+       d["Synthesized flag"]==="1" && "Marked synthesized",d["History view"] || d["Database view"],d["History comparison"]]:
       r.kind==="Linux dpkg history"?
       [d["Package state"] && "State "+d["Package state"],
        d["Installed version"] && (d["Package state"]?"Version ":"Installed ")+d["Installed version"],

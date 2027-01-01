@@ -563,11 +563,16 @@ def _safari_columns(db, table, required):
     return columns
 
 
+def safari_schema(db):
+    visits = _safari_columns(db, "history_visits", {"id", "history_item", "visit_time"})
+    _safari_columns(db, "history_items", {"id", "url"})
+    return visits
+
+
 def _safari_rows(db, warn, check):
     from .indicator_fields import url_host
 
-    visits = _safari_columns(db, "history_visits", {"id", "history_item", "visit_time"})
-    _safari_columns(db, "history_items", {"id", "url"})
+    visits = safari_schema(db)
     flags = {"load_successful": "Load successful flag", "synthesized": "Synthesized flag"}
     optional = ", ".join(
         f"CASE WHEN typeof(v.{name}) IN ('integer','null') THEN v.{name} ELSE -1 END"

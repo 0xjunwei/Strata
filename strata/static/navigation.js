@@ -3,7 +3,7 @@
 $("families").addEventListener("click",event=>{
   const button=event.target.closest("button[data-history-source]");
   if(!button) return;
-  const source=info.sources.find(s=>s.id===Number(button.dataset.historySource) && browserKind(s.kind));
+  const source=info.sources.find(s=>s.id===Number(button.dataset.historySource) && historyKind(s.kind));
   if(source) focusHistory({source_id:source.id,source:source.path});
 });
 

@@ -340,7 +340,7 @@ function showVolumes(data) {
       const unix=["ext4","APFS"].includes(v.filesystem);
       hidden("commandPanel",unix);
       hidden("memoryPanel",false);
-      hidden("historyPanel",unix);
+      hidden("historyPanel",v.filesystem==="ext4");
       hidden("registryPanel",unix);
       transcript.reset(!unix);
       buttons();
@@ -390,7 +390,7 @@ async function inspectSource(path) {
     const needsVolume=kind==="image" && result.volumes.length!==1;
     const unix=result.volumes.length===1 && ["ext4","APFS"].includes(result.volumes[0].filesystem);
     transcript.reset(!capture && !needsVolume && !unix);
-    hidden("historyPanel",capture || unix || kind==="folder" && !result.history_mains);
+    hidden("historyPanel",capture || (unix && result.volumes[0].filesystem==="ext4") || kind==="folder" && !result.history_mains);
     hidden("registryPanel",capture || unix);
     hidden("commandPanel",capture || needsVolume || unix);
     hidden("memoryPanel",kind==="folder" || needsVolume);

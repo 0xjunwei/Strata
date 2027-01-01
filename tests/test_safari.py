@@ -47,7 +47,8 @@ class SafariVisits(unittest.TestCase):
         self.assertNotIn(b"OMIT_TOKEN", self.dest.read_bytes())
         source, = info["sources"]
         self.assertEqual(source["kind"], ua.SAFARI)
-        self.assertEqual(source["issues"], 0)
+        self.assertEqual(source["issues"], 1)
+        self.assertEqual(source["history"]["state"], "skipped")
         self.assertEqual(source["sha256"], sha256(before).hexdigest())
         with closing(readonly(self.dest)) as db:
             rows = timeline.page(db, {"activity": "visit"})["records"]

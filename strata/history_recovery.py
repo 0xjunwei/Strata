@@ -1,4 +1,4 @@
-"""Select one source-scoped, read-only Chromium History view for both readers.
+"""Select a source-scoped, read-only Chromium or Safari history view.
 
 Only private, inert copies are passed to the page readers. Copied sidecars
 never receive a SQLite-recognized companion name. The main database and the
@@ -14,6 +14,7 @@ from typing import Callable
 from . import downloads, history_journal, history_wal, visits
 
 NAMES = ("history-wal", "history-journal")
+SAFARI_NAMES = ("history.db-wal", "history.db-journal")
 LIMIT = 512 * 1024 * 1024
 CHANGES = {"added": "View only", "changed": "Changed from main", "unchanged": "Same as main"}
 LABELS = {"wal": "Committed WAL", "rollback": "Rollback candidate"}
@@ -63,11 +64,16 @@ def _copy(member, path, info, check):
         info["sha256"] = digest.hexdigest()
 
 
-def _check_database(snapshot, check):
-    """Read with the same SQLite restrictions as the Chromium readers."""
+def _check_database(snapshot, check, safari=False):
+    """Apply the same SQLite restrictions and table checks as the corresponding reader."""
     def probe(db, warn, check):
         if db.execute("PRAGMA main.quick_check(1)").fetchone() != ("ok",):
             raise ValueError("SQLite quick_check failed")
+        if safari:
+            from .unix_artifacts import safari_schema
+            safari_schema(db)
+            yield {"history_visits"}
+            return
         sources = set()
         for name in ("downloads", "visits", "urls", "downloads_url_chains", "visit_source"):
             columns = downloads._columns(db, name)
@@ -121,9 +127,10 @@ def _dimensions(main, facts):
     return ""
 
 
-def prepare(main, inputs, mode, check):
+def prepare(main, inputs, mode, check, *, safari=False):
     """Select a validated candidate or explain why the main file was retained."""
     check()
+    allowed = SAFARI_NAMES if safari else NAMES
     sidecars = []
     report = dict(state="main", mode=mode, sidecars=sidecars, view_sha256=main.sha256,
                   view_bytes=main.size, facts={}, comparison=None)
@@ -150,7 +157,8 @@ def prepare(main, inputs, mode, check):
     names = ", ".join(x["name"] for x in sidecars[:3])
     if mode == "main":
         return baseline(f"{names} present. Main database only selected. Sidecars were not read.", skipped=True)
-    if not inputs.unique or len({s["name"].casefold() for s in sidecars}) != len(sidecars):
+    if (not inputs.unique or len({s["name"].casefold() for s in sidecars}) != len(sidecars)
+            or any(s["name"].casefold() not in allowed for s in sidecars)):
         return baseline(f"{names} present. Ambiguous names or unresolved parent. No pairing.", skipped=True)
     if main.size > LIMIT:
         return baseline(f"{names} present. Main database exceeds the 512 MiB recovery limit.", skipped=True)
@@ -166,7 +174,7 @@ def prepare(main, inputs, mode, check):
             item["error"] = str(exc)[:110] if isinstance(exc, ValueError) else f"Cannot read file ({type(exc).__name__})"
             continue
         if item["bytes"]:
-            if item["name"].casefold() == NAMES[1]:
+            if item["name"].casefold() == allowed[1]:
                 with path.open("rb") as stream:
                     if stream.read(8) == bytes(8):
                         report["facts"]["Rollback journal header"] = "First eight bytes are zero"
@@ -180,7 +188,7 @@ def prepare(main, inputs, mode, check):
         return baseline(f"{names} both contain data. Conflicting journal modes. No pairing.", skipped=True)
 
     item, source = active[0]
-    state = "wal" if item["name"].casefold() == NAMES[0] else "rollback"
+    state = "wal" if item["name"].casefold() == allowed[0] else "rollback"
     if state == "rollback" and "Rollback journal header" in report["facts"]:
         return baseline(f"{item['name']} · Zeroed rollback journal header. No verifiable transaction.", skipped=True)
     if state == "rollback" and mode != "both":
@@ -191,13 +199,13 @@ def prepare(main, inputs, mode, check):
         facts = engine.recover(main.path, source, output, check)
         selected = _file(output, check)
         try:
-            supported = _check_database(selected, check)
+            supported = _check_database(selected, check, safari)
         except ValueError as exc:
             raise ValueError("Candidate failed SQLite or table validation") from exc
         if not supported:
             raise ValueError("No supported History tables in candidate")
         try:
-            prior = _check_database(main, check)
+            prior = _check_database(main, check, safari)
         except ValueError:
             prior = None
         if prior is not None and not prior <= supported:
@@ -221,12 +229,16 @@ def prepare(main, inputs, mode, check):
     fields.update({"History view": LABELS[state], "History view SHA-256": selected.sha256,
                    "History sidecar": item["name"], "History sidecar SHA-256": item["sha256"],
                    "History caution": reason})
+    if safari:
+        fields["Database view"] = LABELS[state]
+        if item.get("reference"):
+            fields["History sidecar reference"] = item["reference"]
     if state == "wal":
         fields["WAL commit frame"] = facts["Commit frame"]
     return View(main, selected, report, fields, warning)
 
 
-def compare(db, sid, first, view, visit_reader, incomplete, check):
+def compare(db, sid, first, view, visit_reader, incomplete, check, *, safari=False, provenance=None):
     """Merge two monotonically ordered, source-local ID streams.
 
     Only update existing event details. A failed or lossy comparison must not
@@ -241,9 +253,16 @@ def compare(db, sid, first, view, visit_reader, incomplete, check):
         raise ValueError("Cannot establish a complete baseline")
 
     def number(locator):
+        if safari:
+            # The joined history item can change without changing the visit ID.
+            return int(locator.split("=", 1)[1].split(" ", 1)[0])
         return int(locator.rsplit("=", 1)[1])
 
     def baseline(conn, warn, check):
+        if safari:
+            from .unix_artifacts import _safari_rows
+            yield from _safari_rows(conn, warn, check)
+            return
         table = "visits" if visit_reader else "downloads"
         if downloads._columns(conn, table):
             reader = visits._records if visit_reader else downloads._records
@@ -267,13 +286,17 @@ def compare(db, sid, first, view, visit_reader, incomplete, check):
                 while old and number(old[2]) < number(locator):
                     missing(old)
                     old = next(before, None)
-                if not old or locator != old[2]:
+                if not old or (number(locator) != number(old[2]) if safari else locator != old[2]):
                     category = "added"
                 else:
                     prior_path, _, _, meta, prior_time = old
                     keys = (current.keys() - view.fields.keys()) | meta.keys()
+                    if safari:
+                        keys -= {"Database view", *(provenance or {})}
+                        if locator != old[2]:
+                            current["Main History locator"] = old[2]
                     changes = sorted(k for k in keys if k not in current or k not in meta or current[k] != meta[k])
-                    if not visit_reader and prior_path != path:
+                    if not visit_reader and not safari and prior_path != path:
                         changes.append("Recorded path")
                     if time != prior_time:
                         changes.append("Event time (UTC)")

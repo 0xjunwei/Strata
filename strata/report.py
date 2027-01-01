@@ -30,6 +30,7 @@ _LIMITS = {
                                   "Separate Audit reports cannot establish duration or command execution.",
     "macOS FSEvents": "Coalesced changes are possible. The recorded flags cannot establish a precise time, "
                       "actor or rename pair. Compare identifiers only within a verified volume history.",
+    "macOS Safari history": "Check the selected database view and load flags. A host alone cannot establish a connection or user action.",
     "macOS Safari downloads": "List entries can have separate added and finished clocks. Verify file contents, transfer "
                                "outcome and any subsequent activity independently.",
     "Windows OS version": "A Windows product label can be stale. Check the build values and hive view. "
@@ -71,6 +72,8 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
+    if kind == "macOS Safari history":
+        return "Main database SHA-256"
     if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles", "Windows DHCP settings", "Windows shutdown clock", "Windows timezone settings"):
         return "Main hive SHA-256"
     return "Zone.Identifier stream SHA-256" if kind == "Zone.Identifier" else "Source SHA-256"
@@ -433,7 +436,8 @@ def zone_citation(kind, details):
 
 def history_citation(kind, details):
     """Project only the reconstruction fields into bounded samples and path exports."""
-    if kind not in ("Browser downloads", "Browser visits") or not isinstance(details, dict):
+    safari = kind == "macOS Safari history"
+    if not isinstance(details, dict) or not (safari or kind in ("Browser downloads", "Browser visits")):
         return {}
     view = details.get("History view")
     if view not in ("Committed WAL", "Rollback candidate"):
@@ -443,7 +447,14 @@ def history_citation(kind, details):
     if comparison in ("View only", "Changed from main", "Same as main"):
         citation["History comparison"] = comparison
     sidecar = details.get("History sidecar")
-    if isinstance(sidecar, str) and sidecar.casefold() in ("history-wal", "history-journal"):
+    if safari:
+        for key, pattern in (("History sidecar reference", r"APFS inode [0-9]{1,20} · directory record · container byte [0-9]{1,20}"),
+                             ("Main History locator", r"history_visits\.id=-?[0-9]{1,19}( · history_items\.id=-?[0-9]{1,19})?")):
+            value = details.get(key)
+            if isinstance(value, str) and re.fullmatch(pattern, value):
+                citation[key] = value
+    names = ("history.db-wal", "history.db-journal") if safari else ("history-wal", "history-journal")
+    if isinstance(sidecar, str) and sidecar.casefold() in names:
         citation["History sidecar"] = sidecar
     frame = details.get("WAL commit frame")
     if view == "Committed WAL" and type(frame) is int and 0 < frame < 2**32:

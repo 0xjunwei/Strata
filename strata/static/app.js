@@ -133,7 +133,7 @@ const hints = {
   "macOS system version":"Compare the product and build versions. Check the original volume before attributing the running system.",
   "macOS FSEvents":"Flags can combine changes. No individual timestamp, actor or move pairing is recorded. Compare event and node IDs within the same volume history only.",
   "macOS Safari downloads":"Match dates by source and entry index. A finish time or matching byte counts cannot confirm a complete file. Full URLs, directory paths and bookmarks are omitted.",
-  "macOS Safari history":"Main History.db only. WAL changes, titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
+  "macOS Safari history":"Verify the History.db view and any adjacent log in Evidence coverage. Titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
   "Hosts file mappings":"Undated static names and addresses. Verify actual resolution and connections separately.",
@@ -154,7 +154,8 @@ const hints = {
   "RecentDocs":"The Registry key timestamp is shared across values. It does not date this reference."
 };
 const browserKind=kind=>kind==="Browser visits" || kind==="Browser downloads";
-const historyFields=["History view","History comparison","Changed History fields","History caution","History sidecar",
+const historyKind=kind=>browserKind(kind) || kind==="macOS Safari history";
+const historyFields=["History view","History sidecar reference","Main History locator","History comparison","Changed History fields","History caution","History sidecar",
   "WAL commit frame","History sidecar SHA-256","History view SHA-256"];
 const pathLabels = new Map([
   ["reconstructed", "Reconstructed"],
@@ -548,7 +549,8 @@ function browserExportWarning(filters){
   if(filters.kind==="Hosts file mappings" || filters.activity==="hosts-file") return " Static mappings can expose internal names and addresses. They do not establish network activity.";
   if(filters.kind==="macOS network interfaces" || filters.activity==="network-interfaces") return " MAC addresses can be sensitive. Interface settings alone cannot establish identity or use.";
   if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
-  if(["macOS Safari history","macOS quarantine"].includes(filters.kind)) return " Host names can be sensitive. Main database only.";
+  if(filters.kind==="macOS Safari history") return " Host names can be sensitive. Verify the selected database view.";
+  if(filters.kind==="macOS quarantine") return " Host names can be sensitive. Main database only.";
   if(filters.activity==="visit" || filters.kind==="Browser visits" || filters.kind==="Firefox Places")
     return " Browser records may include sensitive hosts, URLs and titles.";
   return "";
@@ -587,7 +589,7 @@ function browserLabels(kind,data){
     if(data["Host status"]) labels.push(esc(data["Host status"]));
     if(data["Load successful flag"]===0) labels.push("Load flagged unsuccessful");
     if(data["Synthesized flag"]===1) labels.push("Marked synthesized");
-    return labels;
+    return [...labels,...[data["History view"],data["History comparison"]].filter(Boolean).map(esc)];
   }
   if(kind==="Browser downloads"){
     labels.push("Browser state · "+(data["Download state"] || "Unavailable"));
@@ -1288,7 +1290,7 @@ function evidenceDetails(container, row, data, caseLabel) {
   const shown=new Set(special.flatMap(([,keys])=>keys));
   if(row.kind==="Windows DHCP settings") shown.add("Lease obtained (UTC)");
   const registry = row.entity?.startsWith("registry:");
-  const browser = browserKind(row.kind);
+  const browser = historyKind(row.kind);
   const zone = row.kind==="Zone.Identifier";
   const shortcut=shortcutKind(row.kind);
   if(shortcut && networkIcon(data))
@@ -1318,11 +1320,11 @@ function evidenceDetails(container, row, data, caseLabel) {
     && data[key].every(ref=>typeof ref==="string")?data[key].join(" · "):data[key]]):[];
   const history = browser ? historyFields.map(key=>[key,
     key==="Changed History fields" && Array.isArray(data[key])?data[key].join(", "):data[key]]) : [];
-  if(browser && !data["History view"]) history.push(["History view","No view information in this index. Check Evidence coverage."]);
+  if(browser && !data["History view"] && !data["Database view"]) history.push(["History view","No view information in this index. Check Evidence coverage."]);
   if(browser && data["History comparison"]==="View only"){
     history.push(["Interpretation","The main database lacks this locator. The comparison cannot date the change."]);
   }else if(browser && data["History comparison"]==="Changed from main"){
-    history.push(["Interpretation","The same locator has different indexed fields. Import a new case with Main file only to compare values."]);
+    history.push(["Interpretation","The same row ID has different indexed fields. Import a new case with Main file only to compare values."]);
   }
   const recovered=(registry || row.kind==="RecentDocs" || row.kind==="UserAssist") &&
     Array.isArray(data["Applied Registry logs"]) && data["Applied Registry logs"].every(log=>log && typeof log==="object");
@@ -1806,7 +1808,7 @@ function coverageSource(s){
   }
   const issues=s.issues?'<p class="warning">'+num(s.issues)+(s.issues===1?' issue · ':' issues · ')+
     JSON.parse(s.warnings).map(esc).join(" · ")+'</p>':"";
-  if(browserKind(s.kind)) return browserInventory(s,issues);
+  if(historyKind(s.kind)) return browserInventory(s,issues);
   if(s.kind==="Zone.Identifier"){
     return '<div><bdi>'+esc(s.path)+'</bdi> · '+(s.n?"Parsed":"No record")+
       (s.bytes==null?"":" · "+num(s.bytes)+" bytes")+
@@ -1903,7 +1905,7 @@ function coverage(){
     const scroll=rotations && sources.length>3?' tabindex="0" role="region" aria-label="'+esc(k)+' sources"':'';
     return '<details'+(mapped || failedMap?' class="mappedFamily"':'')+'><summary><span><strong>'+esc(k)+'</strong><small>'+range+'</small></span>'+
       '<span class="total">'+total+'</span><span class="badge '+(["Parsed","Mapped"].includes(label)?"ok":"")+'">'+label+
-      '</span></summary><div class="sources'+(rotations?' gzipSources':browserKind(k)?' historySources':'')+'"'+scroll+'><p>'+esc(hint)+'</p>'+
+      '</span></summary><div class="sources'+(rotations?' gzipSources':historyKind(k)?' historySources':'')+'"'+scroll+'><p>'+esc(hint)+'</p>'+
       (n && shortcutKind(k)?'<div class="originTop"><button type="button" data-link-review="'+esc(k)+'" aria-label="Review in timeline · '+esc(k)+'">Review in timeline ›</button></div>':"")+
       coverageReferences(span,sources)+
       (sources.length?(k==="Zone.Identifier"?zoneInventory(sources,n):sources.map(coverageSource).join("")):

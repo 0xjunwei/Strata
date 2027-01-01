@@ -455,7 +455,8 @@ def _record(index, row, data, roles, mode):
         details.update({k: str(data[k]) for k in quarantine_attr.FIELDS if type(data.get(k)) in (int, str)})
     if kind == case.apfs.KIND and action == case.apfs.ENTRY:
         details.update({k: data[k] for k in case.apfs.ENTRY_FIELDS if isinstance(data.get(k), str)})
-    if kind in (case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE):
+    if kind in (case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE,
+                case.unix_artifacts.SAFARI):
         for citation in report.source_citations(kind, data).values():
             for label, field in citation.items():
                 details[label] = json.dumps(field, ensure_ascii=False) if isinstance(field, (list, dict)) else str(field)
@@ -1067,7 +1068,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if any(r["kind"] == case.unix_artifacts.DOWNLOADS for r in results):
         limits += " " + case.unix_artifacts.safari_downloads.CAUTION
     if any(r["kind"] == case.unix_artifacts.SAFARI for r in results):
-        limits += (" Safari history uses the main database only. A URL host is a mention. "
+        limits += (" Check the selected Safari history view and any sidecar pairing. A URL host is a mention. "
                    "Verify load flags, synchronization and device of origin separately.")
     if any(r["kind"] == case.unix_artifacts.LASTLOG2 for r in results):
         limits += (" Lastlog2 shows editable account entries from the main database only. "

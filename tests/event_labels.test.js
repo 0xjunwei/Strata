@@ -269,6 +269,16 @@ test("Audit labels escape node text, preserve serial digits and avoid PID attrib
   assert.doesNotMatch(html,/<lab>|1234|OMIT_TOKEN/);
 });
 
+test("Safari visit comparisons escape stored labels and exclude URL fields", () => {
+  const details={"History view":"<log>","History comparison":"Changed from main",url:"https://example.org/OMIT_TOKEN"};
+  const label=page.eventLabel({kind:"macOS Safari history",path:"example.org",
+    action:"Safari visit recorded",details:JSON.stringify(details)},false);
+  assert.match(label,/&lt;log&gt;/);
+  assert.match(label,/Changed from main/);
+  assert.doesNotMatch(label,/<log>|OMIT_TOKEN/);
+  assert.doesNotMatch(page.browserExportWarning({kind:"macOS Safari history"}),/Main database only/);
+});
+
 test("Safari download labels identify the entry and escape names without exposing URLs", () => {
   const data={"Download index":"0","Destination name":"<file>.zip","Entry clocks":"Finish precedes addition",
     "DownloadEntryURL":"https://example.org/OMIT_TOKEN","Progress bytes":"9007199254740993"};
