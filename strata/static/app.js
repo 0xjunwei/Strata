@@ -501,6 +501,10 @@ function ext4OwnerContext(data){
 
 function memoryClockContext(data){
   const items=[];
+  if(data.Process && ["pslist","psscan","pstree"].includes(data["CSV method"])){
+    items.push(data["CSV method"]==="psscan"?"Pool scan · may be stale":data["CSV method"]);
+    if(data["Exit evidence"]==="Recorded exit") items.push("Exit recorded");
+  }
   if(data["Kernel module"]){
     items.push(esc(data.Platform),esc(data["CSV method"]));
     if(data["Module base"]) items.push("Base "+esc(data["Module base"]));
@@ -1344,6 +1348,11 @@ function evidenceDetails(container, row, data, caseLabel) {
       hint=taskIdsNotice+" A missing ID or 4294967295 leaves that pair incomplete.";
       special.push(["Task snapshot",["Task name","PID","TID","PPID","Offset (V)","CSV method"]],
                    ["User and effective user",["UID","EUID"]],["Group and effective group",["GID","EGID"]]);
+    }
+    if(row.action==="Memory process observed" && ["pslist","psscan","pstree"].includes(data["CSV method"])){
+      hint="PIDs can recur. Scan hits may be stale. Verify the capture, symbols and creation and exit clocks before comparing rows.";
+      special.push(["Process observation",["Process","CSV method","PID","PPID","Session ID","Exit evidence",
+                   "Offset (V)","Offset (P)","Offset","Capture SHA-256","Plugin","Plugin version","Volatility version"]]);
     }
     if(row.action==="Memory handle observed" && data["Object type"]==="File"){
       hint="The handle offset and CSV byte offset refer to different sources. Granted rights cannot establish a read or write.";

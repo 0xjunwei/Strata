@@ -159,6 +159,16 @@ def _record(row, args):
         # Keep the case-local clock and opt-in citation. Do not project Registry data.
         result.update(path="[Windows shutdown clock]", entity="source observation")
         return result
+    if row["kind"] == case.MEMORY and row["action"] == "Memory process observed":
+        result.update(path="[memory process]", entity="source observation")
+        if args.get("details") is True:
+            result.update({k: row[k] for k in ("locator", "sha256")})
+            data = review.unique_metadata(row["details"]) if isinstance(row["details"], str) else row["details"]
+            if isinstance(data, dict):
+                allowed = ("Process", "PID", "PPID", "Session ID", "CSV method", "Created (UTC)", "Exited (UTC)",
+                           "Exit evidence", "Lifetime warning", "Creation time status", "Exit time status")
+                result["details"] = {k: v for k, v in case.memory.citation(data).items() if k in allowed}
+        return result
     if row["kind"] == case.MEMORY and row["action"] == case.raw_memory.ACTION:
         result.update(path="[kernel banner]", entity="source observation")
         if args.get("details") is True:

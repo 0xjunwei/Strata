@@ -660,6 +660,15 @@ def _task_exports(root):
     check(len(modules) == 3 and all(m["time"] is None for m in modules)
           and {m["details"]["Platform"] for m in modules} == {"Windows", "Linux", "macOS"},
           "Kernel module lists from three platforms")
+    pair = root / "process-exports"
+    pair.mkdir()
+    (pair / "windows.pslist.csv").write_bytes(case.memory.sample())
+    (pair / "windows.psscan.csv").write_bytes(case.memory.sample().replace(b"1044", b"2055"))
+    dest = pair.with_suffix(".sqlite")
+    case.build(pair, dest)
+    rows = investigation.scan([dest], "windows-processes", ":review")["records"]
+    check([r["details"]["Comparison"] for r in rows] == ["List only", "Scan only"] and
+          rows[0]["details"]["Other CSV SHA-256"] == rows[1]["sha256"], "Windows process list and scan")
     pair = root / "module-exports"
     pair.mkdir()
     (pair / "windows.modules.csv").write_bytes(sample_tasks.MODULES["windows.modules.Modules.csv"])

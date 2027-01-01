@@ -39,13 +39,6 @@ def _pair(sources):
     return "Paired exports"
 
 
-def _complete(report, size, issues, count):
-    return (not issues and report and report.get("status") == "End of file"
-            and report.get("next_byte") == str(size) and count > 0
-            and type(report.get("indexed")) is int and report["indexed"] == count
-            and all(type(report.get(k)) is int and report[k] == 0 for k in ("excluded", "invalid", "oversized")))
-
-
 def _read(db, stats, index, progress, stopped):
     has_reports = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_csv'").fetchone()
     sources, records = {}, []
@@ -109,7 +102,7 @@ def _read(db, stats, index, progress, stopped):
             row = (eid, case.MEMORY, name, path, action, None, locator, None, None, None, label, digest, None)
             fields = {k: data[k] for k in (*memory.CSV_FIELDS, *memory.KERNEL_FIELDS) if k in data and data[k] is not None}
             records.append((base, method, size, row, fields))
-        if not _complete(report, length, issues, count):
+        if not memory.complete_csv(report, length, issues, count):
             incomplete = True
     state = "Incomplete or older export" if incomplete else _pair(sources)
     stats["module_pair"] = state

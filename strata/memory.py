@@ -534,6 +534,13 @@ def _observation(kind, row):
     return path, action, {k: v for k, v in meta.items() if v is not None}, created
 
 
+def complete_csv(report, size, issues, count):
+    return (not issues and report and report.get("status") == "End of file"
+            and report.get("next_byte") == str(size) and count > 0
+            and type(report.get("indexed")) is int and report["indexed"] == count
+            and all(type(report.get(k)) is int and report[k] == 0 for k in ("excluded", "invalid", "oversized")))
+
+
 def csv_citation(details):
     """Only cite a complete, bounded span. A CSV offset never addresses capture memory."""
     first, last, start, size = (details.get(key) for key in CSV_FIELDS)
@@ -625,6 +632,10 @@ def citation(details):
                     fields[key] = value
             except ValueError:
                 continue
+    if "Process" in fields and details.get("CSV method") in ("pslist", "psscan", "pstree"):
+        fields["CSV method"] = details["CSV method"]
+        if details.get("Exit evidence") in ("Recorded exit", "No exit recorded", "Unresolved exit"):
+            fields["Exit evidence"] = details["Exit evidence"]
     for key in ("Session type", "User name"):
         value = details.get(key)
         if isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable():

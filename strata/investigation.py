@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, module_review, owner_inventory, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, module_review, owner_inventory, process_review, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -117,7 +117,7 @@ def _stages(kind, action, data, roles):
 
 MEMORY_FILES = ("memory-file", "memory-file-name")
 ROLE_REVIEWS = {m.MODE: m for m in (linux_pam, linux_task_ids)}
-CASE_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles, module_review)}
+CASE_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles, module_review, process_review)}
 
 
 def _match(mode, key, row, data):
@@ -1028,7 +1028,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise ValueError("A selected case changed during review. Run the investigation again.")
     if mode != owner_inventory.MODE and mode not in CASE_REVIEWS:
         results.sort(key=lambda r: (r["time"] is None, instants.key(r["time"]), r["case_index"], r["id"]))
-    _process_views(results)
+    if mode != process_review.MODE:
+        _process_views(results)
     stages, limits = [], LIMITS
     if mode in ("memory", "network", "tcp", "ip"):
         limits += (" Socket endpoints alone cannot establish traffic, direction or ownership. "
