@@ -27,7 +27,7 @@ INLINE = 0x10000000
 # inline or encrypted contents retain metadata only.
 SUPPORTED_INCOMPAT = (0x2 | 0x4 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 |
                       0x2000 | 0x4000 | 0x8000 | 0x10000 | 0x20000)
-SCOPE = ("Allocated ext4 entries only. No journal replay, checksum validation, deleted files or symlink traversal. "
+SCOPE = ("Allocated ext4 entries only. No journal replay, ext4 checksum validation, deleted files or symlink traversal. "
          "Timestamps describe inode fields. A pathname may be one of several hard links.")
 
 

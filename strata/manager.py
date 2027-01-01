@@ -219,6 +219,8 @@ class Manager:
                 parts = image.parts
                 data = {"format": image.format, "size": image.size, "count": len(parts),
                         "volumes": [asdict(v) for v in image.volumes], "warnings": list(image.warnings)}
+                if image.gpt:
+                    data["gpt"] = image.gpt
                 if image.member_name:
                     data["member"] = image.member_name
                 from .images import RangeStream

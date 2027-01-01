@@ -571,10 +571,19 @@ def _finding(number, entry):
 def _image(image):
     if not image:
         return ""
+    fs = image.get("filesystem", "NTFS")
     fields = [("Image format", image.get("format")), ("Logical disk bytes", image.get("disk_size")),
-              ("Partition scheme", image.get("scheme")), ("NTFS volume", image.get("volume")),
-              ("Serial number", image.get("serial")), ("Byte offset", image.get("offset")),
+              ("Partition scheme", image.get("scheme")), (f"{fs} volume", image.get("volume")),
+              ("Serial number" if fs == "NTFS" else "Filesystem UUID", image.get("serial")),
+              ("Byte offset", image.get("offset")),
               ("Volume bytes", image.get("size"))]
+    if image.get("gpt"):
+        from . import gpt
+        try:
+            lines = list(gpt.lines(image["gpt"]))
+        except (KeyError, TypeError, ValueError):
+            lines = ["Unreadable GPT check metadata"]
+        fields.extend(("Partition table", line) for line in lines)
     if member := image.get("member"):
         fields.extend([("ZIP disk member", member.get("name")), ("Member CRC-32", member.get("crc32")),
                        ("Member SHA-256", member.get("sha256"))])

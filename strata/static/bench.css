@@ -771,3 +771,34 @@
   #windowPages span{order:-1;flex-basis:100%}
   #windowPages button{flex:1 1 90px;padding-inline:6px}
 }
+
+/* Partition checks share the same logical byte positions before and after import. */
+.gptCheck{container:gpt / inline-size;color:#203b55;font-variant-numeric:tabular-nums}
+#volumes .gptCheck{border-block:1px solid var(--line)}
+#volumes .gptCheck summary,.ftShell #inventory .provenance .gptCheck summary{display:grid;grid-template-columns:minmax(0,1fr) auto 14px;gap:6px;align-items:center;line-height:1.4;cursor:pointer;min-height:46px}
+#volumes .gptCheck summary{padding:10px 14px}
+#volumes .gptCheck summary::-webkit-details-marker{display:none}
+#volumes .gptCheck summary:after{content:"+";font-size:18px}
+#volumes .gptCheck[open] summary:after{content:"−"}
+.gptCheck summary:focus-visible{outline:2px solid #185187;outline-offset:-3px}
+.gptCheck summary span{font-size:13px;color:#405a73}
+.gptCheck.gptReview summary span,.gptCheck .gptIssue{color:#81440a;font-weight:600}
+.gptBody{padding:12px 16px 14px;background:#f5f8fb;font-size:13px;line-height:1.55;overflow-wrap:anywhere;color:#405a73}
+.gptBody>div:first-child{padding-bottom:9px}
+.gptRow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:4px 10px;padding:10px 0;border-top:1px solid #d6e0ea}
+.gptRow strong,.gptRow code{color:#172f48}
+.gptRow>div{display:grid;align-content:start}
+.gptRow>div:last-child{grid-template-columns:auto auto;gap:0 10px}
+.gptRow code{font:13px/1.55 var(--mono);background:none;padding:0}
+.gptCompare{border-top:1px solid #d6e0ea;padding:10px 0 5px;font-weight:600}
+@container gpt (max-width:525px){
+ .gptRow{grid-template-columns:1fr}
+ .gptRow>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 8px}
+ .gptRow>div:last-child{display:grid;justify-content:space-between}
+ .gptRow>div:empty{display:none}
+}
+@container gpt (max-width:285px){
+ #volumes .gptCheck summary,.ftShell #inventory .provenance .gptCheck summary{grid-template-columns:minmax(0,1fr) 14px;row-gap:1px}
+ .gptCheck summary span{grid-column:1}
+ .gptCheck summary:after{grid-area:1/2/3}
+}

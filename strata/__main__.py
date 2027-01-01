@@ -305,6 +305,10 @@ def main():
             print(f"{image.format} · {image.size:,} bytes · {len(image.parts)} component(s)")
             if image.member_name:
                 print(f"ZIP disk member {image.member_name!r} · Import checks CRC-32 and computes SHA-256")
+            if image.gpt:
+                from . import gpt
+                for line in gpt.lines(image.gpt):
+                    print(line)
             for warning in image.warnings:
                 print(f"Warning · {warning}")
             for volume in image.volumes:
@@ -331,6 +335,11 @@ def main():
                                  hash_disk_range=args.hash_disk_range,
                                  registry_replay=args.registry_replay, history_mode=args.history_mode,
                                  progress=lambda msg: print(msg, flush=True))
+            disk = summary.get("image") or {}
+            if disk.get("gpt"):
+                print("GPT · " + disk["gpt"]["status"])
+                for warning in disk["warnings"]:
+                    print("Warning · " + warning)
             for line in summary.get("folder_notes", ()):
                 print("Folder scan · " + line)
             if summary["path_counts"]:

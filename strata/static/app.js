@@ -1632,6 +1632,7 @@ function imageDetails(image) {
     parts.map((p,i)=>'<div><strong><bdi>'+esc(p.name)+'</bdi></strong> · '+bytes(p.bytes)+
       '<code>SHA-256 &nbsp;'+esc(p.sha256)+'</code>'+verify(i+1,"Verify input "+(i+1)+"…")+'</div>').join("")+'</div></details>'+
     warnings.map(w=>'<p class="notice">'+esc(w)+'</p>').join("");
+  if(image.gpt) panel.querySelector("details").after(gptDetails(image.gpt));
 }
 function pathReport(counts) {
   const panel = $("path-report");

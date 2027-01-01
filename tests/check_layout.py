@@ -795,6 +795,48 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.evaluate("document.activeElement.id"), "combinedStatus")
                 self.assertEqual(rows.locator('[data-compare-time][aria-pressed="false"]').count(), 2)
 
+    def test_gpt_checks(self):
+        from strata import sample_ext4, sample_gpt
+
+        src = self.case_file.parent / "disk.raw"
+        raw = sample_gpt.disk(sample_ext4.image())
+        raw[1024+56] ^= 1
+        src.write_bytes(raw)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base)
+                page.press("#libNew", "Enter")
+                page.press("#typePath", "Enter")
+                page.fill("#sourcePath", str(src))
+                page.press("#inspect", "Enter")
+                status = page.locator("#volumes .gptCheck summary")
+                status.press("Enter")
+                self.assertIn("Review required", status.inner_text())
+                self.assertIn("CRC-32 mismatch", page.inner_text("#volumes"))
+                rows = page.locator("#volumes .gptRow")
+                self.assertEqual(rows.count(), 4)
+                inspected = rows.all_inner_texts()
+                self.assertIn("Byte 1024", inspected[1])
+                self.assertIn("Mismatch", inspected[1])
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                status.press("Space")
+                self.assertFalse(rows.first.is_visible())
+                page.fill("#name", f"GPT {width}")
+                page.press("#create", "Enter")
+                page.press("#view:visible", "Enter")
+                self.navigate(page, "coverage")
+                saved = page.locator("#provenance .gptCheck summary")
+                saved.press("Space")
+                self.assertIn("Entry arrays differ", page.inner_text("#provenance"))
+                self.assertEqual(page.locator("#provenance .gptRow").all_inner_texts(), inspected)
+                self.assertTrue(page.locator("#provenance").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                saved.press("Enter")
+                self.assertFalse(page.locator("#provenance .gptRow").first.is_visible())
+        self.assertEqual(src.read_bytes(), raw)
+
     def test_disk_range_comparison(self):
         from hashlib import sha256
         from strata import sample_ext4
@@ -5752,11 +5794,16 @@ class WorkbenchLayout(unittest.TestCase):
                 page.locator("#view").wait_for()
                 page.press("#view", "Enter")
                 self.navigate(page, "coverage")
-                inventory = page.locator(".historyInventory")
-                inventory.wait_for(state="attached")
-                if not inventory.is_visible():
-                    page.locator("#families summary").filter(has_text=family).first.press("Enter")
-                inventory.locator("summary").press("Enter")
+                # A nested summary can be attached while its family is still
+                # closed. Wait for each disclosure before sending the next key.
+                heading = page.locator("#families > details > summary").filter(has_text=family)
+                heading.wait_for()
+                heading.press("Enter")
+                inventory = page.locator("#families > details[open] .historyInventory")
+                files = inventory.locator("summary")
+                files.wait_for()
+                files.press("Enter")
+                inventory.locator("details[open] .historyFacts").wait_for()
                 for field in ("Committed WAL", sidecar, "Reconstructed view", "Changed from main"):
                     self.assertIn(field, inventory.inner_text())
                 self.assertTrue(inventory.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
