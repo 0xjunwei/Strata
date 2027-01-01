@@ -50,6 +50,11 @@ function captureInventory(report){
   }).join("");
 }
 
+function inodeSearch(row,filter){
+  if(filter.startsWith("/")) return row.details.Inode;
+  return row.path.startsWith("/") && row.path.length>1 && row.path.length<=4096?row.path:null;
+}
+
 function downloadHashValues(d,r){
   if(r.kind==="MFT"){
     const count=d["Download rows"];
@@ -125,7 +130,8 @@ function investigationReviews(){
       ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
       ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
       ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
-      ["memory","Memory · all observations","PID (optional)","pid"]
+      ["memory","Memory · all observations","PID (optional)","pid"],
+      ["linux-inodes","Linux · lsof and ext4","Exact absolute path or decimal inode","descriptors disk inode"]
     ]],
     ["Browser and disk",[
       ["download-hashes","Chromium downloads · NTFS hashes","Download SHA-256 (optional) · UTC filters download starts","browser bytes disk"]
@@ -202,6 +208,10 @@ function investigationPanel(cases){
     wer:{action:"Compare reports",title:"Windows error reports",dated:true,style:"crashLine werLine",
       labels:["Application","Report type","Event (UTC)","Fault module"],
       values:(d,r)=>[d.Application,d.EventType,r.time?r.time.slice(0,10):"Undated",d["Fault Module Name"]||"—"]},
+    "linux-inodes":{action:"Compare fields",title:"Linux file comparison",style:"crashLine inodeLine",
+      empty:"No matching regular files. Check the case inputs, exact path or inode, and coverage.",
+      labels:["Recorded path","Inode","Bytes","Comparison"],
+      values:(d,r)=>[r.path,d.Inode,d.Size ?? d["Size (bytes)"] ?? "Unknown",d.Comparison]},
     "download-hashes":{action:"Compare hashes",title:"Download hashes",dated:true,style:"crashLine hashLine",
       labels:["Recorded path","State or source","Bytes","Comparison"],values:downloadHashValues},
     "macos-quarantine":{action:"Compare UUIDs",title:"Quarantine UUIDs",dated:true,style:"crashLine quarantineLine",
@@ -240,7 +250,7 @@ function investigationPanel(cases){
     value.required=mode.value.endsWith("-owner") || !/^(wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
-    if(inventory || mode.value==="download-hashes") value.required=false;
+    if(inventory || mode.value==="download-hashes") value.required=mode.value==="linux-inodes";
     $("traceStart").closest("details").hidden=inventory;
     $("traceRangeHint").textContent=mode.value==="download-hashes"?
       "Bounds include both whole seconds. Only dated download starts qualify. Matching NTFS snapshots stay undated.":
@@ -279,6 +289,7 @@ function investigationPanel(cases){
           tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
         '<p>'+num(c.direct)+countLabel+
         (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>')+
+      (c.disk_names!=null?'<p>'+tally(c.disk_names,"ext4 name")+' · '+tally(c.descriptors,"descriptor")+'</p>':"")+
       (c.download_rows!=null?'<p>Before filters · '+num(c.download_hashes)+' of '+num(c.download_rows)+
         ' downloads with a usable hash · '+num(c.snapshot_hashes)+' hashed NTFS rows</p>':"")+
       (c.uid_roles?'<ul class="uidRoles">'+Object.entries(c.uid_roles).map(([role,n])=>
@@ -365,6 +376,16 @@ function investigationPanel(cases){
         if(variants>1) notes[1]="Same ID · "+variants+" hashes";
         if(d["Exception Code"]) notes[3]="Code "+d["Exception Code"];
       }
+      const inodes=result.mode==="linux-inodes";
+      if(inodes){
+        const disk=r.kind==="Linux ext4 metadata";
+        notes[0]=disk?"ext4 · "+tally(Number(d.Links),"link"):"lsof · PID "+d.PID+" · FD "+d.FD;
+        notes[1]=disk?"Generation "+d["Inode generation"]:d.Device?"Device "+d.Device:"Device unknown";
+        const devices=d["Devices for inode in selected export rows"];
+        if(devices>1) notes[1]+=" · Inode on "+devices+" devices";
+        notes[2]=disk?"Inode size":"Reported";
+        if(d["Rows compared"]) notes[3]="Agree · "+d["Fields agree (rows)"]+" of "+d["Rows compared"];
+      }
       const hashes=result.mode==="download-hashes";
       if(hashes){
         const disk=r.kind==="MFT", hash=d["File SHA-256"] || d["Browser SHA-256"];
@@ -398,11 +419,18 @@ function investigationPanel(cases){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=hashes && (["Above","Below"].includes(d["Received versus total"]) || d["Download time status"] || d["Size comparison"]==="Received size differs" ||
+      const review=inodes && (d["Devices for inode in selected export rows"]>1 ||
+        d["Rows compared"] && d.Comparison!=="Fields agree")?" byteWarning":
+        hashes && (["Above","Below"].includes(d["Received versus total"]) || d["Download time status"] || d["Size comparison"]==="Received size differs" ||
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
       const extra=crash || wer || quarantine?{"Time (UTC)":r.time || "Undated"}:{};
+      if(inodes){
+        extra["Recorded path"]=r.path;
+        extra["Record type"]=r.action;
+        extra["Time (UTC)"]=r.time || "Undated";
+      }
       if(hashes){
         extra["Recorded path"]=r.historical_path || r.path;
         if(r.reference) extra["NTFS reference"]=r.reference;
@@ -417,7 +445,9 @@ function investigationPanel(cases){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const compare=hashes && !result.value?
+      const compare=inodes && inodeSearch(r,result.value)?
+        '<button type="button" class="inodeCompare">'+(result.value.startsWith("/")?"Compare this inode":"Compare this path")+'</button>':
+        hashes && !result.value?
         '<button type="button" class="hashCompare">Compare only this SHA-256</button>':
         quarantine && !result.value?
         '<button type="button" class="uuidCompare">Compare this event UUID</button>':
@@ -524,12 +554,13 @@ function investigationPanel(cases){
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
       result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
-    if(["wer","linux-coredumps","macos-quarantine","download-hashes"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
-      const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare");
+    if(["wer","linux-coredumps","macos-quarantine","download-hashes","linux-inodes"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+      const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
         const field={"wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
-        value.value=result.mode==="download-hashes"?details["File SHA-256"] || details["Browser SHA-256"]:details[field[result.mode]];
+        value.value=result.mode==="linux-inodes"?inodeSearch(slice[i],result.value):
+          result.mode==="download-hashes"?details["File SHA-256"] || details["Browser SHA-256"]:details[field[result.mode]];
         value.focus();
         value.form.requestSubmit();
       };
@@ -590,7 +621,7 @@ function investigationPanel(cases){
       report.classList.toggle("interfaceInventory",!!view);
       $("inventoryTitle").hidden=!inventory && !view;
       const title=inventory?"Stored ownership · "+tally(groups.length,"UID group"):
-        view?.dated?view.title+" · "+tally(count,"record"):view?tally(count,view.noun)+" · undated":"";
+        view?.title?view.title+" · "+tally(count,"record"):view?tally(count,view.noun)+" · undated":"";
       $("inventoryTitle").textContent=title;
       status.textContent=inventory?(count?"Inventory ready. "+tally(groups.length,"UID group")+".":
         "No matching stored UIDs. Check the selected disk cases and coverage."):undated?(count?title:view.empty):

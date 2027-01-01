@@ -280,6 +280,9 @@ def _ext4(root):
     output = root / "ext4.sqlite"
     summary = case.build(path, output)
     check(summary["image"]["serial"] == sample_ext4.UUID_TEXT, "ext4 volume")
+    names = investigation.scan([output], "linux-inodes", "11")["records"]
+    check(len(names) == 2 and all(r["time"] is None and r["details"]["Time status"] == "Invalid nanoseconds"
+                                  for r in names), "ext4 inode comparison preserves unresolved modification fields")
     inventory = investigation.scan([output], "disk-uids")
     check(inventory["cases"][0]["owner_inodes"] == 2 and inventory["cases"][0]["checked_clocks"] == 12,
           "ext4 UID inventory counts hard links and repeated clocks once per inode")
@@ -440,6 +443,9 @@ def _descriptor_exports(root):
         (folder / filename).write_bytes(data)
     dest = root / "descriptors.sqlite"
     case.build(folder, dest)
+    descriptor, = investigation.scan([dest], "linux-inodes", str(2**64-1))["records"]
+    check(descriptor["details"]["Device"] == "8:1" and descriptor["details"]["Comparison"] == "No ext4 names",
+          "Linux descriptor comparison preserves large inodes")
     rows = investigation.scan([dest], "memory-file", "73")["records"]
     check(len(rows) == 4 and all(r["time"] is None for r in rows)
           and any(r["details"].get("Inode changed (UTC)") == "2025-04-01T19:17:03.123456789Z" for r in rows),

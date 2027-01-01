@@ -1472,12 +1472,12 @@ def summary(db):
 
 
 def path_needles(db, value):
-    """Preserve Windows separators alongside literal FSEvents paths in mixed collections."""
+    """Search literal Unix descriptor and FSEvents paths alongside Windows separators."""
     q = value.casefold()
     if "/" not in q or db.execute("SELECT 1 FROM sources WHERE kind IN (?,?)", unix_artifacts.DISKS).fetchone():
         return (q,)
     windows = q.replace("/", "\\")
-    if db.execute("SELECT 1 FROM sources WHERE kind=?", (unix_artifacts.FSEVENTS,)).fetchone():
+    if db.execute("SELECT 1 FROM sources WHERE kind IN (?,?)", (unix_artifacts.FSEVENTS, MEMORY)).fetchone():
         return windows, q
     return (windows,)
 
