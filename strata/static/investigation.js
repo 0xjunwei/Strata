@@ -445,7 +445,8 @@ function investigationPanel(cases){
        r.matches["Package identifier"]]:
       r.kind==="Linux Audit authentication"?auditLabels(d,r.path):
       r.kind==="Linux ext4 metadata" || apfsInodeClock(r)?
-      [d.Inode && "Inode "+d.Inode,d["Owner UID"] && "Owner UID "+d["Owner UID"],
+      [d["Path display"]==="Percent-escaped bytes" && "Escaped path",
+       d.Inode && "Inode "+d.Inode,d["Owner UID"] && "Owner UID "+d["Owner UID"],
        d["Group GID"] && "Group GID "+d["Group GID"],d["Time status"]]:
       result.mode==="unix-uid"?[...Object.entries(r.matches).map(([role,value])=>role+" "+value),
         d.User && d.User!==r.path && "User · "+d.User,d.Terminal,d["Remote host"]]:

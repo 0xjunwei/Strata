@@ -7,6 +7,7 @@ from collections import deque
 from datetime import datetime, timedelta
 from functools import lru_cache
 from struct import unpack_from
+from urllib.parse import quote_from_bytes, unquote_to_bytes
 from uuid import UUID
 import re
 import stat
@@ -258,6 +259,54 @@ class _Reader:
             pos += length
 
 
+def _name_format(name):
+    if name.isprintable():
+        return "UTF-8"
+    if re.search(r"[\udc80-\udcff]", name):
+        return "Non-UTF-8"
+    return "Nonprinting UTF-8"
+
+
+def _display(parts, offset):
+    """Keep escaped labels disjoint from every literal absolute path."""
+    path = "/" + "/".join(parts)
+    if path.isprintable():
+        return path, {}
+    # Encode the entire path, including literal percent signs in ancestors.
+    # Surrogate escapes stay inside the reader. No raw name enters a locator.
+    name = parts[-1].encode("utf-8", "surrogateescape")
+    escaped = quote_from_bytes(path.encode("utf-8", "surrogateescape"), safe="/")
+    return "bytes " + escaped, {
+        "Path display": "Percent-escaped bytes",
+        "Name encoding": _name_format(parts[-1]),
+        "Name offset in directory": offset + 8,
+        "Name length (bytes)": len(name),
+        "Name bytes (hex)": name.hex(),
+    }
+
+
+def name_citation(path, fields):
+    """Expose the name bytes only in local investigation views, outside AI fields."""
+    if (fields.get("Path display") != "Percent-escaped bytes" or not isinstance(path, str)
+            or not path.startswith("bytes /") or len(path) > 6 + 12*4096 or not path.isascii()):
+        return {}
+    entry = fields.get("Directory entry offset")
+    parent = fields.get("Parent inode")
+    if (type(entry) is not int or not 0 <= entry < MAX_DIRECTORY or entry % 4
+            or type(parent) is not int or not 1 <= parent < 2**32):
+        return {}
+    raw = unquote_to_bytes(path[7:]).split(b"/")
+    if (len(raw) > 64 or entry + 8 + len(raw[-1]) > MAX_DIRECTORY
+            or any(not part or len(part) > 255 or part in (b".", b"..") or b"\0" in part for part in raw)):
+        return {}
+    parts = [part.decode("utf-8", "surrogateescape") for part in raw]
+    expected, citation = _display(parts, entry)
+    if (path != expected or sum(len(part) + 1 for part in parts) > 4096
+            or any(type(fields.get(k)) is not type(v) or fields[k] != v for k, v in citation.items())):
+        return {}
+    return {k: str(v) for k, v in citation.items()}
+
+
 def read(stream, emit, warn, *, check, artifact):
     fs = _Reader(stream, check)
     if fs.creator:
@@ -279,7 +328,7 @@ def read(stream, emit, warn, *, check, artifact):
             directory = stat.S_ISDIR(mode)
             if not parts and not directory:
                 raise ValueError("Root is not a directory")
-            path = "/" + "/".join(parts)
+            path, display = _display(parts, offset)
             extra = _u16(inode, 128) if len(inode) > 128 else 0
             if extra > len(inode)-128:
                 raise ValueError("Invalid inode field size")
@@ -291,7 +340,7 @@ def read(stream, emit, warn, *, check, artifact):
                 if extra % 4:
                     warn(f"{loc} · unaligned i_extra_isize {extra} · only complete clock words used")
             if parts:
-                meta.update({"Parent inode": parent, "Directory entry offset": offset})
+                meta.update({"Parent inode": parent, "Directory entry offset": offset, **display})
             clocks = [("modification", 16, 136), ("metadata change", 12, 132), ("access", 8, 140)]
             # i_crtime ends at +148. Its optional extension ends at +152.
             if extra >= 20:
@@ -311,25 +360,25 @@ def read(stream, emit, warn, *, check, artifact):
                     raise ValueError("Repeated directory or depth limit")
                 directories.add(number)
                 names = set()
+                # Apply the existing path bound before expanding display escapes.
+                prefix = sum(len(part) + 1 for part in parts) or 1
                 for child, raw, entry in fs.children(inode, size):
                     if seen >= MAX_NODES:
                         warn("Directory entry limit reached. Remaining entries omitted.")
                         return
                     seen += 1
-                    try:
-                        name = raw.decode("utf-8")
-                    except UnicodeError:
-                        warn(f"{loc} · entry +{entry} · invalid UTF-8 name skipped")
-                        continue
-                    if not name or "/" in name or "\x00" in name:
+                    if not raw or b"/" in raw or b"\0" in raw:
                         warn(f"{loc} · entry +{entry} · invalid component skipped")
                         continue
-                    if name in names or len(path)+len(name) > 4095:
+                    name = raw.decode("utf-8", "surrogateescape")
+                    if name in names or prefix+len(name) > 4095:
                         warn(loc + " · duplicate or oversized path skipped")
                         continue
+                    if not name.isprintable():
+                        warn(f"{loc} · entry +{entry} · {_name_format(name)} name · escaped path, metadata only")
                     names.add(name)
                     queue.append((child, (*parts, name), number, entry))
-            elif stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)):
+            elif not display and stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)):
                 artifact(kind, path, fs.content(inode, size, MAX_FILE), meta)
         except (ValueError, EOFError, OSError) as error:
             if not parts:
