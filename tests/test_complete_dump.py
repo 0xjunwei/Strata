@@ -46,7 +46,7 @@ class CompleteDump(unittest.TestCase):
 
         class OnlyDirectory(BytesIO):
             def read(stream, count=-1):
-                self.assertIn((stream.tell(), count), {(0, 8), (48, 4), (3992, 16), (4168, 4),
+                self.assertIn((stream.tell(), count), {(0, 8), (48, 4), (56, 4), (4008, 8), (3992, 16), (4168, 4),
                                                         (136, 16), (152, 16), (168, 16)})
                 return super().read(count)
 

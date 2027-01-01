@@ -1335,7 +1335,7 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                                              "was installed. No payload scan or timeline events."}
                         elif isinstance(layout, memory_layout.CompleteDump):
                             info = {"Platform selected": "Windows", "Mode": "Complete dump · metadata only",
-                                    "Scope": "Physical page runs only. No payload scan or timeline events. "
+                                    "Scope": "Physical page runs and numeric header fields. No payload scan or timeline events. "
                                              "Declared ranges cannot establish full RAM coverage."}
                         elif isinstance(layout, memory_layout.Minidump):
                             info = {"Platform selected": "Windows", "Mode": "Minidump · metadata only",

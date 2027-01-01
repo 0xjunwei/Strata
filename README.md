@@ -903,6 +903,20 @@ Choose **Review address gaps → Unbacked** to see clear bits, including leading
 
 The bitmap is limited to 16 MiB and 4096 runs including omitted runs. At least one page must be stored. STRATA requires zero writer status, zero unused bits in the final bitmap byte, and a payload starting at the next 4096-byte boundary at or after the bitmap end. RequiredDumpSpace and the exact file size must agree with the payload offset and population count. Unsupported variants and inconsistent or excessive maps stop the import. Use **Verify capture** to compare the original bytes with the saved map.
 
+#### Compare Windows stop codes with Event 41
+
+Import a supported Windows x64 complete or bitmap dump as a memory capture. In **Evidence coverage**, check the numeric header fields, the file SHA-256 and the map checksum. Add a separate case with a System event log under **Combined timeline → Investigation**. Choose **Windows · dump and Event 41 stop codes** and select **Compare codes**. Leave the filter empty to review all fields or enter a decimal or hexadecimal code. Expand a result to see its citations, filter by that code or open the original Event 41 record and save a finding.
+
+```sh
+python -m strata trace ./dump.sqlite ./logs.sqlite --mode windows-stop-codes
+python -m strata trace ./dump.sqlite ./logs.sqlite --mode windows-stop-codes --value 0x9F --format csv
+```
+
+* The [x64 header layout](https://github.com/volatilityfoundation/volatility3/blob/develop/volatility3/framework/symbols/windows/crash64.json) stores BugCheckCode at byte 56 (4 bytes) and SystemTime at byte 4008 (8 bytes), little-endian. STRATA preserves the unsigned values and interprets a nonzero in-range SystemTime as [Windows FILETIME](https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-filetime) with 100 ns precision. The dump writer may set or omit this field. No timeline event, crash time, uptime or host is inferred. Bug check parameters, pointers, registers, comments and page contents stay excluded.
+* [Kernel-Power Event 41](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart) reports a decimal code on a subsequent startup. Compare the logged time separately. Matching codes across source types are leads. Verify the computer, acquisition history and clocks independently. A stop code alone cannot diagnose a failure. The comparison groups by code and does not apply UTC bounds.
+* Zero, missing codes, possible padding (all ones or literal PAGE), incomplete citations and conflicting codes at one citation cannot create links. Filtering cannot hide a conflict. A repeated source hash and locator may represent duplicate evidence. Map checks protect the saved summary against accidental changes. Use **Verify capture** to check the original file separately. Older maps remain readable and require a new import for these fields.
+* JSON and CSV include the filtered records, clock details and source citations. Case indexes start at zero (A). Review up to eight cases and 2,000 matching records within the investigation size limit. The case coverage panel reports indexed counts before filtering and any invalid maps or skipped boot records.
+
 ### Linux and macOS memory captures
 
 Only file-backed bytes are scanned. Header bytes, notes, padding outside segments and thread state are excluded. The scan never joins a banner across segments or fills gaps. Segment metadata describes declared coverage, even if the banner scan hits its limit. Unsupported flags, overlapping mappings, malformed tables and short data reject the import. Mach-O support allows ordinary, SG_HIGHVM and SG_NORELOC segments plus bounded thread and note commands. Thread-state payloads and note contents remain opaque. Limits are 4,096 LiME ranges or Mach-O commands and a 16 MiB command table. Validate architecture, address role and acquisition scope separately.

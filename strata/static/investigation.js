@@ -1,5 +1,11 @@
 "use strict";
 
+function stopCodePeers(row){
+  if(row.status!=="Recorded") return row.status;
+  const letters=row.counterpart_cases.map(i=>String.fromCharCode(65+i));
+  if(!letters.length) return "No match";
+  return (row.kind==="Dump header"?"Event 41 · ":"Dump · ")+letters.join(", ");
+}
 // The server returns a cited summary followed by its listings. Page whole groups
 // so a declaration never loses its disk and UID context at a page boundary.
 function inventoryGroups(records){
@@ -245,6 +251,7 @@ function investigationReviews(){
     ["Memory",[
       ["memory-process","Memory · processes","PID (optional)","pid"],
       ["memory-region","Memory · flagged regions","PID (optional)","pid"],
+      ["windows-stop-codes","Windows · dump and Event 41 stop codes","Decimal or hex code, e.g. 159 or 0x9F (optional)","kernel bugcheck memory crash bsod evtx"],
       ["memory-captures","Memory · capture comparison","Full capture SHA-256 (optional)","sha256 hash minidump elf mach-o"],
       ["memory-ranges","Memory · address range coverage","Start address · decimal or 0x hex","physical virtual mapped gaps"],
       ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
@@ -262,7 +269,7 @@ function investigationReviews(){
 }
 
 // Use the existing case picker. Keep search values out of URLs and browser history.
-function investigationPanel(cases){
+function investigationPanel(cases,openRecord){
   const root=$("investigation");
   root.innerHTML='<details><summary>Investigation · files, systems, memory and network</summary>'+
     '<p>Use the cases above, including the current case. Timeline filters below apply separately.</p>'+
@@ -328,6 +335,9 @@ function investigationPanel(cases){
     for(const fmt of ["CSV","JSON"]) $("trace"+fmt).removeAttribute("href");
   }
   const inventories={
+    "windows-stop-codes":{action:"Compare codes",title:"Windows stop codes",empty:"No matching stop codes. Check case coverage.",
+      style:"crashLine stopLine",labels:["Source","Stop code","Field UTC","Same code in"],
+      values:(d,r)=>[r.kind,r.hex_code,r.utc?.slice(0,10),stopCodePeers(r)]},
     "memory-ranges":{action:"Check range",noun:"case",empty:"No selected cases."},
     "memory-captures":{action:"Compare captures",noun:"capture",empty:"No matching captures. Check case coverage and filters."},
     "linux-coredumps":{action:"Review reports",title:"Linux core dump reports",dated:true,style:"crashLine coreLine",
@@ -444,6 +454,11 @@ function investigationPanel(cases){
   const tally=(n,label,plural=label+"s")=>num(n)+" "+(n===1?label:plural);
   function coverage(c,i){
     if(result.mode==="memory-ranges") return "";
+    if(result.mode==="windows-stop-codes"){
+      return '<li>'+letter(i)+literal(c.title)+'<span>'+tally(c.headers,"dump header")+' · '+
+        tally(c.events,"Event 41 record")+' · '+num(c.direct)+' shown</span>'+
+        c.warnings.map(w=>'<span class="warning">'+esc(w)+'</span>').join("")+'</li>';
+    }
     if(result.mode==="memory-captures"){
       const state=c.coverage==="Indexed" && !c.direct?"Excluded by filter":c.coverage;
       return '<li>'+letter(i)+literal(c.title)+'<span'+(c.coverage!=="Indexed"?' class="warning"':'')+'>'+
@@ -651,6 +666,13 @@ function investigationPanel(cases){
         const basis=d["Target basis"]==="Filename default"?"Default":d["Target locator"]?.split(" · ")[0];
         notes[3]=[basis,d["Service record"]?"Service lead R"+d["Service record"]:""].filter(Boolean).join(" · ");
       }
+      const stopCode=result.mode==="windows-stop-codes";
+      if(stopCode){
+        notes[0]=r.id?r.computer || "Unknown computer":"Type "+d["Dump type"];
+        notes[1]=r.recorded;
+        notes[2]=r.utc?r.utc.slice(11):d["Clock status"] || "Undated";
+        notes[3]=r.citation_copies>1?tally(r.citation_copies,"copy","copies")+" of citation":"";
+      }
       const cells=values.map((v,i)=>'<span><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
@@ -670,6 +692,10 @@ function investigationPanel(cases){
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
       const extra=crash || wer || quarantine || guids || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
+      if(stopCode){
+        Object.assign(extra,{"Source ID":r.source_id,"Recorded decimal":r.recorded,"Code status":r.status,
+          "Computer":r.computer,"Same code in":stopCodePeers(r),"Citation copies":r.citation_copies});
+      }
       if(inodes || nodes || descriptors){
         extra["Recorded path"]=r.path;
         extra["Record type"]=r.action;
@@ -689,7 +715,11 @@ function investigationPanel(cases){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const compare=sequences && sequenceSearch(d,result.value)?
+      const open=stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
+        String.fromCharCode(65+r.case_index)+'</button>':"";
+      const compare=stopCode && r.code!=null && !result.value?
+        '<button type="button" class="uuidCompare">Filter to '+esc(r.hex_code)+'</button>':
+        sequences && sequenceSearch(d,result.value)?
         '<button type="button" class="uuidCompare">'+(result.value.includes(":")?"Show this sequence ID":"Compare this ID and number")+'</button>':
         audit && validUnixUid(d["Audit session"]) && !result.value?
         '<button type="button" class="uuidCompare">Review this session ID</button>':
@@ -712,8 +742,8 @@ function investigationPanel(cases){
         core && d["Boot ID"] && !r.matches["Boot ID"]?
         '<button type="button" class="bootCompare">Compare this boot ID</button>':"";
       return '<details class="reviewSource interfaceRow"><summary class="'+style+review+'">'+
-        '<span>'+letter(r.case_index)+' R'+r.id+'</span>'+cells+warning+
-        '</summary>'+compare+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
+        '<span>'+letter(r.case_index)+(stopCode && !r.id?' S'+r.source_id:' R'+r.id)+'</span>'+cells+warning+
+        '</summary>'+open+compare+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
     }).join("");
   }
   function item(r){
@@ -834,12 +864,15 @@ function investigationPanel(cases){
         };
       });
     }
-    if(["journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["windows-stop-codes","journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+      const event=el.querySelector(".openStopEvent");
+      if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
         const field={"audit-sessions":"Audit session","logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
-        value.value=result.mode==="journal-sequences"?sequenceSearch(details,result.value):
+        value.value=result.mode==="windows-stop-codes"?slice[i].hex_code:
+          result.mode==="journal-sequences"?sequenceSearch(details,result.value):
           result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
           result.mode==="windows-handles"?handleSearch(slice[i],result.value):
           result.mode==="macos-descriptors"?descriptorSearch(slice[i],result.value):
@@ -934,6 +967,13 @@ function investigationPanel(cases){
           (result.common_bytes==null?"Two included maps are needed for comparison.":'<strong>'+esc(result.common_bytes)+' bytes backed in every included map</strong>')+
           '<span class="backed">File-backed</span><span class="unbacked">Unbacked</span><span class="outside">Outside declared ranges</span></div>'+
           '<p>Only here counts file-backed bytes missing from every other included map. Expand a case for exact intervals and decimal file offsets.</p>';
+      }else if(result.mode==="windows-stop-codes"){
+        const codes=new Set(result.records.filter(r=>r.counterpart_cases.length).map(r=>r.code));
+        $("inventoryTitle").textContent=tally(count,"record")+" · "+tally(codes.size,"code")+" in both sources";
+        const warnings=result.cases.some(c=>c.warnings.length);
+        $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+
+          '<summary>Case coverage · '+result.cases.length+' selected'+(warnings?' · Check warnings':'')+
+          '</summary><ul class="captureScope">'+casesHTML+'</ul></details>';
       }else if(result.mode==="memory-captures"){
         const excluded=result.cases.filter(c=>c.coverage!=="Indexed").length;
         const matching=result.records.filter(r=>r.status==="Shared").length;

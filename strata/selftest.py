@@ -788,7 +788,13 @@ def _task_exports(root):
     check(span["common_bytes"] == "6" and [r["parts"][1]["file_offset"] for r in span["records"]] == ["208", "269"]
           and "OMIT_" not in json.dumps(span), "Cross-case address coverage and separate file offsets")
     source = root / "complete.dmp"
-    source.write_bytes(sample_tasks.complete_dump())
+    from struct import pack_into
+    from . import sample_evtx
+    raw = bytearray(sample_tasks.complete_dump())
+    stamp = "2026-03-12T10:59:57.7654321Z"
+    pack_into("<I", raw, 56, 159)
+    pack_into("<Q", raw, 4008, sample_evtx._ticks(stamp))
+    source.write_bytes(raw)
     dest = root / "complete.sqlite"
     summary = case.build(source, dest, fmt="memory")
     with closing(readonly(dest)) as db:
@@ -796,6 +802,16 @@ def _task_exports(root):
         check([r["file_offset"] for r in span["parts"]] == ["12287", None, "12288"]
               and span["coverage"]["Address role"] == "Physical address"
               and summary["sources"][0]["n"] == 0, "Windows complete dump physical gap")
+    logs = root / "power"
+    logs.mkdir()
+    (logs / "System.evtx").write_bytes(sample_evtx.generate([
+        (87, 41, [("BugcheckCode", "159")], "2026-03-12T11:04:00.1000001Z")],
+        provider="Microsoft-Windows-Kernel-Power", channel="System"))
+    power = root / "power.sqlite"
+    case.build(logs, power)
+    dump, event = investigation.scan([dest, power], "windows-stop-codes", "0x9f")["records"]
+    check(dump["utc"] == stamp and dump["counterpart_cases"] == [1] and event["counterpart_cases"] == [0]
+          and event["utc"] != stamp, "Windows stop codes preserve separate clocks")
     source = root / "bitmap.dmp"
     source.write_bytes(sample_tasks.bitmap_dump(kind=6))
     dest = root / "bitmap.sqlite"

@@ -40,7 +40,7 @@ UNDATED_STARTUP = ("An undated startup on this computer could fall between the r
                    "Check Boot activity before linking them.")
 
 
-def _parse(values, *, anchor=False):
+def _parse(values, *, anchor=False, keep_code=False):
     key, sid, when, raw, path, sha, label, locator = values
     if (any(type(n) is not int or not 0 < n < 2**53 for n in (key, sid))
             or not isinstance(raw, str) or not isinstance(path, str) or not path
@@ -71,12 +71,14 @@ def _parse(values, *, anchor=False):
             return row
         raise ValueError
     fields = evtx._boot_fields(code, data)
+    if keep_code:
+        row["code_literal"] = str(fields["BugcheckCode"]) if "BugcheckCode" in fields else None
     return dict(row, kind=spec[1], reported_time=fields.get("StartTime") or fields.get("StopTime"),
                 boot_mode=int(fields["BootMode"]) if "BootMode" in fields else None,
                 bugcheck=int(fields["BugcheckCode"]) if "BugcheckCode" in fields else None)
 
 
-def _read(db, *, notices=None, check=None):
+def _read(db, *, notices=None, check=None, keep_code=False):
     size = invalid = 0
     for i, values in enumerate(db.execute(_QUERY, (case.EVENTS, MAX_ROWS + 1))):
         if check and i % 256 == 0:
@@ -85,7 +87,7 @@ def _read(db, *, notices=None, check=None):
         if i >= MAX_ROWS or size > MAX_BYTES:
             raise ValueError("Too many startup and shutdown events. Review a smaller set of logs.")
         try:
-            row = _parse(values)
+            row = _parse(values, keep_code=keep_code)
         except (ValueError, RecursionError):
             # Do not use a partial set to make automatic correlation decisions.
             if notices is None:

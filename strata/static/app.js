@@ -1730,6 +1730,16 @@ function memoryCSVReport(s){
       '<li>'+k+' <strong>'+num(n)+'</strong></li>').join("")+'</ul>'+clocks+actions+
     '<p>Lines start at 1. Byte offsets start at 0 in the CSV, separate from memory addresses.</p></div>';
 }
+function dumpHeader(report){
+  if(report?.["Dump signature"]!=="PAGEDU64") return "";
+  const data=report["Windows dump header"];
+  if(!data) return '<p class="dumpSystem">Header fields were not indexed. Reimport separately to compare stop codes.</p>';
+  return '<p class="dumpSystem"><strong>Stop code '+esc(data["Stop code"])+' · '+esc(data["Code status"])+'</strong>'+
+    '<code>BugCheckCode '+esc(data.BugCheckCode)+' · byte '+esc(data["Code offset"])+' · 4 bytes</code>'+
+    '<code>SystemTime '+esc(data.SystemTime)+' · byte '+esc(data["Clock offset"])+' · 8 bytes</code>'+
+    '<code><span>Header UTC</span><span>'+esc(data["Header UTC"] || data["Clock status"])+'</span></code>'+
+    esc(data.Scope)+'</p>';
+}
 function minidumpSystem(report){
   if(typeof report?.Layout!=="string" || !report.Layout.startsWith("Minidump · ")) return "";
   const info=report.SystemInfoStream;
@@ -1811,7 +1821,7 @@ function coverageSource(s){
       s.kind==="PowerShell transcripts"?"clockSource transcriptSource":"clockSource";
     const map=s.memory_run?.Segments;
     const report=gzip?'<p class="clockBasis">Size and SHA-256 cover the gzip file. Byte offsets refer to the decoded log.</p>':
-      s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream" && k!=="ExceptionStream").map(([label,value])=>
+      s.memory_run?Object.entries(s.memory_run).filter(([k])=>k!=="SystemInfoStream" && k!=="ExceptionStream" && k!=="Windows dump header").map(([label,value])=>
       '<code>'+esc(label)+' · '+coverageValue(value)+'</code>').join(""):sourceClockCoverage(s);
     return '<div class="'+sourceClass+'"><span><strong><bdi>'+esc(s.path)+'</bdi></strong> · '+counts+' · '+num(s.bytes||0)+
       ' bytes</span><code>SHA-256 '+coverageValue(s.sha256 || "Unavailable")+'</code>'+
@@ -1819,7 +1829,7 @@ function coverageSource(s){
       (s.memory_map_error?'<p class="warning mapError" role="alert">Memory map unavailable. The saved index or report '+
         'failed validation. Check the original capture and case before relying on addresses. '+
         'Reimport into a separate case to rebuild the map.</p>':"")+
-      memoryCSVReport(s)+(map?minidumpSystem(s.memory_run)+minidumpException(s.memory_run)+
+      memoryCSVReport(s)+(map?dumpHeader(s.memory_run)+minidumpSystem(s.memory_run)+minidumpException(s.memory_run)+
         memoryMapControls(s.memory_run)+
         '<div class="mapMetrics">'+report+'</div>':report)+
       (s.memory_csv?"":sourceReview(s))+

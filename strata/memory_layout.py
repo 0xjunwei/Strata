@@ -8,7 +8,7 @@ import re
 import sqlite3
 import struct
 
-from . import core_file, mach_file, minidump_file, windows_bitmap as bitmap
+from . import core_file, dump_header, mach_file, minidump_file, windows_bitmap as bitmap
 from .review import unique_metadata
 
 LIMIT = 4096
@@ -462,19 +462,24 @@ class BitmapRun(PhysicalRun):
 @dataclass(frozen=True)
 class BitmapDump(Layout):
     kind: int
+    header: tuple | None = None
 
     def summary(self):
-        return {**super().summary(), **bitmap.summary(self.kind, self.ranges, self.size)}
+        return {**super().summary(), **bitmap.summary(self.kind, self.ranges, self.size),
+                **dump_header.summary(self.header)}
 
 
 @dataclass(frozen=True)
 class CompleteDump(Layout):
+    header: tuple | None = None
+
     def summary(self):
         return {**super().summary(), "Dump signature": "PAGEDU64", "Machine type": "0x8664",
                 "Dump type": 1, "Header bytes": _DUMP_HEADER, "Page bytes": _PAGE_BYTES,
                 "Physical pages": str((self.size - _DUMP_HEADER) // _PAGE_BYTES),
                 "Required dump space": str(self.size), "Run table offset": str(_RUNS),
-                "Run descriptor bytes": _RUN_SIZE, "Writer status": "0x00000000"}
+                "Run descriptor bytes": _RUN_SIZE, "Writer status": "0x00000000",
+                **dump_header.summary(self.header)}
 
 
 def _check_dump(ranges, size):
@@ -512,7 +517,8 @@ def _windows_dump(stream, size, check):
                                  count * _PAGE_BYTES if pos is not None else 0,
                                  page * _PAGE_BYTES, count * _PAGE_BYTES)
                        for i, (page, count, pos) in enumerate(runs, 1))
-        return BitmapDump("windows", bitmap.NAME, "Physical address", ranges, size, kind)
+        return BitmapDump("windows", bitmap.NAME, "Physical address", ranges, size, kind,
+                          dump_header.read(stream, _read))
     count, pages = struct.unpack("<I4xQ", _read(stream, 0x88, 16))
     if not 1 <= count <= _MAX_RUNS or not pages:
         raise ValueError("Invalid Windows crash dump run or page count.")
@@ -528,7 +534,8 @@ def _windows_dump(stream, size, check):
         regions.append(PhysicalRun(i+1, pos, cursor, length, page * _PAGE_BYTES, length))
         cursor += length
     _check_dump(regions, size)
-    return CompleteDump("windows", DUMP_NAME, "Physical address", tuple(regions), size)
+    return CompleteDump("windows", DUMP_NAME, "Physical address", tuple(regions), size,
+                        dump_header.read(stream, _read))
 
 
 # Input signatures, independent of the platform selected by the examiner.
@@ -897,6 +904,7 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None, file_regions=False):
     _disjoint((r.base, r.size) for r in regions)
     _disjoint((r.file, r.length) for r in regions if r.length)
     _validate_system_info(coverage, regions, size)
+    dump_header.validate(coverage, name in (DUMP_NAME, bitmap.NAME))
     if name in (DUMP_NAME, bitmap.NAME):
         if coverage.get("Platform selected") != "Windows" or coverage.get("Map checksum version") != 1:
             raise ValueError("Incomplete Windows crash dump metadata.")

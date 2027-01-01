@@ -123,7 +123,7 @@
   function key(i){
     return '<span class="mergeKey">'+String.fromCharCode(65+i)+'</span>';
   }
-  const resetInvestigation=investigationPanel(cases);
+  const resetInvestigation=investigationPanel(cases,openRecord);
   const diskPanel=$("diskComparison"), diskRun=$("diskCompare"), diskStatus=$("diskCompareStatus");
   let diskRevision=0;
   function clearDisks(){
@@ -624,8 +624,10 @@
   $("combinedRows").onclick=async e=>{
     const button=e.target.closest("[data-open]");
     if(!button || !reviewed) return;
-    const r=reviewed.records[Number(button.dataset.open)];
-    if(!Number.isSafeInteger(r.id) || r.id<1) return;
+    await openRecord(reviewed.records[Number(button.dataset.open)],button,status);
+  };
+  async function openRecord(r,button,notice){
+    if(!Number.isSafeInteger(r?.id) || r.id<1 || !cases[r.case_index]) return;
     if(r.case_index){
       location.assign("../../view/"+cases[r.case_index].token+"/#record="+r.id);
       return;
@@ -633,8 +635,8 @@
     try{
       const row=await api("record",{id:r.id});
       if(button.isConnected && !panel.hidden) show(row);
-    }catch(error){status.textContent=error.message;}
-  };
+    }catch(error){notice.textContent=error.message;}
+  }
 
   function describe(){
     const labels=[];

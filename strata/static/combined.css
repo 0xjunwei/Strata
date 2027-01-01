@@ -354,6 +354,9 @@
 #traceRows .crashLine {grid-template-columns:92px minmax(0,1.2fr) 124px 164px minmax(0,1fr) 14px;
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .crashLine>span,.crashLine bdi {min-width:0}
+#traceRows .stopLine {grid-template-columns:98px minmax(0,1fr) 128px 168px minmax(0,1fr) 14px}
+#traceRows .stopLine small{display:block;font:13px/1.5 var(--mono);color:#475f76}
+#traceRows .openStopEvent{margin:10px 12px;min-height:38px}
 #traceRows .sequenceLine {grid-template-columns:90px minmax(0,1.5fr) 164px 152px minmax(0,1fr) 14px}
 #traceRows .handleLine {grid-template-columns:92px minmax(0,1.2fr) 118px 208px minmax(0,1fr) 14px}
 #traceRows .guidLine {grid-template-columns:96px minmax(0,1fr) 146px 146px minmax(0,1.6fr) 14px}

@@ -1983,6 +1983,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#inspect", "Enter")
                 page.wait_for_selector("#capturePanel")
                 self.assertIn("3 physical pages", page.inner_text("#captureHelp"))
+                self.assertIn("Header stop code 0x00000000 (Zero)", page.inner_text("#captureHelp"))
                 self.assertTrue(page.is_disabled("#runVol"))
                 self.assertTrue(page.is_disabled("#firewallOffset"))
                 page.fill("#name", "Complete dump " + str(width))
@@ -3301,6 +3302,76 @@ class WorkbenchLayout(unittest.TestCase):
                 self.choose_trace_mode(page, "memory-captures")
                 self.assertTrue(page.is_hidden("#traceBytes"))
                 self.assertTrue(page.is_hidden("#rangeAxis"))
+
+    def test_windows_stop_codes(self):
+        from hashlib import sha256
+        from strata import sample_evtx, sample_tasks
+        from struct import pack_into
+
+        root = self.case_file.parent
+        dump, log = root / "dump.dmp", root / "logs" / "System.evtx"
+        stamp = "2026-03-12T10:59:57.7654321Z"
+        raw = bytearray(sample_tasks.complete_dump())
+        pack_into("<I", raw, 56, 159)
+        pack_into("<Q", raw, 4008, sample_evtx._ticks(stamp))
+        dump.write_bytes(raw)
+        log.parent.mkdir()
+        log.write_bytes(sample_evtx.generate([
+            (87, 41, [("BugcheckCode", "00159")], "2026-03-12T11:04:00.1000001Z"),
+            (88, 41, [("BugcheckCode", "0")], "2026-03-13T11:04:00.1000001Z")],
+            provider="Microsoft-Windows-Kernel-Power", channel="System"))
+        one, two = root/"dump.sqlite", root/"logs.sqlite"
+        case.build(dump, one, fmt="memory")
+        case.build(log.parent, two)
+        url = self.base + self.app.register(one)
+        dump.rename(dump.with_suffix(".moved"))
+        log.rename(log.with_suffix(".moved"))
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                header = page.locator(".dumpSystem")
+                header.wait_for()
+                self.assertIn(stamp, header.inner_text())
+                self.assertIn("byte 4008", header.inner_text())
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(two))
+                page.press("#combinedPath", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "windows-stop-codes")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                self.assertIn("Zero", rows.first.inner_text())
+                self.assertIn("Event 41 · B", rows.nth(1).inner_text())
+                self.assertIn("Dump · A", rows.last.inner_text())
+                self.assertIn("00159", rows.last.inner_text())
+                rows.nth(1).locator("summary").press("Enter")
+                self.assertIn(sha256(raw).hexdigest(), rows.nth(1).inner_text())
+                for elem in rows.all():
+                    self.assertTrue(elem.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.nth(1).locator(".uuidCompare").press("Enter")
+                page.wait_for_selector("#inventoryTitle:has-text('2 records')")
+                self.assertEqual(page.input_value("#traceValue"), "0x0000009F")
+                self.assertEqual(rows.count(), 2)
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for token in (b"00159", b"0x0000009F", stamp.encode(), b"EVTX record 87", sha256(raw).hexdigest().encode()):
+                        self.assertIn(token, data)
+                    self.assertNotIn(b"EVTX record 88", data)
+                rows.last.locator("summary").press("Enter")
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.last.locator(".openStopEvent").press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                self.assertIn("EVTX record 87", record.inner_text())
 
     def test_native_capture_comparison_without_events(self):
         from hashlib import sha256
