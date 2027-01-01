@@ -42,6 +42,16 @@ test("File handles keep literal labels separate from PID pivots and escape conte
   assert.equal(page.fileHandleContext(row,row.details).length,0);
 });
 
+test("File handle pivots use the comparison path, never the process or object offset", () => {
+  const path="\\Reports\\Café.txt ";
+  const row={path:"reader.exe",details:{PID:0,"Volume-relative path":path,Offset:"0x10"}};
+  assert.equal(page.handleSearch(row,"0"),path);
+  assert.equal(page.handleSearch(row,path),"0");
+  assert.equal(page.handleSearch({details:{"NTFS reference":"ntfs:7:3"}},path),null);
+  delete row.details["Volume-relative path"];
+  assert.equal(page.handleSearch(row,"0"),null);
+});
+
 test("macOS pivots preserve PID zero, path spelling and non-path exclusions", () => {
   const row={path:"/Café/Name ",details:{PID:0,Comparison:"Path only"}};
   assert.equal(page.descriptorSearch(row,"73"),row.path);
@@ -78,7 +88,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 54);
+  assert.equal(entries.length, 55);
+  assert.deepEqual(find("handles ntfs"), ["windows-handles"]);
   assert.deepEqual(find("auditd user_start"), ["audit-sessions"]);
   assert.deepEqual(find("lsof apfs"), ["macos-descriptors"]);
   assert.deepEqual(find("kerberos 4648"), ["logon-guids"]);

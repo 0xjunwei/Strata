@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -115,60 +115,7 @@ def _stages(kind, action, data, roles):
 
 
 MEMORY_FILES = ("memory-file", "memory-file-name")
-
-
-def _file_handle(row, data, key, stats):
-    """Verify the CSV span and stored spelling before offering an exact File name."""
-    if data.get("Object type") != "File":
-        return
-    pid = data.get("PID")
-    if type(key) is int and pid != key:
-        return
-    span = case.memory.csv_citation(data)
-    name = data.get("Object name")
-    if (type(pid) is not int or not 0 <= pid < 2**32 or row[5] is not None
-            or not isinstance(row[10], str) or not row[10] or not row[10].isprintable()
-            or not isinstance(row[11], str) or not re.fullmatch("[0-9a-fA-F]{64}", row[11])
-            or not isinstance(row[3], str) or row[3] != data.get("Process")
-            or not row[3].isprintable() or not 1 <= len(row[3]) <= 256
-            or not isinstance(row[6], str) or not re.fullmatch("CSV row [1-9][0-9]{0,18}", row[6])
-            or name is not None and (not isinstance(name, str) or len(name) > 4096
-                                     or not name.isprintable() or not name.strip())
-            or name is None and any(k in data for k in ("Object name basis", "Name length", "Name spacing"))
-            or any(k in data and (not isinstance(data[k], str) or not re.fullmatch("0[xX][0-9a-fA-F]{1,16}", data[k]))
-                   for k in ("Handle", "Granted access", "Offset"))):
-        stats["ambiguous"] += 1
-        return
-    fields = {k: data[k] for k in ("PID", "Process", "Object type", "Handle", "Granted access", "Offset")
-              if k in data}
-    fields["Context"] = case.memory.HANDLE_CONTEXT
-    if data.get("CSV method") == "handles":
-        fields["CSV method"] = "handles"
-    if span and row[6] == f"CSV row {span['CSV first line']}" and row[12] == f"memory:{row[13]}:{row[6]}" and (
-            type(row[14]) is int and int(span["CSV byte offset"])+span["CSV row bytes"] <= row[14]):
-        fields.update(span)
-    elif "Object name basis" in data:
-        stats["ambiguous"] += 1
-        return
-    if name is not None:
-        fields["Object name"] = name
-        if "Object name basis" not in data:
-            stats["legacy_names"] += 1
-            if isinstance(key, str):
-                return
-            fields["Object name basis"] = "Older index · spacing unverified"
-        else:
-            expected = case.memory.name_details(name)
-            if (type(data.get("Name length")) is not int
-                    or any(data.get(k) != v for k, v in expected.items())
-                    or data.get("Name spacing") != expected.get("Name spacing")):
-                stats["ambiguous"] += 1
-                return
-            fields.update(expected)
-    else:
-        stats["unnamed_handles"] += 1
-    fields.update(case.memory.run_citation(data))
-    return fields
+PATH_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles)}
 
 
 def _match(mode, key, row, data):
@@ -633,8 +580,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = linux_audit.query(value)
     elif mode == logon_guids.MODE:
         key = logon_guids.query(value)
-    elif mode == mac_descriptors.MODE:
-        key = mac_descriptors.query(value, start, end)
+    elif mode in PATH_REVIEWS:
+        key = PATH_REVIEWS[mode].query(value, start, end)
     elif mode == mac_nodes.MODE:
         key = mac_nodes.query(value, start, end)
     elif mode == linux_inodes.MODE:
@@ -731,7 +678,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 if provenance and (image := review.unique_metadata(provenance[0])):
                     stats["shadow"] = image.get("shadow")
             cases.append(stats)
-            if mode in (download_review.MODE, mac_descriptors.MODE):
+            if mode == download_review.MODE or mode in PATH_REVIEWS:
                 continue
 
             owner_inodes, owner_paths = set(), set()
@@ -760,7 +707,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         continue
                     if mode in MEMORY_FILES:
                         if row[4] == "Memory handle observed":
-                            data = _file_handle(row, data, key, stats)
+                            data = windows_handles.file_handle(row, data, key, stats)
                             if not data:
                                 continue
                         row = row[:13]
@@ -947,8 +894,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 if stopped():
                     raise jobs.Cancelled from None
                 raise
-    if mode == mac_descriptors.MODE:
-        results = mac_descriptors.compare(paths, cases, key, progress, stopped, _record, LIMIT, MAX_BYTES)
+    if mode in PATH_REVIEWS:
+        results = PATH_REVIEWS[mode].compare(paths, cases, key, progress, stopped, _record, LIMIT, MAX_BYTES)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Select fewer cases or one exact path.")
     if mode == download_review.MODE:
@@ -959,7 +906,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise jobs.Cancelled
     if stamps != combined._stamps(paths):
         raise ValueError("A selected case changed during review. Run the investigation again.")
-    if mode not in (owner_inventory.MODE, mac_descriptors.MODE):
+    if mode != owner_inventory.MODE and mode not in PATH_REVIEWS:
         results.sort(key=lambda r: (r["time"] is None, instants.key(r["time"]), r["case_index"], r["id"]))
     _process_views(results)
     stages, limits = [], LIMITS
@@ -1033,8 +980,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Select fewer cases or use the timeline.")
         limits = comparison.CONTEXT
-    if mode == mac_descriptors.MODE:
-        limits = mac_descriptors.CONTEXT
+    if mode in PATH_REVIEWS:
+        limits = PATH_REVIEWS[mode].CONTEXT
     if mode == download_review.MODE:
         limits = download_review.CONTEXT
     if mode == quarantine_attr.MODE:

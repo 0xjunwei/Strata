@@ -3350,6 +3350,73 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(text.encode(), data)
                     self.assertNotIn(b"OMIT_", data)
 
+    def test_windows_handle_mft(self):
+        import csv
+        import io
+        import json
+        from tests.test_windows_handles import NAME, pair
+
+        disk, capture = pair(self.case_file.parent)
+        url = self.base + self.app.register(disk)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 910})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(capture))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("handles ntfs")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "windows-handles")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                self.assertTrue(page.locator("#traceValue").evaluate("e=>e.required"))
+                page.fill("#traceValue", "73")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(3).wait_for()
+                self.assertEqual(rows.count(), 4)
+                self.assertIn("1 handle outside path comparison", page.inner_text("#traceCoverage"))
+                self.assertIn("Path only", rows.first.inner_text())
+                self.assertIn("ntfs:7:3", rows.nth(1).inner_text())
+                self.assertIn("No MFT candidate", rows.nth(2).inner_text())
+                self.assertIn("trailing space", rows.nth(2).inner_text())
+                self.assertIn("Outside path comparison", rows.last.inner_text())
+                self.assertEqual(rows.last.locator(".inodeCompare").count(), 0)
+                rows.nth(1).locator("summary").press("Enter")
+                for label in ("FILE 7 · offset 7168", "MFT source SHA-256", "$SI CreationTime", "Parent reference"):
+                    self.assertIn(label, rows.nth(1).inner_text())
+                for node in [rows.nth(1), *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.nth(1).locator(".inodeCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="3 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), NAME)
+                self.assertIn("Different prefixes", rows.last.inner_text())
+                self.assertIn("PID 0", rows.nth(1).inner_text())
+                rows.nth(1).locator("summary").press("Enter")
+                for label in ("Undated", "CSV row 6", "CSV byte offset", "windows.handles.csv", "Prefix removed"):
+                    self.assertIn(label, rows.nth(1).inner_text())
+                self.assertTrue(rows.nth(1).evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.nth(1).locator(".inodeCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="2 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), "0")
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    exported = (json.loads(data)["records"] if fmt == "JSON" else
+                                list(csv.DictReader(io.StringIO(data.decode("utf-8-sig")))))
+                    self.assertEqual([r["locator"] for r in exported], ["CSV row 6", "FILE 7 · offset 7168"])
+                    self.assertEqual(exported[1]["historical_path"], NAME)
+                    for text in ("Path only", "ntfs:7:3", "CSV byte offset"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"OMIT_CMD", data)
+
     def test_mac_descriptor_review(self):
         from tests.test_mac_descriptors import NAME, pair, sample_apfs
 
