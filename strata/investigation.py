@@ -560,6 +560,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise ValueError("Select one to eight distinct cases.")
     if not isinstance(value, str) or len(value) > 4096:
         raise ValueError("Invalid investigation value.")
+    if mode == "memory-ranges":
+        from . import capture_ranges
+        return capture_ranges.scan(paths, value, start, end, progress, stopped)
     if mode == "memory-captures":
         from . import capture_comparison
         return capture_comparison.scan(paths, value, start, end, progress, stopped)
@@ -1100,6 +1103,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
 
 
 def export_csv(report):
+    if report["mode"] == "memory-ranges":
+        from . import capture_ranges
+        return capture_ranges.export_csv(report)
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     columns = list(report["records"][0]) if report["records"] else []

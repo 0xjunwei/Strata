@@ -964,6 +964,20 @@ python -m strata memory-map ./core.sqlite --elf-file notes
 - Only PT_LOAD file bytes receive virtual mappings. Avoid treating an unclassified region as zeroes or padding without independent verification. File coverage describes layout and cannot establish how much data was searched or why a virtual range is missing.
 - CSV and JSON cover every page of the active filter and retain the source hash and map checksum. Older cases still support their original segment views. Import into a new case for note locations. STRATA checks the saved coordinate inventory before displaying any page, even when the filter hides notes.
 
+### Compare address coverage across memory captures
+
+Open **Combined timeline → Investigation → Memory · address range coverage**. Choose **Virtual** for process cores and minidumps or **Physical** for LiME and supported Windows physical dumps. Enter a start address and positive byte count in decimal or `0x` hexadecimal. **Check range** uses only validated case indexes. It never opens a capture, reads payload bytes or runs a plugin. The comparison works with one to eight cases, even without timeline events.
+
+```sh
+python -m strata trace ./one.sqlite ./two.sqlite --mode memory-ranges --value "virtual 0x4000 4096"
+python -m strata trace ./dump.sqlite ./lime.sqlite --mode memory-ranges --value "physical 0x1000 0x2000" --format csv
+```
+
+- **File-backed** means the saved map identifies bytes in the file. **Unbacked** denotes declared memory without file bytes. **Outside declared ranges** denotes a gap. Neither gap implies zeros. **Split** means the full request is backed but file offsets jump between intervals.
+- With two or more included maps, the common count covers addresses backed in every included case. **Only here** counts addresses backed solely in that case. Repeated imports count separately. A warning identifies other cases with the same capture hash and byte count. Exported peer indexes follow selection order (A = 0). Shared addresses cannot establish equal contents or a common process, host or time. Verify address spaces independently.
+- Expand each case for inclusive address bounds, decimal file offsets, segment numbers, header offsets and hashes. Small intervals can be invisible at screen scale. Diagrams are omitted above 256 intervals. The paged listings and exports retain every interval. CSV repeats case totals for each interval and includes a row for each excluded case.
+- Flat inputs, invalid or missing indexes, mismatched address roles, out-of-width ELF32 queries and conflicting sizes or maps for a shared capture are excluded. Older structurally valid maps without a saved checksum are labeled. Save the report separately from event findings and protect the exported addresses and case titles.
+
 ### Check a saved memory map
 
 Open **Evidence coverage → Memory observations → Review segments**. STRATA checks every indexed segment before showing a page, translating an address or exporting the map. It checks file and address bounds, overlaps and coverage totals. It also checks LiME header order, ELF load header positions, Mach-O segment command bounds and Windows dump descriptor positions and page run lengths. Memory64ListStream bytes must follow one another in descriptor order. MemoryListStream offsets can be disjoint.

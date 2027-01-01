@@ -89,6 +89,9 @@ class CaptureComparison(unittest.TestCase):
         filtered = investigation.scan(paths, MODE, "shared")
         self.assertEqual(filtered["records"], [])
         self.assertIn("Conflicting sizes", filtered["limits"])
+        ranges = investigation.scan(paths, "memory-ranges", "physical 0 4096")
+        self.assertEqual(ranges["included"], 0)
+        self.assertTrue(all(c["coverage"] == "Size conflict" for c in ranges["cases"]))
 
     def test_changed_map_coordinates_and_stale_checks_are_separate(self):
         raw = sample_tasks.minidump()
@@ -155,3 +158,131 @@ class CaptureComparison(unittest.TestCase):
         with patch.object(combined, "_stamps", side_effect=[[1], [2]]):
             with self.assertRaisesRegex(ValueError, "changed"):
                 investigation.scan([path], MODE)
+
+    def test_range_compares_coverage_without_payload_or_event_rows(self):
+        captures = [sample_tasks.minidump(wide=w) for w in (True, False)]
+        paths = [self.build(str(i), raw) for i, raw in enumerate(captures)]
+        paths += [self.build("C", sample_tasks.lime(), "linux"), self.build("D", WINDOWS)]
+        before = [p.read_bytes() for p in paths]
+        with patch.object(memory_layout, "inspect", side_effect=AssertionError), \
+                patch.object(case.raw_memory, "read", side_effect=AssertionError), \
+                patch.object(volatility, "run", side_effect=AssertionError):
+            report = investigation.scan(paths, "memory-ranges", "virtual 0x3fff 8")
+        self.assertEqual([p.read_bytes() for p in paths], before)
+        self.assertEqual([c["coverage"] for c in report["cases"]],
+                         ["Included", "Included", "Address role differs", "No address map"])
+        self.assertEqual((report["included"], report["common_bytes"]), (2, "6"))
+        for row, raw, offset in zip(report["records"][:2], captures, ("269", "208")):
+            self.assertEqual((row["mapping"], row["file_backed_bytes"], row["only_here_bytes"]), ("Partial", "6", "0"))
+            self.assertEqual(row["sha256"], sha256(raw).hexdigest())
+            self.assertEqual(row["outside_declared_bytes"], "2")
+            first, stored, last = row["parts"]
+            self.assertIsNone(first["segment"])
+            self.assertIsNone(last["file_offset"])
+            self.assertEqual((stored["address_start"], stored["address_end"]), ("0x4000", "0x4005"))
+            self.assertEqual((stored["segment"], stored["file_offset"]), (2, offset))
+        for row in report["records"][2:]:
+            self.assertEqual(row["parts"], [])
+            self.assertIsNone(row["file_backed_bytes"])
+        self.assertNotIn("OMIT_", json.dumps(report))
+        self.assertNotIn(str(self.root), str(report))
+
+    def test_range_overlap_sweep_copes_with_adjacent_segments_and_partial_peers(self):
+        paths = [self.build("A", sample_tasks.lime([(1, b"xy"), (3, b"xy")]), "linux"),
+                 self.build("B", sample_tasks.lime([(2, b"abcd")]), "linux"),
+                 self.build("C", sample_tasks.lime([(3, b"abcd")]), "linux")]
+        report = investigation.scan(paths, "memory-ranges", "physical 1 0x6")
+        a, b, c = report["records"]
+        self.assertEqual(report["common_bytes"], "2")
+        self.assertEqual([r["only_here_bytes"] for r in (a, b, c)], ["1", "0", "1"])
+        self.assertEqual((a["mapped_runs"], a["first_jump_part"], a["longest_run_bytes"]), (2, 2, "2"))
+        single = investigation.scan(paths[:1], "memory-ranges", "physical 1 4")
+        self.assertIsNone(single["common_bytes"])
+        self.assertIsNone(single["records"][0]["only_here_bytes"])
+        self.assertEqual(single["records"][0]["mapping"], "Split")
+
+    def test_range_windows_physical_and_lime_different_layouts(self):
+        paths = [self.build("A", sample_tasks.complete_dump()),
+                 self.build("B", sample_tasks.lime([(4094, b"abcdef")]), "linux"),
+                 self.build("C", sample_tasks.bitmap_dump())]
+        report = investigation.scan(paths, "memory-ranges", "physical 4094 10")
+        self.assertEqual(report["common_bytes"], "4")
+        self.assertEqual([r["file_backed_bytes"] for r in report["records"]], ["8", "6", "8"])
+        self.assertEqual(report["records"][1]["only_here_bytes"], "2")
+        self.assertEqual(report["records"][0]["parts"][1]["header_offset"], "152")
+        self.assertEqual(report["records"][1]["parts"][0]["file_offset"], "32")
+
+    def test_range_unbacked_virtual_addresses_and_width_checks(self):
+        paths = [self.build("M", sample_tasks.core(), "macos"), self.build("E", sample_tasks.elf(), "linux"),
+                 self.build("E32", sample_tasks.elf32(), "linux")]
+        report = investigation.scan(paths, "memory-ranges", "virtual 0xffff80000000003f 0x2")
+        self.assertEqual(report["cases"][2]["coverage"], "Outside ELF32 address width")
+        self.assertEqual(report["common_bytes"], "0")
+        high, elf, _ = report["records"]
+        self.assertEqual([p["status"] for p in high["parts"]], ["Unbacked", "File-backed"])
+        self.assertEqual(high["parts"][1]["file_offset"], "512")
+        self.assertEqual((high["unbacked_bytes"], high["only_here_bytes"]), ("1", "1"))
+        self.assertEqual((elf["mapping"], elf["outside_declared_bytes"]), ("Unmapped", "2"))
+        for query, expected in (("virtual 0x400000 4096", "4096"), ("virtual 0xffffffff 1", "0")):
+            row = investigation.scan(paths, "memory-ranges", query)["records"][1]
+            self.assertEqual(row["unbacked_bytes"], expected)
+        huge = investigation.scan(paths, "memory-ranges", "virtual 1 18446744073709551615")
+        self.assertEqual(huge["query"]["end"], "0xffffffffffffffff")
+        for row in huge["records"][:2]:
+            self.assertEqual(sum(int(p["bytes"]) for p in row["parts"]), 2**64-1)
+
+    def test_range_excludes_inconsistent_indexes_and_preserves_legacy_checks(self):
+        raw = sample_tasks.minidump()
+        original, old, stale = [self.build(k, raw) for k in "ABC"]
+        with closing(sqlite3.connect(old)) as db, db:
+            legacy(db)
+        with closing(sqlite3.connect(stale)) as db, db:
+            db.execute("UPDATE memory_map_checks SET sha256=?", ("0"*64,))
+        query = ("memory-ranges", "virtual 0x4000 1")
+        report = investigation.scan([original, old, stale], *query)
+        self.assertEqual(report["records"][1]["map_check"], "Structure only")
+        self.assertEqual(report["records"][1]["same_capture_indexes"], [0])
+        self.assertEqual(report["cases"][2]["coverage"], "Invalid memory index")
+        self.assertEqual(report["common_bytes"], "1")
+        with closing(sqlite3.connect(old)) as db, db:
+            fields, = db.execute("SELECT fields FROM memory_segments WHERE id=2").fetchone()
+            data = json.loads(fields)
+            data.update(address_start="0x5000", address_end="0x5005", mapped_start="0x5000")
+            db.execute("UPDATE memory_segments SET fields=? WHERE id=2", (json.dumps(data),))
+        report = investigation.scan([original, old], *query)
+        self.assertEqual(report["included"], 0)
+        self.assertIsNone(report["common_bytes"])
+        self.assertTrue(all("Conflicting maps" in c["coverage"] for c in report["cases"]))
+        self.assertTrue(all(r["parts"] == [] for r in report["records"]))
+
+    def test_range_exports_all_intervals_and_exclusions(self):
+        path = self.build("A", sample_tasks.lime([(2*i, b"x") for i in range(140)]), "linux", "=unsafe")
+        flat = self.build("B", WINDOWS)
+        for fmt in ("csv", "json"):
+            data = subprocess.check_output([sys.executable, "-m", "strata", "trace", path, flat,
+                                            "--mode", "memory-ranges", "--value", "physical 0 280",
+                                            "--format", fmt], timeout=60, stderr=subprocess.DEVNULL)
+            self.assertNotIn(b"OMIT_", data)
+            if fmt == "json":
+                first, second = json.loads(data)["records"]
+                self.assertEqual(len(first["parts"]), 280)
+                self.assertEqual(first["parts"][-1]["address_end"], "0x117")
+                self.assertEqual(second["parts"], [])
+            else:
+                rows = list(csv.DictReader(StringIO(data.decode("utf-8-sig"))))
+                self.assertEqual(len(rows), 281)
+                self.assertEqual(rows[0]["case_title"], "'=unsafe")
+                self.assertEqual(rows[279]["part"], "280")
+                self.assertEqual(rows[-1]["coverage"], "No address map")
+                self.assertEqual(rows[-1]["part"], "")
+
+    def test_range_rejects_incomplete_ambiguous_and_overflowing_queries(self):
+        path = self.build("A", sample_tasks.elf(), "linux")
+        for value in ("", "1000 4096", "virtual 1 0", "physical -1 4", "file 0 1", "virtual 0 8 8",
+                      "virtual 0xffffffffffffffff 2", "virtual 0 18446744073709551616", "physical ١٢ 1"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                investigation.scan([path], "memory-ranges", value)
+        with self.assertRaisesRegex(ValueError, "undated"):
+            investigation.scan([path], "memory-ranges", "virtual 10 3", end="2026-01-01T00:00")
+        with self.assertRaises(jobs.Cancelled):
+            investigation.scan([path], "memory-ranges", "virtual 10 3", stopped=lambda: True)

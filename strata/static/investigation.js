@@ -50,6 +50,79 @@ function captureInventory(report){
   }).join("");
 }
 
+// Draw the requested interval on the same scale in every included case.
+// Derive pixel fractions from cumulative integer counts. Keep exact coordinates in the list.
+function addressStrip(parts,total){
+  if(!parts.length || parts.length>256) return "";
+  let end=0n, x=0n;
+  const spans=parts.map(p=>{
+    end+=BigInt(p.bytes);
+    const next=end*10000n/BigInt(total);
+    const kind=p.status==="File-backed"?"backed":p.status==="Unbacked"?"unbacked":"outside";
+    const rect='<rect x="'+x+'" width="'+(next-x)+'" height="10" class="'+kind+'"/>';
+    x=next;
+    return rect;
+  });
+  return '<svg aria-hidden="true" class="addressStrip" viewBox="0 0 10000 10" preserveAspectRatio="none">'+spans.join("")+'</svg>';
+}
+
+function rangeParts(parts,start){
+  return parts.slice(start,start+8).map((p,i)=>{
+    const span=(a,b)=>esc(a)+(a===b?"":" – "+esc(b));
+    return '<li><strong>'+esc(String(start+i+1))+' · '+esc(p.status)+'</strong>'+
+      '<bdi>'+span(p.address_start,p.address_end)+'</bdi><span>'+esc(p.bytes)+(p.bytes==="1"?" byte":" bytes")+'</span>'+
+      '<span>'+(p.file_offset!=null?"File "+span(p.file_offset,p.file_end):"No file offset")+
+      (p.segment!=null?" · Segment "+esc(String(p.segment))+" · Header byte "+esc(p.header_offset):"")+'</span></li>';
+  }).join("");
+}
+
+function rangeInventory(report){
+  const labels=["Case","Input layout","File-backed bytes","Only here","Mapping"];
+  const line="interfaceLine captureLine addressLine";
+  const header='<div class="'+line+' interfaceHead" aria-hidden="true">'+labels.map(v=>'<span>'+v+'</span>').join("")+'</div>';
+  const cell=(i,v)=>'<span><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+'</bdi></span>';
+  const field=(k,v)=>v==null?"":'<div'+(k.endsWith("SHA-256")?' class="captureHash"':'')+'><dt>'+k+'</dt><dd><bdi>'+esc(String(v))+'</bdi></dd></div>';
+  return header+report.records.map(r=>{
+    const c=report.cases[r.case_index], parts=r.parts;
+    const repeated=r.same_capture_indexes.map(i=>String.fromCharCode(65+i)).join(", ");
+    const caution=[!r.mapping && "Excluded · "+c.coverage,repeated && "Same capture hash and size as "+repeated,
+      r.map_check==="Structure only" && "No saved map checksum",
+      r.import_issues && "Check import warnings",parts.length>256 && "Diagram omitted above 256 intervals"].filter(Boolean);
+    const summary='<summary class="'+line+'"><span><span class="mergeKey">'+String.fromCharCode(65+r.case_index)+
+      '</span><bdi>'+esc(c.title)+'</bdi></span>'+cell(1,r.layout)+cell(2,r.file_backed_bytes)+cell(3,r.only_here_bytes)+
+      cell(4,r.mapping || "Excluded")+addressStrip(parts,report.query.requested_bytes)+
+      (caution.length?'<small>'+esc(caution.join(" · "))+'</small>':"")+'</summary>';
+    const details=field("Case coverage",c.coverage)+field("Source ID",r.source_id)+field("Address role",r.address_role)+
+      field("Unbacked bytes",r.unbacked_bytes)+field("Outside declared ranges (bytes)",r.outside_declared_bytes)+
+      field("Backed runs",r.mapped_runs)+field("Longest run (bytes)",r.longest_run_bytes)+
+      field("First gap · interval",r.first_unmapped_part)+field("First file jump · interval",r.first_jump_part)+
+      field("Capture bytes",r.file_bytes)+field("Import issues",r.import_issues)+field("Map check",r.map_check)+
+      field("Capture SHA-256",r.sha256)+field("Map SHA-256",r.map_sha256);
+    const list=parts.length?'<section class="addressParts"><h4>Intervals · '+parts.length+'</h4>'+
+      (parts.length>8?'<div><button type="button" disabled>Previous</button><span role="status">1–8 of '+parts.length+
+        '</span><button type="button">Next</button></div>':"")+
+      '<ol>'+rangeParts(parts,0)+'</ol></section>':"";
+    return '<details class="reviewSource interfaceRow">'+summary+list+'<dl class="rangeFacts">'+details+'</dl></details>';
+  }).join("");
+}
+
+function rangePaging(el,parts){
+  const buttons=el.querySelectorAll(".addressParts button");
+  if(!buttons.length) return;
+  const [prev,next]=buttons;
+  let start=0;
+  function show(n,control){
+    start=n;
+    el.querySelector("ol").innerHTML=rangeParts(parts,n);
+    el.querySelector('[role="status"]').textContent=(n+1)+"–"+Math.min(n+8,parts.length)+" of "+parts.length;
+    prev.disabled=n===0;
+    next.disabled=n+8>=parts.length;
+    if(control.disabled) (control===prev?next:prev).focus();
+  }
+  prev.onclick=()=>show(start-8,prev);
+  next.onclick=()=>show(start+8,next);
+}
+
 function nodeSearch(row,filter){
   const d=row.details;
   if(!filter.startsWith("/")){
@@ -173,6 +246,7 @@ function investigationReviews(){
       ["memory-process","Memory · processes","PID (optional)","pid"],
       ["memory-region","Memory · flagged regions","PID (optional)","pid"],
       ["memory-captures","Memory · capture comparison","Full capture SHA-256 (optional)","sha256 hash minidump elf mach-o"],
+      ["memory-ranges","Memory · address range coverage","Start address · decimal or 0x hex","physical virtual mapped gaps"],
       ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
       ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
       ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
@@ -197,6 +271,9 @@ function investigationPanel(cases){
     '<label><span id="traceLabel"></span> <span id="traceSpacing" role="status"></span>'+
     '<input type="search" id="traceValue" maxlength="4096" spellcheck="false" aria-labelledby="traceLabel" aria-describedby="traceSpacing"></label>'+
     '<label id="exactFileName" hidden><input type="checkbox"> Exact name only</label>'+
+    '<label id="rangeLength" hidden>Byte count · decimal or 0x hex<input id="traceBytes" type="text" maxlength="20" spellcheck="false" disabled></label>'+
+    '<fieldset id="rangeAxis" hidden><legend>Address space</legend><label><input type="radio" name="axis" value="virtual" checked> Virtual</label>'+
+    '<label><input type="radio" name="axis" value="physical"> Physical</label></fieldset>'+
     '<label id="captureShared" hidden><input type="checkbox"> Shared only</label>'+
     '<details><summary>UTC range</summary><div class="traceBounds"><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
     '<label>To (UTC)<input id="traceEnd" type="datetime-local" step="1"></label></div>'+
@@ -251,6 +328,7 @@ function investigationPanel(cases){
     for(const fmt of ["CSV","JSON"]) $("trace"+fmt).removeAttribute("href");
   }
   const inventories={
+    "memory-ranges":{action:"Check range",noun:"case",empty:"No selected cases."},
     "memory-captures":{action:"Compare captures",noun:"capture",empty:"No matching captures. Check case coverage and filters."},
     "linux-coredumps":{action:"Review reports",title:"Linux core dump reports",dated:true,style:"crashLine coreLine",
       labels:["Process","Signal","Received (UTC)","Crash (UTC)"],
@@ -330,6 +408,11 @@ function investigationPanel(cases){
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
     if(inventory || mode.value==="download-hashes") value.required=["linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(mode.value);
+    const range=mode.value==="memory-ranges";
+    $("rangeAxis").hidden=$("rangeAxis").disabled=$("rangeLength").hidden=$("traceBytes").disabled=!range;
+    $("traceBytes").value="";
+    $("traceBytes").required=range;
+    if(range) value.required=true;
     $("traceStart").closest("details").hidden=inventory;
     $("traceRangeHint").textContent=mode.value==="download-hashes"?
       "Bounds include both whole seconds. Only dated download starts qualify. Matching NTFS snapshots stay undated.":
@@ -339,6 +422,7 @@ function investigationPanel(cases){
     $("traceLabel").textContent=mode.selectedOptions[0].dataset.hint;
   }
   mode.onchange=change;
+  $("rangeAxis").onchange=$("traceBytes").oninput=reset;
   exact.onchange=()=>{
     reset();
     value.required=exact.checked;
@@ -359,6 +443,7 @@ function investigationPanel(cases){
   const literal=v=>'<bdi>'+esc(String(v))+'</bdi>';
   const tally=(n,label,plural=label+"s")=>num(n)+" "+(n===1?label:plural);
   function coverage(c,i){
+    if(result.mode==="memory-ranges") return "";
     if(result.mode==="memory-captures"){
       const state=c.coverage==="Indexed" && !c.direct?"Excluded by filter":c.coverage;
       return '<li>'+letter(i)+literal(c.title)+'<span'+(c.coverage!=="Indexed"?' class="warning"':'')+'>'+
@@ -730,7 +815,11 @@ function investigationPanel(cases){
     const records=groups || result.records, end=Math.min(records.length,n+pageSize);
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
+      result.mode==="memory-ranges"?rangeInventory(result):
       result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
+    if(result.mode==="memory-ranges"){
+      $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>rangePaging(el,result.records[i].parts));
+    }
     if(result.mode==="memory-file" || result.mode==="memory-file-name"){
       $("traceRows").querySelectorAll("article").forEach((el,i)=>{
         const button=el.querySelector(".filePivot");
@@ -796,7 +885,10 @@ function investigationPanel(cases){
     stop.hidden=false;
     status.textContent="Opening selected cases…";
     try{
-      let state=await post({action:"start",mode:exact.checked?"memory-file-name":mode.value,value:shared.checked?"shared":value.value,start:undated?"":$("traceStart").value,
+      const query=mode.value==="memory-ranges"?
+        [$("rangeAxis").querySelector(":checked").value,value.value.trim(),$("traceBytes").value.trim()].join(" "):
+        shared.checked?"shared":value.value;
+      let state=await post({action:"start",mode:exact.checked?"memory-file-name":mode.value,value:query,start:undated?"":$("traceStart").value,
         end:undated?"":$("traceEnd").value,peers:cases.slice(1).map(c=>c.token)});
       if(current!==revision){post({action:"clear",job:state.job}).catch(()=>{});return;}
       job=state.job;
@@ -833,6 +925,15 @@ function investigationPanel(cases){
           '<summary>Coverage · '+tally(total,"distinct inode")+' across '+tally(result.cases.length,"case")+
           (issues?' · Check exclusions and warnings':'')+'</summary><p>'+esc(result.limits)+'</p>'+
           '<div class="caseScope">'+casesHTML+'</div></details>';
+      }else if(result.mode==="memory-ranges"){
+        const q=result.query;
+        const label=result.included+" of "+count+" cases included";
+        status.textContent=label+(result.included<2?". Two compatible maps are needed to compare coverage.":"");
+        $("inventoryTitle").textContent=q.role+" · "+q.start+" – "+q.end+" · "+label;
+        $("traceCoverage").innerHTML='<div class="addressKey"><strong>'+esc(q.requested_bytes)+' bytes requested</strong>'+
+          (result.common_bytes==null?"Two included maps are needed for comparison.":'<strong>'+esc(result.common_bytes)+' bytes backed in every included map</strong>')+
+          '<span class="backed">File-backed</span><span class="unbacked">Unbacked</span><span class="outside">Outside declared ranges</span></div>'+
+          '<p>Only here counts file-backed bytes missing from every other included map. Expand a case for exact intervals and decimal file offsets.</p>';
       }else if(result.mode==="memory-captures"){
         const excluded=result.cases.filter(c=>c.coverage!=="Indexed").length;
         const matching=result.records.filter(r=>r.status==="Shared").length;

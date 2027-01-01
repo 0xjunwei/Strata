@@ -410,3 +410,33 @@
   .interfaceLine>span:not(:first-child)>span {position:static;clip-path:none;width:auto;height:auto;overflow:visible;color:#50657a;font-size:12px}
   #traceRows .interfaceRow summary::after {grid-area:1/2}
 }
+
+/* Keep every address strip on the same axis, including across narrow summaries. */
+#investigation #rangeLength {flex:1 1 160px}
+#rangeAxis {margin:0;padding:0;border:0;min-width:0}
+#rangeAxis legend {padding:0;font-size:12px;font-weight:600}
+#investigation #rangeAxis label {display:inline-flex;align-items:center;gap:6px;margin-right:12px;min-height:38px}
+#combinedView #rangeAxis input {min-height:0;width:17px;height:17px;margin:0;accent-color:#194973;padding:0}
+#inventoryTitle {overflow-wrap:anywhere;min-width:0}
+#traceCoverage .addressKey {display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;margin-top:12px}
+.addressKey span {display:inline-flex;align-items:center;gap:7px}
+.addressKey span::before {content:"";width:16px;height:9px;background:var(--swatch)}
+.addressKey .backed,.addressStrip .backed {--swatch:#27628f}
+.addressKey .unbacked,.addressStrip .unbacked {--swatch:#be7824}
+.addressKey .outside,.addressStrip .outside {--swatch:#d3dee9}
+.addressStrip {display:block;grid-column:1/-1;width:100%;height:10px;margin-top:4px}
+.addressStrip rect {fill:var(--swatch)}
+#traceRows .addressLine>span:nth-child(4) bdi {font:13px/1.6 var(--mono)}
+#traceRows .interfaceRow dl.rangeFacts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 20px;padding:12px}
+#traceRows .interfaceRow dl.rangeFacts .captureHash {grid-column:1/-1}
+#traceRows .interfaceRow dl.rangeFacts dd {margin:2px 0 0;font:13px/1.55 var(--mono);user-select:text}
+.addressParts {padding:12px}
+.addressParts h4 {margin:0 0 8px}
+.addressParts div {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
+.addressParts ol {list-style:none;margin:0;padding:0}
+.addressParts li {display:grid;align-items:baseline;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,.6fr) minmax(0,1.3fr);gap:4px 12px;border-top:1px solid var(--line);padding:9px 0;overflow-wrap:anywhere}
+.addressParts bdi {font:13px/1.6 var(--mono);user-select:text}
+@container (max-width:790px){
+  #traceRows .interfaceRow dl.rangeFacts,.addressParts li {grid-template-columns:minmax(0,1fr)}
+  .addressParts {padding:10px 6px}
+}

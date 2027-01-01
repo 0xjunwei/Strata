@@ -14,7 +14,7 @@ LIMITS = ("Uses saved capture SHA-256 and byte counts. Original files were not r
           "Range comparisons cover declared address and file coordinates only.")
 
 
-def _input(db):
+def _input(db, maps, index):
     tables = dict(db.execute("""SELECT lower(name),type FROM sqlite_master
         WHERE lower(name) IN ('memory_runs','memory_segments','memory_map_checks','memory_elf_notes',
                                'memory_mach_commands','memory_minidump_streams')"""))
@@ -54,6 +54,8 @@ def _input(db):
                   unbacked_bytes=coverage.get("Unbacked segment bytes"),
                   outside_bytes=coverage.get("Outside segments (bytes)"),
                   map_check=coverage.get("Map check", "No map"), map_sha256=coverage.get("Map SHA-256"))
+    if maps is not None and coordinates is not None:
+        maps[index] = item
     return record, coordinates, "Indexed"
 
 
@@ -93,6 +95,22 @@ def scan(paths, value, start, end, progress, stopped):
     key = value.lower()
     if key and key != "shared" and not combined._digest(key):
         raise ValueError("Enter a full capture SHA-256 or choose shared inputs.")
+    cases, records = read_inputs(paths, progress, stopped)
+    selected = []
+    for r in records:
+        c = cases[r["case_index"]]
+        if not key or (key == "shared" and r["status"] == "Shared") or key == r["sha256"]:
+            selected.append(r)
+            c["direct"] = 1
+    scope = f"{len(records)} of {len(cases)} cases have an indexed input. "
+    if any(r["status"] == "Size conflict" for r in records):
+        scope += "Conflicting sizes exclude the entire hash group from matches. "
+    return dict(version=__version__, generated=datetime.now(timezone.utc).isoformat(), mode=MODE, value=key,
+                cases=cases, records=selected, limits=scope + LIMITS, start=None, end=None, stages=[], flows=[])
+
+
+def read_inputs(paths, progress, stopped, *, maps=None):
+    """Check each saved input once, optionally keeping validated maps for address queries."""
     paths = [Path(p).absolute() for p in paths]
     stamps = combined._stamps(paths)
     cases, records, coordinates = [], [], {}
@@ -106,7 +124,7 @@ def scan(paths, value, start, end, progress, stopped):
             title, = db.execute("""SELECT CASE WHEN typeof(title)='text'
                 AND length(CAST(title AS BLOB)) BETWEEN 1 AND 1024 THEN title END FROM info""").fetchone()
             try:
-                row, coords, status = _input(db)
+                row, coords, status = _input(db, maps, i)
             except (ValueError, TypeError, KeyError, OverflowError, sqlite3.DatabaseError):
                 if stopped():
                     raise jobs.Cancelled from None
@@ -120,16 +138,7 @@ def scan(paths, value, start, end, progress, stopped):
     if stamps != combined._stamps(paths):
         raise ValueError("A selected case changed during review. Run the comparison again.")
     _compare(records, coordinates)
-    selected = []
     for r in records:
-        c = cases[r["case_index"]]
         if r["status"] == "Size conflict":
-            c["coverage"] = "Size conflict"
-        if not key or (key == "shared" and r["status"] == "Shared") or key == r["sha256"]:
-            selected.append(r)
-            c["direct"] = 1
-    scope = f"{len(records)} of {len(cases)} cases have an indexed input. "
-    if any(r["status"] == "Size conflict" for r in records):
-        scope += "Conflicting sizes exclude the entire hash group from matches. "
-    return dict(version=__version__, generated=datetime.now(timezone.utc).isoformat(), mode=MODE, value=key,
-                cases=cases, records=selected, limits=scope + LIMITS, start=None, end=None, stages=[], flows=[])
+            cases[r["case_index"]]["coverage"] = "Size conflict"
+    return cases, records
