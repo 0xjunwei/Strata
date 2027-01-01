@@ -18,6 +18,15 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("APFS pivots distinguish log inodes and event numbers from node IDs", () => {
+  const row={kind:"macOS FSEvents",details:{"Log inode":"17","FSEvent ID":"16","Volume path":"/a"}};
+  assert.equal(page.nodeSearch(row,"/a"),null);
+  row.details["Node ID"]="18446744073709551615";
+  assert.equal(page.nodeSearch(row,"/a"),"18446744073709551615");
+  assert.equal(page.nodeSearch(row,"16"),"/a");
+  assert.equal(page.nodeSearch({details:{"Referenced file ID":"99"}},"/a"),"99");
+});
+
 test("Linux inode pivots retain decimal text and refuse escaped or relative path labels", () => {
   const row = {details:{Inode:"18446744073709551615"},path:"/Report (deleted)"};
   assert.equal(page.inodeSearch(row,row.path), row.details.Inode);
@@ -45,7 +54,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 50);
+  assert.equal(entries.length, 51);
+  assert.deepEqual(find("fsevents apfs"), ["macos-nodes"]);
   assert.deepEqual(find("lsof ext4"), ["linux-inodes"]);
   assert.deepEqual(find("memory linux inode"), ["linux-inodes"]);
   assert.deepEqual(find("chromium ntfs"), ["download-hashes"]);

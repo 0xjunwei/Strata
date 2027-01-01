@@ -150,6 +150,21 @@ STRATA reads gzip logs with [1SLD, 2SLD and 3SLD pages](https://www.fseventspars
 
 Each input is limited to 64 MiB compressed, 96 MiB decoded, 1,024 gzip members, 65,536 pages of up to 8 MiB each and 250,000 records. Paths are limited to 4,096 bytes. The 512 MiB total decoded budget is shared with supported compressed Linux logs. Uncompressed pages and carved fragments are outside this reader.
 
+### Compare FSEvents with APFS directory entries
+
+In **Combined timeline → Investigation**, choose **macOS · FSEvents and APFS**. Enter a positive decimal node ID to see other recorded names, or enter an exact volume path beginning with `/` to check for different IDs. Expand a row and use **Compare this path** or **Compare this ID** to switch searches. The comparison accepts no UTC bounds.
+
+```sh
+python -m strata trace mac.sqlite --mode macos-nodes --value 12345
+python -m strata trace mac.sqlite extracted.sqlite --mode macos-nodes --value /Applications/Example.app --format csv
+```
+
+- The **Node ID** is the reported target. **FSEvent ID** identifies a log event. **Log inode** refers to the compressed log itself. For a path search, STRATA adds one leading slash to volume-relative names while keeping the recorded spelling. Case, Unicode and suffixes remain significant. It never follows recorded paths.
+- Only a log under the selected volume’s root `.fseventsd` directory with a matching indexed APFS name, inode and byte offset can supply a comparison. The case, container hash and UUID, volume UUID and both transaction IDs must agree. Logs from folders remain visible as **Volume unverified**. Selecting two cases never pairs their records.
+- Counts cover the opposite source in the current selection. **Mixed results** means some rows agree on ID and path and others differ. Type conflicts count same-ID rows where unambiguous file, folder or symbolic link flags disagree with the inode mode. Reuse, hard links and combined flags can complicate these leads. They cannot establish a rename, deletion, actor or execution.
+- A 1SLD event has no node ID. Path searches retain these events, zero IDs and unresolved directory references separately. An unavailable inode is never treated as resolved. Review exclusions under **Matches by case** and original warnings in **Evidence coverage**.
+- An APFS `date_added` value describes the name. FSEvents stay undated. CSV and JSON include available raw clocks, offsets, compressed and decoded hashes, and the log’s directory citation when corroborated. Exports can contain sensitive paths. The review reads saved case indexes only.
+
 ### Compare hosts file mappings
 
 In **New case → Artifact folder**, preserve the path ending in `etc/hosts` (including macOS `private/etc/hosts`) or `Windows/System32/drivers/etc/hosts` (case-insensitive). Select a directory above these components. A loose file named `hosts` is insufficient. STRATA also reads supported regular files from ext4 and APFS trees and the Windows path from allocated NTFS file records with a resolved snapshot path.
