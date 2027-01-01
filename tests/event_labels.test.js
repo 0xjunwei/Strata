@@ -27,6 +27,21 @@ test("APFS pivots distinguish log inodes and event numbers from node IDs", () =>
   assert.equal(page.nodeSearch({details:{"Referenced file ID":"99"}},"/a"),"99");
 });
 
+test("File handles keep literal labels separate from PID pivots and escape context", () => {
+  assert.equal(page.nameSpacing(" A  "),"1 leading space · 2 trailing spaces");
+  assert.equal(page.nameSpacing("A B"),"");
+  const row={action:"Memory handle observed",matches:{},details:{PID:"0",Handle:"0x44","Object type":"File",
+    "Object name":"73 ","Object name basis":"Literal CSV Name field","Name spacing":"<unsafe>"}};
+  assert.equal(page.memoryFilePivot(row,"memory-file").value,"73 ");
+  assert.equal(page.memoryFilePivot(row,"memory-file-name").value,"0");
+  assert.match(page.fileHandleContext(row,row.details).join(" "),/File handle 0x44.*&lt;unsafe&gt;/);
+  delete row.details["Object name basis"];
+  assert.equal(page.memoryFilePivot(row,"memory-file"),null);
+  assert.match(page.fileHandleContext(row,row.details).join(" "),/unverified/);
+  row.details["Object type"]="Key";
+  assert.equal(page.fileHandleContext(row,row.details).length,0);
+});
+
 test("macOS pivots preserve PID zero, path spelling and non-path exclusions", () => {
   const row={path:"/Café/Name ",details:{PID:0,Comparison:"Path only"}};
   assert.equal(page.descriptorSearch(row,"73"),row.path);

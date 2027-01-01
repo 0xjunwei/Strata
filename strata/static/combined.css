@@ -164,6 +164,18 @@
 #traceRows p {margin:6px 0}
 #traceRows time {width:auto;max-width:100%;margin-inline-start:auto;font:12.5px/1.5 var(--mono);color:#34536e}
 #traceRows bdi,#traceCoverage bdi {white-space:pre-wrap;overflow-wrap:anywhere}
+#traceRows .fileMatch .reviewSource {margin:4px 0 0}
+#traceRows .fileMatch summary {min-height:38px;padding:7px 2px}
+#traceRows .filePivot {margin:4px 0;color:#174f80}
+#traceSpacing:not(:empty) {display:inline-block;color:#85400c;font-weight:600;margin-left:4px}
+@container (min-width:620px) {
+  #traceRows .fileMatch {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 16px}
+  #traceRows .fileMatch>* {grid-column:1}
+  #traceRows .filePivot {grid-area:2/2/5/3;align-self:center}
+  #traceRows .fileMatch .reviewSource,#traceRows .fileMatch .traceTop {grid-column:1/-1}
+}
+#traceRows .filePivot:hover {background:#eaf2fa}
+#traceRows .nameWarning {color:#85400c;font-weight:600}
 #traceRows .traceTarget {font:13px/1.55 var(--mono);color:#203e5a}
 #traceRows summary {justify-content:start;scroll-margin-top:72px}
 #traceRows .reviewSource dl {grid-template-columns:min(32%,210px) minmax(0,1fr);gap:10px 16px;align-items:baseline}
@@ -302,8 +314,8 @@
 }
 
 /* Native memory inputs have case-local source citations, even with no timeline rows. */
-#investigation #captureShared:not([hidden]) {display:flex;align-items:center;gap:7px;flex:0 0 auto;min-height:38px}
-#combinedView #captureShared input {width:17px;height:17px;min-height:0;flex:none;padding:0;accent-color:#194973;margin:0}
+#investigation :is(#captureShared,#exactFileName):not([hidden]) {display:flex;align-items:center;gap:7px;flex:0 0 auto;min-height:38px}
+#combinedView :is(#captureShared,#exactFileName) input {width:17px;height:17px;min-height:0;flex:none;padding:0;accent-color:#194973;margin:0}
 .captureScope {margin:0;padding:0;list-style:none}
 .captureScope li {display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap;padding:9px 4px;border-top:1px solid var(--line)}
 .captureScope li>span:last-child {margin-left:auto}

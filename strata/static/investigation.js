@@ -60,6 +60,21 @@ function nodeSearch(row,filter){
   return id && id!=="0"?id:null;
 }
 
+function nameSpacing(value){
+  const counts=[value.length-value.trimStart().length,value.length-value.trimEnd().length];
+  return counts.map((n,i)=>n?n+(i?" trailing":" leading")+" space"+(n===1?"":"s"):"").filter(Boolean).join(" · ");
+}
+
+function memoryFilePivot(row,filter){
+  const d=row.details;
+  if(filter==="memory-file-name" || filter==="memory-file" && row.matches["Matched field"]){
+    return d.PID==null?null:{label:"Review this PID",value:String(d.PID),exact:false};
+  }
+  const target=row.action==="Memory descriptor observed"?row.path:
+    d["Object name basis"]==="Literal CSV Name field"?d["Object name"]:null;
+  return target && target.length<=4096?{label:"Find this name",value:target,exact:true}:null;
+}
+
 function descriptorSearch(row,filter){
   if(filter.startsWith("/")) return row.details.PID==null?null:String(row.details.PID);
   return row.details.Comparison==="Label outside comparison" || row.path.length>4096?null:row.path;
@@ -164,7 +179,9 @@ function investigationPanel(cases){
     '<p>Use the cases above, including the current case. Timeline filters below apply separately.</p>'+
     '<form autocomplete="off"><div class="tracePicker"><label for="traceMode">Review</label>'+
     '<select id="traceMode" data-search="Find a review" data-empty="No matching reviews"></select></div>'+
-    '<label><span id="traceLabel"></span><input type="search" id="traceValue" maxlength="4096" spellcheck="false"></label>'+
+    '<label><span id="traceLabel"></span> <span id="traceSpacing" role="status"></span>'+
+    '<input type="search" id="traceValue" maxlength="4096" spellcheck="false" aria-labelledby="traceLabel" aria-describedby="traceSpacing"></label>'+
+    '<label id="exactFileName" hidden><input type="checkbox"> Exact name only</label>'+
     '<label id="captureShared" hidden><input type="checkbox"> Shared only</label>'+
     '<details><summary>UTC range</summary><div class="traceBounds"><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
     '<label>To (UTC)<input id="traceEnd" type="datetime-local" step="1"></label></div>'+
@@ -183,6 +200,7 @@ function investigationPanel(cases){
     '<div id="traceRows"></div></div></details>';
   const mode=$("traceMode"), value=$("traceValue"), status=$("traceStatus"), stop=$("traceStop");
   const shared=$("captureShared").querySelector("input");
+  const exact=$("exactFileName").querySelector("input");
   const run=$("traceRun"), report=$("traceReport"), pageSize=25;
   let job=null, revision=0, result=null, groups=null, offset=0;
   mode.replaceChildren(...investigationReviews().map(([name,entries])=>{
@@ -276,7 +294,9 @@ function investigationPanel(cases){
   function change(){
     reset();
     value.value="";
-    value.disabled=shared.checked=false;
+    $("traceSpacing").textContent="";
+    value.disabled=shared.checked=exact.checked=false;
+    $("exactFileName").hidden=mode.value!=="memory-file";
     $("captureShared").hidden=mode.value!=="memory-captures";
     value.required=mode.value.endsWith("-owner") || !/^(logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
@@ -291,12 +311,21 @@ function investigationPanel(cases){
     $("traceLabel").textContent=mode.selectedOptions[0].dataset.hint;
   }
   mode.onchange=change;
+  exact.onchange=()=>{
+    reset();
+    value.required=exact.checked;
+    $("traceLabel").textContent=exact.checked?"Exact name, including digits and spaces":mode.selectedOptions[0].dataset.hint;
+  };
   shared.onchange=()=>{
     reset();
     value.disabled=shared.checked;
     if(shared.checked) value.value="";
   };
-  $("traceStart").oninput=$("traceEnd").oninput=value.oninput=reset;
+  function showSpacing(){
+    $("traceSpacing").textContent=mode.value==="memory-file" && value.value.trim()?nameSpacing(value.value):"";
+  }
+  $("traceStart").oninput=$("traceEnd").oninput=reset;
+  value.oninput=()=>{reset();showSpacing();};
   change();
   const letter=i=>'<span class="mergeKey">'+String.fromCharCode(65+i)+'</span>';
   const literal=v=>'<bdi>'+esc(String(v))+'</bdi>';
@@ -320,6 +349,9 @@ function investigationPanel(cases){
           tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
         '<p>'+num(c.direct)+countLabel+
         (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>')+
+      (c.legacy_names?'<p class="warning">'+tally(c.legacy_names,"older File handle")+
+        ' with unverified name spacing. Excluded from exact searches. Reimport into a new case to verify.</p>':"")+
+      (c.unnamed_handles?'<p>'+tally(c.unnamed_handles,"File handle")+' without a recorded name</p>':"")+
       (c.guid_absent?'<p>'+num(c.guid_absent)+' with missing or zero GUID in time range</p>':"")+
       (c.guid_legacy?'<p class="warning">'+num(c.guid_legacy)+' without verified GUID fields. Reimport into a new case to compare.</p>':"")+
       (c.entries!=null?'<p>'+tally(c.entries,"APFS name")+' · '+tally(c.events,"event")+
@@ -605,17 +637,23 @@ function investigationPanel(cases){
       [r.stages.join(" · "),fields,...(packet?packetLabels(d):[]),packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
         packet && d["Transport payload bytes"]+" payload bytes",endpoints && endpoints!==r.path && endpoints,
         d.ServiceName,d["Transfer state"],d["Decode warning"]];
+    const files=result.mode==="memory-file" || result.mode==="memory-file-name";
+    const pivot=files && memoryFilePivot(r,result.mode);
     const event={"Case record":r.id,"Time (UTC)":r.time,"File grouping":r.reference,
       "Historical path":r.historical_path,"Path status":r.path_status,...r.matches,...d};
-    return '<article><div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
+    return (files?'<article class="fileMatch">':'<article>')+'<div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
       '<time>'+reviewTime(r.time)+'</time></div>'+
-      '<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":(d["Name role"] || timezoneKind(r.kind))?"Configuration only":
-        r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>'+
-      '<div class="traceTarget">'+literal(result.mode==="memory-file" && r.action==="Memory handle observed"?
+      (files?'<p>'+literal(r.source)+'</p>':'<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":(d["Name role"] || timezoneKind(r.kind))?"Configuration only":
+        r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>')+
+      '<div class="traceTarget">'+literal(files && r.action==="Memory handle observed"?
         d["Object name"] || "Object name unavailable":r.historical_path || r.path)+'</div>'+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
       (release || accountListing(r.kind) || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
+      (files && d["Name spacing"]?'<p class="nameWarning">'+literal(d["Name spacing"])+'</p>':"")+
+      (files && d["Object name basis"]==="Older index · spacing unverified"?
+        '<p class="nameWarning">Older index · name spacing unverified</p>':"")+
+      (pivot?'<button type="button" class="filePivot">'+pivot.label+'</button>':"")+
       reviewSource({...r,observed:r.kind==="Linux lastlog2"?null:r.path,event})+'</article>';
   }
   function renderPage(n,focus=false){
@@ -624,6 +662,20 @@ function investigationPanel(cases){
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
       result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
+    if(result.mode==="memory-file" || result.mode==="memory-file-name"){
+      $("traceRows").querySelectorAll("article").forEach((el,i)=>{
+        const button=el.querySelector(".filePivot");
+        if(button) button.onclick=()=>{
+          const pivot=memoryFilePivot(slice[i],result.mode);
+          exact.checked=pivot.exact;
+          exact.onchange();
+          value.value=pivot.value;
+          showSpacing();
+          value.focus();
+          value.form.requestSubmit();
+        };
+      });
+    }
     if(["wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
@@ -673,7 +725,7 @@ function investigationPanel(cases){
     stop.hidden=false;
     status.textContent="Opening selected cases…";
     try{
-      let state=await post({action:"start",mode:mode.value,value:shared.checked?"shared":value.value,start:undated?"":$("traceStart").value,
+      let state=await post({action:"start",mode:exact.checked?"memory-file-name":mode.value,value:shared.checked?"shared":value.value,start:undated?"":$("traceStart").value,
         end:undated?"":$("traceEnd").value,peers:cases.slice(1).map(c=>c.token)});
       if(current!==revision){post({action:"clear",job:state.job}).catch(()=>{});return;}
       job=state.job;
