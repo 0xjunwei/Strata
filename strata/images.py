@@ -4,7 +4,7 @@ import os
 import re
 import struct
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import BinaryIO
 
@@ -157,10 +157,10 @@ def _volume_at(stream, disk_size, number, offset, size, scheme):
     return Volume(number, offset, size, scheme, f"{serial:016X}")
 
 
-def _volumes(stream, size):
+def _volumes(stream, size, check):
     standalone = _volume_at(stream, size, 1, 0, size, "Standalone")
     if standalone:
-        return [standalone]
+        return [standalone], {}
     if _at(stream, 510, 2) != b"\x55\xaa":
         raise ValueError("No supported volume or partition table found")
     for sector in (512, 4096):
@@ -177,21 +177,34 @@ def _volumes(stream, size):
             table = PartitionTable(stream, sector_size=sector)
         except DiskError:
             continue
-        volumes = []
+        volumes, omitted = [], {}
         for part in table.partitions:
+            check()
             # GPT last_lba is inclusive. Dissect 3.18 computes the difference alone.
             length = part.size + (sector if hasattr(part.raw, "last_lba") else 0)
             entry = _volume_at(stream, size, part.number, part.offset, length, type(table.scheme).__name__)
             if entry:
                 volumes.append(entry)
+            else:
+                omitted[part.number] = part.offset, length
         if volumes:
-            if len({v.number for v in volumes}) != len(volumes):
+            if len({v.number for v in volumes}.union(omitted)) != len(table.partitions):
                 raise ValueError("Ambiguous partition numbering. Supply a standalone volume")
-            return volumes
+            return volumes, omitted
     raise ValueError("No readable volumes found. Check for encryption or an unsupported partition layout")
 
 
-def _expand_apfs(image, check):
+def _partition_warnings(scheme, omitted):
+    # Table values are claims. Keep the inspection and case UI bounded.
+    for i, (number, (offset, size)) in enumerate(omitted.items()):
+        if i == 4:
+            yield f"{len(omitted)-i} more {scheme} partitions omitted. Review the partition table separately."
+            break
+        yield (f"{scheme} partition {number} omitted · no supported volume detected. "
+               f"Reported offset {offset:,} bytes · size {size:,} bytes.")
+
+
+def _expand_apfs(image, check, omitted):
     """Retain existing partition numbers and allocate additional selectors for sibling volumes."""
     from .apfs import Reader
     next_number = max(v.number for v in image.volumes)+1
@@ -217,6 +230,13 @@ def _expand_apfs(image, check):
                 next_number += 1
     if not volumes:
         raise ValueError(warnings[0] if warnings else "No readable APFS volumes")
+    # Preserve every non-conflicting selector. Simply shifting all siblings
+    # could make a previously valid number open a different APFS volume.
+    spare = max(next_number, max(omitted, default=0)+1)
+    for i, volume in enumerate(volumes):
+        if volume.number in omitted:
+            volumes[i] = replace(volume, number=spare)
+            spare += 1
     image.warnings += tuple(warnings)
     image.volumes = volumes
 
@@ -328,18 +348,22 @@ def open_image(path, fmt="auto", *, progress=None):
             raise
         except Exception as exc:
             raise ValueError(f"Unable to open {fmt} image: {exc}") from exc
+        from .case import ImportCancelled
+
         # Import builds the DEFLATE index during the cancellable integrity pass.
         # Inspect only reads the ranges needed to identify supported volumes.
         if progress is not None:
             image.verify_member(progress)
         try:
-            image.volumes = _volumes(stream, size)
+            check = getattr(progress, "check", lambda: None)
+            image.volumes, omitted = _volumes(stream, size, check)
+            image.warnings += tuple(_partition_warnings(image.volumes[0].scheme, omitted))
             if any(v.filesystem == "APFS" for v in image.volumes):
-                _expand_apfs(image, getattr(progress, "check", lambda: None))
+                _expand_apfs(image, check, omitted)
             if inferred and any(v.filesystem == "NTFS" and _at(stream, v.offset + 510, 2) != b"\x55\xaa"
                                 for v in image.volumes):
                 raise ValueError("Invalid NTFS boot signature in standalone flat VMDK")
-        except (ValueError, OSError):
+        except (ValueError, OSError, ImportCancelled):
             raise
         except Exception as exc:
             raise ValueError(f"Unable to open {fmt} image: {exc}") from exc

@@ -95,6 +95,15 @@ class ImageTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_stop_during_partition_inspection(self):
+        class Stop:
+            def check(self):
+                raise case.ImportCancelled("Stop")
+
+        path = self.write("mixed.raw", mbr(ntfs(), bytes(4096)))
+        with self.assertRaises(case.ImportCancelled), open_image(path, progress=Stop()):
+            self.fail("Inspection should have stopped")
+
     def test_raw_ewf_vmdk_same_disk(self):
         disk = mbr(ntfs())
         raw = self.write("evidence.dd", disk)

@@ -12,7 +12,7 @@ import unittest
 from strata import apfs, assistant, case, combined, investigation, notebook, report
 from strata import sample_apfs as sample, timeline, unix_artifacts
 from strata.images import open_image
-from strata.manager import readonly
+from strata.manager import Manager, readonly
 from tests.test_images import gpt, mbr, ntfs
 
 B = apfs.BLOCK
@@ -81,6 +81,65 @@ class ApfsTests(unittest.TestCase):
             self.assertIn(b".123457001Z", raw)
             self.assertIn(sample.UUID_TEXT.encode(), raw)
             self.assertNotIn(sample.SECOND.encode(), raw)
+
+    def test_unrecognized_partitions_reserve_their_numbers(self):
+        raw = sample.image(second=True)
+        table = bytearray(gpt(raw))
+        start = len(table)//512
+        struct.pack_into("<16s16sQQ", table, 1024+128, b"T"*16, b"V"*16, start, start+31)
+        struct.pack_into("<I", table, 458, start+31)
+        table.extend(bytes(16384))
+        for scheme, blob in (("MBR", sample.mixed_disk()), ("GPT", table)):
+            with self.subTest(scheme=scheme):
+                self.source.write_bytes(blob)
+                dest = self.root / f"{scheme}.sqlite"
+                with closing(Manager(self.root / "output", recent_limit=0)) as app:
+                    info = app.inspect(str(self.source), "image")
+                    self.assertEqual([v["number"] for v in info["volumes"]], [1, 3])
+                    warning, = info["warnings"]
+                    self.assertIn(f"{scheme} partition 2 omitted", warning)
+                    self.assertIn("offset 102,400 bytes", warning)
+                    self.assertIn("size 16,384 bytes", warning)
+                    with self.assertRaisesRegex(ValueError, "inspected volumes"):
+                        app.start(info["key"], "Omitted", str(self.root), volume=2)
+                with self.assertRaisesRegex(ValueError, "--volume"):
+                    case.build(self.source, dest, volume=2)
+                self.assertFalse(dest.exists())
+                summary = case.build(self.source, dest, volume=3)
+                disk = summary["image"]
+                self.assertIn(warning, disk["warnings"])
+                self.assertEqual((disk["volume"], disk["offset"], disk["serial"]), (3, 4096, sample.SECOND))
+                self.assertEqual(disk["scheme"], f"{scheme} 1 · APFS slot 1")
+                self.assertEqual(disk["parts"][0]["sha256"], hashlib.sha256(blob).hexdigest())
+                self.assertEqual(summary["sources"][0]["sha256"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(self.source.read_bytes(), blob)
+
+    def test_selector_collision_does_not_shift_another_container(self):
+        raw = sample.image(second=True)
+        self.source.write_bytes(mbr(raw, raw, bytes(4096)))
+        with open_image(self.source) as image:
+            self.assertEqual(len(image.volumes), 4)
+            with self.assertRaisesRegex(ValueError, "--volume"):
+                image.select(3)
+            # Selector 4 must still select slot 1 in the second container.
+            self.assertEqual(image.select(4).offset, 4096+len(raw))
+            self.assertEqual(image.select(4).scheme, "MBR 2 · APFS slot 1")
+            self.assertEqual(image.select(5).offset, 4096)
+            self.assertEqual(image.select(5).scheme, "MBR 1 · APFS slot 1")
+
+    def test_omission_display_limit_does_not_release_partition_numbers(self):
+        raw = bytearray(gpt(sample.image(second=True)))
+        struct.pack_into("<I", raw, 512+80, 8)
+        for i in range(1, 8):
+            start = len(raw)//512
+            struct.pack_into("<16s16sQQ", raw, 1024+128*i, b"T"*16, bytes([i])*16, start, start+7)
+            raw.extend(bytes(4096))
+        struct.pack_into("<I", raw, 458, len(raw)//512-1)
+        self.source.write_bytes(raw)
+        with open_image(self.source) as image:
+            self.assertEqual([v.number for v in image.volumes], [1, 9])
+            self.assertEqual(len(image.warnings), 5)
+            self.assertIn("3 more GPT partitions omitted", image.warnings[-1])
 
     def test_encrypted_sealed_and_bad_checkpoints(self):
         for block, pos, value, reason in ((4, 264, 0, "Encrypted"), (4, 56, 32, "Sealed"),

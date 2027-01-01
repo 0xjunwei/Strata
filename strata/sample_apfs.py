@@ -16,6 +16,17 @@ def seal(raw, i):
     pack_into("<Q", part, 0, checksum(part))
 
 
+def mixed_disk():
+    """An MBR with two APFS volumes on partition 1 and an unknown partition 2."""
+    raw = image(second=True)
+    disk = bytearray(BLOCK)
+    disk[510:512] = b"\x55\xaa"
+    for i, part in enumerate((raw, bytes(4*BLOCK))):
+        pack_into("<B3xII", disk, 450+16*i, 7, len(disk)//512, len(part)//512)
+        disk.extend(part)
+    return disk
+
+
 def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.plist", payload=PLIST,
           added=1720000000000000000, other_link=None, target=17):
     if len(payload) > BLOCK:

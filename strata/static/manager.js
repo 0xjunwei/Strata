@@ -312,7 +312,7 @@ function showVolumes(data) {
     notes.push("ext4 reads allocated directory entries and selected Linux artifacts. No journal replay, recovery of deleted files or symlink traversal.");
   }
   if(data.volumes.some(v=>v.filesystem==="APFS")){
-    notes.push("APFS volumes share container space. Confirm the slot and UUID. Size and hash cover the container partition. Snapshots, encrypted and sealed volumes are excluded.");
+    notes.push("APFS volumes share container space. Check the partition, slot and UUID before reusing a volume number. Size and hash cover the container partition. Snapshots, encrypted and sealed volumes are excluded.");
   }
   if(data.volumes.length>1){
     notes.push(data.volumes.some(v=>!v.filesystem || v.filesystem==="NTFS")?
