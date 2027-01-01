@@ -11,13 +11,13 @@ from xml.parsers.expat import ExpatError
 from . import fsevents, journal_export, native_journal
 from . import hosts_file, launchd, mac_crashes, mac_interfaces, systemd_timers, tcc, unified_log, unix_accounts
 from . import quarantine as quarantine_events
-from . import linux_audit, linux_cron, linux_login
+from . import linux_audit, linux_cron, linux_login, linux_pam
 from . import safari_downloads
 from . import artifact_databases, clock_settings, configured_names, downloads, install_history, instants, os_release, registry_version
 
 JOURNAL = journal_export.KIND
 NATIVE_JOURNAL = native_journal.KIND
-AUTH = "Linux authentication"
+AUTH = linux_pam.KIND
 AUDIT = linux_audit.KIND
 SESSIONS = "Linux login accounting"
 CLOCK_READING = "Linux clock reading recorded"
@@ -70,7 +70,7 @@ FIELDS = frozenset((
 ))
 _LINE = 65536
 _MAX = 250_000
-_ACCOUNT = r"[A-Za-z0-9_.][A-Za-z0-9_.$@+-]{0,254}"
+_ACCOUNT = linux_pam.ACCOUNT
 
 
 def identify(parts):
@@ -171,16 +171,15 @@ def _utc(dt, fraction=""):
     return dt.isoformat(timespec="seconds").split("+")[0] + "." + instants.fraction(fraction) + "Z"
 
 
+STAMP = r"[A-Z][a-z]{2} +[0-9]{1,2} [0-9:]{8}|[0-9]{4}-[0-9-]{5}T\S{8,40}"
 _PREFIX = re.compile(
-    r"(?P<stamp>[A-Z][a-z]{2} +[0-9]{1,2} [0-9:]{8}|[0-9]{4}-[0-9-]{5}T\S{8,40}) +"
+    rf"(?P<stamp>{STAMP}) +"
     r"(?P<host>[A-Za-z0-9_.:-]{1,255}) +(?P<app>sshd(?:-session)?|login|su|sudo|systemd-logind)"
     r"(?:\[(?P<pid>[0-9]{1,10})\])?: +(?P<message>.*)")
 _ISO = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})"
                   r"(?:\.([0-9]{1,9}))?(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?")
 _SSH = re.compile(r"(Accepted|Failed) (password|publickey|keyboard-interactive(?:/pam)?|none|hostbased)"
                   rf" for (invalid user )?({_ACCOUNT}) from (\S{{1,48}}) port ([0-9]{{1,5}})(?: |$)")
-_PAM = re.compile(r"pam_unix\((sshd|sudo|su|su-l|login):session\): session (opened|closed)"
-                  rf" for user ({_ACCOUNT})(?:\(uid=([0-9]{{1,10}})\))?(?: |$)")
 
 
 def _log_time(stamp, meta, warn, loc):
@@ -238,14 +237,11 @@ def auth(stream, emit, warn, *, check):
                 meta.update({"SourceIp": ip, "SourcePort": int(port)})
             except ValueError:
                 warn(loc + " · SSH endpoint omitted")
-        elif (match := _PAM.match(message)):
-            service, verb, user, uid = match.groups()
-            if service.removesuffix("-l") != app.removesuffix("-session"):
-                warn(loc + " · inconsistent PAM service")
+        elif (match := linux_pam.SESSION.fullmatch(message)):
+            session = linux_pam.read_fields(match, meta, warn, loc)
+            if not session:
                 continue
-            action = "PAM session " + verb
-            if uid:
-                meta["UID"] = uid
+            user, action = session
         elif app == "systemd-logind" and (match := re.fullmatch(
                 rf"New session ([A-Za-z0-9_-]{{1,32}}) of user ({_ACCOUNT})\.", message)):
             session, user = match.groups()

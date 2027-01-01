@@ -31,7 +31,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | --- | --- | --- |
 | [Static hosts files](#compare-hosts-file-mappings) under `etc/hosts`, `private/etc/hosts` or `Windows/System32/drivers/etc/hosts` | IPv4 or IPv6 address, each recorded name, line and byte offsets | Undated configuration. Comments excluded. No live name resolution. |
 | [Unix account listings](#compare-recorded-unix-user-ids) in `etc/passwd` and macOS local directory user plists | Short name, recorded UID and primary GID with source citations | Undated snapshots. Names and IDs can be reused. Verify the host and namespace independently. |
-| Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
+| Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, [PAM session roles](#review-linux-pam-session-roles) and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
 | Linux `*.journal` or `*.journal~` | [Native journal entries](#review-native-linux-journals), reception and boot clocks, selected metadata | No message contents, carving or seal verification |
 | Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
 | Linux `audit.log` and numeric rotations, plain or gzip | [Audit authentication, login and session results](#review-linux-audit-authentication) with serial, reported IDs, node and literal address | Selected text records only. Authentication alone cannot establish a session. |
@@ -141,6 +141,20 @@ python -m strata trace ./linux.sqlite ./peer.sqlite --mode systemd-timers --valu
 - **Scope** covers selected single-line calendar expressions, monotonic durations, clock-change flags and options such as `Persistent`, `AccuracySec` and `RandomizedDelaySec`. STRATA records the text without evaluating it or checking whether a particular systemd version accepts it. Inspect [unit file syntax](https://man7.org/linux/man-pages/man7/systemd.syntax.7.html), overrides, drop-ins, enablement and independent execution evidence separately. Verify the source host before comparing names. Exports can reveal sensitive names and schedules.
 
 The reader accepts simple ASCII unit names including named instances. It skips templates, specifier expansion, escaped names, descriptions, environment variables and commands. Check **Evidence coverage** for omitted settings, including unsupported values or values over 255 bytes. Files with continued lines, malformed section headers, NUL bytes or exceeded limits yield no settings. Limits are 1 MiB, 16,384 lines, 8,192 bytes per line and 256 supported assignments per file.
+
+### Review Linux PAM session roles
+
+In **Case timeline** or **Combined timeline**, choose **Linux PAM sessions** under **Activity**. In advanced filters, use **Account or SID** and **Unix UID** for the session target. Use **PAM “by”** for the separate field on a session open. Enter `Vale` for an exact case-sensitive name, `42` for a literal account name or `UID 42` for a decimal UID. Combine filters to require both roles on the same record.
+
+In **Combined timeline → Investigation**, select **Linux · PAM sessions**. Leave the search blank for all openings and closings or enter `user root`, `user UID 0`, `by Vale` or `by UID 42`. Expand a row to inspect the original clock, host, service, log PID, source hash and line locator. **Filter to this “by” UID** compares the recorded number across selected cases. Clear UTC bounds to include undated rows.
+
+```sh
+python -m strata trace first.sqlite second.sqlite --mode linux-pam --value "by UID 42" --format csv
+```
+
+STRATA reads selected `pam_unix` messages from sshd, login, sudo and su. Only a complete opening suffix such as `by Vale(uid=00042)` or `by (uid=0)` supplies “by” fields. Names use the same limited ASCII syntax as the session target. An unexpected suffix is omitted with a warning. The session target remains visible. Older cases show **Not indexed** in this review. Import into a new case to index these fields.
+
+The logged name and UID can have different origins. Verify the host, user namespace and time before drawing conclusions. These reports alone cannot establish operator identity, successful authentication, command execution or which open corresponds to a close.
 
 ### Compare Linux login addresses
 
@@ -268,7 +282,7 @@ Import an artifact folder containing `Library/Safari/Downloads.plist` or select 
 In **Case timeline**, expand **Time & advanced filters** and enter a decimal **Unix UID**. In **Combined timeline**, use **More filters** to compare cases or saved findings. Enter 0 through 4294967294. Leading zeros match numerically. The reserved all-ones value is excluded. Rows with unreadable or duplicate metadata fields or more than 256 KiB of parser details are skipped by this filter.
 
 - Local account listings match the listed UID. A primary GID with the same digits is a separate field. Each declaration retains its own source hash and locator.
-- Linux PAM session messages match the UID recorded beside the session user. The caller's UID and numeric account names are separate.
+- Linux PAM session messages match the UID recorded beside the session user. The UID after `by` and numeric account names are separate.
 - Linux lastlog matches the numeric slot. An unset clock stays undated. A slot can be overwritten or reused.
 - Linux and macOS memory process observations match the recorded UID. A Linux effective UID (EUID) can differ and is displayed separately. PIDs, group IDs and other ID roles do not match.
 

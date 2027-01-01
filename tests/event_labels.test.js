@@ -171,7 +171,7 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 61);
+  assert.equal(entries.length, 62);
   assert.deepEqual(find("pslist minidump"), ["windows-dump-process"]);
   assert.deepEqual(find("modscan"), ["windows-modules"]);
   assert.deepEqual(find("ndjson boot"), ["macos-unified"]);
@@ -179,6 +179,7 @@ test("Review discovery searches only grouped catalog metadata and retains filter
   assert.deepEqual(find("physical virtual gaps"), ["memory-ranges"]);
   assert.deepEqual(find("systemd seqnum"), ["journal-sequences"]);
   assert.deepEqual(find("handles ntfs"), ["windows-handles"]);
+  assert.deepEqual(find("pam_unix sudo"), ["linux-pam"]);
   assert.deepEqual(find("auditd user_start"), ["audit-sessions"]);
   assert.deepEqual(find("lsof apfs"), ["macos-descriptors"]);
   assert.deepEqual(find("kerberos 4648"), ["logon-guids"]);
@@ -1245,6 +1246,13 @@ test("Unix UID labels distinguish the recorded role and preserve PAM digits", ()
   const pam=data=>labels("Linux authentication","PAM session opened",data);
   assert.equal(pam({UID:"00042"}),"PAM session UID 00042");
   assert.equal(pam({UID:"0"}),"PAM session UID 0");
+  const by={"PAM by name":"Vale","PAM by UID":"00042","PAM by status":"Name and UID"};
+  assert.equal(pam({UID:"0",...by}),"PAM session UID 0 / By Vale / By UID 00042");
+  assert.equal(pam({...by,"PAM by name":"<img>"}),"");
+  assert.equal(pam({"PAM by UID":"0","PAM by status":"UID only"}),"By UID 0");
+  assert.equal(pam({"PAM by status":"Unresolved"}),"PAM by unresolved");
+  for(const raw of ["UID 0","00","uid 00042","Vale-2"]) assert.ok(page.validPamBy(raw));
+  for(const raw of ["UID 4294967295","UID -1","Name (uid=2)","<i>"]) assert.ok(!page.validPamBy(raw));
   for(const uid of ["4294967295","-1","٠","1.2",false,"<i>",["23"]])
     assert.equal(pam({UID:uid}),"");
   assert.equal(page.uidContext({kind:"Linux lastlog",action:"Last login slot recorded",
