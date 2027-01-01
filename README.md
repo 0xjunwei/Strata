@@ -93,6 +93,20 @@ python -m strata trace ./mac.sqlite ./peer.sqlite --mode macos-crashes --value S
 - STRATA converts explicit numeric offsets or `Z` and keeps up to nine fractional digits. Unsupported or missing clocks and unknown offsets (including negative zero) stay undated and generate warnings. UTC bounds exclude them. Reversed clocks are flagged without changing either instant.
 - The reader accepts [Apple’s two-object JSON format](https://developer.apple.com/documentation/xcode/interpreting-the-json-format-of-a-crash-report) with first-line type `309`, explicit platform 1 or 6 and a process name. It rejects duplicate keys, conflicting incident IDs, headers over 64 KiB, nesting over 64 levels or more than 100,000 commas and opening brackets or braces combined, including those inside strings. Legacy `.crash` text and other IPS report types are unsupported. Reimport into a new case for this coverage.
 
+### Compare macOS process starts
+
+Select the cases containing the IPS reports and Volatility `mac.pslist` CSVs in **Combined timeline → Investigation**. Expand a crash report and choose **Compare starts for PID** or select **macOS · process starts** and enter a decimal PID.
+
+```sh
+python -m strata trace ./mac.sqlite ./peer.sqlite --mode macos-process-starts --value 7251 --format json
+```
+
+Each IPS report appears once alongside all matching memory rows. Expand a row for its recorded clock, hash, locator and references to the other source type by case letter and record number. CSV and JSON include the comparisons. Open an original record to bookmark it. Verify the host, boot, capture and clock separately. PIDs can recur, labels can change and repeated exports can duplicate observations.
+
+- **Same UTC** requires identical start readings and recorded fractional precision. **Shared digits** means agreement through the shorter precision only. **Different UTC** means the clocks differ at a shared digit or earlier. **Mixed readings** groups several outcomes. Compare indexed labels separately.
+- Only IPS `procLaunch` and pslist `Start Time` supply starts. A crash without a launch remains available for citation. Missing or invalid starts, unknown offsets including negative zero, and launches after a recorded crash stay unresolved. Record UTC preserves the existing index even when this comparison withholds a start.
+- Use a positive decimal PID without leading zeroes (up to 2147483647). The review includes undated observations, rejects time bounds and stops above 256 matches. Select fewer cases if needed.
+
 ### Review macOS launchd schedules
 
 Import a folder or supported APFS volume containing regular plist files under `LaunchAgents` or `LaunchDaemons`. Open **Case timeline → Activity → macOS launchd schedules** and select a row to inspect its fields or save a finding. The original job summary stays available under the **macOS launchd** source. Older imports only recorded the presence of trigger keys. Import the original source into a **new case** to index their values.

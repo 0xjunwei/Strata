@@ -43,29 +43,6 @@ def matches(fields, key):
     return {k: v for k, v in pairs.items() if not key or v.lower() == key}
 
 
-def _clock(data, when):
-    raw = data.get("Recorded creation")
-    fields = {}
-    if "Recorded creation" in data:
-        if not isinstance(raw, str):
-            return
-        try:
-            utc = memory._clock(raw, "creation", fields, nanoseconds=True)
-        except ValueError:
-            return
-        if fields.get("Recorded creation") != raw:
-            return
-        if utc:
-            fields["Created (UTC)"] = utc
-    elif data.get("Creation time status") == "Invalid clock (value omitted)":
-        fields["Creation time status"] = data["Creation time status"]
-    if fields:
-        fields["Time basis"] = "Linux task creation"
-    if fields.get("Created (UTC)") == when and all(
-            fields.get(k) == data.get(k) for k in ("Created (UTC)", "Time basis", "Creation time status")):
-        return fields
-
-
 def verified(data, name, path, action, when, locator, source, digest, size):
     """Rebuild comparison labels from typed fields and check the source and clock."""
     if (not data or action != ACTION or data.get("Platform") != "Linux" or data.get("CSV method") != "pslist"
@@ -77,7 +54,7 @@ def verified(data, name, path, action, when, locator, source, digest, size):
     if (not span or locator != f"CSV row {span['CSV first line']}"
             or int(span["CSV byte offset"]) + span["CSV row bytes"] > size):
         return
-    fields = _clock(data, when)
+    fields = memory.task_clock(data, when, "Linux task creation")
     if fields is None:
         return
     for role in ("PID", "TID", "PPID", *_ROLES):

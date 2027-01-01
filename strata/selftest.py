@@ -233,6 +233,16 @@ def _unix_folders(root):
     check(launch["time"] == "2025-04-21T05:14:00.123456789Z" and crash["time"] == "2025-04-21T05:16:30.0050000Z"
           and crash["locator"].endswith("/captureTime") and crash["details"]["Signal"] == "SIGSEGV"
           and "OMIT_TOKEN" not in str([launch, crash]), "macOS crash clocks and exception citation")
+    from . import sample_tasks
+    folder = root / "mac-starts"
+    folder.mkdir()
+    (folder / "mac.pslist.csv").write_bytes(sample_tasks.MAC.replace(b",73,", b",7251,").replace(
+        b"2025-04-02 01:02:03.123456 ", b"2025-04-21 05:14:00.123456 UTC"))
+    dest = folder.with_suffix(".sqlite")
+    case.build(folder, dest)
+    a, b = investigation.scan([paths[1], dest], "macos-process-starts", "7251")["records"]
+    check(a["details"]["Comparison"] == b["details"]["Comparison"] == "Shared digits"
+          and b["details"]["Label comparison"] == "Different label", "IPS launch and pslist start precision")
     interval, calendar = investigation.scan(paths, "launchd-schedules", "org.example.schedule")["records"]
     check(interval["details"]["Seconds"] == 300 and calendar["details"]["Hour"] == 0 and
           calendar["locator"].endswith("StartCalendarInterval[0]") and calendar["time"] is None,

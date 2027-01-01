@@ -534,6 +534,30 @@ def _observation(kind, row):
     return path, action, {k: v for k, v in meta.items() if v is not None}, created
 
 
+def task_clock(data, when, basis):
+    """Verify a stored Unix pslist creation clock against its original spelling."""
+    raw = data.get("Recorded creation")
+    fields = {}
+    if "Recorded creation" in data:
+        if not isinstance(raw, str):
+            return
+        try:
+            utc = _clock(raw, "creation", fields, nanoseconds=True)
+        except ValueError:
+            return
+        if fields.get("Recorded creation") != raw:
+            return
+        if utc:
+            fields["Created (UTC)"] = utc
+    elif data.get("Creation time status") == "Invalid clock (value omitted)":
+        fields["Creation time status"] = data["Creation time status"]
+    if fields:
+        fields["Time basis"] = basis
+    if fields.get("Created (UTC)") == when and all(
+            fields.get(k) == data.get(k) for k in ("Created (UTC)", "Time basis", "Creation time status")):
+        return fields
+
+
 def complete_csv(report, size, issues, count):
     return (not issues and report and report.get("status") == "End of file"
             and report.get("next_byte") == str(size) and count > 0

@@ -1182,6 +1182,8 @@ function evidenceDetails(container, row, data, caseLabel) {
     "Review this DestList entry independently from any Shell Link. Its modification time describes the entry and cannot establish an open or execution." :
     row.kind==="Jump Lists" && data["DestList path match"]==="Different" ?
     "The Shell Link and DestList paths differ. Check the separate DestList entry for its modification time. Target timestamps cannot establish execution." :
+    row.kind==="Memory observations" && row.action==="macOS memory process observed" ?
+    "Check the capture, symbols and recorded start. Task labels can change and PIDs can recur. Compare with an IPS launch in Combined timeline." :
     logon ? logonGuidance(data) : hints[row.kind];
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
