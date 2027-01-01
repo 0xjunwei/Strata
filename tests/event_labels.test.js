@@ -77,6 +77,17 @@ test("File handles keep literal labels separate from PID pivots and escape conte
   assert.equal(page.fileHandleContext(row,row.details).length,0);
 });
 
+test("Unified Log pivots keep exact tick text and never use a PID as a boot ID", () => {
+  const id="12345678-90AB-4def-8456-123456789abc";
+  const row={"Boot UUID":id,"Mach timestamp":"18446744073709551615",PID:0};
+  const key=page.unifiedSearch(row,"");
+  assert.equal(key,id+"@18446744073709551615");
+  assert.equal(page.unifiedSearch(row,key),id);
+  assert.equal(page.unifiedSearch({PID:42},""),null);
+  assert.equal(page.unifiedSearch({"Boot UUID":id},""),null);
+  assert.ok(page.unifiedLabels(row).includes("PID 0"));
+});
+
 test("Journal sequence pivots keep integer text exact and omit incomplete addresses", () => {
   const id="AB".repeat(16), number="18446744073709551615";
   const d={"Sequence ID":id,"Sequence number":number,"Sequence status":"Recorded"};
@@ -132,7 +143,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 58);
+  assert.equal(entries.length, 59);
+  assert.deepEqual(find("ndjson boot"), ["macos-unified"]);
   assert.deepEqual(find("bugcheck 41"), ["windows-stop-codes"]);
   assert.deepEqual(find("physical virtual gaps"), ["memory-ranges"]);
   assert.deepEqual(find("systemd seqnum"), ["journal-sequences"]);

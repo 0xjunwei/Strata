@@ -26,6 +26,7 @@ ACTIONS = {
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
     core_report.MODE: (core_report.ACTION,),
     case.wer.MODE: tuple(case.wer.ACTIONS.values()),
+    case.unix_artifacts.unified_log.MODE: (case.unix_artifacts.unified_log.ACTION,),
     case.unix_artifacts.mac_crashes.MODE: tuple(case.unix_artifacts.mac_crashes.ACTIONS.values()),
     case.unix_artifacts.launchd.MODE: (case.unix_artifacts.launchd.ACTION,),
     case.unix_artifacts.systemd_timers.MODE: (case.unix_artifacts.systemd_timers.ACTION,
@@ -60,6 +61,7 @@ ACTIONS = {
 }
 _ACTIVITY_SOURCES = {"apfs-quarantine": case.apfs.KIND, "apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
                      case.wer.MODE: case.wer.KIND,
+                     case.unix_artifacts.unified_log.MODE: case.unix_artifacts.unified_log.KIND,
                      case.unix_artifacts.mac_crashes.MODE: case.unix_artifacts.mac_crashes.KIND,
                      case.unix_artifacts.launchd.MODE: case.unix_artifacts.LAUNCH,
                      case.unix_artifacts.systemd_timers.MODE: case.unix_artifacts.systemd_timers.KIND,
@@ -136,7 +138,7 @@ def _log_match(raw, source, key, needle, path, action, time=None, locator=None):
     fields = review.unique_metadata(raw)
     if fields is None:
         return 0
-    if action == core_report.ACTION or source in (case.wer.KIND, case.unix_artifacts.mac_crashes.KIND, case.unix_artifacts.systemd_timers.KIND) or (
+    if action == core_report.ACTION or source in (case.wer.KIND, case.unix_artifacts.unified_log.KIND, case.unix_artifacts.mac_crashes.KIND, case.unix_artifacts.systemd_timers.KIND) or (
             source == case.unix_artifacts.LAUNCH and action == case.unix_artifacts.launchd.ACTION):
         return 0
     if source == case.unix_artifacts.CRON:

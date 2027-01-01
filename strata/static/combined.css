@@ -354,6 +354,7 @@
 #traceRows .crashLine {grid-template-columns:92px minmax(0,1.2fr) 124px 164px minmax(0,1fr) 14px;
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .crashLine>span,.crashLine bdi {min-width:0}
+#traceRows .unifiedLine {grid-template-columns:92px minmax(0,1fr) minmax(0,1.15fr) 164px minmax(0,1fr) 14px}
 #traceRows .stopLine {grid-template-columns:98px minmax(0,1fr) 128px 168px minmax(0,1fr) 14px}
 #traceRows .stopLine small{display:block;font:13px/1.5 var(--mono);color:#475f76}
 #traceRows .openStopEvent{margin:10px 12px;min-height:38px}
@@ -367,7 +368,7 @@
 #traceRows :is(.werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare):hover {background:#eaf2fa}
 .descriptorLine>span:nth-child(2) bdi {white-space:break-spaces}
 .descriptorLine>span:nth-child(2) small {color:#85400c;font-weight:600}
-:is(.hashLine,.inodeLine,.nodeLine,.descriptorLine,.auditLine,.sequenceLine).byteWarning>span:nth-child(5) :is(bdi,small) {color:#85400c;font-weight:600}
+:is(.hashLine,.inodeLine,.nodeLine,.descriptorLine,.auditLine,.sequenceLine,.unifiedLine).byteWarning>span:nth-child(5) :is(bdi,small) {color:#85400c;font-weight:600}
 .hashLine>span:nth-child(2) small {font-family:var(--mono)}
 .guidLine.ticketWarning>span:nth-child(3) small,.werLine>span:nth-child(3) small {color:#834208;font-weight:600}
 .werLine>span:last-child small {font-family:var(--mono)}

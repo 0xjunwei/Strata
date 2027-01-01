@@ -27,7 +27,7 @@ def _stamp(value):
     return STAMP.fullmatch(value) if isinstance(value, str) else None
 
 
-def _clock(value):
+def offset_clock(value):
     match = _stamp(value)
     if not match:
         return None, {"Time basis": "Missing or unsupported clock"}
@@ -126,7 +126,7 @@ def read(stream, emit, warn, *, check):
             meta["PID"] = pid
         else:
             warn("Invalid process ID omitted.")
-    launch, capture = _clock(report.get("procLaunch")), _clock(report.get("captureTime"))
+    launch, capture = offset_clock(report.get("procLaunch")), offset_clock(report.get("captureTime"))
     if launch[0] and capture[0] and instants.key(launch[0]) > instants.key(capture[0]):
         meta["Clock review"] = ORDER_WARNING
         warn(ORDER_WARNING)
@@ -168,7 +168,7 @@ def verified(action, time, locator, path, data):
     for label, pattern in TOKENS.items():
         if label in data and (action != CRASH or not isinstance(data[label], str) or not pattern.fullmatch(data[label])):
             return False
-    expected, fields = _clock(data.get("Recorded timestamp"))
+    expected, fields = offset_clock(data.get("Recorded timestamp"))
     clocks = {k: data[k] for k in ("Time basis", "Recorded timestamp", "Recorded offset", "Fraction digits") if k in data}
     return time == expected and fields == clocks and type(data.get("Fraction digits", 0)) is int
 

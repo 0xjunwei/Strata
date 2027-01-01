@@ -5,8 +5,10 @@ from . import case, core_report, defender, evtx, journal_export, native_journal,
 from .review import distinct_fields
 
 JOURNALS = (journal_export.KIND, native_journal.KIND)
-KINDS = (*JOURNALS, case.EVENTS, case.MEMORY, case.firewall.KIND, case.TRANSCRIPTS, case.unix_artifacts.mac_crashes.KIND)
+KINDS = (*JOURNALS, case.EVENTS, case.MEMORY, case.firewall.KIND, case.TRANSCRIPTS,
+         case.unix_artifacts.unified_log.KIND, case.unix_artifacts.mac_crashes.KIND)
 _ACTIONS = {
+    case.unix_artifacts.unified_log.KIND: {case.unix_artifacts.unified_log.ACTION},
     case.unix_artifacts.mac_crashes.KIND: set(case.unix_artifacts.mac_crashes.ACTIONS.values()),
     case.MEMORY: {"Memory process observed", "Memory module observed", "Memory session context",
                   "Memory network endpoint", "Memory region flagged", "Memory handle observed",

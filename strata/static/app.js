@@ -104,6 +104,7 @@ const hints = {
   "PCA launches":"Windows 11 compatibility activity for a path. Check the last recorded launch against Prefetch and process creation events. The path alone does not identify the user.",
   "UserAssist":"Explorer activity in this user profile. Compare with process events for execution. Counter values can include shell interactions. Check the hive view under Coverage.",
   "Windows Error Reporting":"Check the recorded EventTime, source hash and report ID. Copies can recur. Verify process lifetime, host and cause independently.",
+  "macOS Unified Log":"NDJSON export metadata only. Check the export scope and clock. A PID or Mach tick cannot identify a process lifetime. Messages and full image paths are excluded.",
   "macOS crash reports":"Compare launch and crash clocks within the same report. A PID may be reused. Check the host and cause independently.",
   "Firewall records":"Recovered Windows Firewall text. The PID and endpoints describe this line. Validate ownership, duplicates and the analyst-supplied offset. A fragment alone cannot confirm a session.",
   "PowerShell transcripts":"The header and time markers are text. Verify the host, PID and original wall clock. A marker cannot prove that a command ran. Command text and output are omitted.",
@@ -542,6 +543,7 @@ function browserExportWarning(filters){
   if(filters.activity==="linux-coredumps") return " Process labels and boot IDs may be sensitive. UTC filters use reception time.";
   if(filters.kind==="Windows Error Reporting" || filters.activity==="wer") return " Application names and report identifiers can be sensitive.";
   if(filters.activity==="apfs-quarantine") return " File paths and event UUIDs may be sensitive.";
+  if(filters.kind==="macOS Unified Log" || filters.activity==="macos-unified") return " Process labels and boot UUIDs may be sensitive.";
   if(filters.kind==="macOS crash reports" || filters.activity==="macos-crashes") return " Process names and incident IDs may be sensitive.";
   if(filters.kind==="macOS launchd" || filters.activity==="launchd-schedules") return " Job labels and settings can be sensitive. Verify execution separately.";
   if(filters.kind==="Linux cron") return " User fields, filenames and schedules may be sensitive.";
@@ -616,6 +618,10 @@ function dhcpLabels(d){
 function werLabels(d){
   return [d.EventType,d["Fault Module Name"],d["Exception Code"] && "Exception "+d["Exception Code"],
     d["Time basis"]==="EventTime · UTC FILETIME"?"":d["Time basis"]].filter(Boolean);
+}
+function unifiedLabels(d){
+  return [d["Event type"], d["Message type"], d.PID!=null?"PID "+d.PID:"",
+    d.Subsystem, d.Category, d["Time status"]==="Exact UTC"?"":d["Time status"]].filter(Boolean);
 }
 function crashLabels(d){
   return [d.PID && "PID "+d.PID,d.Exception,d.Signal,
@@ -770,6 +776,7 @@ function eventLabel(e, related) {
   if(e.kind==="macOS launchd" && e.action==="launchd schedule setting")
     context.push(...launchdLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows Error Reporting") context.push(...werLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="macOS Unified Log") context.push(...unifiedLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS crash reports") context.push(...crashLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux cron") context.push(...cronLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux systemd timers") context.push(...timerLabels(JSON.parse(e.details)).map(esc));
@@ -892,7 +899,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && e.kind!=="Windows Error Reporting" && e.kind!=="macOS crash reports" && e.action!=="launchd schedule setting" && e.kind!=="Linux cron" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && e.kind!=="Windows Error Reporting" && e.kind!=="macOS crash reports" && e.kind!=="macOS Unified Log" && e.action!=="launchd schedule setting" && e.kind!=="Linux cron" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -1364,7 +1371,9 @@ function evidenceDetails(container, row, data, caseLabel) {
       "Crash UTC","COREDUMP_TIMESTAMP","Crash clock","Clock review","Boot ID","Core report context"].map(key=>[key,data[key]]) :
     row.kind==="Windows Error Reporting" ?
     ["Application","EventType","EventTime","Time basis","Fault Module Name","Exception Code","ReportIdentifier"]
-      .map(key=>[key,data[key]]) : row.kind==="macOS crash reports" ?
+      .map(key=>[key,data[key]]) : row.kind==="macOS Unified Log" ?
+    ["Process","PID","Subsystem","Category","Event type","Message type","Boot UUID","Mach timestamp",
+      "Recorded timestamp","Time status","Time basis"].map(key=>[key,data[key]]) : row.kind==="macOS crash reports" ?
     ["Process","PID","Incident","Exception","Signal","Clock field","Recorded timestamp","Time basis","Clock review"]
       .map(key=>[key,data[key]]) : transcript || row.kind==="macOS Safari downloads" || row.kind==="Linux Audit authentication" ? [] : row.kind==="Windows network profiles" ?
     ["ProfileName","Profile GUID","Category code"].map(key=>[key,data[key]]) : row.kind==="Windows DHCP settings" ?
@@ -1408,7 +1417,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
-  if(core || timezoneKind(row.kind) || ["Windows Error Reporting","macOS crash reports","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
+  if(core || timezoneKind(row.kind) || ["Windows Error Reporting","macOS crash reports","macOS Unified Log","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
   const combined=row.case_index!=null;
   const groups=[
     ["Main hive and replay",differences],
@@ -1489,7 +1498,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.action==="launchd schedule setting" || e.kind==="Linux cron" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.kind==="macOS Unified Log" || e.action==="launchd schedule setting" || e.kind==="Linux cron" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")
@@ -1531,7 +1540,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
     !(typeof pid==="string" || typeof pid==="number") ||
     !/^(?:[0-9]{1,10}|0[xX][0-9a-fA-F]{1,16})$/.test(pid) || !(Number(pid)>0 && Number(pid)<=4294967295);
   let number;
-  if(["PowerShell transcripts","Memory observations","Firewall records","macOS crash reports"].includes(e.kind)) number=details.PID;
+  if(["PowerShell transcripts","Memory observations","Firewall records","macOS crash reports","macOS Unified Log"].includes(e.kind)) number=details.PID;
   if(e.action==="Core dump reported" && ["Linux journal export","Linux native journal"].includes(e.kind))
     number=details.COREDUMP_PID;
   if(e.kind==="Windows events" && channel===provider+"/operational"){
@@ -1687,7 +1696,7 @@ function browserInventory(s,issues){
     (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
 }
 function sourceClockCoverage(s){
-  const clock=s.packet_clock || s.transcript_clock || s.transfer_clock || s.firewall_clock || s.journal_clock;
+  const clock=s.packet_clock || s.transcript_clock || s.transfer_clock || s.firewall_clock || s.journal_clock || s.unified_clock;
   if(!clock?.basis || !clock.counts) return "";
   const {basis,counts}=clock;
   const policy=[basis["Time basis"],basis["IANA zone"],basis["Timezone database"],basis["UTC offset"]]
@@ -1812,7 +1821,7 @@ function sourceReview(s){
 }
 function coverageSource(s){
   const gzip=gzipSource(s);
-  if(gzip || s.memory_csv || s.memory_map_error || s.memory_run || ["Packet capture","Prefetch","macOS privacy settings","Linux native journal","Linux journal export","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
+  if(gzip || s.memory_csv || s.memory_map_error || s.memory_run || ["Packet capture","Prefetch","macOS privacy settings","Linux native journal","Linux journal export","macOS Unified Log","PowerShell transcripts","Cloud transfers","Firewall records"].includes(s.kind)){
     const warnings=s.issues?JSON.parse(s.warnings):[];
     const counts=s.memory_run?.Segments && !s.n?"Map only · no timeline records":Number.isInteger(s.undated)?
       num(s.n-s.undated)+" dated · "+num(s.undated)+" undated":num(s.n)+" records";
