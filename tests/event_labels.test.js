@@ -146,7 +146,11 @@ test("ext4 clocks show whole seconds and unresolved status without interpreting 
   assert.equal(page.ext4ClockContext({Precision:"nanoseconds"}).length,0);
   assert.deepEqual([...page.ext4ClockContext({"Path display":"Percent-escaped bytes",
     "Name bytes (hex)":"<private>","Time status":"Invalid nanoseconds"})],["Escaped path","Invalid nanoseconds"]);
-  assert.deepEqual([...page.ext4ClockContext({"Path display":"<bad>"})],[]);
+  assert.deepEqual([...page.ext4ClockContext({"Path display":"<bad>","Directory status":"<bad>"})],[]);
+  assert.deepEqual([...page.ext4ClockContext({"Directory status":"Duplicate name","Directory entry offset":24,
+    "Path display":"Percent-escaped bytes"})],["Duplicate name","Entry +24","Escaped path"]);
+  assert.deepEqual([...page.ext4ClockContext({"Directory status":"Incomplete directory",
+    "Directory entry offset":"<bad>"})],["Incomplete directory"]);
   assert.equal(page.ext4ClockContext({Precision:"seconds","Time status":"All-zero creation field"}).join(""),
                "All-zero creation field");
   assert.equal(page.ext4ClockContext({"Time status":"<synthetic>"}).join(""),"&lt;synthetic&gt;");

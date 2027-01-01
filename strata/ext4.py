@@ -3,7 +3,7 @@
 See https://docs.kernel.org/filesystems/ext4/ for disk structures. No mounts,
 symlink traversal, deleted inode carving, journal replay or checksum repair.
 """
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta
 from functools import lru_cache
 from struct import unpack_from
@@ -307,18 +307,60 @@ def name_citation(path, fields):
     return {k: str(v) for k, v in citation.items()}
 
 
+def _enqueue(fs, queue, inode, size, parts, number, loc, seen, warn):
+    # An entry near the end can invalidate the first pathname in the directory.
+    # Count exact names before selecting any file parser or traversing a child.
+    counts = Counter()
+    pending = []
+    prefix = sum(len(part) + 1 for part in parts) or 1
+    complete = True
+    try:
+        for child, raw, entry in fs.children(inode, size):
+            if seen >= MAX_NODES:
+                warn("Directory entry limit reached. Remaining entries omitted.")
+                return None
+            seen += 1
+            if not raw or b"/" in raw or b"\0" in raw:
+                warn(f"{loc} · entry +{entry} · invalid component skipped")
+                continue
+            name = raw.decode("utf-8", "surrogateescape")
+            if prefix+len(name) > 4095:
+                warn(loc + " · oversized path skipped")
+                continue
+            if not name.isprintable():
+                warn(f"{loc} · entry +{entry} · {_name_format(name)} name · escaped path, metadata only")
+            pending.append((child, name, entry))
+            counts[name] += 1
+    except (ValueError, EOFError, OSError) as error:
+        if not parts or not pending:
+            raise
+        complete = False
+        warn(f"{loc} · {error} · incomplete directory, metadata only")
+    for child, name, entry in pending:
+        fs.check()
+        count = counts[name]
+        status = ""
+        if count > 1:
+            status = "Duplicate name"
+            warn(f"{loc} · entry +{entry} · duplicate name · inode {child} · metadata only")
+        elif not complete:
+            status = "Incomplete directory"
+        queue.append((child, (*parts, name), number, entry, status, count))
+    return seen
+
+
 def read(stream, emit, warn, *, check, artifact):
     fs = _Reader(stream, check)
     if fs.creator:
         warn(f"ext4 creator OS code {fs.creator} · Linux inode ownership unavailable")
     if fs.dirty:
         warn("Unclean ext4 volume. No journal replay. Corroborate all metadata.")
-    queue = deque([(2, (), 0, 0)])
+    queue = deque([(2, (), 0, 0, "", 1)])
     directories = set()
     seen = 1
     while queue:
         check()
-        number, parts, parent, offset = queue.popleft()
+        number, parts, parent, offset, status, count = queue.popleft()
         loc = f"Inode {number}"
         try:
             inode, pos = fs.inode(number)
@@ -341,6 +383,10 @@ def read(stream, emit, warn, *, check, artifact):
                     warn(f"{loc} · unaligned i_extra_isize {extra} · only complete clock words used")
             if parts:
                 meta.update({"Parent inode": parent, "Directory entry offset": offset, **display})
+            if status:
+                meta["Directory status"] = status
+                if count > 1:
+                    meta["Observed name entries"] = count
             clocks = [("modification", 16, 136), ("metadata change", 12, 132), ("access", 8, 140)]
             # i_crtime ends at +148. Its optional extension ends at +152.
             if extra >= 20:
@@ -355,29 +401,15 @@ def read(stream, emit, warn, *, check, artifact):
                     warn(f"{locator}{link} · invalid nanoseconds · {field} time kept undated")
                 action = f"ext4 {field} time" if when else f"ext4 {field} field"
                 emit(path, action, locator, {**meta, **details}, identity=str(number), time=when)
+            if status:
+                continue
             if directory:
                 if number in directories or len(parts) >= 64:
                     raise ValueError("Repeated directory or depth limit")
                 directories.add(number)
-                names = set()
-                # Apply the existing path bound before expanding display escapes.
-                prefix = sum(len(part) + 1 for part in parts) or 1
-                for child, raw, entry in fs.children(inode, size):
-                    if seen >= MAX_NODES:
-                        warn("Directory entry limit reached. Remaining entries omitted.")
-                        return
-                    seen += 1
-                    if not raw or b"/" in raw or b"\0" in raw:
-                        warn(f"{loc} · entry +{entry} · invalid component skipped")
-                        continue
-                    name = raw.decode("utf-8", "surrogateescape")
-                    if name in names or prefix+len(name) > 4095:
-                        warn(loc + " · duplicate or oversized path skipped")
-                        continue
-                    if not name.isprintable():
-                        warn(f"{loc} · entry +{entry} · {_name_format(name)} name · escaped path, metadata only")
-                    names.add(name)
-                    queue.append((child, (*parts, name), number, entry))
+                seen = _enqueue(fs, queue, inode, size, parts, number, loc, seen, warn)
+                if seen is None:
+                    return
             elif not display and stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)):
                 artifact(kind, path, fs.content(inode, size, MAX_FILE), meta)
         except (ValueError, EOFError, OSError) as error:

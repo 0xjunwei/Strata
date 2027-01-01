@@ -46,6 +46,95 @@ class ExtTests(unittest.TestCase):
         self.assertEqual(result["records"][0]["details"]["Inode generation"], "101")
         self.assertFalse(investigation.scan([self.output], "ext4", "/AUTH.LOG")["records"])
 
+    def test_duplicate_entries_do_not_select_a_log_by_record_order(self):
+        cases = []
+        notes = notebook.Notebook(self.root / "notes")
+        args = {"detail": "Duplicate name", "q": "/auth.log", "inode_owner": "UID 0"}
+        for reverse in (False, True):
+            data = sample.duplicate_name_image(reverse=reverse)
+            disk = self.root / f"volume{reverse}.raw"
+            disk.write_bytes(data)
+            dest = disk.with_suffix(".sqlite")
+            cases.append(dest)
+            source, = case.build(disk, dest)["sources"]
+            self.assertEqual(source["issues"], 2)
+            self.assertNotIn("auth.log", source["warnings"])
+            self.assertEqual(source["sha256"], hashlib.sha256(data).hexdigest())
+            before = dest.read_bytes()
+            with closing(readonly(dest)) as db:
+                rows = timeline.page(db, args)["records"]
+                self.assertEqual(len(rows), 8)
+                self.assertEqual(timeline.histogram(db, args)["dated"], 8)
+                for row in rows:
+                    meta = json.loads(row["details"])
+                    self.assertEqual(meta["Directory status"], "Duplicate name")
+                    self.assertEqual(meta["Observed name entries"], 2)
+                    self.assertEqual(meta["Parent inode"], 2)
+                    offset = meta["Directory entry offset"]
+                    self.assertIn(offset, (24, 40))
+                    self.assertEqual(meta["Inode"], struct.unpack_from("<I", data, sample.BLOCK*5 + offset)[0])
+                for fmt in ("csv", "json"):
+                    payload = b"".join(timeline.export(db, args, fmt))
+                    for item in (b"Duplicate name", b"Directory entry offset", source["sha256"].encode()):
+                        self.assertIn(item, payload)
+            result = investigation.scan([dest], "ext4", "/auth.log")
+            self.assertEqual(len(result["records"]), 8)
+            self.assertEqual({r["details"]["Inode"] for r in result["records"]}, {"11", "12"})
+            self.assertIn(b"Duplicate name", investigation.export_csv(result))
+            inventory = investigation.scan([dest], "disk-uids")["cases"][0]
+            self.assertEqual((inventory["owner_inodes"], inventory["checked_clocks"]), (3, 12))
+            notes.save(dest, rows[0]["id"], "Compare competing entries")
+            self.assertIn(b"Duplicate name", report.render(notes.report(dest)))
+            self.assertEqual(dest.read_bytes(), before)
+            self.assertEqual(disk.read_bytes(), data)
+        query = dict(args, scope="findings")
+        page = combined.page(cases, query, lambda _: notes)
+        self.assertEqual(len(page["records"]), 2)
+        for fmt in ("csv", "json"):
+            payload = b"".join(combined.export(cases, query, lambda _: notes, fmt, page["fingerprint"]))
+            self.assertIn(b"Compare competing entries", payload)
+            self.assertIn(b"Observed name entries", payload)
+
+    def test_duplicate_directory_or_account_name_and_incomplete_tail(self):
+        for variant in ("parent", "file", "short"):
+            data = sample.image(directory=b"etc", name=b"passwd", payload=b"test:x:501:10::/test:/bin/sh\n")
+            parent = variant == "parent"
+            pos = sample.BLOCK*(5 if parent else 7)
+            struct.pack_into("<H", data, pos+28, 16)
+            if variant != "short":
+                name = b"etc" if parent else b"passwd"
+                struct.pack_into("<IHBB", data, pos+40, 12 if parent else 11, sample.BLOCK-40,
+                                 len(name), 2 if parent else 1)
+                data[pos+48:pos+48+len(name)] = name
+            self.source.write_bytes(data)
+            path = self.root / (variant+".sqlite")
+            source, = case.build(self.source, path)["sources"]
+            self.assertGreater(source["issues"], 0)
+            result = investigation.scan([path], "ext4", "/etc" if parent else "/etc/passwd")
+            status = "Incomplete directory" if variant == "short" else "Duplicate name"
+            self.assertEqual(len(result["records"]), 4 if variant == "short" else 8)
+            for row in result["records"]:
+                self.assertEqual(row["details"]["Directory status"], status)
+            if parent:
+                self.assertFalse(investigation.scan([path], "ext4", "/etc/passwd")["records"])
+            self.assertEqual(investigation.scan([path], "disk-uids")["cases"][0]["account_rows"], 0)
+
+    def test_duplicate_escaped_name_preserves_distinct_sibling(self):
+        data = sample.image(name=b"\xff")
+        pos = sample.BLOCK*5
+        for entry, name, length in ((40, b"auth.log", 16), (56, b"\xff", sample.BLOCK-56)):
+            struct.pack_into("<IHBB", data, pos+entry, 11, length, len(name), 1)
+            data[pos+entry+8:pos+entry+8+len(name)] = name
+        self.source.write_bytes(data)
+        case.build(self.source, self.output)
+        with closing(readonly(self.output)) as db:
+            self.assertEqual(timeline.page(db, {"kind": unix_artifacts.AUTH})["total"], 1)
+        result = investigation.scan([self.output], "ext4", "bytes /%FF")
+        self.assertEqual(len(result["records"]), 8)
+        for row in result["records"]:
+            self.assertEqual(row["details"]["Name bytes (hex)"], "ff")
+            self.assertEqual(row["details"]["Directory status"], "Duplicate name")
+
     def test_mixed_partitions(self):
         self.source.write_bytes(mbr(ntfs(), sample.image()))
         with closing(Manager(self.root / "output", recent_limit=0)) as app:

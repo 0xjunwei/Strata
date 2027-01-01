@@ -293,6 +293,16 @@ def _ext4(root):
           and len(investigation.scan([dest], "ext4", "%FF.log")["records"]) == 4,
           "ext4 escaped and literal names remain distinct")
 
+    raw = root / "duplicate.raw"
+    raw.write_bytes(sample_ext4.duplicate_name_image())
+    dest = raw.with_suffix(".sqlite")
+    summary = case.build(raw, dest)
+    rows = investigation.scan([dest], "ext4", "/auth.log")["records"]
+    check(len(summary["sources"]) == 1 and len(rows) == 8
+          and {r["details"]["Inode"] for r in rows} == {"11", "12"}
+          and all(r["details"]["Directory status"] == "Duplicate name" for r in rows),
+          "ext4 duplicate names keep both inode citations without selecting a log")
+
 
 def _apfs(root):
     from . import sample_apfs, unix_artifacts

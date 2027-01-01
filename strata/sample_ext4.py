@@ -75,6 +75,20 @@ def byte_name_image():
     return data
 
 
+def duplicate_name_image(*, reverse=False):
+    """Two allocated inodes claim the same name. Only inode 11 has content."""
+    data = image()
+    pos = BLOCK*4 + 10*256
+    data[pos+256:pos+512] = data[pos:pos+256]
+    pack_into("<I", data, pos+256+4, 0)
+    for entry, number in zip((24, 40), (12, 11) if reverse else (11, 12)):
+        pos = BLOCK*5 + entry
+        pack_into("<I", data, pos, number)
+        data[pos+6] = 8
+        data[pos+8:pos+16] = b"auth.log"
+    return data
+
+
 def clock_image():
     """Seconds-only creation, invalid modification fraction and an unset root clock."""
     data = image()

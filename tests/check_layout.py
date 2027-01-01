@@ -63,6 +63,48 @@ class WorkbenchLayout(unittest.TestCase):
             page.press("#"+button, "Enter")
         page.fill("#sourcePath", str(source))
 
+    def test_ext4_duplicate_names(self):
+        from strata import sample_ext4
+
+        image = self.case_file.parent / "duplicates.raw"
+        image.write_bytes(sample_ext4.duplicate_name_image())
+        dest = image.with_suffix(".sqlite")
+        case.build(image, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event").filter(has_text="Duplicate name")
+                rows.nth(7).wait_for()
+                self.assertEqual(rows.count(), 8)
+                for entry, inode in ((24, 11), (40, 12)):
+                    group = rows.filter(has_text="Entry +"+str(entry))
+                    self.assertEqual(group.count(), 4)
+                    self.assertIn("inode "+str(inode), group.first.inner_text())
+                    group.first.press("Enter")
+                    record = page.locator("#record[open]")
+                    for text in ("Directory status", "Observed name entries", "Directory entry offset",
+                                 "STRATA kept only metadata", "Inode clock"):
+                        self.assertIn(text, record.inner_text())
+                    self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    page.keyboard.press("Escape")
+                    record.wait_for(state="hidden")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedMore > summary", "Enter")
+                page.fill("#combinedForm input[name=detail]", "Duplicate name")
+                page.press("#combinedRun:enabled", "Enter")
+                results = page.locator("#combinedRows details")
+                results.nth(7).wait_for()
+                self.assertEqual(results.count(), 8)
+                self.assertEqual(results.filter(has_text="Entry +40").count(), 4)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_ext4_byte_names(self):
         from strata import sample_ext4
 

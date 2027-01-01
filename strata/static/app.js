@@ -435,6 +435,11 @@ function firewallContext(data){
 }
 function ext4ClockContext(data){
   const labels=[];
+  if(["Duplicate name","Incomplete directory"].includes(data["Directory status"])){
+    labels.push(data["Directory status"]);
+    const offset=data["Directory entry offset"];
+    if(Number.isSafeInteger(offset) && offset>=0) labels.push("Entry +"+offset);
+  }
   if(data["Path display"]==="Percent-escaped bytes") labels.push("Escaped path");
   if(data["Time status"]) labels.push(esc(data["Time status"]));
   else if(data.Precision==="seconds") labels.push("Whole seconds");
@@ -1104,10 +1109,14 @@ function evidenceDetails(container, row, data, caseLabel) {
   }
   if(row.kind==="Linux ext4 metadata"){
     hint="Inode clocks can be shared by hard links. Verify the generation and volume. Field offsets start at the inode byte offset. Precision cannot establish clock accuracy.";
-    if(data["Path display"]==="Percent-escaped bytes"){
-      hint="The bytes prefix marks an escaped path. Each %HH represents one byte. Name and entry offsets start at the beginning of the parent directory data. "+hint;
-      special.push(["Directory name",["Path display","Name encoding","Name bytes (hex)","Name length (bytes)",
-                                      "Parent inode","Directory entry offset","Name offset in directory"]]);
+    const uncertain=["Duplicate name","Incomplete directory"].includes(data["Directory status"]);
+    const escaped=data["Path display"]==="Percent-escaped bytes";
+    if(uncertain || escaped){
+      hint="Offsets for the entry and name start at the beginning of the parent directory data. "+hint;
+      if(escaped) hint="The bytes prefix marks an escaped path. Each %HH represents one byte. "+hint;
+      if(uncertain) hint="This path may refer to multiple entries. Compare the entry offsets and inodes. STRATA kept only metadata. "+hint;
+      special.push(["Directory name",["Directory status","Observed name entries","Parent inode","Directory entry offset",
+                                      "Path display","Name encoding","Name bytes (hex)","Name length (bytes)","Name offset in directory"]]);
     }
     special.push(["Inode clock",["Time status","Recorded timestamp","Precision","Time basis","Unix seconds","Nanoseconds"]],
                  ["On-disk clock words",["Inode byte offset","i_extra_isize","Seconds offset in inode","Seconds word",
