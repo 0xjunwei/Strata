@@ -213,6 +213,11 @@ def _unix_folders(root):
               all(row["sha256"] and row["locator"] for row in records), mode + " artifact provenance")
         check(any(row["time"] for row in records) and any(not row["time"] for row in records),
               mode + " dated and undated records")
+    row, = investigation.scan(paths, "macos-unified", "PID 42")["records"]
+    check(row["time"] == "2026-04-20T04:15:00.123456789Z"
+          and row["details"]["Mach timestamp"] == "18446744073709551615"
+          and row["sha256"] == sha256(sample_unix.UNIFIED).hexdigest()
+          and b"OMIT_TOKEN" not in paths[1].read_bytes(), "Unified Log metadata and message exclusion")
     launch, crash = investigation.scan(paths, "macos-crashes", "PID 7251")["records"]
     check(launch["time"] == "2025-04-21T05:14:00.123456789Z" and crash["time"] == "2025-04-21T05:16:30.0050000Z"
           and crash["locator"].endswith("/captureTime") and crash["details"]["Signal"] == "SIGSEGV"

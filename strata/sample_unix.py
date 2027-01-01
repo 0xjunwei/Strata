@@ -7,6 +7,13 @@ from contextlib import closing
 from datetime import datetime
 
 
+UNIFIED = (b'{"eventType":"logEvent","messageType":"Default","timestamp":"2026-04-20 10:00:00.123456789+0545",'
+           b'"processID":42,"threadID":9007199254740993,"processImagePath":"/OMIT_TOKEN/Example Agent",'
+           b'"bootUUID":"12345678-90AB-4def-8456-123456789abc","machTimestamp":18446744073709551615,'
+           b'"subsystem":"org.example.render","category":"Display","eventMessage":"OMIT_TOKEN",'
+           b'"formatString":"OMIT_TOKEN","backtrace":{"frames":["OMIT_TOKEN"]}}\r\n')
+
+
 def wtmp(kind, seconds, micros=0):
     raw = bytearray(384)
     struct.pack_into("<h", raw, 0, kind)
@@ -164,6 +171,7 @@ def fixtures(root):
     put(linux, "etc/passwd", b"Brook:x:00511:30:OMIT_TOKEN::\n")
     account = plistlib.dumps({"name": ["Creek"], "uid": ["511"], "gid": ["20"]}, fmt=plistlib.FMT_BINARY)
     put(mac, "Library/Logs/DiagnosticReports/review.ips", IPS)
+    put(mac, "unifiedlog.ndjson", UNIFIED)
     put(mac, "private/var/db/dslocal/nodes/Default/users/Creek.plist", account)
     put(linux, "etc/timezone", b"Asia/Kathmandu\n")
     put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")

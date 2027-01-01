@@ -51,6 +51,9 @@ class WorkbenchLayout(unittest.TestCase):
         self.addCleanup(self.browser.close)
 
     def navigate(self, page, tab):
+        # Both screens have a sidebar. After View case, the new tab buttons
+        # can be visible before the deferred scripts register their handlers.
+        page.locator("#caseTitle").wait_for()
         if not page.locator("#ftRail").is_visible():
             page.click("#ftToggle")
         page.click("#" + tab)
@@ -4745,6 +4748,83 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(text.encode(), data)
                     self.assertNotIn(b"AppHangB1", data)
                     self.assertNotIn(b"OMIT_TOKEN", data)
+
+    def test_unified_log_review(self):
+        from hashlib import sha256
+        from tests.test_unified_log import fixtures, FIRST, BOOT, TICK
+
+        first, second = fixtures(self.case_file.parent / "unified")
+        url = self.base + self.app.register(first)
+        digest = sha256(FIRST).hexdigest()
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                summary = page.locator("#families > details > summary").filter(has_text="macOS Unified Log")
+                summary.wait_for()
+                summary.press("Enter")
+                page.locator("#families details[open] .clockCounts").wait_for()
+                for token in (digest, "Exact UTC", "Undated", "NDJSON line 2"):
+                    self.assertIn(token, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.press("m")
+                for _ in range(4):
+                    page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "macos-unified")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=macos-unified"]')
+                events = page.locator("#results button.event")
+                self.assertEqual(events.count(), 2)
+                self.assertIn("org.example.render", events.first.inner_text())
+                events.first.press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for token in (digest, BOOT, TICK, "10:00:00.123456789+0545", "NDJSON line 1"):
+                    self.assertIn(token, record.inner_text())
+                self.assertNotIn("OMIT_TOKEN", record.inner_text())
+                for control in ("#pivot", "#programPivot", "#pidPivot"):
+                    self.assertTrue(page.is_hidden(control))
+                self.assertIn("42", page.inner_text("#timelinePid"))
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "macos-unified")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                self.assertIn("2 UTC readings", rows.first.inner_text())
+                self.assertIn("Undated", rows.last.inner_text())
+                for item in rows.locator("summary").all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.first.locator("summary").press("Enter")
+                rows.first.locator(".uuidCompare").wait_for()
+                self.assertIn(TICK, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.locator(".uuidCompare").press("Enter")
+                page.wait_for_selector("#inventoryTitle:has-text('2 records')")
+                self.assertEqual(page.input_value("#traceValue"), BOOT.lower()+"@"+TICK)
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for value in (digest, TICK, "Distinct citations", "NDJSON line 1"):
+                        self.assertIn(value.encode(), data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+                    self.assertNotIn(b"NDJSON line 2", data)
+                rows.first.locator("summary").press("Enter")
+                rows.first.get_by_role("button", name="Open record in case B").press("Enter")
+                record.wait_for()
+                self.assertIn("Network", record.inner_text())
 
     def test_macos_crash_report_review(self):
         from tests.test_mac_crashes import fixtures, IPS, PEER

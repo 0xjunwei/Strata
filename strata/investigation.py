@@ -7,11 +7,12 @@ import sqlite3
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -168,6 +169,8 @@ def _match(mode, key, row, data):
             return hits
     if kind == wer.KIND:
         return wer.match(data, key) if mode == wer.MODE else {}
+    if kind == unified_log.KIND:
+        return unified_log.match(data, key) if mode in ("macos", unified_log.MODE) else {}
     if kind == mac_crashes.KIND:
         return mac_crashes.match(data, key) if mode in ("macos", mac_crashes.MODE) else {}
     if kind == launchd.KIND and action == launchd.ACTION:
@@ -409,6 +412,8 @@ def _record(index, row, data, roles, mode):
         details = case.unix_artifacts.tcc.verified_fields(action, time, locator, path, data)
     elif kind == wer.KIND:
         details = wer.details(data)
+    elif kind == unified_log.KIND:
+        details = {k: data[k] for k in unified_log.FIELDS if k in data}
     elif kind == mac_crashes.KIND:
         details = {k: data[k] for k in mac_crashes.FIELDS if k in data}
     elif kind == mac_interfaces.KIND:
@@ -426,7 +431,7 @@ def _record(index, row, data, roles, mode):
         details = {k: data[k] for k in launchd.FIELDS if k in data}
         details["Directory"] = launchd.directory(source, path)
     if schedule or kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND,
-                             hosts_file.KIND, mac_crashes.KIND, systemd_timers.KIND, linux_cron.KIND):
+                             hosts_file.KIND, mac_crashes.KIND, unified_log.KIND, systemd_timers.KIND, linux_cron.KIND):
         for key in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
             if type(data.get(key)) in (int, str):
                 details[key] = str(data[key])
@@ -610,6 +615,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = quarantine_attr.identifier(value)
         if value and not key:
             raise ValueError("Use a complete, nonzero quarantine event UUID or leave the field empty.")
+    elif mode == unified_log.MODE:
+        if value and (len(value) > 255 or not value.isprintable()):
+            raise ValueError("Enter a process, subsystem, category, PID label, UUID or boot UUID@tick.")
+        key = value
     elif mode == mac_crashes.MODE:
         if value and (len(value) > 255 or not value.isprintable()):
             raise ValueError("Use an exact process name, incident ID, exception, signal or PID label.")
@@ -699,6 +708,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
             if mode == download_review.MODE or mode in PATH_REVIEWS:
                 continue
 
+            unified_sizes = {}
+            if mode in ("macos", unified_log.MODE) and unified_log.KIND in inputs:
+                unified_sizes = {(name, digest): length for name, digest, length in db.execute(
+                    "SELECT path,sha256,bytes FROM sources WHERE kind=? GROUP BY path,sha256 HAVING count(*)=1",
+                    (unified_log.KIND,))}
             owner_inodes, owner_paths = set(), set()
 
             def consume(rows, related=False):
@@ -765,6 +779,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                             continue
                     elif row[1] == wer.KIND and mode == wer.MODE:
                         validator = wer.verified
+                    elif row[1] == unified_log.KIND and mode in ("macos", unified_log.MODE):
+                        validator = partial(unified_log.verified, source_size=unified_sizes.get((row[10], row[11])))
                     elif row[1] == mac_crashes.KIND and mode in ("macos", mac_crashes.MODE):
                         validator = mac_crashes.verified
                     elif row[1] == launchd.KIND and row[4] == launchd.ACTION and mode in ("macos", launchd.MODE):
@@ -884,9 +900,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     consume(journal_clock.linux_rows(db, case.unix_artifacts.LINUX if mode == "linux" else None))
                 elif mode == "host-label":
                     consume(host_labels.rows(db))
-                elif mode in (wer.MODE, mac_crashes.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, linux_cron.MODE, launchd.MODE, "dhcp"):
+                elif mode in (wer.MODE, mac_crashes.MODE, unified_log.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, linux_cron.MODE, launchd.MODE, "dhcp"):
                     first_record = len(results)
-                    source = {wer.MODE: wer.KIND, mac_crashes.MODE: mac_crashes.KIND,
+                    source = {wer.MODE: wer.KIND, mac_crashes.MODE: mac_crashes.KIND, unified_log.MODE: unified_log.KIND,
                               mac_interfaces.MODE: mac_interfaces.KIND, hosts_file.MODE: hosts_file.KIND,
                               systemd_timers.MODE: systemd_timers.KIND, launchd.MODE: launchd.KIND,
                               linux_cron.MODE: linux_cron.KIND,
@@ -1013,6 +1029,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == quarantine_attr.MODE:
         limits = ("Only complete nonzero event UUIDs are compared, ignoring letter case. "
                   "UTC bounds exclude undated observations. " + quarantine_attr.CAUTION)
+    if mode == unified_log.MODE:
+        unified_log.compare(results)
+        limits = unified_log.CONTEXT + " Counts apply to filtered rows. UTC bounds exclude undated observations."
     if mode == mac_crashes.MODE:
         limits = mac_crashes.CONTEXT + " UTC bounds exclude undated observations."
     if mode == launchd.MODE:

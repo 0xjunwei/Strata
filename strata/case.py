@@ -36,7 +36,7 @@ BAM = "BAM/DAM"
 AMCACHE = "Amcache"
 TRANSCRIPTS = transcripts.KIND
 CLOCK_FIELDS = {packets.KIND: "packet_clock", unix_artifacts.JOURNAL: "journal_clock",
-                unix_artifacts.NATIVE_JOURNAL: "journal_clock",
+                unix_artifacts.NATIVE_JOURNAL: "journal_clock", unix_artifacts.unified_log.KIND: "unified_clock",
                 TRANSCRIPTS: "transcript_clock", transfers.KIND: "transfer_clock", firewall.KIND: "firewall_clock"}
 TASK_XML = "Task definitions"
 TASK_CACHE = "Registry TaskCache"
@@ -686,7 +686,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = path.rsplit("/", 1)[-1] or path  # Backslashes are literal on Unix.
         elif kind == EVENTS and meta.get("Category") == network_profiles.FAMILY:
             name = path  # A recorded profile label may itself contain slashes.
-        elif kind in (*unix_accounts.KINDS, unix_artifacts.CRON, hosts_file.KIND, wer.KIND, unix_artifacts.mac_crashes.KIND,
+        elif kind in (*unix_accounts.KINDS, unix_artifacts.CRON, hosts_file.KIND, wer.KIND, unix_artifacts.mac_crashes.KIND, unix_artifacts.unified_log.KIND,
                       unix_artifacts.mac_interfaces.KIND, unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
@@ -770,7 +770,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if kind == packets.KIND:
                 status = "Exact UTC" if time else meta["Time status"]
             else:
-                status = meta["Time status" if kind in (transfers.KIND, unix_artifacts.JOURNAL, unix_artifacts.NATIVE_JOURNAL) else "Local time status"]
+                status = meta["Time status" if kind in (transfers.KIND, unix_artifacts.JOURNAL, unix_artifacts.NATIVE_JOURNAL,
+                                                         unix_artifacts.unified_log.KIND) else "Local time status"]
             clock_counts[status] = clock_counts.get(status, 0) + 1
         if comparison:
             comparison.observe(row_id, path, action, locator, meta, time)
@@ -814,6 +815,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             else:
                 size = f.seek(0, os.SEEK_END)
                 f.seek(0)
+                if kind == unix_artifacts.unified_log.KIND and size > unix_artifacts.unified_log.MAX_FILE:
+                    db.execute("UPDATE sources SET bytes=? WHERE id=?", (size, sid))
+                    raise ValueError("Unified Log export exceeds 1 GiB.")
                 if kind in (ZONE, wer.KIND):
                     limit = zone.LIMIT if kind == ZONE else wer.MAX_BYTES
                     if size > limit:

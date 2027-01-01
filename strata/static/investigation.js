@@ -154,6 +154,11 @@ function memoryFilePivot(row,filter){
   return target && target.length<=4096?{label:"Find this name",value:target,exact:true}:null;
 }
 
+function unifiedSearch(d,filter){
+  const boot=d["Boot UUID"],tick=d["Mach timestamp"];
+  if(!boot || tick==null) return null;
+  return filter.includes("@")?boot:boot+"@"+tick;
+}
 function sequenceSearch(d,filter){
   if(d["Sequence status"]!=="Recorded") return null;
   return filter.includes(":")?d["Sequence ID"]:d["Sequence ID"]+":"+d["Sequence number"];
@@ -233,6 +238,7 @@ function investigationReviews(){
       ["macos-quarantine","macOS · quarantine UUIDs","Complete event UUID (optional)","apfs launch services quarantine"],
       ["network-interfaces","macOS · network interfaces","BSD name or MAC address (optional)"],
       ["launchd-schedules","macOS · launchd schedules","Exact job label, plist name, directory or trigger (optional)","plist"],
+      ["macos-unified","macOS · Unified Log","Process, subsystem, category, PID 42, UUID or boot UUID@tick (optional)","ndjson mach timestamp boot"],
       ["macos-crashes","macOS · crash reports","Process, incident ID, exception, signal or PID followed by a number (optional)","ips pid"],
       ["macos-nodes","macOS · FSEvents and APFS","Node ID or exact path starting with /","file id directory flags"]
     ]],
@@ -383,6 +389,10 @@ function investigationPanel(cases,openRecord){
       labels:["File or agent","Record","Time (UTC)","Event UUID"],
       values:(d,r)=>[r.path,r.kind==="macOS quarantine"?"Launch Services":"APFS attribute",
         r.time?r.time.slice(0,10):"Undated",d["Event identifier"]]},
+    "macos-unified":{action:"Compare log entries",title:"Unified Log",dated:true,style:"crashLine unifiedLine",
+      labels:["Process","Subsystem","UTC","Boot and tick"],
+      values:(d,r)=>[d.Process,d.Subsystem,r.time?.slice(0,10) || "Undated",
+        d["Rows at boot and tick"]?tally(d["Rows at boot and tick"],"row"):"Incomplete"]},
     "macos-crashes":{action:"Review crashes",title:"Crash reports",dated:true,style:"crashLine",
       labels:["Process","Observation","Time (UTC)","Exception"],
       values:(d,r)=>[d.Process,d["Clock field"]==="procLaunch"?"Launch":"Crash",
@@ -580,6 +590,14 @@ function investigationPanel(cases,openRecord){
         if(variants>1) notes[1]="Same ID · "+variants+" hashes";
         if(d["Exception Code"]) notes[3]="Code "+d["Exception Code"];
       }
+      const unified=result.mode==="macos-unified";
+      if(unified){
+        notes[0]=[d.PID!=null?"PID "+d.PID:"",d["Message type"] || d["Event type"]].filter(Boolean).join(" · ");
+        notes[1]=d.Category;
+        notes[2]=r.time?r.time.slice(11,-1):d["Time status"]==="Invalid"?"Check timestamp":"No known offset";
+        notes[3]=d["Rows at boot and tick"]?tally(d["Distinct citations"],"citation")+" · "+
+          tally(d["Distinct UTC readings"],"UTC reading"):"Check source";
+      }
       const sequences=result.mode==="journal-sequences";
       if(sequences){
         notes[0]=d["System unit"];
@@ -677,7 +695,8 @@ function investigationPanel(cases,openRecord){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=sequences?(r.time?"":" needsReview")+
+      const review=unified?(r.time?"":" needsReview")+(d["Distinct UTC readings"]>1?" byteWarning":""):
+        sequences?(r.time?"":" needsReview")+
         (d["Conflicting fields"] || d.Comparison==="Unassigned" || d.Comparison==="Incomplete readings"?" byteWarning":""):
         audit?(r.time?"":" needsReview")+
         (d["Operation warning"] || d["Audit result"]==="failed"?" byteWarning":""):
@@ -691,7 +710,7 @@ function investigationPanel(cases,openRecord){
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const extra=crash || wer || quarantine || guids || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
+      const extra=unified || crash || wer || quarantine || guids || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
       if(stopCode){
         Object.assign(extra,{"Source ID":r.source_id,"Recorded decimal":r.recorded,"Code status":r.status,
           "Computer":r.computer,"Same code in":stopCodePeers(r),"Citation copies":r.citation_copies});
@@ -715,9 +734,12 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
+      const open=unified && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+        String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
-      const compare=stopCode && r.code!=null && !result.value?
+      const compare=unified && unifiedSearch(d,result.value)?
+        '<button type="button" class="uuidCompare">'+(result.value.includes("@")?"Review this boot":"Compare this boot and tick")+'</button>':
+        stopCode && r.code!=null && !result.value?
         '<button type="button" class="uuidCompare">Filter to '+esc(r.hex_code)+'</button>':
         sequences && sequenceSearch(d,result.value)?
         '<button type="button" class="uuidCompare">'+(result.value.includes(":")?"Show this sequence ID":"Compare this ID and number")+'</button>':
@@ -784,6 +806,7 @@ function investigationPanel(cases,openRecord){
       r.action==="Core dump reported"?coreLabels(d):
       (r.kind==="Linux journal export" || r.kind==="Linux native journal")?
       [d.Transport,d["Time status"]==="Recorded UTC"?"Reception UTC":d["Time status"],d["Monotonic microseconds"] && "Monotonic "+d["Monotonic microseconds"]+" µs"]:
+      r.kind==="macOS Unified Log"?unifiedLabels(d):
       r.kind==="macOS crash reports"?crashLabels(d):
       r.action==="launchd schedule setting"?launchdLabels(d):
       r.kind==="Linux cron"?cronLabels(d):
@@ -864,14 +887,15 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["windows-stop-codes","journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["macos-unified","windows-stop-codes","journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
         const field={"audit-sessions":"Audit session","logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
-        value.value=result.mode==="windows-stop-codes"?slice[i].hex_code:
+        value.value=result.mode==="macos-unified"?unifiedSearch(details,result.value):
+          result.mode==="windows-stop-codes"?slice[i].hex_code:
           result.mode==="journal-sequences"?sequenceSearch(details,result.value):
           result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
           result.mode==="windows-handles"?handleSearch(slice[i],result.value):

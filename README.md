@@ -43,6 +43,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | `systemd/system/*.timer` and `systemd/user/*.timer` | [Timer settings and resets](#compare-linux-systemd-timers), target units and service leads | Undated assignments from one file at a time. No trigger calculation or execution inference. |
 | [Linux crontabs](#compare-linux-cron-schedules) under `etc` or `var/spool/cron` | Recorded schedules and either the user field or spool filename | Configuration only. No commands, arguments, environment values or trigger calculation. |
 | `systemd/system/*.service` and `systemd/user/*.service` | Service settings and account names | Selected single-line entries. No command values, environment, effective drop-in resolution or execution inference. |
+| `unifiedlog.ndjson` or `*.unifiedlog.ndjson` | [macOS Unified Log exports](#review-macos-unified-log-exports) with per-entry clocks and boot context | UTF-8 NDJSON metadata only. Up to 1 GiB per file, 250,000 lines and 1 MiB per line. |
 | `*.ips` at the collection root or under `DiagnosticReports` | [macOS crash reports](#review-macos-crash-reports) with launch and crash clocks | Type 309 for macOS and Mac Catalyst. Up to 4 MiB each. No stack or executable path extraction. |
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML job labels, settings and [launchd schedules](#review-macos-launchd-schedules) | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | `Library/Preferences/SystemConfiguration/NetworkInterfaces.plist` | [macOS network interfaces](#compare-macos-network-interfaces), BSD names and six-byte MAC addresses | Undated configuration. Check addresses against independent sources. |
@@ -61,6 +62,21 @@ python -m strata ingest ./mac-collection ./mac.sqlite
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode linux --value River
 python -m strata trace ./mac.sqlite --mode macos --format csv
 ```
+
+### Review macOS Unified Log exports
+
+Import a previously prepared [`log show --style ndjson`](https://keith.github.io/xcode-man-pages/log.1.html) export from a folder or a supported allocated APFS file. Use the export names above on the working copy. STRATA never invokes `log` or reads native `.tracev3` stores inside `.logarchive` bundles. Document the export filters and original collection separately. The SHA-256, physical line number, zero-based byte offset and line length (including any terminator) cite the export.
+
+In **Case timeline → Activity → macOS Unified Log**, expand a row to compare the recorded timestamp and explicit offset with UTC. A missing, invalid or unknown offset leaves the observation undated. Check **Evidence coverage** for clock counts, loss events and skipped lines. A supported event type and a boot UUID or unsigned Mach timestamp are required. Messages, format strings, arguments, backtraces and full process image paths are excluded. Process names, subsystem labels and identifiers can still be sensitive.
+
+Use **Combined timeline → Investigation → macOS · Unified Log** to compare entries. Match an exact process name, subsystem, category, event or message type, a decimal PID prefixed by `PID `, or a boot or image UUID. UUID comparisons ignore case. Expand a row to compare its boot UUID and Mach tick or open the cited case record.
+
+```sh
+python -m strata trace ./mac.sqlite ./peer.sqlite --mode macos-unified --value "PID 42"
+python -m strata trace ./mac.sqlite --mode macos-unified --value "12345678-90ab-4def-8456-123456789abc@123" --format csv
+```
+
+Counts cover the filtered rows sharing both boot UUID and tick. Check distinct export citations (hash and locator) and distinct UTC readings before drawing conclusions. Repeated exports can overlap, multiple events can share a tick and PIDs can recur. These matches alone cannot establish event, process or host identity. STRATA never converts ticks into wall time.
 
 ### Review macOS crash reports
 
@@ -603,7 +619,7 @@ Use these public references to plan independent checks. The development readers 
 | --- | --- |
 | [MFTECmd](https://github.com/EricZimmerman/MFTECmd) and [RECmd](https://github.com/EricZimmerman/RECmd) | Compare NTFS record and sequence, timestamp field, Registry key, value and hive recovery state. STRATA's targeted views cover selected records and settings. They do not implement every batch rule or recovery method. |
 | [Sleuth Kit](https://github.com/sleuthkit/sleuthkit), [Dissect extfs](https://github.com/fox-it/dissect.extfs) and [Dissect APFS](https://github.com/fox-it/dissect.apfs) | Compare partition boundaries, inode allocation, hard links and raw clock fields. Recheck unsupported layouts separately. Filesystem checksums and forensic acquisition integrity are distinct checks. |
-| [mac_apt](https://github.com/ydkhatri/mac_apt) | Check volume role, launchd configuration, quarantine history and associated WALs. Unified logs, snapshots and a merged macOS namespace remain outside this reader. |
+| [mac_apt](https://github.com/ydkhatri/mac_apt) | Check volume role, launchd configuration, quarantine history and associated WALs. Native Unified Log archives, snapshots and a merged macOS namespace remain outside this reader. |
 | [Volatility 3](https://github.com/volatilityfoundation/volatility3) | Verify capture layer, symbols, plugin version and renderer. Linux and macOS task lists alone do not cover memory mappings, open files or sockets. |
 
 ## What's new in 0.24.0
