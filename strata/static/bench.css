@@ -737,3 +737,37 @@
 #diskForm #diskStatus.matched{color:#166045}
 #diskForm #diskStatus.warning{color:#9c4100}
 #diskForm [hidden],#diskForm #diskStatus:empty{display:none}
+
+/* Per-source investigation window, kept separate from decoded EVTX totals. */
+.ftShell #inventory .dates{align-items:flex-end;max-width:100%}
+.ftShell #inventory .dates :is(label,input){min-width:0;max-width:100%}
+#inventory .dates button,#windowPages button{padding:8px 12px;min-height:37px;border-radius:6px;font-size:13px;font-weight:600}
+#inventory #countWindow{background:#214f79;color:white}
+#inventory #viewWindow,#windowPages button{background:white;color:#214f79;border:1px solid var(--field)}
+#inventory #viewWindow:disabled,#windowPages button:disabled{opacity:.55}
+@media(max-width:540px){
+ .ftShell #inventory .dates{display:grid;grid-template-columns:minmax(0,1fr) auto;width:100%;gap:10px}
+ .ftShell #inventory .dates :is(label,#countWindow){grid-column:1/-1}
+ .ftShell #inventory .dates input{width:100%}
+}
+#inventory #countWindow:disabled{background:#e3e9f0;color:#536579;opacity:1}
+#windowReview{flex:1 0 100%;min-width:0;container:window-review / inline-size}
+#windowReview:has(#windowStatus:empty){margin-top:-12px}
+#windowStatus:not(:empty){scroll-margin-top:calc(var(--bar) + 14px);font-size:14px;font-weight:630;padding:10px;border-top:1px solid var(--line)}
+.windowTools,#windowPages{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:6px 0 12px}
+.windowTools p{flex:1 1 440px;line-height:1.5}
+.windowTools .exports{flex-wrap:wrap}
+#windowRows article{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(225px,1fr) minmax(130px,.75fr);
+  gap:16px;align-items:start;padding:13px 14px;border-top:1px solid var(--line);background:white;color:var(--ink);
+  font-size:13px;line-height:1.55;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#windowRows :is(small,bdi,span){display:block;color:var(--muted);font-size:12px}
+#windowRows .warning{color:#835007}
+#windowRows article>div:nth-child(2){font:12px/1.6 var(--mono)}
+#windowRows article small{font:12px/1.5 system-ui;margin-bottom:3px}
+#windowRows button{padding:6px 12px;color:#174f80;background:#eef4fa;border-radius:5px;font-weight:600;min-height:34px}
+#windowPages{font-size:13px;padding:12px 0 0}
+@container window-review (max-width:650px){
+  #windowRows article{grid-template-columns:minmax(0,1fr);gap:8px;padding:12px}
+  #windowPages span{order:-1;flex-basis:100%}
+  #windowPages button{flex:1 1 90px;padding-inline:6px}
+}

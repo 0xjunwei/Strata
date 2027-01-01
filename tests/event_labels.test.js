@@ -127,6 +127,52 @@ test("Review discovery searches only grouped catalog metadata and retains filter
   assert.deepEqual(find("<b>"), []);
 });
 
+test("A source count request cannot restore stale rows or export links after editing the window", async () => {
+  const controls=new Map();
+  function $(id){
+    if(!controls.has(id)) controls.set(id,{
+      value:"2025-01-01T12:00",disabled:false,validity:{valid:true},reportValidity(){return true;},
+      addEventListener(name,fn){this[name]=fn;},removeAttribute(name){delete this[name];},
+      replaceChildren(){this.innerHTML="";}
+    });
+    return controls.get(id);
+  }
+  let finish;
+  const api=()=>new Promise(resolve=>{finish=resolve;});
+  const context={$,api,URLSearchParams,document:{activeElement:$("from")},info:{sources:[]}};
+  runInNewContext(readFileSync(join(__dirname,"../strata/static/window-coverage.js"),"utf8"),context);
+  const request=$("countWindow").onclick();
+  $("to").value="2025-01-01T12:01";
+  $("to").input();
+  finish({total:0,matching_sources:0,sources:[],fingerprint:"obsolete"});
+  await request;
+  assert.equal($("windowResults").hidden,true);
+  assert.equal($("windowRows").innerHTML,"");
+  assert.equal($("windowStatus").textContent,"");
+  assert.equal($("windowJSON").href,undefined);
+  assert.equal($("windowCSV").href,undefined);
+  assert.equal($("countWindow").disabled,false);
+});
+
+test("Journal boundary messages apply only to a single imported USN source", () => {
+  const fields={from:{value:"2025-01-01T12:00"},to:{value:"2025-01-01T12:01"},
+    viewWindow:{},assessment:{},logWindows:{}};
+  const info={sources:[{kind:"Linux authentication"}]};
+  const context={info,$:id=>fields[id]};
+  runInNewContext(page.assess.toString()+";assess()",context);
+  assert.equal(fields.assessment.textContent,"");
+  info.sources.push({kind:"USN Journal",first:"2025-01-01T12:00:01.0000000Z",last:"2025-01-01T12:00:02.0000000Z"});
+  context.assess();
+  assert.match(fields.assessment.textContent,/starts after/);
+  info.sources.push({kind:"USN Journal"});
+  context.assess();
+  assert.match(fields.assessment.textContent,/each USN journal separately/);
+  fields.from.value="2025-01-01T12:02";
+  context.assess();
+  assert.equal(fields.viewWindow.disabled,true);
+  assert.match(fields.assessment.textContent,/end of the window/);
+});
+
 test("Timeline summaries preserve whole UTC seconds, exact IDs and original filter text", () => {
   const timeline={pathLabels:[], $:()=>({addEventListener(){}})};
   runInNewContext(readFileSync(join(__dirname, "../strata/static/timeline.js"), "utf8"),timeline);

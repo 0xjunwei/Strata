@@ -1936,13 +1936,17 @@ function coverage(){
 }
 function assess(){
   const a=$("from").value, b=$("to").value;
-  const s=info.sources.find(s=>s.kind==="USN Journal");
+  const journals=info.sources.filter(s=>s.kind==="USN Journal");
+  const s=journals.length===1?journals[0]:null;
   const boundary=(value,fraction)=>(value.length===16?value+":00":value)+"."+fraction+"Z";
   const start=boundary(a,"0000000"), end=boundary(b,"9999999");
   let message="";
-  if(!s?.first) message="No dated USN records. The NTFS journal range is unavailable.";
-  else if(a&&b&&start>end) message="The end of the window must follow its start.";
-  else if(a||b) {
+  const reversed=!!(a && b && start>end);
+  $("viewWindow").disabled=reversed;
+  if(reversed) message="The end of the window must follow its start.";
+  else if(journals.length>1 && (a||b)) message="Count records to check each USN journal separately.";
+  else if(s && (!s.first || !s.last)) message="No dated USN records. The NTFS journal range is unavailable.";
+  else if(s && (a||b)) {
     if(a && start<s.first) message+="The journal starts after the requested start. ";
     if(b && end>s.last) message+="The journal ends before the requested end. ";
     if(!message) message=a&&b?"Both endpoints fall within the observed USN range. Gaps may still exist.":"Enter both times to compare the window.";

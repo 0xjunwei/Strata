@@ -1571,6 +1571,17 @@ A **Logon ID** search stops at a recorded startup or a Security 4634 session end
 
 Matching values are leads. An address can be shared, a name reused, or a browser hash computed on partial data. A match cannot establish transfer direction or prove that two machines shared one session. STRATA checks only supported indexed fields. Searches above 200,000 matching rows stop and ask for a more specific field. Review coverage and source warnings before interpreting an empty result.
 
+## Count records in an investigation window
+
+In **Evidence coverage → Investigation window**, set **From (UTC)** and **To (UTC)**, then choose **Count records**. Both endpoint seconds are included, down to the last indexed nanosecond. Using the same second for both bounds checks one second. Counting is explicit because a broad window can touch millions of rows.
+
+- Each source has a separate count, even when paths and hashes repeat. Open a count to review that source in **Case timeline** with both UTC bounds set. Check the original row, locator and source hash. **Back to source** returns to the same count. **View in timeline** opens the interval across all sources.
+- **Source bounds** show the first and last indexed UTC times for the entire input. **Gap between observations** means the input has records before and after the window and none inside. **Outside range** means the entire interval is earlier or later than its indexed times. Neither finding proves inactivity or continuous collection.
+- Undated observations stay outside the count. Undated totals cover the full input. Missing cached bounds or totals in older cases stay unavailable. Check source warnings and unverified bounds before drawing conclusions.
+- **Export CSV** and **Export JSON** include every source across pages, with case-local source IDs, available SHA-256 values, bounds, counts and warning flags. They omit paths, event details and notes. Changing either bound clears the review. The export checks the reviewed counts again. Use the timeline exports for individual records.
+
+The window supports up to 16,384 sources per case. It counts indexed rows only. Decoded Windows events omitted from the timeline remain in the separate log breakdown below.
+
 ## Review Windows log coverage
 
 **What did STRATA leave out of the timeline?** Open **Evidence coverage → Windows log coverage** and choose a log. The source number distinguishes copies even when their filenames and record numbers match.
@@ -1581,7 +1592,7 @@ Matching values are leads. An address can be shared, a name reused, or a browser
 2. Reset and open event **129**. The timeline is scoped to the selected source, provider and event ID. Additional time, account and other filters narrow this selection. **Back to coverage** returns to the same breakdown. **All logs** removes the source and provider restrictions while keeping the other filters. **Reset** clears everything.
 3. Compare the original EVTX record number, provider, computer and UTC time in a separate reader. Use **Source and verification** to check the path, SHA-256, parser version and warnings. CSV and JSON export matching provider and ID groups across all pages. The issue count covers the whole source. STRATA retains the first six warning messages, up to 300 characters each. The CSV `warnings` column stores them as a JSON array. If no groups match, use **Export JSON** to keep the source details, warnings and filters. Timeline exports contain the actual indexed records.
 
-The breakdown covers the entire source. The investigation window above it only checks time boundaries. First and last observations cannot establish continuous coverage. Counts exclude unreadable records and logs that were never collected. The reader groups up to 4,096 distinct provider and event ID pairs per source. It counts invalid and excess pairs separately. For an older index, STRATA shows the retained rows by ID and leaves unknown per-ID counts blank. Reimport the evidence into a new case to measure omissions.
+The breakdown covers the entire source. The Windows log window check compares decoded time boundaries. Use **Count records** above it for the indexed rows inside the interval. First and last observations cannot establish continuous coverage. Counts exclude unreadable records and logs that were never collected. The reader groups up to 4,096 distinct provider and event ID pairs per source. It counts invalid and excess pairs separately. For an older index, STRATA shows the retained rows by ID and leaves unknown per-ID counts blank. Reimport the evidence into a new case to measure omissions.
 
 ## Review computer names
 

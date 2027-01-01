@@ -793,13 +793,19 @@ def _task_exports(root):
 
 
 def _report_clocks(root):
-    from . import report, sample_unix
+    from . import report, sample_unix, window_coverage
 
     folder = root / "clocks"
     for name, fraction in (("one", ""), ("two", ".000000001")):
         line = f"2025-01-01T12:00:00{fraction}Z lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2\n"
         sample_unix.put(folder, name + "/auth.log", line.encode("ascii"))
     info = case.build(folder, root / "clocks.sqlite")
+    with closing(readonly(root / "clocks.sqlite")) as db:
+        window = dict(start="2025-01-01T12:00", end="2025-01-01T12:00")
+        data = window_coverage.review(db, window)
+        check(data["total"] == data["matching_sources"] == 2, "indexed UTC window counts")
+        args = dict(window, reviewed=data["fingerprint"])
+        check(json.loads(window_coverage.export(db, args, "json")) == data, "reviewed UTC window export")
     span = info["coverage_ranges"]["Linux authentication"]
     first, last = span["first"], span["last"]
     page = report._coverage(info)

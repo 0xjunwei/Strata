@@ -348,6 +348,82 @@ class WorkbenchLayout(unittest.TestCase):
             page.wait_for_selector("#detail [role=alert]")
             self.assertEqual(page.locator("#detail .subject, #detail [data-record], #scopeFile").count(), 0)
 
+    def test_window_source_counts(self):
+        from strata import sample_unix
+
+        root = self.case_file.parent
+        src, dest = root / "unix", root / "window.sqlite"
+        for i in range(12):
+            seconds = ("00:00.000000001", "02:00") if not i else ("03:00",)
+            sample_unix.put(src, f"OMIT_{i}/auth.log", b"".join(
+                f"2025-01-01T12:{s}Z lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2\n"
+                .encode("ascii") for s in seconds))
+        case.build(src, dest)
+        url = self.base+self.app.register(dest)
+        start, end = "2025-01-01T12:00", "2025-01-01T12:01"
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                self.assertEqual(page.inner_text("#assessment"), "")
+                page.fill("#from", start)
+                self.assertTrue(page.is_disabled("#countWindow"))
+                page.fill("#to", end)
+                page.press("#countWindow", "Enter")
+                results = page.locator("#windowResults")
+                results.wait_for()
+                self.assertIn("1 record in 1 of 12 sources", page.inner_text("#windowStatus"))
+                self.assertIn("12:00:00.000000001Z", results.inner_text())
+                self.assertEqual(page.locator("#windowRows article").count(), 10)
+                self.assertTrue(results.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                page.press("#windowNext", "Enter")
+                self.assertEqual(page.locator("#windowRows article").count(), 2)
+                self.assertEqual(page.evaluate("document.activeElement.id"), "windowStatus")
+                page.press("#windowPrev", "Enter")
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#window"+fmt, "Enter")
+                    body = saved.value.path().read_bytes()
+                    self.assertNotIn(b"OMIT_", body)
+                    self.assertNotIn(b"River", body)
+                    rows = (json.loads(body)["sources"] if fmt == "JSON" else
+                            list(csv.DictReader(io.StringIO(body.decode("utf-8-sig")))))
+                    self.assertEqual(len(rows), 12)
+                    self.assertEqual(sum(int(r["count"]) for r in rows), 1)
+                action = page.locator("#windowRows button")
+                sid = action.get_attribute("data-window-source")
+                action.press("Enter")
+                page.wait_for_selector(f'#json[href*="source_id={sid}"]')
+                self.assertEqual(page.input_value("#start"), start)
+                self.assertEqual(page.input_value("#end"), end)
+                self.assertEqual(page.locator("#results button.event").count(), 1)
+                with page.expect_download() as saved:
+                    page.press("#json", "Enter")
+                row, = json.loads(saved.value.path().read_bytes())["records"]
+                self.assertEqual(row["source_id"], sid)
+                self.assertEqual(row["sha256"], rows[0]["sha256"])
+                self.assertTrue(row["locator"])
+                page.press("#backToInput", "Enter")
+                self.assertTrue(action.evaluate("e=>document.activeElement===e"))
+                page.fill("#from", end)
+                self.assertTrue(results.is_hidden())
+                self.assertIsNone(page.get_attribute("#windowCSV", "href"))
+                page.press("#countWindow", "Enter")
+                results.wait_for()
+                self.assertIn("Gap between observations", results.inner_text())
+                self.assertIn("0 records", page.inner_text("#windowStatus"))
+                page.fill("#to", start)
+                self.assertTrue(page.is_disabled("#countWindow"))
+                self.assertTrue(page.is_disabled("#viewWindow"))
+                self.assertIn("end of the window", page.inner_text("#assessment"))
+                page.press("#clear", "Enter")
+                self.assertTrue(page.is_enabled("#viewWindow"))
+                self.assertTrue(page.is_disabled("#countWindow"))
+                self.assertEqual(page.inner_text("#assessment"), "")
+
     def test_review_one_indexed_source(self):
         import csv
         from io import StringIO

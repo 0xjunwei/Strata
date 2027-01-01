@@ -25,35 +25,43 @@ function syncArtifactHints(){
   if(!exact) $("zoneNumber").value="";
 }
 
+function reviewTimelineSource(source,button,bounds=null){
+  initTimeline();
+  clearFilters();
+  if(bounds){
+    $("start").value=bounds.start;
+    $("end").value=bounds.end;
+    $("eventFilters").open=true;
+  }
+  logScope={source_id:String(source.id),kind:source.kind};
+  $("kind").value=source.kind;
+  $("kind").disabled=true;
+  $("sourceScopeName").textContent="Source "+source.id+" · "+source.path;
+  $("sourceScopeProvider").textContent=source.kind+" · Indexed records from this source only. "+
+    "The source ID is local to this case. JSON includes the case inventory.";
+  $("sourceScope").hidden=false;
+  $("backToCoverage").hidden=true;
+  $("backToInput").hidden=false;
+  $("backToInput").onclick=()=>{
+    page("coverage");
+    if(button.isConnected){
+      if(!bounds) button.closest("details").open=true;
+      button.focus({preventScroll:true});
+      button.scrollIntoView({block:"center"});
+    }else $("countWindow").focus();
+  };
+  $("removeLogScope").textContent="Remove source ×";
+  timelinePage();
+  $("match").focus({preventScroll:true});
+  window.scrollTo(0,0);
+}
+
 $("families").addEventListener("click",event=>{
   const button=event.target.closest("button[data-review-source]");
   if(button){
     const source=info.sources.find(s=>canReviewSource(s) && String(s.id)===button.dataset.reviewSource);
     if(!source) return;
-    const family=button.closest("details");
-    initTimeline();
-    clearFilters();
-    logScope={source_id:String(source.id),kind:source.kind};
-    $("kind").value=source.kind;
-    $("kind").disabled=true;
-    $("sourceScopeName").textContent="Source "+source.id+" · "+source.path;
-    $("sourceScopeProvider").textContent=source.kind+" · Indexed records from this source only. "+
-      "The source ID is local to this case. JSON includes the case inventory.";
-    $("sourceScope").hidden=false;
-    $("backToCoverage").hidden=true;
-    $("backToInput").hidden=false;
-    $("backToInput").onclick=()=>{
-      page("coverage");
-      if(button.isConnected){
-        family.open=true;
-        button.focus({preventScroll:true});
-        button.scrollIntoView({block:"center"});
-      }else family.querySelector("summary").focus();
-    };
-    $("removeLogScope").textContent="Remove source ×";
-    timelinePage();
-    $("match").focus({preventScroll:true});
-    window.scrollTo(0,0);
+    reviewTimelineSource(source,button);
     return;
   }
   const link=event.target.closest("button[data-link-review]")?.dataset.linkReview;

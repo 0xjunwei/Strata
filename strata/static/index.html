@@ -19,6 +19,7 @@
 <script src="capture-check.js" defer></script>
 <script src="disk-check.js" defer></script>
 <script src="timeline.js" defer></script>
+<script src="window-coverage.js" defer></script>
 <script src="lineage.js" defer></script>
 <script src="connections.js" defer></script>
 <script src="indicators.js" defer></script>
@@ -297,8 +298,28 @@
   <div class="panel provenance" id="provenance" hidden></div>
   <div class="panel path-report" id="path-report" hidden></div>
   <div class="panel window">
-    <div><h2>Investigation window</h2><p>Compare UTC times with the NTFS USN journal and each decoded Windows log.</p></div>
-    <div class="dates"><label>From<input id="from" type="datetime-local" step="1"></label><label>To<input id="to" type="datetime-local" step="1"></label><button id="viewWindow">View in timeline</button><button id="clear">Reset</button></div>
+    <div><h2>Investigation window</h2><p>Set both UTC bounds to count indexed records by source. Each endpoint includes the full second.</p></div>
+    <div class="dates">
+      <label>From (UTC)<input id="from" type="datetime-local" step="1"></label>
+      <label>To (UTC)<input id="to" type="datetime-local" step="1"></label>
+      <button id="countWindow" disabled>Count records</button>
+      <button id="viewWindow">View in timeline</button><button id="clear">Reset</button>
+    </div>
+    <div id="windowReview">
+      <div id="windowStatus" role="status" tabindex="-1"></div>
+      <section id="windowResults" hidden aria-label="Indexed records by source">
+        <div class="windowTools">
+          <p>Open a count to inspect those records. Dates and undated totals cover the whole source. Gaps can reflect collection or parsing limits.</p>
+          <div class="exports"><a id="windowCSV" download>Export CSV</a><a id="windowJSON" download>Export JSON</a></div>
+        </div>
+        <div id="windowRows"></div>
+        <div id="windowPages" hidden>
+          <button id="windowPrev">Previous sources</button>
+          <span id="windowPosition"></span>
+          <button id="windowNext">Next sources</button>
+        </div>
+      </section>
+    </div>
   </div>
   <div id="assessment" role="status"></div>
   <section id="logWindows" class="panel" hidden aria-label="Windows log time ranges"></section>
