@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from strata import case, combined, notebook, sample, timeline
+from strata import case, combined, combined_counts, notebook, sample, timeline
 from strata.manager import readonly
 
 
@@ -208,6 +208,122 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(view["fields"], {"History view SHA-256": "a" * 64, "Visit time (raw)": str(2**63+1)})
         self.assertEqual(project(case.SERVICES, "{}")["hash_scope"], "Main hive SHA-256")
         self.assertEqual(project(case.ZONE, "{}")["hash_scope"], "Zone.Identifier stream SHA-256")
+
+    def counts(self, **args):
+        page = self.review(**args)
+        query = dict(args, reviewed=page["fingerprint"])
+        data = combined_counts.review(self.paths, query, self.book)
+        # Verify each one-based position against the full, post-filter timeline.
+        records = json.loads(self.export("json", page, **args))["records"]
+        self.assertEqual(data["total"], len(records))
+        for index, item in enumerate(data["cases"]):
+            hits = [(n, r) for n, r in enumerate(records, 1) if r["case_index"] == index]
+            dated = [(n, r) for n, r in hits if r["time"]]
+            missing = [(n, r) for n, r in hits if not r["time"]]
+            self.assertEqual((item["total"], item["dated"], item["undated"]), (len(hits), len(dated), len(missing)))
+            for field, points in (("first", dated[:1]), ("last", dated[-1:]), ("first_undated", missing[:1])):
+                if not points:
+                    self.assertIsNone(item[field])
+                    continue
+                (position, row), = points
+                self.assertEqual(item[field], dict(position=position, time=row["time"], record_id=str(row["id"]),
+                                                   source_id=row["source_id"], sha256=combined._digest(row["sha256"])))
+        return data, dict(query, counted=data["fingerprint"])
+
+    def test_count_positions_across_pages_with_ties_and_undated_rows(self):
+        self.paths.append(self.root / "empty.sqlite")
+        self.create(self.paths[-1])
+        stamp = "2031-01-05T00:00:00.0000000Z"
+        self.add(0, [stamp] * (timeline.PAGE_SIZE+2) + [None, None], target="OMIT_QUERY")
+        self.add(1, [stamp, "2031-01-05T00:00:00.000000001Z", None], target="OMIT_QUERY")
+        self.add(2, [stamp])
+        with closing(sqlite3.connect(self.paths[1])) as db, db:
+            db.execute("CREATE INDEX chronology_ns ON events(time IS NULL,rtrim(time,'Z'),id)")
+        before = [p.read_bytes() for p in self.paths]
+        with patch.object(self.notes, "list", side_effect=AssertionError):
+            data, args = self.counts(q="OMIT_QUERY")
+            a, b, c = data["cases"]
+            self.assertEqual(b["first"]["position"], timeline.PAGE_SIZE+3)
+            self.assertEqual(b["last"]["time"], "2031-01-05T00:00:00.000000001Z")
+            self.assertEqual(a["first_undated"]["position"], timeline.PAGE_SIZE+5)
+            self.assertEqual(c["total"], 0)
+            self.assertEqual(data["filter_fields"], ["q"])
+            with patch.object(timeline, "review_rows", side_effect=AssertionError):
+                raw = combined_counts.export(self.paths, args, self.book, "json")
+                csv_raw = combined_counts.export(self.paths, args, self.book, "csv")
+            self.assertEqual(json.loads(raw), data)
+            table = list(csv.DictReader(io.StringIO(csv_raw.decode("utf-8-sig"))))
+            self.assertEqual([r["case"] for r in table], list("ABC"))
+            self.assertEqual(table[1]["first_position"], str(b["first"]["position"]))
+            self.assertEqual(table[1]["first_undated_record_id"], "3")
+            self.assertEqual(table[2]["first_source_id"], "")
+            for marker in ("OMIT_QUERY", "Shared title", "case #", self.root.name):
+                self.assertNotIn(marker.encode(), raw+csv_raw)
+            self.counts(time_scope="undated")
+            self.counts(start="2031-01-05T00:00", end="2031-01-05T00:00")
+            self.assertEqual(self.counts(q="no matches")[0]["total"], 0)
+        self.assertEqual(before, [p.read_bytes() for p in self.paths])
+
+    def test_counts_follow_source_overlap_and_saved_findings(self):
+        self.add(0, [None, None, None])
+        self.add(1, [None])
+        with closing(sqlite3.connect(self.paths[0])) as db, db:
+            for key, digest in ((2, "b"*64), (3, "OMIT_BROKEN")):
+                db.execute("INSERT INTO sources(id,kind,path,sha256) VALUES (?,'USN Journal','OMIT_PATH',?)",
+                           (key, digest))
+                db.execute("UPDATE events SET source_id=? WHERE id=?", (key, key))
+        self.assertEqual(self.counts(source_match="mark")[0]["total"], 4)
+        self.assertEqual(self.counts(source_match="shared")[0]["total"], 2)
+        self.notes.save(self.paths[0], 2, "OMIT_NOTE")
+        self.notes.save(self.paths[1], 1, "OMIT_OTHER")
+        self.assertEqual(self.counts(scope="findings", source_match="shared")[0]["total"], 0)
+        self.notes.save(self.paths[0], 1, "OMIT_NOTE")
+        data, args = self.counts(scope="findings", source_match="shared")
+        self.assertEqual(data["total"], 2)
+        for fmt in ("csv", "json"):
+            self.assertNotIn(b"OMIT", combined_counts.export(self.paths, args, self.book, fmt))
+        self.notes.save(self.paths[0], 1, "OMIT_EDIT")
+        with self.assertRaises(ValueError):
+            combined_counts.export(self.paths, args, self.book, "json")
+
+    def test_counts_reject_out_of_order_mixed_precision_without_precise_index(self):
+        self.add(0, ["2031-01-05T00:00:00.0000000Z", "2031-01-05T00:00:00.000000001Z"])
+        with self.assertRaisesRegex(ValueError, "Inconsistent timeline order"):
+            self.review()
+        with patch.object(timeline, "PAGE_SIZE", 1):
+            context, *_ = combined._selection(self.paths, {}, self.book)
+            with self.assertRaisesRegex(ValueError, "Inconsistent timeline order"):
+                combined_counts.review(self.paths, {"reviewed": context["fingerprint"]}, self.book)
+
+    def test_counts_require_stable_selection_and_complete_valid_stream(self):
+        stamp = "2031-01-05T00:00:00.0000001Z"
+        self.add(0, [stamp])
+        data, args = self.counts()
+        for bad in ({}, dict(args, counted="x"), dict(args, offset="75"), dict(args, reviewed="x"),
+                    dict(args, start="2030-01-01T00:00"), dict(args, extra="value")):
+            with self.assertRaises(ValueError):
+                combined_counts.export(self.paths, bad, self.book, "csv")
+        with self.assertRaises(ValueError):
+            combined_counts.export(self.paths[::-1], args, self.book, "json")
+        self.add(1, [stamp])
+        with self.assertRaises(ValueError):
+            combined_counts.export(self.paths, args, self.book, "json")
+        self.add(0, [stamp]*(timeline.PAGE_SIZE+1)+["bad clock"])
+        first = self.review()
+        with self.assertRaisesRegex(ValueError, "Invalid UTC"):
+            combined_counts.review(self.paths, {"reviewed": first["fingerprint"]}, self.book)
+
+    def test_counts_keep_large_identifiers_exact_without_projecting_payloads(self):
+        self.add(0, [None])
+        with closing(sqlite3.connect(self.paths[0])) as db, db:
+            db.execute("UPDATE events SET id=?,source_id=?,details=x'FF'", (2**53+1, 2**53+3))
+            db.execute("UPDATE sources SET id=?,sha256='=OMIT'", (2**53+3,))
+        with patch.object(timeline, "review_rows", side_effect=AssertionError):
+            context, *_ = combined._selection(self.paths, {}, self.book)
+            counts = combined_counts.review(self.paths, {"reviewed": context["fingerprint"]}, self.book)
+        point = counts["cases"][0]["first_undated"]
+        self.assertEqual((point["record_id"], point["source_id"]), (str(2**53+1), str(2**53+3)))
+        self.assertIsNone(point["sha256"])
 
     def test_paging_after_merge_exports_all_rows(self):
         n = timeline.PAGE_SIZE
@@ -493,6 +609,14 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual((row["note"], row["case_index"]), ("Include this note", 2))
         scope = query + "&reviewed=" + result["fingerprint"]
         self.assertFalse(json.loads(get(root + "combined" + scope + "&offset=75"))["records"])
+        counts = json.loads(get(root + "combined-counts" + scope))
+        self.assertEqual([r["total"] for r in counts["cases"]], [0, 0, 1])
+        checked = scope + "&counted=" + counts["fingerprint"]
+        self.assertEqual(json.loads(get(root + "combined-counts.json" + checked)), counts)
+        self.assertNotIn(b"Include this note", get(root + "combined-counts.csv" + checked))
+        get(root + "combined-counts" + query, 400)
+        get(root + "combined-counts.csv" + scope, 400)
+        get(root + "combined-counts.json" + checked + "&scope=events", 400)
         self.assertIn(b"Include this note", get(root + "combined.csv" + scope))
         record, = json.loads(get(root + "combined.json" + scope))["records"]
         self.assertEqual(record, dict(row, details={}))
@@ -507,3 +631,4 @@ class CombinedTests(unittest.TestCase):
             get(root + "combined" + suffix, 400)
         self.notes.remove(self.paths[1], 1)
         get(root + "combined.json" + scope, 400)
+        get(root + "combined-counts.csv" + checked, 400)

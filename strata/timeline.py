@@ -289,7 +289,7 @@ def _registry(db, args, clauses, params, conditions):
         return f""" ORDER BY json_extract(e.details,'$."{key}"') COLLATE NOCASE,e.id"""
 
 
-def _filter(db, args, *, times_only=False):
+def _filter(db, args, *, times_only=False, coordinates_only=False):
     clauses = []
     params = []
     conditions = {}
@@ -572,6 +572,10 @@ def _filter(db, args, *, times_only=False):
         return "SELECT e.time" + sql, sql, params, conditions
     select = f"""SELECT e.id, e.time, s.kind, e.action, e.name, e.path, e.entity,
                  {columns}, s.path AS source, e.locator, s.sha256, e.details, CAST(s.id AS TEXT) AS source_id"""
+    if coordinates_only:
+        # Keep the same joins, predicates and ordering without materializing event payloads.
+        select = """SELECT e.id, e.time, s.id AS source_id, CASE WHEN typeof(s.sha256)='text'
+                    AND length(CAST(s.sha256 AS BLOB))=64 THEN s.sha256 END AS sha256"""
     # With either bound present SQLite can use the partial index on dated records.
     tick = instants.order(db, "e.time")
     order = (f" ORDER BY {tick}, e.id" if "start" in conditions or "end" in conditions

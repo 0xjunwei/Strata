@@ -64,6 +64,20 @@ class ClockComparison(unittest.TestCase):
         self.assertNotIn("DO-NOT-RETAIN", json.dumps(page))
         self.assertEqual((self.folder / FILENAME).read_bytes(), transitions())
 
+    def test_counts_include_only_differing_markers_after_filters(self):
+        from strata import combined_counts
+
+        for filters, total in (({}, 12), ({"time_scope": "dated"}, 8), ({"time_scope": "undated"}, 0)):
+            page = self.page(**filters)
+            args = dict(filters, source_match="clocks", reviewed=page["fingerprint"])
+            counts = combined_counts.review(self.paths, args, lambda _: self.notes)
+            self.assertEqual(counts["total"], total)
+            self.assertEqual([c["total"] for c in counts["cases"]], [total//2]*2)
+            self.assertNotIn("Avery", str(counts))
+            if not filters:
+                self.assertEqual(counts["cases"][0]["first_undated"]["position"], 11)
+                self.assertIsNone(counts["cases"][1]["first_undated"])
+
     def test_all_pages_and_exports_match_filtered_records(self):
         with patch.object(timeline, "PAGE_SIZE", 3):
             first = self.page()

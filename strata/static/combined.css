@@ -440,3 +440,29 @@
   #traceRows .interfaceRow dl.rangeFacts,.addressParts li {grid-template-columns:minmax(0,1fr)}
   .addressParts {padding:10px 6px}
 }
+
+/* Positions refer to the entire reviewed merge, including rows beyond the visible page. */
+#combinedView #combinedCount {background:#214f79;color:white;border-radius:6px}
+#combinedCounts {margin:14px 0;padding:14px 16px;border:1px solid var(--line);border-radius:8px;background:#f5f8fb}
+#countStatus {font-size:14px;font-weight:600;scroll-margin-top:calc(var(--bar) + 16px)}
+#countCases {margin:12px 0;background:white;font-variant-numeric:tabular-nums}
+#countCases article {display:grid;grid-template-columns:minmax(148px,1fr) repeat(2,minmax(210px,1.3fr)) minmax(135px,1fr);
+  gap:10px;padding:12px 14px;align-items:start;border-block-start:1px solid var(--line);overflow-wrap:anywhere}
+#countCases strong,.countFooter {display:flex;align-items:center;gap:8px}
+#countCases small,#countCases time {display:block;color:var(--muted);font-size:12px}
+#countCases strong+small {margin-top:4px}
+#countCases time {width:auto;font:12px/1.5 var(--mono);color:var(--ink)}
+#countCases button {text-align:left;padding:4px 6px;margin:2px 0 0 -6px;line-height:1.5;border-radius:4px}
+#countCases button span {text-decoration:underline;text-underline-offset:3px}
+#countCases button:hover {background:#eaf2fb}
+#countCases div:has([data-count-point="first_undated"]) {grid-column:4}
+.countFooter,.countFooter .exports {flex-wrap:wrap}
+.countFooter p {flex:1 1 440px}
+@container (max-width:855px) {
+  #countCases article {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #countCases div:has([data-count-point="first_undated"]) {grid-column:auto}
+}
+@container (max-width:555px) {
+  #countCases article {grid-template-columns:minmax(0,1fr);gap:7px;padding:12px}
+  #combinedCounts {padding:12px}
+}

@@ -605,6 +605,80 @@ class WorkbenchLayout(unittest.TestCase):
         finally:
             button.page.evaluate("delete window.webkit; delete window.sent")
 
+    def test_combined_case_counts(self):
+        from strata import sample_unix
+
+        paths = []
+        for i, (hour, n) in enumerate((("01", 90), ("02", 3), ("03", 1))):
+            root = self.case_file.parent
+            dest = root / f"counts{i}.sqlite"
+            line = f"2025-01-01T{hour}:00:00.000000001Z lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2\n"
+            sample_unix.put(root/f"logs{i}", "auth.log", line.encode("ascii")*n)
+            case.build(root/f"logs{i}", dest, title="OMIT_TITLE")
+            paths.append(dest)
+        url = self.base+self.app.register(paths[0])
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                for peer in paths[1:]:
+                    page.fill("#combinedPath", str(peer))
+                    page.press("#combinedAdd", "Enter")
+                    page.wait_for_selector("#combinedRun:enabled")
+                page.fill("#combinedForm input[name=end]", "2025-01-01T02:00")
+                page.press("#combinedRun", "Enter")
+                page.locator("#combinedCount:visible").press("Enter")
+                cards = page.locator("#countCases article")
+                cards.last.wait_for()
+                self.assertEqual(cards.count(), 3)
+                self.assertIn("93 matches across all pages", page.inner_text("#countStatus"))
+                self.assertIn("No matches", cards.last.inner_text())
+                self.assertIn("Position 91", cards.nth(1).inner_text())
+                self.assertIn(".000000001Z", cards.nth(1).inner_text())
+                self.assertTrue(cards.locator("time").evaluate_all(
+                    "els=>els.every(e=>e.offsetHeight<=2*parseFloat(getComputedStyle(e).lineHeight)+1)"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertTrue(page.locator("#combinedCounts").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("Csv", "Json"):
+                    with page.expect_download() as saved:
+                        page.press("#count"+fmt, "Enter")
+                    raw = saved.value.path().read_bytes()
+                    self.assertNotIn(b"OMIT_", raw)
+                    self.assertNotIn(b"auth.log", raw)
+                    rows = (json.loads(raw)["cases"] if fmt == "Json" else
+                            list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))))
+                    self.assertEqual([int(row["total"]) for row in rows], [90, 3, 0])
+                cards.nth(1).locator('[data-count-point="first"]').press("Enter")
+                target = page.locator('#combinedRows [data-result="15"][open]')
+                target.locator(".mergeEvidence").wait_for()
+                self.assertTrue(target.locator("summary").evaluate("e=>document.activeElement===e"))
+                self.assertIn("Open record in case B", target.inner_text())
+                self.assertIn("R1", target.locator("summary").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                target.get_by_role("button", name="Back to counts").press("Enter")
+                self.assertTrue(cards.nth(1).locator('[data-count-point="first"]').evaluate(
+                    "e=>document.activeElement===e"))
+                cards.nth(0).locator('[data-count-point="first"]').press("Enter")
+                page.locator('#combinedRows [data-result="0"][open] .mergeEvidence').wait_for()
+                page.press("#combinedCount", "Enter")
+                self.assertTrue(page.is_hidden("#combinedCounts"))
+                page.press("#combinedCount", "Enter")
+                self.assertIn("93 matches", page.inner_text("#countStatus"))
+                page.press("#combinedControls>summary", "Enter")
+                page.fill("#combinedForm input[name=q]", "absent-string")
+                self.assertTrue(page.is_hidden("#combinedCounts"))
+                self.assertIsNone(page.get_attribute("#countJson", "href"))
+                page.press("#combinedRun", "Enter")
+                page.press("#combinedCount:visible", "Enter")
+                page.locator("#countStatus").filter(has_text="0 matches across all pages").wait_for()
+                self.assertEqual(cards.count(), 3)
+                self.assertEqual(cards.locator("button").count(), 0)
+                page.locator("#combinedCases button[data-remove]").last.press("Enter")
+                self.assertIsNone(page.get_attribute("#countCsv", "href"))
+                self.assertEqual(cards.count(), 0)
+
     def test_combined_time_comparison(self):
         from tests.test_transcript_zones import FILENAME, ZONE, transitions
 

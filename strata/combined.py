@@ -191,8 +191,8 @@ def _selection(paths, args, book):
     return context, offset, paths, stamps, notes, filters, matches
 
 
-def _stream(db, filters, index, saved, limit, matches):
-    select, _, params, _ = timeline._filter(db, filters)
+def _stream(db, filters, index, saved, limit, matches, *, coordinates_only=False):
+    select, _, params, _ = timeline._filter(db, filters, coordinates_only=coordinates_only)
     if matches and matches.clocks:
         # Membership was computed after all filters, including saved findings. Exclude
         # skipped rows in SQLite before loading any oversized details for display.
@@ -214,44 +214,60 @@ def _stream(db, filters, index, saved, limit, matches):
     if limit is not None and not shared_only:
         select += " LIMIT ?"
         params.append(limit)
-    for row in timeline.review_rows(db.execute(select, params)):
-        if shared_only and not matches.peers(row[_HASH_COLUMN], index):
+    cursor = db.execute(select, params)
+    rows = cursor if coordinates_only else timeline.review_rows(cursor)
+    hash_column = 3 if coordinates_only else _HASH_COLUMN
+    previous = None
+    for row in rows:
+        if shared_only and not matches.peers(row[hash_column], index):
             continue
         # Refuse noncanonical times instead of silently merging in a wrong order.
         stamp = row[1]
         if stamp is not None and not instants.canonical(stamp):
             raise ValueError("Invalid UTC timestamp in a selected case.")
-        yield stamp is None, instants.key(stamp), index, row[0], row
+        # A missing precise-time index can order a nanosecond before the preceding tick.
+        # heapq.merge requires every input stream to be ordered by the same key.
+        key = stamp is None, instants.key(stamp), index, row[0]
+        if previous is not None and key < previous:
+            raise ValueError("Inconsistent timeline order. Check the selected case indexes.")
+        previous = key
+        yield (*key, row)
 
 
-def _rows(context, paths, stamps, notes, filters, matches, *, limit=None, offset=0):
+def _merged(context, paths, stamps, notes, filters, matches, *, limit=None, offset=0, coordinates_only=False):
     with ExitStack() as stack:
         streams = []
         for i, path in enumerate(paths):
             db = stack.enter_context(closing(readonly(path)))
             db.execute("BEGIN")
             saved = notes[i] if context["scope"] == "findings" else None
-            streams.append(_stream(db, filters, i, saved, None if limit is None else limit + offset, matches))
+            streams.append(_stream(db, filters, i, saved, None if limit is None else limit + offset, matches,
+                                   coordinates_only=coordinates_only))
         if _stamps(paths) != stamps:
             raise ValueError(_CHANGED)
         # Keep one lookahead per case. Offsets apply after merging, never to
         # individual cases. A later page can consist entirely of one case.
         stop = None if limit is None else offset + limit
-        for _, _, i, key, row in itertools.islice(heapq.merge(*streams), offset, stop):
-            result = dict(zip(timeline.FIELDS, row))
-            result.update(case_index=i, case_title=context["cases"][i]["title"])
-            if matches:
-                peers = matches.peers(result["sha256"], i)
-                result["source_hash_status"] = ("Unavailable" if peers is None else
-                                                "Shared" if peers else "No other case match")
-                result["source_hash_peer_indexes"] = peers or []
-                if matches.clocks:
-                    result["clock_peers"] = matches.clocks.links[i, key]
-            if context["scope"] == "findings":
-                result.update(notes[i][key])
-            yield result
+        yield from itertools.islice(heapq.merge(*streams), offset, stop)
         if _stamps(paths) != stamps:
             raise ValueError(_CHANGED)
+
+
+def _rows(context, paths, stamps, notes, filters, matches, *, limit=None, offset=0):
+    merged = _merged(context, paths, stamps, notes, filters, matches, limit=limit, offset=offset)
+    for _, _, i, key, row in merged:
+        result = dict(zip(timeline.FIELDS, row))
+        result.update(case_index=i, case_title=context["cases"][i]["title"])
+        if matches:
+            peers = matches.peers(result["sha256"], i)
+            result["source_hash_status"] = ("Unavailable" if peers is None else
+                                            "Shared" if peers else "No other case match")
+            result["source_hash_peer_indexes"] = peers or []
+            if matches.clocks:
+                result["clock_peers"] = matches.clocks.links[i, key]
+        if context["scope"] == "findings":
+            result.update(notes[i][key])
+        yield result
 
 
 def _clock(row):

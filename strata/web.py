@@ -370,10 +370,13 @@ def server(path=None, port=0, *, manager=None):
                         body = json.dumps(data, indent=2).encode("utf-8")
                     return self.download((body,), route)
                 if manager and source and route in ("combined", "combined.csv", "combined.json",
+                                                     "combined-counts", "combined-counts.csv", "combined-counts.json",
                                                      "disk-comparison", "disk-comparison.csv", "disk-comparison.json"):
                     from . import combined
                     try:
-                        params = parse_qs(urlsplit(self.path).query, max_num_fields=28,
+                        # Count exports bind both the reviewed selection and its all-page summary.
+                        fields = 30 if route.startswith("combined-counts") else 28
+                        params = parse_qs(urlsplit(self.path).query, max_num_fields=fields,
                                           keep_blank_values=True, strict_parsing=True, errors="strict")
                         tokens = params.pop("peer", [])
                         if (not 1 <= len(tokens) <= 7 or any(not t.strip() for t in tokens)
@@ -393,6 +396,12 @@ def server(path=None, port=0, *, manager=None):
                             if args["reviewed"] != result["fingerprint"]:
                                 raise ValueError("Case selection changed. Compare the inputs again.")
                             return self.download((disk_compare.export(result, route.split(".")[1]),), route)
+                        if route.startswith("combined-counts"):
+                            from . import combined_counts
+                            if route == "combined-counts":
+                                return self.respond(combined_counts.review(paths, args, book))
+                            data = combined_counts.export(paths, args, book, route.split(".")[1])
+                            return self.download((data,), route)
                         if route == "combined":
                             return self.respond(combined.page(paths, args, book))
                         fingerprint = args.pop("reviewed", None)
