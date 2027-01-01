@@ -252,6 +252,17 @@ function networkIcon(data){
   const path=value.trim().replace(/^["']|["']$/g,"").replace(/\\/g,"/");
   return /^(?:\/\/\?\/UNC\/|\/\/(?![?.]\/)|(?:https?|smb):\/\/|file:\/\/[^/])/i.test(path);
 }
+function linkClockContext(row,data){
+  const labels=[];
+  if(row.action==="DestList reference")
+    labels.push(data["DestList pairing"]==="Different paths"?"Separate entry · paths differ":"Separate entry");
+  else if(data["DestList path match"]==="Different") return ["Paths differ · see separate entry"];
+  if(row.time && data["DestList last modified"]) labels.push("DestList modified");
+  else if(data["DestList FILETIME status"]==="Outside supported UTC range") labels.push("Entry time out of range");
+  else if(["Zero · unavailable","All bits set · unavailable"].includes(data["DestList FILETIME status"]))
+    labels.push("Entry time unavailable");
+  return labels;
+}
 function transcriptContext(data){
   const items=[];
   if(data.Machine) items.push(esc(data.Machine));
@@ -291,7 +302,7 @@ function reviewFields(row){
   const clock=row.kind==="PowerShell transcripts"?Object.entries(row.clock || {}).map(([key,value])=>
     [key,evidenceValue(row.kind,key,value)]):[];
   const extra=row.kind==="Firewall records"?row.firewall:row.kind==="Memory observations"?row.memory:
-    row.kind==="Prefetch"?row.prefetch:row.kind==="Zone.Identifier"?row.zone:null;
+    shortcutKind(row.kind)?row.link_clocks:row.kind==="Prefetch"?row.prefetch:row.kind==="Zone.Identifier"?row.zone:null;
   const transfer=row.kind==="Cloud transfers"?Object.entries(row.transfer || {}).flatMap(([key,value])=>
     key==="Year evidence" && Array.isArray(value)?value.map((v,i)=>[key+" "+(i+1),v]):[[key,value]]):[];
   const module=row.kind==="Memory observations" && row.action==="Memory module observed";
@@ -834,9 +845,7 @@ function eventLabel(e, related) {
   if(e.kind==="PowerShell transcripts") context.push(...transcriptContext(JSON.parse(e.details)));
   if(shortcutKind(e.kind)){
     const data=JSON.parse(e.details);
-    if(e.time && data["DestList last modified"]) context.push("DestList modified");
-    if(e.action==="DestList reference") context.push(data["DestList pairing"]==="Different paths"?"Separate entry · paths differ":"Separate entry");
-    if(e.action!=="DestList reference" && data["DestList path match"]==="Different") context.push("Paths differ");
+    context.push(...linkClockContext(e,data));
     if(data["Tracker machine"]) context.push("Tracker <bdi>"+esc(data["Tracker machine"])+"</bdi>");
     if(data["Volume serial"]) context.push("Volume <bdi>"+esc(data["Volume serial"])+"</bdi>");
     if(networkIcon(data)) context.push("Network icon path");
@@ -1340,9 +1349,14 @@ function evidenceDetails(container, row, data, caseLabel) {
   if(shortcut && networkIcon(data))
     hint+=" STRATA displays the network icon path as text. Check network evidence before inferring contact.";
   const linkSections=shortcut?[
+    ["Clock interpretation",["FILETIME basis"]],
+    [data["DestList path match"]==="Different"?"Entry clock · different destination":"Entry clock · DestList stream",[
+      "DestList last modified","DestList FILETIME","DestList FILETIME status","DestList FILETIME offset"]],
+    ["Target clocks · Shell Link header",["Target FILETIME offsets",
+      ...["Target creation","Target access","Target modification"].flatMap(key=>[key,key+" FILETIME",key+" FILETIME status"])]],
     ["Icon resource",["Icon location","Icon index","Icon location offset"]],
     [data["DestList path match"]==="Different"?"DestList entry · different destination":"DestList entry",[
-      "DestList pairing","DestList path match","DestList path","DestList last modified","DestList host","DestList interaction count",
+      "DestList pairing","DestList path match","DestList path","DestList host","DestList interaction count",
       "DestList pin status","DestList pin index","DestList score (raw float)","DestList entry","DestList version",
       "DestList offset","DestList volume droid","DestList file droid","DestList birth volume droid","DestList birth file droid"]],
     ["Shell Link tracker",["Tracker machine","Tracker volume ID","Tracker file ID","Birth volume ID","Birth file ID","Tracker offset"]],
@@ -1351,7 +1365,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       "Local base path","Common suffix","Link flags","LinkInfo flags","StringData encoding"]],
     ["Shell items",["IDList path","IDList NTFS reference","IDList reference note","IDList reference offset","IDList items",
       "IDList offset","IDList target offset","IDList target type","IDList primary name","IDList extension version"]],
-    ["Target metadata · UTC",["Target creation","Target modification","Target access","Target size (low 32 bits)","Target attributes"]]
+    ["Target metadata",["Target size (low 32 bits)","Target attributes"]]
   ]:[];
   const linkFields=new Set(linkSections.flatMap(([,keys])=>keys));
   if(shortcut) for(const key of ["Path type","Target source","Time source","AppID (filename)"]) linkFields.add(key);

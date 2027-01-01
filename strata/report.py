@@ -4,7 +4,7 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
-from . import hosts_file, launchd, linux_cron, linux_login, mac_crashes, mac_interfaces, prefetch, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer
+from . import hosts_file, launchd, link_clocks, linux_cron, linux_login, mac_crashes, mac_interfaces, prefetch, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer
 
 
 _LIMITS = {
@@ -339,7 +339,7 @@ def source_citations(kind, details):
     for name, select in (("event", event_citation), ("history", history_citation), ("clock", transcript_clock),
                          ("firewall", firewall_citation), ("memory", memory_citation), ("zone", zone_citation),
                          ("transfer", transfer_citation), ("service", service_configuration),
-                         ("prefetch", prefetch.citation)):
+                         ("link_clocks", link_clocks.citation), ("prefetch", prefetch.citation)):
         if fields := select(kind, details):
             citations[name] = fields
     return citations
@@ -384,6 +384,9 @@ def citation_fields(record):
         yield from firewall.items()
         yield "Interpretation", _LIMITS[kind]
     yield from zone_citation(kind, record.get("zone")).items()
+    if fields := link_clocks.citation(kind, record.get("link_clocks")):
+        yield from fields.items()
+        yield "Interpretation", _LIMITS[kind]
     if fields := prefetch.citation(kind, record.get("prefetch")):
         yield from fields.items()
         yield "Interpretation", _LIMITS[kind]
