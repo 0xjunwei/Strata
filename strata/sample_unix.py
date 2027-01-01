@@ -99,6 +99,23 @@ def safari(path):
             """)
 
 
+def safari_wal(root):
+    """Capture the main and committed WAL before the last connection checkpoints them."""
+    database = root / "synthetic.sqlite"
+    safari(database)
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.executescript("""
+            BEGIN;
+            INSERT INTO history_items VALUES(9,'https://wal.example/OMIT_TOKEN');
+            UPDATE history_visits SET history_item=9 WHERE id=11;
+            INSERT INTO history_visits VALUES(13,9,757382401.5,'OMIT_TOKEN',1,0);
+            COMMIT;
+        """)
+        return database.read_bytes(), database.with_suffix(".sqlite-wal").read_bytes()
+
+
 AUDIT = (b'type=EXECVE msg=audit(1735689600.016:71): argc=1 a0="OMIT_TOKEN"\r\n'
          b'node=lab-a type=USER_AUTH msg=audit(1735689600.017:72): pid=31 uid=0 auid=4294967295 ses=4294967295 '
          b'msg=\'op=PAM:authentication acct="Brook" exe="/OMIT_TOKEN" addr=192.0.2.41 terminal=ssh res=failed\'\r\n'

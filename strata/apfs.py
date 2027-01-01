@@ -346,6 +346,35 @@ def _index(fs, volume, warn):
     return inodes, links, runs, attributes
 
 
+def _safari_inputs(fs, inodes, runs, siblings):
+    """Restrict lazy sidecar reads to the same directory and selected volume."""
+    from io import BytesIO
+    from . import history_recovery
+
+    def open_file(number):
+        if number not in inodes:
+            raise ValueError("Missing APFS sidecar inode")
+        inode, _ = inodes[number]
+        if not stat.S_ISREG(unpack_from("<H", inode, 80)[0]):
+            raise ValueError("APFS sidecar is not a regular file")
+        return BytesIO(fs.contents(inode, runs[_u64(inode, 8)]))
+
+    members = []
+    targets = set()
+    mains = 0
+    for name, child, offset, _ in siblings:
+        key = name.casefold()
+        if key == "history.db":
+            mains += 1
+        elif key in history_recovery.SAFARI_NAMES:
+            reference = f"APFS inode {child} · directory record · container byte {offset}"
+            members.append(history_recovery.Companion(name, lambda n=child: open_file(n), reference))
+        else:
+            continue
+        targets.add(child)
+    return history_recovery.Inputs(members, mains == 1 and len(targets) == 1 + len(members))
+
+
 def read(stream, emit, warn, *, check, artifact, volume_uuid):
     fs = Reader(stream, check)
     selected = [v for _, uuid, v in fs.volumes(warn) if uuid == volume_uuid]
@@ -412,7 +441,11 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
             except ValueError as exc:
                 warn(f"Inode {number} · {exc}")
                 continue
-            artifact(kind, path, raw, meta)
+            inputs = _safari_inputs(fs, inodes, runs, links[parent]) if kind == unix_artifacts.SAFARI else None
+            if inputs and inputs.members:
+                artifact(kind, path, raw, meta, partner=inputs)
+            else:
+                artifact(kind, path, raw, meta)
     if any(record and number not in observed for number, record in attributes.items()):
         warn("Some quarantine attributes had no reachable inode and were omitted.")
     if links.keys()-visited:

@@ -97,10 +97,10 @@ def _registry_stamp(hives):
 def _history_stamp(folders):
     """Remember exact sibling names, including case variants and newly ambiguous pairs."""
     entries = {}
-    for folder in folders:
+    for folder, main in folders:
         if case._link(folder):
             raise ValueError("Browser History folder changed. Inspect the evidence again.")
-        entries[folder] = case._history_inventory(folder)
+        entries[folder, main] = case._history_inventory(folder, main)
     return entries
 
 
@@ -196,15 +196,15 @@ class Manager:
             parts = list(dict.fromkeys(p for _, p, _ in inputs))
             hives = {(p.parent, p.name.casefold()) for k, p, _ in inputs if k in case.HIVES}
             logs = _registry_stamp(hives)
-            histories = [p for k, p, _ in inputs if k == case.BROWSER]
-            history_files = _history_stamp({p.parent for p in histories})
-            sidecars = [name.casefold() for files in history_files.values() for name in files
-                        if name.casefold() in case.HISTORY_SIDECARS]
+            histories = [p for k, p, _ in inputs if k in (case.BROWSER, case.unix_artifacts.SAFARI)]
+            history_files = _history_stamp({(p.parent, p.name.casefold()) for p in histories})
+            sidecars = [name.casefold() for (_, main), files in history_files.items() for name in files
+                        if name.casefold() in case.HISTORY_FAMILIES[main]]
             data = {"format": "Folder", "count": len(parts), "registry_logs": len(logs), "volumes": [],
                     "folder_coverage": counts, "folder_summary": notes[0],
                     "warnings": notes[1:] if counts["unrecognized"] or counts["skipped"] or counts["pruned_dirs"] else [],
                     "history_mains": len(histories), "history_sidecars": len(sidecars),
-                    "history_journals": sidecars.count("history-journal")}
+                    "history_journals": sum(name.endswith("-journal") for name in sidecars)}
         elif kind == "memory":
             if not path.is_file() or not path.stat().st_size:
                 raise ValueError("Choose one nonempty memory capture or firewall log.")

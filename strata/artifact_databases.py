@@ -129,7 +129,8 @@ def _activities(db, warn, check):
 
 
 def _database(stream, emit, warn, check, reader):
-    if stream.seek(0, 2) > LIMIT:
+    size = stream.size if isinstance(stream, downloads.Snapshot) else stream.seek(0, 2)
+    if size > LIMIT:
         raise ValueError("Database exceeds 1 GiB")
     with downloads.snapshot(stream, check) as copy:
         with closing(downloads._history(copy.path, warn, check, reader, label="artifact")) as rows:

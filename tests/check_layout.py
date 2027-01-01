@@ -5388,6 +5388,70 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
                 self.assertEqual(remote, [])
 
+    def test_safari_history_recovery(self):
+        from strata import sample_apfs, sample_unix
+
+        root = self.case_file.parent
+        main, wal = sample_unix.safari_wal(root / "generated")
+        folder = root / "safari-wal"
+        sample_unix.put(folder, "Library/Safari/History.db", main)
+        sample_unix.put(folder, "Library/Safari/History.db-wal", wal)
+        image = root / "safari.raw"
+        image.write_bytes(sample_apfs.image(directory="Library/Safari", name="History.db", payload=main,
+                                           sidecar=("History.db-wal", wal)))
+        for width, source in ((320, folder), (1366, image)):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 850})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base)
+                page.locator("#libNew").wait_for()
+                page.press("#libNew", "Enter")
+                if source == folder:
+                    page.press("#folder", "Enter")
+                page.press("#typePath", "Enter")
+                page.fill("#sourcePath", str(source))
+                page.press("#inspect", "Enter")
+                panel = page.locator("#historyPanel")
+                panel.wait_for()
+                self.assertTrue(page.is_checked("#historyWal"))
+                if source == folder:
+                    self.assertIn("1 WAL file", panel.inner_text())
+                page.press("#historyWal", "ArrowLeft")
+                self.assertTrue(page.is_checked("#historyMain"))
+                page.press("#historyMain", "ArrowRight")
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#name", f"Safari WAL {width}")
+                page.press("#create", "Enter")
+                page.locator("#view").wait_for()
+                page.press("#view", "Enter")
+                self.navigate(page, "coverage")
+                inventory = page.locator(".historyInventory")
+                inventory.wait_for(state="attached")
+                if not inventory.is_visible():
+                    page.locator("#families summary").filter(has_text="macOS Safari history").first.press("Enter")
+                inventory.locator("summary").press("Enter")
+                for field in ("Committed WAL", "History.db-wal", "Reconstructed view", "Changed from main"):
+                    self.assertIn(field, inventory.inner_text())
+                self.assertTrue(inventory.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                inventory.locator("[data-history-source]").press("Enter")
+                page.locator("#historyCompare").wait_for()
+                self.assertEqual(page.get_attribute("#timeline", "aria-current"), "page")
+                self.assertEqual(page.evaluate("document.activeElement.id"), "removeLogScope")
+                self.assertIn("Safari visits", page.inner_text("#sourceScopeProvider"))
+                for change in ("added", "changed"):
+                    page.press(f'#historyCompare [data-compare="{change}"]', "Enter")
+                    page.wait_for_selector(f'#json[href*="history_change={change}"]')
+                    self.assertEqual(page.locator("#results button.event").count(), 1)
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.press("#results button.event", "Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for marker in ("history_items.id=6", "history_items.id=9", "WAL commit frame", "History.db-wal"):
+                    self.assertIn(marker, record.inner_text())
+                self.assertNotIn("OMIT_TOKEN", record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_safari_history_keyboard_and_host(self):
         from strata.sample_unix import safari
 

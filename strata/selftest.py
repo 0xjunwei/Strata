@@ -410,6 +410,22 @@ def _network_settings(output):
               and "OMIT_TOKEN" not in row["details"], "NetworkList local profile clocks")
 
 
+def _safari_history(root):
+    from .sample_unix import safari_wal, put
+
+    main, wal = safari_wal(root / "scratch-safari")
+    folder = root / "safari-recovery"
+    put(folder, "Library/Safari/History.db", main)
+    put(folder, "Library/Safari/History.db-wal", wal)
+    path = root / "recovered.sqlite"
+    source, = case.build(folder, path)["sources"]
+    with closing(readonly(path)) as db:
+        visit, = timeline.page(db, {"history_source": source["id"], "history_change": "added"})["records"]
+    check(source["sha256"] == sha256(main).hexdigest() and visit["path"] == "wal.example"
+          and json.loads(visit["details"])["History sidecar SHA-256"] == sha256(wal).hexdigest()
+          and "OMIT_TOKEN" not in json.dumps(visit), "Safari committed WAL, hashes and host exclusions")
+
+
 def _journal_sequences(root):
     from . import sample_journal
 
@@ -806,6 +822,7 @@ def run():
                   "Prefetch accessed path citation")
         _network_settings(out)
         _profile_events(root)
+        _safari_history(root)
         _journal_sequences(root)
         _audit_sessions(root)
         _logon_guids(root)

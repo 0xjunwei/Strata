@@ -28,8 +28,8 @@ def mixed_disk():
 
 
 def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.plist", payload=PLIST,
-          added=1720000000000000000, other_link=None, target=17, attributes=()):
-    if len(payload) > BLOCK:
+          added=1720000000000000000, other_link=None, target=17, attributes=(), sidecar=None):
+    if len(payload) > BLOCK or (sidecar and len(sidecar[1]) > BLOCK):
         raise ValueError("Fixture exceeds its data block")
     data = bytearray(BLOCK*24)
 
@@ -69,15 +69,16 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
         t = 1720000000123456700
         pack_into("<6Q", buf, 0, parent, num, t, t+100, t+200, t+301)
         pack_into("<H", buf, 80, mode)
-        if num == 17:
-            buf.extend(pack("<HHBBH5Q", 1, 40, 8, 0, 40, len(payload), BLOCK, 0, 0, 0))
+        if num == 17 or (num == 27 and sidecar):
+            content = payload if num == 17 else sidecar[1]
+            buf.extend(pack("<HHBBH5Q", 1, 40, 8, 0, 40, len(content), BLOCK, 0, 0, 0))
         return pack("<Q", (3 << 60) | num), buf
 
     def link(parent, num, name, stamp=1720000000000000000):
         text = name.encode()+b"\0"
         size = pack("<I", 0xabcdef00 & ~0x3ff | len(text)) if hashed else pack("<H", len(text))
         return (pack("<Q", (9 << 60) | parent)+size+text,
-                pack("<QQH", target if num == 17 else num, stamp, 4 if num != 17 else 8))
+                pack("<QQH", target if num == 17 else num, stamp, 8 if num in (17, 27) else 4))
 
     buf = obj(0, 1, 0x80000001)
     pack_into("<4sIQ", buf, 32, b"NXSB", BLOCK, 24)
@@ -110,6 +111,10 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
             rows.extend([link(parent, 16, directory.split("/")[-1]), inode(16, parent, 0o40755),
                          link(16, 17, name, added), inode(17, 16, 0o100600),
                          (pack("<QQ", (8 << 60) | 17, 0), pack("<QQQ", BLOCK, 8, 0))])
+            if sidecar:
+                rows.extend([link(16, 27, sidecar[0]), inode(27, 16, 0o100600),
+                             (pack("<QQ", (8 << 60) | 27, 0), pack("<QQQ", BLOCK, 22, 0))])
+                data[22*BLOCK:22*BLOCK+len(sidecar[1])] = sidecar[1]
             for number, label, value in attributes:
                 rows.append((pack("<QH", (4 << 60) | number, len(label)) + label, value))
             if other_link is not None:

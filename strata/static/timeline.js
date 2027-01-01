@@ -368,14 +368,22 @@ function focusHistory(data){
   clearFilters();
   logScope={history_source:String(data.source_id)};
   $("sourceScopeName").textContent=data.source;
-  const current=info.sources.find(s=>s.id===Number(data.source_id))?.history;
-  $("sourceScopeProvider").textContent=historyView(current)+" · Visits and downloads from this profile. Exports include sensitive URLs and titles.";
-  $("historyCompare").hidden=!["wal","rollback"].includes(current?.state);
+  const source=info.sources.find(s=>s.id===Number(data.source_id));
+  const current=source?.history;
+  $("sourceScopeProvider").textContent=historyView(current)+(source?.kind==="macOS Safari history"?
+    " · Safari visits. Exports include sensitive hosts.":
+    " · Visits and downloads from this profile. Exports include sensitive URLs and titles.");
+  const recovered=["wal","rollback"].includes(current?.state);
+  $("historyCompare").hidden=!recovered || current.comparison?.state!=="complete";
+  if(recovered && $("historyCompare").hidden){
+    $("sourceScopeProvider").textContent+=" Comparison unavailable. Review warnings in Evidence coverage.";
+  }
   selectHistoryChange("");
   $("backToCoverage").hidden=true;
   $("removeLogScope").textContent="All sources ×";
   $("sourceScope").hidden=false;
   timelinePage();
+  $("removeLogScope").focus({preventScroll:true});
   window.scrollTo(0,0);
 }
 function focusTimelinePid(pid){
