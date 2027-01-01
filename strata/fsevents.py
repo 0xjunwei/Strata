@@ -1,5 +1,8 @@
 """Read volume-local macOS FSEvents pages from a verified gzip expansion."""
+import re
 import struct
+
+from . import gzip_logs
 
 KIND = "macOS FSEvents"
 FIELDS = ("FSEvent ID", "Node ID", "3SLD extra word", "Flags", "Uninterpreted flags", "Recorded flags",
@@ -22,6 +25,63 @@ _FLAGS = {
 _KNOWN = sum(_FLAGS)
 _HEADER = struct.Struct("<4sII")
 _LAYOUTS = {b"1SLD": struct.Struct("<QI"), b"2SLD": struct.Struct("<QIQ"), b"3SLD": struct.Struct("<QIQI")}
+
+
+def _flags(word):
+    labels = [label for mask, label in _FLAGS.items() if word & mask]
+    if word & ~_KNOWN:
+        labels.append("Other bits")
+    return " · ".join(labels) or "None set"
+
+
+def valid_citation(path, action, locator, data):
+    """Check saved event fields against the decoded byte span and layout."""
+    kind, node, event = (data.get(k) for k in ("Layout", "Node ID", "FSEvent ID"))
+    if kind not in ("1SLD", "2SLD", "3SLD") or not isinstance(locator, str):
+        return False
+    if (kind == "1SLD") != ("Node ID" not in data) or (kind == "3SLD") != ("3SLD extra word" in data):
+        return False
+    for number in ((event,) if kind == "1SLD" else (event, node)):
+        if not isinstance(number, str) or not re.fullmatch("0|[1-9][0-9]{0,19}", number) or int(number) >= 2**64:
+            return False
+    words = ("Flags", "Page header word") + (("3SLD extra word",) if kind == "3SLD" else ())
+    for key in words:
+        if not isinstance(data.get(key), str) or not re.fullmatch("0x[0-9a-f]{8}", data[key]):
+            return False
+    flags = int(data["Flags"], 16)
+    unknown = f"0x{flags & ~_KNOWN:08x}" if flags & ~_KNOWN else None
+    if (data.get("Uninterpreted flags") != unknown or data.get("Recorded flags") != _flags(flags)
+            or action != "FSEvents flags · "+data["Recorded flags"] or data.get("Time status") != "No per-event timestamp"
+            or data.get("Compression") != "gzip" or data.get("Hash scope") != "Original gzip file"
+            or not isinstance(data.get("Decoded SHA-256"), str) or not re.fullmatch("[a-f0-9]{64}", data["Decoded SHA-256"])):
+        return False
+    span = [data.get(k) for k in ("Page offset", "Page bytes", "Entry bytes", "Decoded bytes", "Gzip members")]
+    position = re.fullmatch(gzip_logs.PREFIX+r"Page ([1-9][0-9]{0,4}) · byte offset ([1-9][0-9]{0,8})", locator)
+    if not position or not all(type(n) is int for n in span):
+        return False
+    page, at = map(int, position.groups())
+    start, size, length, decoded, members = span
+    if (page > MAX_PAGES or not 1 <= members <= gzip_logs.MAX_MEMBERS or size > MAX_PAGE
+            or (page == 1) != (start == 0) or start < (page-1)*_HEADER.size
+            or at < start+_HEADER.size or at+length > start+size or start+size > decoded or decoded > gzip_logs.MAX_LOG):
+        return False
+    width = length - _LAYOUTS[kind.encode()].size - 1
+    if not 0 <= width <= MAX_PATH:
+        return False
+    if data.get("Path status") == "Invalid UTF-8":
+        raw = data.get("Path bytes (hex)")
+        if (path != "[Invalid path encoding]" or not isinstance(raw, str)
+                or len(raw) != 2*width or not re.fullmatch("[0-9a-f]+", raw)):
+            return False
+        try:
+            bytes.fromhex(raw).decode()
+        except UnicodeDecodeError:
+            return True
+        return False
+    if data.get("Path status") == "Empty":
+        return path == "[Empty path]" and width == 0
+    return ("Path status" not in data and "Path bytes (hex)" not in data and "\0" not in path
+            and 0 < len(path.encode()) == width)
 
 
 def read(stream, emit, warn, *, check):
@@ -70,7 +130,6 @@ def read(stream, emit, warn, *, check):
             raw = data[pos:stop]
             event, flags, *values = layout.unpack_from(data, stop + 1)
             end = stop + 1 + layout.size
-            labels = [name for mask, name in _FLAGS.items() if flags & mask]
             meta = {"Layout": magic.decode("ascii"), "Page offset": start, "Page bytes": size,
                     "Page header word": f"0x{reserved:08x}", "Entry bytes": end - pos,
                     "FSEvent ID": str(event), "Flags": f"0x{flags:08x}",
@@ -78,7 +137,6 @@ def read(stream, emit, warn, *, check):
                     "Context": "Flags may combine changes. IDs are volume-local leads. No actor or move pairing inferred."}
             if flags & ~_KNOWN:
                 meta["Uninterpreted flags"] = f"0x{flags & ~_KNOWN:08x}"
-                labels.append("Other bits")
             if values:
                 meta["Node ID"] = str(values[0])
             if len(values) == 2:
@@ -92,7 +150,7 @@ def read(stream, emit, warn, *, check):
             if not path:
                 meta["Path status"] = "Invalid UTF-8" if raw else "Empty"
                 path = "[Invalid path encoding]" if raw else "[Empty path]"
-            meta["Recorded flags"] = " · ".join(labels) or "None set"
+            meta["Recorded flags"] = _flags(flags)
             emit(path, "FSEvents flags · " + meta["Recorded flags"], loc, meta)
             records += 1
             pos = end

@@ -325,6 +325,7 @@ def _ext4(root):
 
 
 def _apfs(root):
+    import gzip
     from . import sample_apfs, unix_artifacts
     from .images import open_image
 
@@ -363,6 +364,18 @@ def _apfs(root):
     pair, = disk_compare.compare([output, other])["comparisons"]
     check(pair["disk"] == "Matched" and pair["selection"] == "Different APFS volumes",
           "matching disk hashes with different APFS selections")
+    event = b".fseventsd\x00"+pack("<QIQ", 17, 0x01000001, 16)
+    page = pack("<4sII", b"2SLD", 0, 12+len(event))+event
+    volume = root / "nodes.raw"
+    volume.write_bytes(sample_apfs.image(directory=".fseventsd", name="0000000000000008",
+                                          payload=gzip.compress(page, mtime=0)))
+    index = root / "nodes.sqlite"
+    case.build(volume, index)
+    entry, event = investigation.scan([index], "macos-nodes", "16")["records"]
+    check(event["time"] is None and event["details"]["Log inode"] == "17"
+          and entry["details"]["Comparison"] == "ID and path agree"
+          and len(investigation.scan([index], "macos-nodes", "17")["records"]) == 1,
+          "FSEvents separate the reported node, source inode and event ID")
     path = root / "unresolved.raw"
     path.write_bytes(sample_apfs.image(target=29, added=1, other_link=0))
     output = path.with_suffix(".sqlite")
