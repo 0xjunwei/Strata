@@ -6615,7 +6615,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.goto(url)
                 self.navigate(page, "timeline")
                 page.press("#filters [name=activity]+.ftChoice", "Enter")
-                page.keyboard.type("windows")
+                page.keyboard.type("memory")
                 page.keyboard.press("Enter")
                 self.assertEqual(page.input_value("#filters [name=activity]"), "windows-processes")
                 page.press("#filters [type=submit]", "Enter")
