@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import (__version__, case, elf_mapping, elf_signal, elf_threads, jobs, mach_file, mach_threads,
+from . import (__version__, case, elf_mapping, elf_process, elf_signal, elf_threads, jobs, mach_file, mach_threads,
                memory_layout, minidump_file, minidump_module, minidump_region, minidump_threads)
 from .manager import readonly
 
@@ -224,6 +224,9 @@ def _compare(data, value, progress, check, ranges, reviews, mapping, region):
         if "elf_threads" in reviews:
             progress(1, "Checking ELF thread notes", 100)
             reviews["elf_threads"] = elf_threads.review(stream, fresh, check, reviews.get("elf_signal"))
+        if "elf_process" in reviews:
+            progress(1, "Checking ELF process note", 100)
+            reviews["elf_process"] = elf_process.review(stream, fresh, check, reviews.get("elf_threads"))
         if region is not None:
             progress(1, "Checking minidump region metadata", 100)
             reviews["minidump_region"] = minidump_region.review(stream, fresh, check, region)
@@ -242,7 +245,7 @@ def _compare(data, value, progress, check, ranges, reviews, mapping, region):
 
 def verify(path, capture, selection=None, review_signal=False, review_threads=False,
            review_minidump_threads=False, review_mach_threads=False, mapping=None, region=None, *,
-           progress=lambda *args: None, stopped=lambda: False):
+           review_process=False, progress=lambda *args: None, stopped=lambda: False):
     """Neither a path from the case nor a path from the analyst belongs in the result."""
     def check():
         if stopped():
@@ -265,8 +268,10 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
         raise ValueError("Invalid ELF signal review option.")
     if type(review_threads) is not bool:
         raise ValueError("Invalid ELF thread review option.")
-    if (review_signal or review_threads) and "PT_NOTE index SHA-256" not in data.get("coverage", {}):
-        kind = "Signal" if review_signal else "Thread"
+    if type(review_process) is not bool:
+        raise ValueError("Invalid ELF process review option.")
+    if (review_signal or review_threads or review_process) and "PT_NOTE index SHA-256" not in data.get("coverage", {}):
+        kind = "Signal" if review_signal else "Thread" if review_threads else "Process"
         raise ValueError(f"{kind} review requires an indexed ELF core with note coverage.")
     if mapping is not None:
         validate_mapping(mapping, review_signal)
@@ -284,7 +289,7 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
         raise ValueError("Invalid Mach-O thread review option.")
     if review_mach_threads and mach_file.MARKER not in data.get("coverage", {}):
         raise ValueError("Thread review requires an indexed Mach-O command table.")
-    options = dict(elf_signal=review_signal, elf_threads=review_threads,
+    options = dict(elf_signal=review_signal, elf_threads=review_threads, elf_process=review_process,
                    elf_mapping=mapping is not None, elf_entry=mapping == "entry",
                    minidump_region=region is not None, minidump_module=region is not None,
                    minidump_threads=review_minidump_threads,
@@ -328,7 +333,7 @@ def export(result, fmt):
     out = StringIO(newline="")
     writer = csv.writer(out)
     result = result.copy()
-    for section in ("elf_signal", "elf_entry", "elf_mapping", "minidump_region", "minidump_module"):
+    for section in ("elf_signal", "elf_process", "elf_entry", "elf_mapping", "minidump_region", "minidump_module"):
         fields = result.pop(section, {})
         result.update({section + "_" + key: value for key, value in fields.items()})
     from .timeline import _spreadsheet

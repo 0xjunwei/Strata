@@ -1115,6 +1115,21 @@ Expand **File mapping coverage** for the zero-based entry index, descriptor, tab
 
 The lookup requires the same verified capture, indexed ELF map and complete note framing as signal review. It accepts a single NT_FILE descriptor of up to 4 MiB with at most 65,536 mappings, a power-of-two page unit from 1 through 65,536 bytes and exactly one nonempty terminated name per entry. Overlapping ranges, invalid extents, incomplete names and duplicate notes withhold the file mapping. A missing entry does not rule out a mapping at capture time.
 
+#### Compare a Linux process core with journal reports
+
+For a known Linux process core, open **Evidence coverage → Memory observations → Verify capture…**. Select the local capture, enable **Review Linux process note** and start verification. After the file hash and indexed map match, STRATA checks one [CORE / NT_PRPSINFO](https://github.com/torvalds/linux/blob/v6.12/include/linux/elfcore.h) descriptor. The option is off by default. No case records or timestamps are added.
+
+- Review the PID, parent PID, process group, session, UID and GID. **Process note coverage** gives the program header, note, descriptor and individual field offsets in the capture. Save CSV or JSON for the capture and note index hashes. The `elf_process` section excludes the name and argument fields. Protect exported IDs.
+- Also select **Review Linux thread notes** to count usable thread notes whose TID equals the process PID. Repeated TIDs count separately. A match cannot identify the faulting thread.
+- **Prepare journal search** replaces the Investigation filters and clears their UTC bounds. Add a journal case above the form and choose **Review reports**. This searches the reported subject PID in [Linux core dump reports](#review-linux-core-dump-reports). Verify the host, boot, namespaces, signal and timing independently. IDs can be reused, and the journal may record a different PID for the same process. The capture check and journal results have separate exports.
+
+```sh
+python -m strata verify-memory ./core.sqlite ./process.core --elf-process --elf-threads
+python -m strata trace ./linux.sqlite --mode linux-coredumps --value 'PID 417' --format csv
+```
+
+Use the PID from the first command in place of the example. STRATA accepts little-endian i386 and ARM descriptors of 124 bytes with 16-bit account IDs, and x86-64 and AArch64 descriptors of 136 bytes with 32-bit account IDs. The [Linux core writer](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c) can map IDs or record overflow values. A zero parent PID can reflect namespace visibility. Missing, repeated, malformed or unsupported notes and invalid process IDs withhold the ID group. The same 4,096-note framing limit applies as for signal review.
+
 #### Review Linux thread notes
 
 For a known Linux process core, use **Evidence coverage → Memory observations → Verify capture…** and select **Review Linux thread notes**. This independent option uses the same saved index, capture checks and 4,096-note limit as signal review. Confirm the OS and capture type separately. An ELF header alone cannot establish either.

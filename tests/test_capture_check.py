@@ -193,6 +193,7 @@ class CaptureCheck(unittest.TestCase):
         for invalid in (1, "true", None, {}):
             request(post, dict(start, elf_signal=invalid), 400)
             request(post, dict(start, elf_threads=invalid), 400)
+            request(post, dict(start, elf_process=invalid), 400)
             request(post, dict(start, minidump_threads=invalid), 400)
             request(post, dict(start, mach_threads=invalid), 400)
             request(post, dict(start, elf_mapping=invalid), 400)

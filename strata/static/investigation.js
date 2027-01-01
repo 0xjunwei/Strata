@@ -426,7 +426,6 @@ function investigationPanel(cases,openRecord){
   function change(){
     reset();
     value.value="";
-    $("traceSpacing").textContent="";
     value.disabled=shared.checked=exact.checked=moduleReview.checked=false;
     $("moduleReviewOnly").hidden=mode.value!=="windows-modules";
     $("exactFileName").hidden=mode.value!=="memory-file";
@@ -447,6 +446,7 @@ function investigationPanel(cases,openRecord){
     $("traceStart").disabled=$("traceEnd").disabled=inventory;
     run.textContent=view?.action || (inventory?"Build inventory":"Trace evidence");
     $("traceLabel").textContent=mode.selectedOptions[0].dataset.hint;
+    showSpacing();
   }
   mode.onchange=change;
   $("rangeAxis").onchange=$("traceBytes").oninput=reset;
@@ -466,7 +466,9 @@ function investigationPanel(cases,openRecord){
     if(shared.checked) value.value="";
   };
   function showSpacing(){
-    $("traceSpacing").textContent=["memory-file","windows-handles"].includes(mode.value) && value.value.trim()?nameSpacing(value.value):"";
+    $("traceSpacing").textContent=mode.value==="linux-coredumps"?
+      "Check the selected cases, boot and PID namespace. Numbers can recur.":
+      ["memory-file","windows-handles"].includes(mode.value) && value.value.trim()?nameSpacing(value.value):"";
   }
   $("traceStart").oninput=$("traceEnd").oninput=reset;
   value.oninput=()=>{reset();showSpacing();};

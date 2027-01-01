@@ -172,6 +172,16 @@ def mapping_note():
     return struct.pack("<III8s", 5, len(data), 0x46494C45, b"CORE\0") + data + bytes(-len(data) % 4)
 
 
+def process_note(machine=62, pid=417, ppid=16, pgrp=415, sid=409, uid=1000, gid=1001):
+    """Synthetic CORE/NT_PRPSINFO with non-exportable name and argument markers."""
+    import struct
+
+    wide = machine in (62, 183)
+    data = bytes(16 if wide else 8) + struct.pack("<IIiiii" if wide else "<HHiiii", uid, gid, pid, ppid, pgrp, sid)
+    data += struct.pack("16s80s", b"OMIT_NAME", b"OMIT_ARGUMENTS")
+    return struct.pack("<III8s", 5, len(data), 3, b"CORE\0") + data
+
+
 def thread_note(machine=62, tid=417, signo=11, cursig=None):
     """Linux CORE/NT_PRSTATUS with an exclusion marker in the register area."""
     import struct

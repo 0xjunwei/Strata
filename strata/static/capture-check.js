@@ -47,6 +47,9 @@ function captureCheckControls(role="Address",coverage={}){
     (coverage["PT_NOTE index SHA-256"] && !flat?'<div class="signalOpt"><label class="hashOpt"><input name="elfSignal" type="checkbox" '+
       'aria-describedby="signalHelp"> Review Linux signal note</label></div>'+
       '<p id="signalHelp">After a match, check CORE / NT_SIGINFO. The report can include a sensitive fault address.</p>'+
+      '<div class="signalOpt"><label class="hashOpt"><input name="elfProcess" type="checkbox" '+
+      'aria-describedby="processHelp"> Review Linux process note</label></div>'+
+      '<p id="processHelp">Include process, group, session and account IDs from a Linux core. Names and arguments stay excluded.</p>'+
       '<div class="signalOpt"><label class="hashOpt"><input name="elfThreads" type="checkbox" '+
       'aria-describedby="threadHelp"> Review Linux thread notes</label></div>'+
       '<p id="threadHelp">Include thread IDs and signal fields in this report. Use only with a known Linux process core.</p>'+
@@ -83,6 +86,36 @@ function captureRangeResult(range){
       dumpRunLines(p)+machCommandHTML(p)+line(range.address_role,p.address_start,p.address_end)+line("File offset",p.file_offset,p.file_end)+
       (p.part_sha256?'<code>Part SHA-256 '+coverageValue(p.part_sha256)+'</code>':'<p>No hash</p>')+
       '</article>').join("")+'</section>';
+}
+
+function elfProcessResult(p){
+  if(!p) return "";
+  if(p.status==="Withheld") return '<p class="warning">Process review withheld. Verify the capture and map first.</p>';
+  const line=(...items)=>'<code>'+items.filter(Boolean).map(x=>'<span>'+esc(x)+'</span>').join("")+'</code>';
+  const recorded=p.status==="Recorded";
+  const keys=[["pr_pid","PID"],["pr_ppid","Parent PID"],["pr_pgrp","Process group"],["pr_sid","Session"],
+    ["pr_uid","UID"],["pr_gid","GID"]];
+  const fields=recorded?'<dl>'+keys.map(([k,label])=>'<div><dt>'+label+'</dt><dd>'+esc(p[k])+'</dd></div>').join("")+'</dl>':"";
+  const tally=recorded && p.tids_checked!=null?
+    '<p>Thread notes with this PID as TID · '+esc(p.equal_tid_notes)+' of '+esc(p.tids_checked)+' usable IDs.</p>':"";
+  const source=p.program_header_index==null?"":line("PT_NOTE index "+p.program_header_index,
+    "Header offset "+p.header_offset,"Segment offset "+p.note_segment_offset,p.note_segment_bytes+" bytes");
+  const note=p.note_offset==null?"":line("Note offset "+p.note_offset,"Descriptor offset "+p.descriptor_offset,
+    p.descriptor_bytes+" bytes","Expected "+p.expected_descriptor_bytes+" bytes");
+  return '<section class="dumpException elfProcess" aria-label="Linux process review">'+
+    (recorded?'<h4>Linux process IDs</h4>':'<h4 class="warning">Linux process · '+esc(p.status)+'</h4>')+
+    fields+tally+(recorded?'<p>'+esc(p.limits)+'</p>':"")+
+    '<details><summary>Process note coverage</summary>'+line("CORE / NT_PRPSINFO",p.address_bits+"-bit",
+      recorded && p.account_id_bits+"-bit account IDs")+
+    line("Notes checked "+p.notes_checked,"Matching notes seen "+p.matches_seen,
+      p.stopped_offset!=null && "Stopped at offset "+p.stopped_offset)+source+note+
+    (recorded?line(...keys.map(([k])=>k+" "+p[k+"_offset"])):"")+
+    line("PT_NOTE index SHA-256 "+p.note_index_sha256)+
+    '<p>Field offsets are absolute bytes in the capture. Indexes and offsets start at zero.</p></details>'+
+    (recorded && Number.isInteger(p.pr_pid) && p.pr_pid>0 && p.pr_pid<2**31?
+      '<button type="button" data-journal-pid>Prepare journal search</button>'+
+      '<p>Replaces the investigation filters with PID '+esc(p.pr_pid)+'. Add journal cases and review before running.</p>':"")+
+    '</section>';
 }
 
 function elfSignalResult(s){
@@ -398,7 +431,7 @@ function captureCheckResult(data,job){
     (flat?'No indexed map. The reader choice cannot establish the host, OS or input type.':
       'Segment headers · '+esc(data.segment_check))+'</p>'+
     '<p>This check cannot establish acquisition completeness or case authenticity.</p>'+
-    elfSignalResult(data.elf_signal)+elfMappingResult(data.elf_mapping,data.elf_entry)+
+    elfProcessResult(data.elf_process)+elfSignalResult(data.elf_signal)+elfMappingResult(data.elf_mapping,data.elf_entry)+
     dumpRegionResult(data.minidump_region)+dumpModuleResult(data.minidump_module)+
     elfThreadResult(data.elf_threads)+dumpThreadResult(data.minidump_threads)+
     machThreadResult(data.mach_threads)+captureRangeResult(data.range)+
@@ -472,6 +505,7 @@ function setupCaptureCheck(){
       selection.disabled=value || !fields.hashRange.checked;
     }
     if(fields.elfSignal) fields.elfSignal.disabled=value;
+    if(fields.elfProcess) fields.elfProcess.disabled=value;
     if(fields.elfThreads) fields.elfThreads.disabled=value;
     if(mapping){
       lookup.disabled=value;
@@ -523,6 +557,7 @@ function setupCaptureCheck(){
     clear();
     const request={action:"start",capture:input.value};
     if(fields.elfSignal?.checked) request.elf_signal=true;
+    if(fields.elfProcess?.checked) request.elf_process=true;
     if(fields.elfThreads?.checked) request.elf_threads=true;
     if(lookup?.checked){
       const key=fields.dumpRegion?"minidump_region":"elf_mapping";
@@ -572,6 +607,8 @@ function setupCaptureCheck(){
       }else if(state.status==="complete"){
         status.textContent=state.result.result==="Matched"?
           (state.result.segments===null?"File size and SHA-256 matched.":"Capture and map matched."):state.result.result+".";
+        const process=state.result.elf_process;
+        if(process) status.textContent+=" Process review · "+process.status+".";
         const signal=state.result.elf_signal;
         if(signal) status.textContent+=signal.status==="Recorded"?" Signal fields available.":" Signal review · "+signal.status+".";
         if(state.result.elf_entry) status.textContent+=" Program entry · "+state.result.elf_entry.status+".";
@@ -586,6 +623,23 @@ function setupCaptureCheck(){
         if(coverage) status.textContent+=" Range coverage · "+coverage+".";
         status.classList.toggle("warning",state.result.result!=="Matched" || !!coverage && coverage!=="Complete");
         output.innerHTML=captureCheckResult(state.result,job);
+        const journal=output.querySelector("[data-journal-pid]");
+        if(journal) journal.onclick=()=>{
+          if($("traceRun").disabled){
+            status.textContent="Finish the current investigation before preparing a new search.";
+            return;
+          }
+          $("combined").click();
+          $("combinedControls").open=true;
+          $("investigation").querySelector("details").open=true;
+          const mode=$("traceMode"), value=$("traceValue");
+          mode.value="linux-coredumps";
+          mode.dispatchEvent(new Event("change",{bubbles:true}));
+          $("traceStart").value=$("traceEnd").value="";
+          value.value="PID "+process.pr_pid;
+          value.focus();
+          value.scrollIntoView({block:"center"});
+        };
         setupThreadReview(output,threads,state.result.mach_threads?machThreadRows:
           state.result.minidump_threads?dumpThreadRows:elfThreadRows);
         output.hidden=false;

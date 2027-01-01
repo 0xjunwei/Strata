@@ -641,7 +641,7 @@
 .captureCheck form button[type=submit]{background:#194973;border-color:#194973;color:white}
 .captureCheck button:disabled{opacity:.55}
 .captureCheck .signalOpt label{margin-bottom:0}
-.captureCheck :is(#signalHelp,#threadHelp,#dumpThreadHelp,#machThreadHelp){margin:0 0 12px 24px;color:#425d76}
+.captureCheck :is(#signalHelp,#processHelp,#threadHelp,#dumpThreadHelp,#machThreadHelp){margin:0 0 12px 24px;color:#425d76}
 /* Thread records use aligned numeric columns with a citation under each disclosure. */
 .captureResult .threadReview{container:threads / inline-size;background:white;margin:12px 0;font-variant-numeric:tabular-nums}
 .threadReview .threadTools,.threadReview .threadNav{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;padding:0}
@@ -671,7 +671,16 @@
  .threadReview .threadFields{display:block}
  .threadReview .threadFields>span{display:flex;align-items:baseline;justify-content:space-between;gap:0 6px;flex-wrap:wrap;line-height:1.8}
 }
-.captureResult :is(.elfSignal,.regionReview){background:white;margin:12px 0}
+.captureResult :is(.elfSignal,.elfProcess,.regionReview){background:white;margin:12px 0}
+.captureResult .elfProcess dl{gap:8px 26px}
+.captureResult .elfProcess details{margin:8px 0 12px;border-block:1px solid #d8e2eb}
+#inventory #families .elfProcess summary{min-height:40px;padding:8px 0}
+.captureResult .elfProcess details[open]{padding-bottom:8px}
+.captureResult .elfProcess button{max-width:100%;white-space:normal}
+.captureResult .elfProcess button+p{margin-top:6px}
+@container families (max-width:480px){
+ .captureResult .elfProcess dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+}
 .captureResult :is(.elfSignal,.threadReview) h4 code{padding-bottom:0}
 .captureResult :is(.elfSignal,.regionReview) h4.warning{margin-top:0}
 .captureResult .mappingExtent{margin:10px 0;border-block:1px solid #d8e2eb;padding:10px 0;container-type:inline-size}
