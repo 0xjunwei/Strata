@@ -121,7 +121,8 @@ def inventory(db, selected, index, stats, progress, stopped, limit, max_bytes):
         if len(inodes) > MAX_INODES:
             raise ValueError("Too many inodes for a disk UID inventory. Use the timeline.")
         # The account file commonly belongs to a different UID. Check it before filtering.
-        if path.startswith("/") and path.endswith(("/passwd", ".plist")) and (family := _account_file(path, data)):
+        if ("Directory status" not in data and path.startswith("/") and path.endswith(("/passwd", ".plist"))
+                and (family := _account_file(path, data))):
             file_key = family, path, identity
             if file_key not in files:
                 retained += len(path.encode())

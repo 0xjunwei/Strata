@@ -363,6 +363,11 @@ def _record(index, row, data, roles, mode):
         details.update(report.hive_fields(data, "SOFTWARE"))
     if kind == case.ext4.KIND:
         details.update(case.ext4.name_citation(path, data))
+        if data.get("Directory status") in ("Duplicate name", "Incomplete directory"):
+            details["Directory status"] = data["Directory status"]
+            count = data.get("Observed name entries")
+            if type(count) is int and 2 <= count <= case.ext4.MAX_NODES:
+                details["Observed name entries"] = str(count)
     if kind in inode_owners.READERS:
         details.update({k: str(v) for k, v in data.items()
                         if k in inode_owners.READERS[kind].OWNER_FIELDS and type(v) in (str, int)})
