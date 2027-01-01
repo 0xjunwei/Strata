@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -562,6 +562,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         key = observables.windows_key(value)
     elif mode == logon_guids.MODE:
         key = logon_guids.query(value)
+    elif mode == mac_descriptors.MODE:
+        key = mac_descriptors.query(value, start, end)
     elif mode == mac_nodes.MODE:
         key = mac_nodes.query(value, start, end)
     elif mode == linux_inodes.MODE:
@@ -658,7 +660,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 if provenance and (image := review.unique_metadata(provenance[0])):
                     stats["shadow"] = image.get("shadow")
             cases.append(stats)
-            if mode == download_review.MODE:
+            if mode in (download_review.MODE, mac_descriptors.MODE):
                 continue
 
             owner_inodes, owner_paths = set(), set()
@@ -856,6 +858,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 if stopped():
                     raise jobs.Cancelled from None
                 raise
+    if mode == mac_descriptors.MODE:
+        results = mac_descriptors.compare(paths, cases, key, progress, stopped, _record, LIMIT, MAX_BYTES)
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Select fewer cases or one exact path.")
     if mode == download_review.MODE:
         results = download_review.compare(paths, cases, key, first, last, progress, stopped, _record, LIMIT, MAX_BYTES)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
@@ -864,7 +870,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         raise jobs.Cancelled
     if stamps != combined._stamps(paths):
         raise ValueError("A selected case changed during review. Run the investigation again.")
-    if mode != owner_inventory.MODE:
+    if mode not in (owner_inventory.MODE, mac_descriptors.MODE):
         results.sort(key=lambda r: (r["time"] is None, instants.key(r["time"]), r["case_index"], r["id"]))
     _process_views(results)
     stages, limits = [], LIMITS
@@ -935,6 +941,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Select fewer cases or use the timeline.")
         limits = comparison.CONTEXT
+    if mode == mac_descriptors.MODE:
+        limits = mac_descriptors.CONTEXT
     if mode == download_review.MODE:
         limits = download_review.CONTEXT
     if mode == quarantine_attr.MODE:

@@ -20,7 +20,7 @@ def _decimal(v, bits=64, low=1):
     return isinstance(v, str) and re.fullmatch("0|[1-9][0-9]{0,19}", v) and low <= int(v) < 1 << bits
 
 
-def _path(path):
+def volume_path(path):
     # Compare a volume-relative spelling only. Do not normalize case, Unicode,
     # repeated separators, dot components, link targets or path suffixes.
     if not path.isprintable() or any(p in ("", ".", "..") for p in path.removeprefix("/").split("/")):
@@ -31,7 +31,7 @@ def _path(path):
 def query(value, start, end):
     if start or end:
         raise ValueError("Clear UTC bounds. FSEvents have no per-event timestamp.")
-    if _decimal(value) or value.startswith("/") and _path(value):
+    if _decimal(value) or value.startswith("/") and volume_path(value):
         return value
     raise ValueError("Enter a positive decimal node ID or an exact path starting with /.")
 
@@ -67,12 +67,12 @@ def _position(v):
     return type(v) is int and 0 < v < 2**63
 
 
-def _entry(row, d):
+def directory_entry(row, d):
     volume = _volume(d)
     parent, pos, raw = (d.get(k) for k in ("Parent inode", "Directory entry offset", "Directory time (raw)"))
     if (not volume or not re.fullmatch(r"APFS volume [1-9][0-9]* · "+volume["Filesystem UUID"], row[10])
             or not _decimal(parent, 60) or not _position(pos) or not _decimal(raw, low=0)
-            or _path(row[3]) != row[3] or len(row[3]) > 4096
+            or volume_path(row[3]) != row[3] or len(row[3]) > 4096
             or row[6] != f"Parent inode {parent} · directory record · container byte {pos} · date_added +8"):
         return
     when, clock = apfs._entry_clock(int(raw), pos)
@@ -117,7 +117,7 @@ def _event(row, d, logs):
             fields.update(anchor[1])
     if not _decimal(d.get("Node ID"), 60):
         fields["Comparison"] = "No usable node" if d.get("Node ID") in (None, "0") else "Outside APFS range"
-    elif "Path status" in fields or not _path(row[3]):
+    elif "Path status" in fields or not volume_path(row[3]):
         fields["Comparison"] = "Path unavailable"
     elif "Container SHA-256" not in fields:
         fields["Comparison"] = "Volume unverified"
@@ -132,11 +132,11 @@ def project(row, d, key, stats, logs):
         stats["ambiguous"] += 1
         return
     number = d.get("Inode", d.get("Referenced file ID")) if disk else d.get("Node ID")
-    selected = (key == _path(path) and "Path status" not in d) if key.startswith("/") else number == key
+    selected = (key == volume_path(path) and "Path status" not in d) if key.startswith("/") else number == key
     log = disk and _LOG.fullmatch(path)
     if not selected and not log:
         return
-    fields = _entry(row, d) if disk else _event(row, d, logs)
+    fields = directory_entry(row, d) if disk else _event(row, d, logs)
     if log:
         # Duplicate directory citations cannot be resolved by row order.
         if len(logs) >= apfs.MAX_NODES:
@@ -153,7 +153,7 @@ def project(row, d, key, stats, logs):
         return
     stats["entries" if disk else "events"] += 1
     stats["unresolved"] += int("Comparison" in fields)
-    if "Path status" not in fields and (spelling := _path(path)):
+    if "Path status" not in fields and (spelling := volume_path(path)):
         fields["Volume path"] = spelling
     return fields
 

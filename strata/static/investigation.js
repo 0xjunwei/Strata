@@ -60,6 +60,11 @@ function nodeSearch(row,filter){
   return id && id!=="0"?id:null;
 }
 
+function descriptorSearch(row,filter){
+  if(filter.startsWith("/")) return row.details.PID==null?null:String(row.details.PID);
+  return row.details.Comparison==="Label outside comparison" || row.path.length>4096?null:row.path;
+}
+
 function inodeSearch(row,filter){
   if(filter.startsWith("/")) return row.details.Inode;
   return row.path.startsWith("/") && row.path.length>1 && row.path.length<=4096?row.path:null;
@@ -143,7 +148,8 @@ function investigationReviews(){
       ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
       ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
       ["memory","Memory · all observations","PID (optional)","pid"],
-      ["linux-inodes","Linux · lsof and ext4","Exact absolute path or decimal inode","descriptors disk inode"]
+      ["linux-inodes","Linux · lsof and ext4","Exact absolute path or decimal inode","descriptors disk inode"],
+      ["macos-descriptors","macOS · lsof and APFS","Decimal PID or exact absolute path","descriptors disk pid"]
     ]],
     ["Browser and disk",[
       ["download-hashes","Chromium downloads · NTFS hashes","Download SHA-256 (optional) · UTC filters download starts","browser bytes disk"]
@@ -228,6 +234,11 @@ function investigationPanel(cases){
       empty:"No matching node or path. Check the selected volumes and log coverage.",
       labels:["Recorded path","Record","Node or file ID","Comparison"],
       values:(d,r)=>[r.path,d.Layout?"FSEvents":"APFS",d["Node ID"] || d.Inode || d["Referenced file ID"] || "—",d.Comparison]},
+    "macos-descriptors":{action:"Compare paths",title:"macOS descriptors and APFS",style:"crashLine descriptorLine",
+      empty:"No matching descriptors or directory entries. Check the PID, path spelling and case inputs.",
+      labels:["Recorded path or label","Observation","Entry added (UTC)","Comparison"],
+      values:(d,r)=>[r.path,d.PID==null?"APFS · "+(d["Entry type"] || "Reference"):"PID "+d.PID,
+        d.PID!=null?"Undated":r.time?r.time.slice(0,10):"Unresolved",d.Comparison]},
     "linux-inodes":{action:"Compare fields",title:"Linux file comparison",style:"crashLine inodeLine",
       empty:"No matching regular files. Check the case inputs, exact path or inode, and coverage.",
       labels:["Recorded path","Inode","Bytes","Comparison"],
@@ -270,7 +281,7 @@ function investigationPanel(cases){
     value.required=mode.value.endsWith("-owner") || !/^(logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
-    if(inventory || mode.value==="download-hashes") value.required=["linux-inodes","macos-nodes"].includes(mode.value);
+    if(inventory || mode.value==="download-hashes") value.required=["linux-inodes","macos-nodes","macos-descriptors"].includes(mode.value);
     $("traceStart").closest("details").hidden=inventory;
     $("traceRangeHint").textContent=mode.value==="download-hashes"?
       "Bounds include both whole seconds. Only dated download starts qualify. Matching NTFS snapshots stay undated.":
@@ -313,7 +324,8 @@ function investigationPanel(cases){
       (c.guid_legacy?'<p class="warning">'+num(c.guid_legacy)+' without verified GUID fields. Reimport into a new case to compare.</p>':"")+
       (c.entries!=null?'<p>'+tally(c.entries,"APFS name")+' · '+tally(c.events,"event")+
         (c.unresolved?' · '+num(c.unresolved)+' outside comparison':"")+'</p>':"")+
-      (c.disk_names!=null?'<p>'+tally(c.disk_names,"ext4 name")+' · '+tally(c.descriptors,"descriptor")+'</p>':"")+
+      (c.disk_names!=null?'<p>'+tally(c.disk_names,c.excluded_labels!=null?"APFS name":"ext4 name")+' · '+tally(c.descriptors,"descriptor")+'</p>':"")+
+      (c.excluded_labels?'<p class="warning">'+tally(c.excluded_labels,"descriptor label")+' outside path comparison</p>':"")+
       (c.download_rows!=null?'<p>Before filters · '+num(c.download_hashes)+' of '+num(c.download_rows)+
         ' downloads with a usable hash · '+num(c.snapshot_hashes)+' hashed NTFS rows</p>':"")+
       (c.uid_roles?'<ul class="uidRoles">'+Object.entries(c.uid_roles).map(([role,n])=>
@@ -416,6 +428,14 @@ function investigationPanel(cases){
         if(conflicts) notes[3]=tally(conflicts,"type conflict");
         else if(d["Rows compared"]) notes[3]="Agree · "+d["ID and path agree (rows)"]+" of "+d["Rows compared"];
       }
+      const descriptors=result.mode==="macos-descriptors";
+      if(descriptors){
+        const count=d["Labels for PID and FD in this CSV"];
+        notes[0]=[d.Spacing,count>1 && count+" labels for this PID and FD in one CSV"].filter(Boolean).join(" · ");
+        notes[1]=d.PID!=null?"lsof · FD "+d.FD:d.Inode?"Inode "+d.Inode:"Reference "+d["Referenced file ID"];
+        notes[2]=r.time?r.time.slice(11,-1):d["Time status"];
+        if(d["Descriptor rows"]!=null) notes[3]=tally(d["Descriptor rows"],"descriptor")+" · "+tally(d["APFS rows"],"APFS row");
+      }
       const inodes=result.mode==="linux-inodes";
       if(inodes){
         const disk=r.kind==="Linux ext4 metadata";
@@ -461,6 +481,7 @@ function investigationPanel(cases){
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
       const review=guids?(r.time?"":" needsReview")+
         (d["Ticket status"] && d["Ticket status"]!=="Zero status"?" ticketWarning":""):
+        descriptors && d.Comparison!=="Path only"?" byteWarning":
         nodes && (d["Same ID with conflicting type (rows)"] || d.Comparison!=="ID and path agree")?" byteWarning":
         inodes && (d["Devices for inode in selected export rows"]>1 ||
         d["Rows compared"] && d.Comparison!=="Fields agree")?" byteWarning":
@@ -469,7 +490,7 @@ function investigationPanel(cases){
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
       const extra=crash || wer || quarantine || guids?{"Time (UTC)":r.time || "Undated"}:{};
-      if(inodes || nodes){
+      if(inodes || nodes || descriptors){
         extra["Recorded path"]=r.path;
         extra["Record type"]=r.action;
         extra["Time (UTC)"]=r.time || "Undated";
@@ -490,6 +511,8 @@ function investigationPanel(cases){
       }
       const compare=guids && !result.value?
         '<button type="button" class="uuidCompare">Compare only this GUID</button>':
+        descriptors && descriptorSearch(r,result.value)?
+        '<button type="button" class="inodeCompare">'+(result.value.startsWith("/")?"Review this PID":"Compare this path")+'</button>':
         nodes && nodeSearch(r,result.value)?
         '<button type="button" class="inodeCompare">'+(result.value.startsWith("/")?"Compare this ID":"Compare this path")+'</button>':
         inodes && inodeSearch(r,result.value)?
@@ -601,12 +624,13 @@ function investigationPanel(cases){
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
       result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
-    if(["wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
         const field={"logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
         value.value=result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
+          result.mode==="macos-descriptors"?descriptorSearch(slice[i],result.value):
           result.mode==="linux-inodes"?inodeSearch(slice[i],result.value):
           result.mode==="download-hashes"?details["File SHA-256"] || details["Browser SHA-256"]:details[field[result.mode]];
         value.focus();
@@ -694,7 +718,7 @@ function investigationPanel(cases){
           '<summary>Case coverage · '+result.cases.length+' selected'+(excluded?' · Check exclusions or conflicts':'')+
           '</summary><ul class="captureScope">'+casesHTML+'</ul></details>';
       }else if(view){
-        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.guid_legacy);
+        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.guid_legacy || c.excluded_labels);
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
           ' · '+num(c.direct)+'</span>').join(" ");
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+
