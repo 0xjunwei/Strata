@@ -330,6 +330,12 @@ def _apfs(root):
         check(fields["Parent inode"] == "16" and fields["Directory time (raw)"] == "1720000000000000000"
               and int(fields["Clock byte offset"]) == fields["Directory entry offset"]+8
               and entry["time"] == "2024-07-03T09:46:40.0000000Z", "APFS directory entry clock")
+    from . import disk_compare
+    other = root / "sibling.sqlite"
+    case.build(path, other, volume=2)
+    pair, = disk_compare.compare([output, other])["comparisons"]
+    check(pair["disk"] == "Matched" and pair["selection"] == "Different APFS volumes",
+          "matching disk hashes with different APFS selections")
     path = root / "unresolved.raw"
     path.write_bytes(sample_apfs.image(target=29, added=1, other_link=0))
     output = path.with_suffix(".sqlite")

@@ -286,14 +286,16 @@
 #diskComparison .exports {flex-wrap:wrap}
 #diskComparison #diskCompare {background:#214f79;color:white;border-radius:6px}
 #diskCompareStatus:not(:empty) {margin:12px 0;scroll-margin-block:80px}
-#diskPairs article {display:grid;grid-template-columns:65px minmax(0,1.3fr) minmax(0,1fr);gap:10px;
-  background:white;padding:12px;border:1px solid var(--line);border-radius:6px;margin-bottom:7px}
+#diskPairs article {display:grid;grid-template-columns:65px minmax(0,1fr) minmax(0,1.15fr);gap:12px;
+  background:white;padding:12px;border-top:1px solid var(--line);color:var(--ink)}
+#diskPairs article:last-of-type {border-bottom:1px solid var(--line)}
+#diskPairs article span {display:block;color:var(--muted);margin-top:3px;line-height:1.5}
 #diskPairs>p {margin:12px 0}
 #diskPairs details {border-top:1px solid var(--line)}
 #diskPairs details>div {margin:10px 0;background:white;padding:10px;border-radius:5px}
 #diskPairs code {display:block;font:12px/1.55 var(--mono);user-select:text;margin-top:4px}
 @container (max-width:700px){
-  #diskPairs article {grid-template-columns:minmax(0,1fr);gap:5px}
+  #diskPairs article {grid-template-columns:minmax(0,1fr);gap:8px}
   #diskComparison {padding-inline:10px}
 }
 

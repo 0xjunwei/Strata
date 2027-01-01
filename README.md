@@ -1937,6 +1937,9 @@ In **Combined timeline**, add one to seven cases to the current case. Open **Com
 
 - **Physical inputs** compare each saved SHA-256 and byte count. The report distinguishes a complete ordered match, the same inputs in another order, partial overlap and no overlap. Repeated components count up to the smaller number of occurrences in the two cases. A shared descriptor alone cannot establish that its VMDK extents match.
 - **Disk hash** compares the entire raw input, inferred flat VMDK or uncompressed ZIP member. A raw image can match a disk in a ZIP while the physical input hashes differ. No whole-disk hash is inferred from E01 segments or VMDK descriptors.
+- **Volume** compares the saved selections only when the whole-disk SHA-256 and byte count match. Start with the offset and size. For the same range, STRATA compares the NTFS serial, ext4 UUID or APFS volume UUID and slot. It ignores the import selector when deciding whether the selections agree. Two cases can share a disk hash and container range yet show **Different APFS volumes**.
+- **Different views** distinguishes a Windows shadow copy from the current volume. For two shadow copies, STRATA compares the store IDs and checks the historical sizes and creation times for a matching ID.
+- **Not compared** means there is no matching whole-disk hash and size. **Unresolved** means required selection data is missing or invalid. **Conflicting metadata** flags contradictions such as the same APFS slot with different UUIDs. Check **Evidence coverage** in each case before correlating events.
 - **Unavailable** means the selected cases lack comparable data. Inventories over 4 MiB, inventories over 1,024 physical inputs and malformed component lists are excluded. Check inconsistent byte counts against the original hashes.
 
 ```sh
@@ -1944,7 +1947,7 @@ python -m strata compare-disks first.sqlite second.sqlite --format json
 python -m strata compare-disks first.sqlite second.sqlite third.sqlite --format csv
 ```
 
-Case letters follow selection or argument order. Exports omit titles, paths, serial numbers and notes. The CSV separates pair comparisons, case context, individual inputs and whole-disk hashes. Keep a separate record of the case order. A match can reflect copied inputs or different volumes on one disk. It cannot establish host identity or a shared acquisition time. STRATA keeps each observation and finding separate.
+Case letters follow selection or argument order. CSV and JSON include the selection result, its basis and any recognized APFS slot. Exports omit titles, paths, serial numbers, UUIDs, shadow store IDs and notes. The CSV separates pair comparisons, case context, individual inputs and whole-disk hashes. Keep a separate record of the case order. A match can reflect copied inputs or different volumes on one disk. It cannot establish host identity or a shared acquisition time. STRATA keeps each observation and finding separate.
 
 ### Recheck an input after a disk import
 

@@ -24,7 +24,7 @@
       <div id="investigation"></div>
       <details id="diskComparison" hidden>
         <summary>Compare disk inputs</summary>
-        <p>Compare saved hashes across selected cases. Timeline filters and notes stay separate.</p>
+        <p>Check disk hashes and selected volumes across cases. Timeline filters and notes stay separate.</p>
         <div class="diskActions">
           <button type="button" id="diskCompare">Compare saved hashes</button>
           <div class="exports" id="diskCompareExports" hidden>
@@ -125,7 +125,8 @@
   }
   function diskInventory(entry){
     const v=entry.volume;
-    const volume=v?esc(v.filesystem)+" volume "+esc(v.volume)+" · "+esc(v.view)+" · Offset "+esc(v.offset)+" bytes"+
+    const slot=v?.apfs_slot!=null?" · APFS slot "+esc(v.apfs_slot):"";
+    const volume=v?esc(v.filesystem)+" volume "+esc(v.volume)+slot+" · "+esc(v.view)+" · Offset "+esc(v.offset)+" bytes"+
       " · "+esc(v.volume_bytes)+" bytes":"Volume details unavailable";
     const digest=(item,label)=>'<div><strong>'+esc(label)+'</strong> · '+esc(item.bytes)+
       ' bytes<code>SHA-256 '+esc(item.sha256)+'</code></div>';
@@ -151,8 +152,10 @@
       diskStatus.textContent=data.cases.length+" cases · "+data.comparisons.length+
         (data.comparisons.length===1?" pair":" pairs")+" · Exports use case letters and omit paths.";
       $("diskPairs").innerHTML=data.comparisons.map(p=>
-        '<article><strong>'+esc(p.left)+' and '+esc(p.right)+'</strong><div>Physical inputs · '+esc(p.physical)+
-        (!p.shared_inputs?"":" ("+num(p.shared_inputs)+" shared)")+'</div><div>Disk hash · '+esc(p.disk)+'</div></article>'
+        '<article><strong>'+esc(p.left)+' and '+esc(p.right)+'</strong>'+
+        '<div>Disk hash · '+esc(p.disk)+'<span>Physical inputs · '+esc(p.physical)+
+        (!p.shared_inputs?"":" ("+num(p.shared_inputs)+" shared)")+'</span></div>'+
+        '<div>Volume · <strong>'+esc(p.selection)+'</strong><span>'+esc(p.selection_basis)+'</span></div></article>'
       ).join("")+'<p>'+esc(data.limits)+'</p>'+data.cases.map(diskInventory).join("");
       query.set("reviewed",data.fingerprint);
       for(const fmt of ["csv","json"]) $("diskCompare"+fmt.toUpperCase()).href="disk-comparison."+fmt+"?"+query;

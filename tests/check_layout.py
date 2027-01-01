@@ -645,6 +645,49 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.evaluate("document.activeElement.id"), "combinedStatus")
                 self.assertEqual(rows.locator('[data-compare-time][aria-pressed="false"]').count(), 2)
 
+    def test_compare_apfs_selections(self):
+        from strata import sample_apfs
+
+        src = self.case_file.parent / "OMIT_SOURCE.raw"
+        src.write_bytes(sample_apfs.mixed_disk())
+        paths = []
+        for name, number in zip("abc", (1, 3, 3)):
+            path = src.with_name(name+".sqlite")
+            case.build(src, path, volume=number, title="Case "+name)
+            paths.append(path)
+        url = self.base+self.app.register(paths[0])
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                for peer in paths[1:]:
+                    page.fill("#combinedPath", str(peer))
+                    page.press("#combinedAdd", "Enter")
+                    page.wait_for_selector("#combinedRun:enabled")
+                page.press("#diskComparison>summary:visible", "Enter")
+                page.press("#diskCompare", "Enter")
+                panel = page.locator("#diskPairs")
+                rows = panel.locator("article")
+                rows.nth(2).wait_for()
+                self.assertEqual(rows.filter(has_text="Disk hash · Matched").count(), 3)
+                self.assertEqual(rows.filter(has_text="Different APFS volumes").count(), 2)
+                self.assertIn("Same selection", rows.last.inner_text())
+                self.assertIn("APFS slot and UUID match", rows.last.inner_text())
+                panel.locator("summary").last.press("Enter")
+                self.assertIn("APFS slot 1", panel.locator("details").last.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#diskCompare"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for value in ("Same selection", "Different APFS volumes", "apfs_slot"):
+                        self.assertIn(value.encode(), data)
+                    for value in (sample_apfs.SECOND, sample_apfs.UUID_TEXT, "OMIT_SOURCE"):
+                        self.assertNotIn(value.encode(), data)
+
     def test_compare_disk_inventories(self):
         import zipfile
         from hashlib import sha256
@@ -674,6 +717,7 @@ class WorkbenchLayout(unittest.TestCase):
                 panel.locator("article").wait_for()
                 self.assertIn("No shared inputs", panel.inner_text())
                 self.assertIn("Disk hash · Matched", panel.inner_text())
+                self.assertIn("Different ranges", panel.inner_text())
                 b = panel.locator("details").last
                 b.locator("summary").press("Enter")
                 self.assertIn("NTFS volume 2", b.inner_text())
