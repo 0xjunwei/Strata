@@ -14,6 +14,8 @@ from dissect.util.stream import RangeStream
 from dissect.volume.disk import Disk as PartitionTable
 from dissect.volume.exceptions import DiskError
 
+from . import gpt
+
 EWF_MAGIC = b"EVF\x09\r\n\xff\x00"
 FLAT_WARNING = (
     "No matching VMware descriptor was found. STRATA inferred a single flat extent "
@@ -160,9 +162,17 @@ def _volume_at(stream, disk_size, number, offset, size, scheme):
 def _volumes(stream, size, check):
     standalone = _volume_at(stream, size, 1, 0, size, "Standalone")
     if standalone:
-        return [standalone], {}
+        return [standalone], {}, None
     if _at(stream, 510, 2) != b"\x55\xaa":
         raise ValueError("No supported volume or partition table found")
+    # Dissect follows the protective MBR. Only allow the header location
+    # preflighted below so an alternate pointer cannot bypass those limits.
+    mbr = _at(stream, 446, 64)
+    if len(mbr) != 64:
+        raise ValueError("Truncated partition table")
+    for entry in range(0, 64, 16):
+        if mbr[entry+4] == 0xee and struct.unpack_from("<I", mbr, entry+8)[0] != 1:
+            raise ValueError("Unsupported protective MBR. Expected GPT header at LBA 1")
     for sector in (512, 4096):
         # Bound the iteration count even when a damaged GPT claims billions of entries.
         head = _at(stream, sector, 92)
@@ -190,7 +200,7 @@ def _volumes(stream, size, check):
         if volumes:
             if len({v.number for v in volumes}.union(omitted)) != len(table.partitions):
                 raise ValueError("Ambiguous partition numbering. Supply a standalone volume")
-            return volumes, omitted
+            return volumes, omitted, sector if type(table.scheme).__name__ == "GPT" else None
     raise ValueError("No readable volumes found. Check for encryption or an unsupported partition layout")
 
 
@@ -256,11 +266,22 @@ class Image:
     warnings: tuple[str, ...] = ()
     member_name: str | None = None
     member_sha256: str | None = None
+    gpt: dict | None = None
+
+    def check_gpt(self, sector, check):
+        if self.gpt and (previous := gpt.warning(self.gpt)):
+            self.warnings = tuple(w for w in self.warnings if w != previous)
+        self.gpt = gpt.inspect(self.stream, self.size, sector, check,
+                               defer_backup=bool(self.member_name and self.member_sha256 is None))
+        if note := gpt.warning(self.gpt):
+            self.warnings += (note,)
 
     def verify_member(self, progress):
         if self.member_name and self.member_sha256 is None:
             self.member_sha256 = self.stream.verify(check=getattr(progress, "check", lambda: None),
                                                    progress=progress)
+            if self.gpt:
+                self.check_gpt(self.gpt["sector_bytes"], getattr(progress, "check", lambda: None))
 
     def select(self, number):
         if number is None and len(self.volumes) == 1:
@@ -292,6 +313,8 @@ class Image:
         data = {"format": self.format, "disk_size": self.size, "parts": parts,
                 "volume": volume.number, "offset": volume.offset, "size": volume.size,
                 "serial": volume.serial, "scheme": volume.scheme, "warnings": list(self.warnings)}
+        if self.gpt:
+            data["gpt"] = self.gpt
         if volume.filesystem != "NTFS":
             data["filesystem"] = volume.filesystem
         if self.member_name:
@@ -356,7 +379,9 @@ def open_image(path, fmt="auto", *, progress=None):
             image.verify_member(progress)
         try:
             check = getattr(progress, "check", lambda: None)
-            image.volumes, omitted = _volumes(stream, size, check)
+            image.volumes, omitted, sector = _volumes(stream, size, check)
+            if sector:
+                image.check_gpt(sector, check)
             image.warnings += tuple(_partition_warnings(image.volumes[0].scheme, omitted))
             if any(v.filesystem == "APFS" for v in image.volumes):
                 _expand_apfs(image, check, omitted)

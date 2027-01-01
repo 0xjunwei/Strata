@@ -317,6 +317,7 @@ function showVolumes(data) {
     data.folder_summary+
     (data.registry_logs?" "+data.registry_logs+" adjacent Registry log"+(data.registry_logs===1?"":"s"):""));
   target.replaceChildren(status);
+  if(data.gpt) target.append(gptDetails(data.gpt));
   const notes = [...(data.warnings || [])];
   if(data.volumes.some(v=>v.filesystem==="ext4")){
     notes.push("ext4 reads allocated directory entries and selected Linux artifacts. No journal replay, recovery of deleted files or symlink traversal.");
@@ -332,7 +333,7 @@ function showVolumes(data) {
   if (data.member) notes.unshift("ZIP member · "+data.member+" · STRATA verifies the disk during import without extracting a copy.");
   for (const text of notes) {
     const note=document.createElement("p");
-    note.className="sourceNote"+(kind==="folder"?" folderNotice":"");
+    note.className="sourceNote"+(kind==="folder" || text.startsWith("GPT · ")?" folderNotice":"");
     note.textContent=text;
     target.append(note);
   }

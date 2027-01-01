@@ -18,6 +18,29 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("GPT inspection preserves exact byte offsets and leaves deferred checks unresolved", () => {
+  const values = [];
+  const context = { document: { createElement: () => ({
+    set textContent(s) { values.push(s); },
+    set innerHTML(s) { assert.fail("Metadata must be plain text"); },
+    append() {}
+  }) } };
+  runInNewContext(readFileSync(join(__dirname, "../strata/static/gpt.js"), "utf8"), context);
+  const header = {copy:"Primary", region:"Header", status:"Matched", offset:"512",
+                  stored:"00000000", computed:"00000000"};
+  const backup = {copy:"Backup", region:"Header", status:"Deferred until import", offset:"9223372036854776320"};
+  context.gptDetails({status:"Backup deferred", sector_bytes:512, shared_fields:"Not compared",
+    entry_arrays:"Not compared", checks:[header, {...header,region:"Entry array",offset:"1024"},
+      backup, {...backup,region:"Entry array",offset:null}], limits:"<untrusted>"});
+  assert.ok(values.includes("Byte 9223372036854776320"));
+  assert.ok(values.includes("<untrusted>"));
+  assert.equal(values.filter(s=>s==="Deferred until import").length,2);
+  assert.equal(values.filter(s=>s==="Computed ").length,2);
+  assert.ok(!values.includes("Byte null"));
+  context.gptDetails({checks:[header]});
+  assert.ok(values.includes("Unreadable metadata"));
+});
+
 test("APFS pivots distinguish log inodes and event numbers from node IDs", () => {
   const row={kind:"macOS FSEvents",details:{"Log inode":"17","FSEvent ID":"16","Volume path":"/a"}};
   assert.equal(page.nodeSearch(row,"/a"),null);

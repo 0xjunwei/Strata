@@ -96,7 +96,8 @@ class ApfsTests(unittest.TestCase):
                 with closing(Manager(self.root / "output", recent_limit=0)) as app:
                     info = app.inspect(str(self.source), "image")
                     self.assertEqual([v["number"] for v in info["volumes"]], [1, 3])
-                    warning, = info["warnings"]
+                    self.assertEqual(len(info["warnings"]), 2 if scheme == "GPT" else 1)
+                    warning = info["warnings"][-1]
                     self.assertIn(f"{scheme} partition 2 omitted", warning)
                     self.assertIn("offset 102,400 bytes", warning)
                     self.assertIn("size 16,384 bytes", warning)
@@ -138,7 +139,8 @@ class ApfsTests(unittest.TestCase):
         self.source.write_bytes(raw)
         with open_image(self.source) as image:
             self.assertEqual([v.number for v in image.volumes], [1, 9])
-            self.assertEqual(len(image.warnings), 5)
+            self.assertEqual(len(image.warnings), 6)
+            self.assertTrue(image.warnings[0].startswith("GPT · "))
             self.assertIn("3 more GPT partitions omitted", image.warnings[-1])
 
     def test_encrypted_sealed_and_bad_checkpoints(self):

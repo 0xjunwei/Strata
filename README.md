@@ -2109,6 +2109,16 @@ STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the select
 
 **Evidence coverage** records the image format, partition offset, volume size, NTFS serial and SHA-256 of each physical input, including descriptors and segments. Artifact hashes cover their logical streams. These hashes identify the files read. Use independent acquisition verification for original media hashes, EWF checksums and acquisition errors. Hashing an entire disk or a logically large sparse journal can take time. Allow working space for the SQLite indexes and temporary files.
 
+### Check GPT partition metadata
+
+Run `python -m strata inspect disk.raw` or inspect an image under **New case** and expand **GPT checks**. For recognized GPT disks, STRATA reads the primary header at logical block 1 and the backup at the last logical block. For a ZIP disk the backup check waits for the member verification pass during import. Reopen **Evidence coverage** to see the saved results without reconnecting the disk. Existing cases stay unchanged.
+
+* Compare stored and computed CRC-32 for each declared header and partition entry array. Offsets are logical disk bytes. Block padding is excluded. The reader checks basic layout fields, compares shared header fields including the disk GUID, and compares SHA-256 digests of both arrays. Copies can disagree even when each checksum matches.
+* **Review required** calls for independent inspection of the partition layout. STRATA never repairs the image or substitutes the backup. A readable volume can still be imported after a mismatch. A protective MBR pointing away from block 1, an unsafe primary table or an unreadable volume can stop import. Each array check is limited to 65,536 entries and 16 MiB.
+* Timeline JSON and full findings JSON and HTML retain the checks with the disk inventory. CSV records and selected findings keep their existing scope. No partition names or raw entry bytes are added to the report.
+
+These [UEFI GPT checks](https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html) cannot authenticate the disk, detect every invalid partition or validate a filesystem. Verify acquisition hashes separately.
+
 ### Hash a selected disk range
 
 When importing a disk image, select a volume and enable **Hash selected disk range** to compare partition bytes across different disk layouts or formats. Changing volumes clears the checkbox. The option defaults to off because it adds a sequential read of the entire selected range. Cancel the import to stop the read. Existing cases remain unchanged.

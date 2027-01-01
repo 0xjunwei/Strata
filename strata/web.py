@@ -30,7 +30,7 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "memory-map.js": ("memory-map.js", "text/javascript"),
         "capture-check.js": ("capture-check.js", "text/javascript"),
         "activity.js": ("activity.js", "text/javascript"),
-        "bench.css": ("bench.css", "text/css"),
+        "bench.css": ("bench.css", "text/css"), "gpt.js": ("gpt.js", "text/javascript"),
         "choices.js": ("choices.js", "text/javascript"),
         "choices.css": ("choices.css", "text/css"),
         "workspace.js": ("workspace.js", "text/javascript"),
@@ -79,7 +79,7 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "style.css": ("style.css", "text/css")}
 HOME = {"strata.svg": VIEW["strata.svg"],
         "": ("manager.html", "text/html"), "manager.js": ("manager.js", "text/javascript"),
-        "library.js": ("library.js", "text/javascript"), "bench.css": VIEW["bench.css"],
+        "gpt.js": VIEW["gpt.js"], "library.js": ("library.js", "text/javascript"), "bench.css": VIEW["bench.css"],
         "workspace.js": VIEW["workspace.js"], "workspace.css": VIEW["workspace.css"],
         "manager.css": ("manager.css", "text/css"), "style.css": VIEW["style.css"]}
 

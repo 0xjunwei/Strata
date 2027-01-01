@@ -273,6 +273,21 @@ def _unix_folders(root):
           and all(r["time"] is None for r in packages[1:]), "Package history clocks")
 
 
+def _gpt(root):
+    from . import sample_ext4, sample_gpt
+    from .images import open_image
+    path = root / "gpt.raw"
+    data = sample_gpt.disk(sample_ext4.image(), 4096)
+    path.write_bytes(data)
+    with open_image(path) as disk:
+        check(disk.gpt["status"] == "Checks passed" and disk.select(1).offset == 24576, "GPT checks")
+    data[-4096-1] ^= 1
+    path.write_bytes(data)
+    with open_image(path) as disk:
+        check(disk.gpt["checks"][3]["status"] == "Mismatch" and disk.gpt["entry_arrays"] == "Different"
+              and any("Backup entry array" in w for w in disk.warnings), "GPT backup mismatch")
+
+
 def _ext4(root):
     from . import disk_check, sample_ext4, unix_artifacts
     path = root / "ext4.raw"
@@ -827,6 +842,7 @@ def run():
         _library_clocks(root)
         _journal_v3(root)
         _unix_folders(root)
+        _gpt(root)
         _ext4(root)
         _apfs(root)
         from . import combined, combined_counts, disk_compare
