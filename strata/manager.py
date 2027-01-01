@@ -303,7 +303,8 @@ class Manager:
 
     def start(self, key, title, directory, volume=None, memory_key=None, memory_files=None, *,
               registry_replay=True, history_mode="wal", command_lines=False, firewall_offset=None,
-              transcript_offset=None, transcript_zone=None, volatility=False, shadow=None, memory_os=None):
+              transcript_offset=None, transcript_zone=None, volatility=False, shadow=None, memory_os=None,
+              hash_disk_range=False):
         if type(command_lines) is not bool:
             raise ValueError("command_lines must be true or false.")
         if type(registry_replay) is not bool:
@@ -319,6 +320,8 @@ class Manager:
                 raise ValueError("Inspect the source again before importing.")
             path, data, parts, stamp, hives, logs, history_files = self.selections[key]
             capture = data["format"] == "Memory capture"
+            if type(hash_disk_range) is not bool or hash_disk_range and (capture or data["format"] == "Folder"):
+                raise ValueError("Range hashing requires a disk image and a boolean option.")
             case.raw_memory.validate(memory_os, capture, firewall_offset)
             if capture and data.get("layout"):
                 if (memory_os or "windows") != data["layout"]["system"]:
@@ -373,7 +376,7 @@ class Manager:
                    "state": "running", "message": "Checking source files"}
             worker = jobs.start_worker(
                 target=self._run, args=(path, output, parts, stamp, volume, title, memory_input),
-                kwargs={"capture": capture, "volatility": volatility, "memory_os": memory_os,
+                kwargs={"hash_disk_range": hash_disk_range, "capture": capture, "volatility": volatility, "memory_os": memory_os,
                         "folder_import": data["format"] == "Folder", "shadow": shadow,
                         "firewall_offset": firewall_offset, "transcript_offset": transcript_offset,
                         "transcript_zone": transcript_zone, "command_lines": command_lines,
@@ -386,7 +389,7 @@ class Manager:
     def _run(self, path, output, parts, stamp, volume, title, memory_input, *,
              registry_replay, hives, logs, history_mode, history_files, command_lines=False,
              capture=False, volatility=False, shadow=None, firewall_offset=None, transcript_offset=None, transcript_zone=None,
-             memory_os=None, folder_import=False):
+             memory_os=None, folder_import=False, hash_disk_range=False):
         def progress(message):
             with self.lock:
                 self.job["message"] = message
@@ -399,6 +402,8 @@ class Manager:
             if history_mode != "main" and history_files and _history_stamp(history_files.keys()) != history_files:
                 raise ValueError("History files changed after inspection. Inspect the evidence again.")
             options = {"registry_replay": registry_replay, "history_mode": history_mode}
+            if hash_disk_range:
+                options["hash_disk_range"] = True
             if folder_import:
                 options["expected_primary"] = parts
             if shadow:
@@ -457,6 +462,7 @@ class Manager:
                               transcript_offset=data.get("transcript_offset"),
                               transcript_zone=data.get("transcript_zone"),
                               command_lines=data.get("command_lines", False),
+                              hash_disk_range=data.get("hash_disk_range", False),
                               registry_replay=data.get("registry_replay", True),
                               history_mode=data.get("history_mode", "wal"))
         if name in ("open", "peer"):

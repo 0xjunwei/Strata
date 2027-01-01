@@ -645,6 +645,84 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(page.evaluate("document.activeElement.id"), "combinedStatus")
                 self.assertEqual(rows.locator('[data-compare-time][aria-pressed="false"]').count(), 2)
 
+    def test_disk_range_comparison(self):
+        from hashlib import sha256
+        from strata import sample_ext4
+        from tests.test_images import mbr, ntfs
+
+        root = self.case_file.parent
+        src, copy, peer = root/"OMIT_disk.dd", root/"OMIT_slice.dd", root/"peer.sqlite"
+        raw = bytes(sample_ext4.image())
+        src.write_bytes(mbr(ntfs(), raw))
+        copy.write_bytes(raw)
+        digest = sha256(raw).hexdigest()
+        case.build(copy, peer, hash_disk_range=True)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(self.base)
+                page.press("#libNew", "Enter")
+                page.press("#typePath", "Enter")
+                page.fill("#sourcePath", str(src))
+                page.press("#inspect", "Enter")
+                choices = page.locator("input[name=volume]")
+                choices.first.wait_for()
+                option = page.get_by_role("checkbox", name="Hash selected disk range")
+                self.assertTrue(page.is_hidden("#rangePanel"))
+                choices.first.press("Space")
+                self.assertFalse(option.is_checked())
+                self.assertIn("NTFS", page.inner_text("#rangeHelp"))
+                option.press("Space")
+                choices.first.press("ArrowDown")
+                self.assertFalse(option.is_checked())
+                option.press("Space")
+                self.assertIn("ext4", page.inner_text("#rangeHelp"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                page.fill("#name", f"Disk range {width}")
+                page.press("#create", "Enter")
+                page.press("#view:visible", "Enter")
+                self.navigate(page, "coverage")
+                page.locator("#provenance summary").press("Enter")
+                source = page.locator("#provenance")
+                self.assertIn(digest, source.inner_text())
+                self.assertTrue(source.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                button = page.get_by_role("button", name="Verify range copy…")
+                button.press("Enter")
+                self.assertIn("69632", page.inner_text("#diskLabel"))
+                self.assertEqual(page.inner_text("#diskExpected"), digest)
+                page.fill("#diskPath", str(copy))
+                page.press("#diskRun", "Enter")
+                page.wait_for_selector("#diskStatus.matched")
+                self.assertTrue(page.locator("#diskCheck").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                self.navigate(page, "combined")
+                if not page.is_visible("#combinedPath"):
+                    page.press("#combinedRecent+.ftChoice", "Enter")
+                    page.keyboard.press("End")
+                    page.keyboard.press("Enter")
+                page.fill("#combinedPath", str(peer))
+                page.press("#combinedAdd", "Enter")
+                page.press("#diskComparison>summary:visible", "Enter")
+                page.press("#diskCompare", "Enter")
+                panel = page.locator("#diskPairs")
+                pair = panel.locator("article")
+                pair.wait_for()
+                self.assertIn("Disk hash · Different", pair.inner_text())
+                self.assertIn("Range hash · Matched", pair.inner_text())
+                self.assertIn("different disk offsets", pair.inner_text())
+                panel.locator("summary").first.press("Enter")
+                self.assertIn(digest, panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#diskCompare"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    self.assertIn(digest.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+
     def test_compare_apfs_selections(self):
         from strata import sample_apfs
 

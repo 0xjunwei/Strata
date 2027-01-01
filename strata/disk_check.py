@@ -16,6 +16,9 @@ from .manager import readonly
 
 CHUNK = 1 << 20
 MAX_MANIFEST = 4 << 20
+_MIN_VOLUME = {"NTFS": 512, "APFS": 4096, "ext4": 2048}
+RAW = ("Raw", "VMDK (flat, inferred)")
+ZIP = ("ZIP (raw)", "ZIP (flat VMDK, inferred)")
 
 
 def inventory(db):
@@ -42,21 +45,73 @@ def saved_hash(item):
 
 def member_hash(image):
     item = image.get("member")
-    if (len(image["parts"]) != 1 or image.get("format") not in ("ZIP (raw)", "ZIP (flat VMDK, inferred)")
+    if (len(image["parts"]) != 1 or image.get("format") not in ZIP
             or not isinstance(item, dict) or type(image.get("disk_size")) is not int
             or item.get("bytes") != image["disk_size"]):
         raise ValueError("This case has no verifiable extracted ZIP member.")
     return saved_hash(item)
 
 
+def volume_details(image):
+    number, offset, size, total = (image.get(k) for k in ("volume", "offset", "size", "disk_size"))
+    if (any(type(n) is not int or not 0 <= n < 2**64 for n in (number, offset, size, total))
+            or not number or not size or offset+size > total):
+        return None
+    fs = image.get("filesystem", "NTFS")
+    if not isinstance(fs, str) or fs not in _MIN_VOLUME or size < _MIN_VOLUME[fs]:
+        return None
+    volume = dict(filesystem=fs, volume=str(number), offset=str(offset), volume_bytes=str(size),
+                  view="Shadow copy" if "shadow" in image else "Imported volume")
+    scheme = image.get("scheme")
+    if fs == "APFS" and isinstance(scheme, str):
+        # Only expose the slot, never arbitrary scheme text from a saved case.
+        match = re.fullmatch(r"(?:Standalone|GPT|MBR|APM|BSD) [1-9][0-9]{0,9} · APFS slot (0|[1-9][0-9]?)", scheme)
+        if match:
+            volume["apfs_slot"] = match[1]
+    return volume
+
+
+def range_hash(image):
+    """Validate the redundant span against the import, returning only exact public fields."""
+    error = "No valid saved hash for the selected disk range."
+    if not image:
+        raise ValueError(error)
+    volume = volume_details(image)
+    item, fmt = image.get("range_hash"), image.get("format")
+    if (not volume or not isinstance(item, dict) or item.get("scope") != "Base disk range"
+            or type(item.get("offset")) is not int or item["offset"] != image["offset"]
+            or item.get("bytes") != image["size"] or fmt not in (*RAW, *ZIP, "E01", "VMDK")
+            or "shadow" in image and volume["filesystem"] != "NTFS"):
+        raise ValueError(error)
+    digest = saved_hash(item)
+    disk = None
+    if fmt in RAW:
+        if len(image["parts"]) != 1 or "member" in image:
+            raise ValueError(error)
+        disk = saved_hash(image["parts"][0])
+    elif fmt in ZIP:
+        disk = member_hash(image)
+    if disk and (disk["bytes"] != str(image["disk_size"]) or
+                 (image["size"] == image["disk_size"] and disk != digest)):
+        raise ValueError(error)
+    basis = {"NTFS": "Base NTFS range before shadow replay", "APFS": "Shared APFS container",
+             "ext4": "Base ext4 range"}[volume["filesystem"]]
+    return dict(offset=volume["offset"], basis=basis, **digest)
+
+
 def _target(db, part):
     """Numbers follow import order. Never construct a path from saved names."""
-    if part != "member" and (type(part) is not int or part < 1):
-        raise ValueError("Choose a physical input number starting at 1 or the extracted ZIP member.")
+    if part not in ("member", "range") and (type(part) is not int or part < 1):
+        raise ValueError("Choose a physical input number starting at 1, the extracted ZIP member or the selected range.")
     image = inventory(db)
     if not image:
         raise ValueError("The case has no disk input inventory.")
     parts = image["parts"]
+    if part == "range":
+        item = range_hash(image)
+        return dict(scope="Selected disk range", input_number=None, physical_inputs=len(parts),
+                    offset=item["offset"], basis=item["basis"],
+                    expected_bytes=item["bytes"], expected_sha256=item["sha256"])
     if part == "member":
         item = member_hash(image)
     elif part > len(parts):
@@ -150,7 +205,9 @@ def verify(path, selected, part, expected=None, *, progress=lambda *args: None, 
         raise ValueError("The case became unavailable during the check.") from None
     return dict(version=__version__, checked_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 **target, observed_bytes=size, observed_sha256=digest, result=result,
-                limits="One input checked against the case. Other inputs and acquisition integrity are unverified.")
+                limits=("Raw range only. A match cannot identify a host, APFS volume or shadow copy."
+                        if part == "range" else
+                        "One input checked against the case. Other inputs and acquisition integrity are unverified."))
 
 
 def export(data, fmt):

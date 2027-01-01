@@ -78,6 +78,8 @@ def main():
                         help="Chromium, Safari or Linux lastlog2 database view. Use validated WAL commits by default (wal), "
                              "also consider a pre-transaction rollback journal view (both), or "
                              "read only the main database (main). Recovery uses private copies.")
+    ingest.add_argument("--hash-disk-range", action="store_true",
+                        help="Also hash the selected base disk range (entire APFS container, before shadow replay)")
     ingest.add_argument("--shadow", help="Import one in-volume shadow store by UUID using libvshadow-python")
     ingest.add_argument("--memory-os", choices=("windows", "linux", "macos"),
                         help="Capture platform for --format memory. Windows (default) maps minidumps and x64 complete or bitmap dumps "
@@ -112,9 +114,10 @@ def main():
     compare.add_argument("--format", choices=("json", "csv"), default="json")
     disk = commands.add_parser("verify-disk", help="Compare one local file with a saved disk input SHA-256")
     disk.add_argument("case", type=Path)
-    disk.add_argument("file", help="Local copy of the selected physical input or extracted ZIP member")
+    disk.add_argument("file", help="Local copy of the physical input, ZIP member or raw disk range")
     pick = disk.add_mutually_exclusive_group(required=True)
     pick.add_argument("--part", type=int, help="Physical input number in import order, starting at 1")
+    pick.add_argument("--range", action="store_true", help="Compare a raw copy of the selected disk range")
     pick.add_argument("--member", action="store_true", help="Compare the extracted disk with its ZIP member hash")
     disk.add_argument("--format", choices=("csv", "json"), default="json")
     recover = commands.add_parser("recover-bin", help="Copy an independently verified Recycle Bin companion")
@@ -214,7 +217,8 @@ def main():
     if args.command == "verify-disk":
         from . import disk_check
         try:
-            result = disk_check.verify(args.case, args.file, "member" if args.member else args.part)
+            target = "range" if args.range else "member" if args.member else args.part
+            result = disk_check.verify(args.case, args.file, target)
             sys.stdout.buffer.write(disk_check.export(result, args.format))
         except KeyboardInterrupt:
             raise SystemExit(130) from None
@@ -313,7 +317,7 @@ def main():
             args.format, args.volume = "auto", None
             args.memory_dir, args.memory_file = None, None
             args.firewall_offset = args.transcript_offset = args.transcript_zone = None
-            args.command_lines = args.volatility = False
+            args.command_lines = args.volatility = args.hash_disk_range = False
             args.memory_os = None
             args.shadow = None
             args.registry_replay = True
@@ -324,6 +328,7 @@ def main():
                                  volume=args.volume, shadow=args.shadow, volatility=args.volatility, memory_dir=args.memory_dir, memory_files=args.memory_file,
                                  memory_os=args.memory_os, firewall_offset=args.firewall_offset, command_lines=args.command_lines,
                                  transcript_offset=args.transcript_offset, transcript_zone=args.transcript_zone,
+                                 hash_disk_range=args.hash_disk_range,
                                  registry_replay=args.registry_replay, history_mode=args.history_mode,
                                  progress=lambda msg: print(msg, flush=True))
             for line in summary.get("folder_notes", ()):

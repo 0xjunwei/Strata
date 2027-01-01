@@ -278,7 +278,7 @@ def _ext4(root):
     path = root / "ext4.raw"
     path.write_bytes(sample_ext4.clock_image())
     output = root / "ext4.sqlite"
-    summary = case.build(path, output)
+    summary = case.build(path, output, hash_disk_range=True)
     check(summary["image"]["serial"] == sample_ext4.UUID_TEXT, "ext4 volume")
     names = investigation.scan([output], "linux-inodes", "11")["records"]
     check(len(names) == 2 and all(r["time"] is None and r["details"]["Time status"] == "Invalid nanoseconds"
@@ -289,6 +289,7 @@ def _ext4(root):
     verified = disk_check.verify(output, path, 1)
     check(verified["result"] == "Matched" and verified["observed_sha256"] == summary["image"]["parts"][0]["sha256"],
           "physical disk input SHA-256")
+    check(disk_check.verify(output, path, "range")["result"] == "Matched", "ext4 range SHA-256")
     with closing(readonly(output)) as db:
         item, = timeline.page(db, {"kind": unix_artifacts.AUTH})["records"]
         check(item["source"] == "/auth.log" and json.loads(item["details"])["Inode"] == 11,
@@ -342,7 +343,7 @@ def _apfs(root):
     attribute = (17, b"com.apple.quarantine\0", pack("<HH", 2, len(value)) + value)
     path.write_bytes(sample_apfs.image(second=True, attributes=[attribute]))
     output = root / "apfs.sqlite"
-    summary = case.build(path, output, volume=1)
+    summary = case.build(path, output, volume=1, hash_disk_range=True)
     check(summary["image"]["serial"] == sample_apfs.UUID_TEXT, "APFS volume")
     with closing(readonly(output)) as db:
         item, = timeline.page(db, {"kind": unix_artifacts.LAUNCH})["records"]
@@ -370,9 +371,9 @@ def _apfs(root):
           and row["details"]["Event identifier"] == event_id, "APFS quarantine attribute and UUID lookup")
     from . import disk_compare
     other = root / "sibling.sqlite"
-    case.build(path, other, volume=2)
+    case.build(path, other, volume=2, hash_disk_range=True)
     pair, = disk_compare.compare([output, other])["comparisons"]
-    check(pair["disk"] == "Matched" and pair["selection"] == "Different APFS volumes",
+    check(pair["disk"] == pair["range_hash"] == "Matched" and pair["selection"] == "Different APFS volumes",
           "matching disk hashes with different APFS selections")
     event = b".fseventsd\x00"+pack("<QIQ", 17, 0x01000001, 16)
     page = pack("<4sII", b"2SLD", 0, 12+len(event))+event

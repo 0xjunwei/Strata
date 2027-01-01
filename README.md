@@ -2093,15 +2093,28 @@ STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the select
 
 **Evidence coverage** records the image format, partition offset, volume size, NTFS serial and SHA-256 of each physical input, including descriptors and segments. Artifact hashes cover their logical streams. These hashes identify the files read. Use independent acquisition verification for original media hashes, EWF checksums and acquisition errors. Hashing an entire disk or a logically large sparse journal can take time. Allow working space for the SQLite indexes and temporary files.
 
+### Hash a selected disk range
+
+When importing a disk image, select a volume and enable **Hash selected disk range** to compare partition bytes across different disk layouts or formats. Changing volumes clears the checkbox. The option defaults to off because it adds a sequential read of the entire selected range. Cancel the import to stop the read. Existing cases remain unchanged.
+
+```sh
+python -m strata ingest disk.E01 disk.sqlite --volume 2 --hash-disk-range
+python -m strata ingest partition.raw partition.sqlite --hash-disk-range
+python -m strata compare-disks disk.sqlite partition.sqlite
+```
+
+**Evidence coverage** shows the SHA-256, starting byte offset and byte count. The range includes every decoded byte from that offset up to the recorded length, including unallocated space and any partition tail. For standalone filesystems it spans the logical disk. For APFS it covers the container partition shared by the volumes. For shadow copy cases it covers the current base NTFS range before shadow replay. STRATA reads through the image decoder for E01, VMDK and ZIP and retains the physical input hashes separately. A range hash cannot authenticate an acquisition or identify an individual shadow copy or APFS volume.
+
 ### Compare saved disk inputs across cases
 
 In **Combined timeline**, add one to seven cases to the current case. Open **Compare disk inputs → Compare saved hashes**. Expand each case letter to check its selected volume, offset in bytes, physical input numbers and SHA-256 values. This read-only comparison uses the saved inventories even when the timeline filters match no rows. It never opens an image or reads notes.
 
 - **Physical inputs** compare each saved SHA-256 and byte count. The report distinguishes a complete ordered match, the same inputs in another order, partial overlap and no overlap. Repeated components count up to the smaller number of occurrences in the two cases. A shared descriptor alone cannot establish that its VMDK extents match.
 - **Disk hash** compares the entire raw input, inferred flat VMDK or uncompressed ZIP member. A raw image can match a disk in a ZIP while the physical input hashes differ. No whole-disk hash is inferred from E01 segments or VMDK descriptors.
-- **Volume** compares the saved selections only when the whole-disk SHA-256 and byte count match. Start with the offset and size. For the same range, STRATA compares the NTFS serial, ext4 UUID or APFS volume UUID and slot. It ignores the import selector when deciding whether the selections agree. Two cases can share a disk hash and container range yet show **Different APFS volumes**.
+- **Range hash** compares SHA-256 and byte count when both cases recorded the selected range. A match can occur at different offsets. Review both offsets in the case details. Missing range hashes stay unavailable.
+- **Volume** compares the saved selections for matching disks at the same offset and size. When only range hashes and byte counts match, **Matching volume metadata** indicates that the saved identifiers agree across those ranges. In both comparisons, STRATA compares the NTFS serial, ext4 UUID or APFS volume UUID and slot. It ignores the import selector when deciding whether the selections agree. Two cases can share a disk hash and container range yet show **Different APFS volumes**.
 - **Different views** distinguishes a Windows shadow copy from the current volume. For two shadow copies, STRATA compares the store IDs and checks the historical sizes and creation times for a matching ID.
-- **Not compared** means there is no matching whole-disk hash and size. **Unresolved** means required selection data is missing or invalid. **Conflicting metadata** flags contradictions such as the same APFS slot with different UUIDs. Check **Evidence coverage** in each case before correlating events.
+- **Not compared** means neither comparison established a hash and size match. **Unresolved** means required selection data is missing or invalid. **Conflicting metadata** flags contradictions such as the same APFS slot with different UUIDs. Check **Evidence coverage** in each case before correlating events.
 - **Unavailable** means the selected cases lack comparable data. Inventories over 4 MiB, inventories over 1,024 physical inputs and malformed component lists are excluded. Check inconsistent byte counts against the original hashes.
 
 ```sh
@@ -2109,7 +2122,7 @@ python -m strata compare-disks first.sqlite second.sqlite --format json
 python -m strata compare-disks first.sqlite second.sqlite third.sqlite --format csv
 ```
 
-Case letters follow selection or argument order. CSV and JSON include the selection result, its basis and any recognized APFS slot. Exports omit titles, paths, serial numbers, UUIDs, shadow store IDs and notes. The CSV separates pair comparisons, case context, individual inputs and whole-disk hashes. Keep a separate record of the case order. A match can reflect copied inputs or different volumes on one disk. It cannot establish host identity or a shared acquisition time. STRATA keeps each observation and finding separate.
+Case letters follow selection or argument order. CSV and JSON include the selection result, its basis and any recognized APFS slot. Exports omit titles, paths, serial numbers, UUIDs, shadow store IDs and notes. The CSV separates pair comparisons, case context, individual inputs, whole-disk hashes and selected ranges. Keep a separate record of the case order. A match can reflect copied inputs or different volumes on one disk. It cannot establish host identity or a shared acquisition time. STRATA keeps each observation and finding separate.
 
 ### Recheck an input after a disk import
 
@@ -2119,7 +2132,10 @@ In the GUI open **Evidence coverage**, expand the disk image and choose **Verify
 python -m strata verify-disk case.sqlite copy.E01 --part 1
 python -m strata verify-disk case.sqlite copy.E02 --part 2 --format csv
 python -m strata verify-disk zip-case.sqlite extracted.raw --member
+python -m strata verify-disk disk.sqlite partition.raw --range
 ```
+
+For **Verify range copy…** or `--range`, supply a separate raw file containing exactly the saved byte range. The first byte of the copy corresponds to the saved disk offset. STRATA reads the copy from byte zero.
 
 Use a regular file on local storage, outside linked directories. In the GUI supply its full path. The check reads one file without mounting, parsing or extracting it. Different byte counts skip hashing. Otherwise a streamed SHA-256 comparison can take time on large files. Cancelled reads and detected input or case changes produce no report. CSV and JSON include the scope, UTC check time, counts and available hashes, and omit filenames and paths. The CLI exits 0 for a match, 3 for a mismatch, 1 on a verification error and 130 on interruption.
 

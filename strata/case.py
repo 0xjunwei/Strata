@@ -1135,16 +1135,26 @@ def _additional_artifacts(db, fs, progress, *, registry_replay=True, history_mod
 
 
 def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=True, history_mode="wal",
-                  command_lines=False, transcript_offset=None, transcript_zone=None, shadow=None):
+                  command_lines=False, transcript_offset=None, transcript_zone=None, shadow=None,
+                  hash_disk_range=False):
     progress("Opening disk image")
     with open_image(path, fmt, progress=progress) as image, ExitStack() as stack:
         volume = image.select(number)
         metadata = image.metadata(volume, progress, hash_stream=progress.digest)
+        from .images import RangeStream
+        if hash_disk_range:
+            # Hash decoded base bytes, before any filesystem or shadow reconstruction.
+            if not (0 <= volume.offset < volume.offset + volume.size <= image.size):
+                raise ValueError("The selected range exceeds the disk.")
+            progress("Hashing selected disk range", force=True)
+            stream = RangeStream(image.stream, volume.offset, volume.size)
+            digest = progress.digest(stream, volume.size, "selected disk range")
+            metadata["range_hash"] = dict(scope="Base disk range", offset=volume.offset,
+                                          bytes=volume.size, sha256=digest)
         if volume.filesystem in ("ext4", "APFS"):
             disk = apfs if volume.filesystem == "APFS" else ext4
             if shadow is not None or command_lines or transcript_offset is not None or transcript_zone is not None:
                 raise ValueError(f"Windows import options cannot be applied to {volume.filesystem}.")
-            from .images import RangeStream
             progress(f"Reading {volume.filesystem} volume {volume.number} at byte {volume.offset:,}")
             metadata["warnings"].append(disk.SCOPE)
             ingest(db, disk.KIND, f"{volume.filesystem} volume {volume.number} · {volume.serial}",
@@ -1167,7 +1177,6 @@ def _ingest_image(db, path, fmt, number, progress, *, zones, registry_replay=Tru
             progress("Reading the USN change journal")
             ingest(db, "USN Journal", r"\$Extend\$UsnJrnl:$J", lambda: nullcontext(fs.usnjrnl.fh),
                    progress=progress)
-        from .images import RangeStream
         try:
             catalog = None if shadow else ntfs_history.shadow_data(
                 RangeStream(image.stream, volume.offset, volume.size), progress.check)
@@ -1217,7 +1226,7 @@ def _publish(staging, output, progress):
 def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda _: None,
           title=None, cancel=None, memory_dir=None, memory_files=None, expected_memory=None, registry_replay=True,
           history_mode="wal", command_lines=False, firewall_offset=None, transcript_offset=None, transcript_zone=None,
-          volatility=False, shadow=None, memory_os=None, expected_primary=None):
+          volatility=False, shadow=None, memory_os=None, expected_primary=None, hash_disk_range=False):
     """Import into a new case. Set the optional threading.Event to cancel before publication."""
     progress = _Progress(progress, cancel)
     progress.check()
@@ -1233,6 +1242,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
     output = Path(output).absolute()
     if _link(root) or not (root.is_file() or root.is_dir()):
         raise ValueError("Supply a regular image file or an extracted evidence directory")
+    if type(hash_disk_range) is not bool or hash_disk_range and (fmt == "memory" or not root.is_file()):
+        raise ValueError("Range hashing requires a disk image and a boolean option.")
     if shadow is not None:
         shadow = ntfs_history.store_id(shadow)
         if not root.is_file() or fmt == "memory" or memory_dir is not None:
@@ -1347,7 +1358,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
                 else:
                     _ingest_image(db, root, fmt, volume, progress, zones=zones, registry_replay=registry_replay,
                                   history_mode=history_mode, command_lines=command_lines,
-                                  transcript_offset=transcript_offset, transcript_zone=transcript_zone, shadow=shadow)
+                                  transcript_offset=transcript_offset, transcript_zone=transcript_zone, shadow=shadow,
+                                  hash_disk_range=hash_disk_range)
                 if memory_dir is not None:
                     _ingest_memory(db, memory_dir, memory_inputs, progress)
             else:
@@ -1384,6 +1396,8 @@ def build(root, output, demo=False, *, fmt="auto", volume=None, progress=lambda 
             sessions.build_index(db, progress.check)
             db.commit()
             result = summary(db)
+            if hash_disk_range and not (result["image"] or {}).get("range_hash"):
+                raise ValueError("Could not validate the selected disk range hash.")
         progress("Saving case")
         if memory_dir is not None:
             _check_memory(memory_dir, memory_inputs)
@@ -1477,6 +1491,12 @@ def summary(db):
     if _has_paths(db):
         image = db.execute("SELECT image FROM provenance").fetchone()
         result["image"] = json.loads(image[0]) if image else None
+        if isinstance(result["image"], dict) and "range_hash" in result["image"]:
+            from . import disk_check
+            try:
+                result["image"]["range_hash"] = disk_check.range_hash(disk_check.inventory(db))
+            except ValueError:
+                result["image"]["range_hash"] = None
         result["path_counts"] = dict(db.execute("SELECT status, count(*) FROM historical GROUP BY status"))
     return result
 

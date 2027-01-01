@@ -31,12 +31,14 @@
     if(!button) return;
     forget();
     const member=button.dataset.diskInput==="member";
-    part=member?"member":Number(button.dataset.diskInput);
-    const image=info.image, item=member?image.member:image.parts[part-1];
+    const range=button.dataset.diskInput==="range";
+    part=range || member?button.dataset.diskInput:Number(button.dataset.diskInput);
+    const image=info.image, item=range?image.range_hash:member?image.member:image.parts[part-1];
     expected=typeof item?.sha256==="string"?item.sha256.toLowerCase():"";
-    $("diskScope").textContent=member?"Extracted ZIP member":"Physical input "+part+" of "+image.parts.length;
-    $("diskLabel").textContent=item?.name || "Name unavailable";
-    $("diskHint").textContent=member?"Choose the already extracted disk file. The ZIP archive is checked separately.":
+    $("diskScope").textContent=range?item.basis:member?"Extracted ZIP member":"Physical input "+part+" of "+image.parts.length;
+    $("diskLabel").textContent=range?"Offset "+item.offset+" bytes · "+item.bytes+" bytes":item?.name || "Name unavailable";
+    $("diskHint").textContent=range?"Choose a raw file containing just these bytes. The copy must start at byte 0.":
+      member?"Choose the already extracted disk file. The ZIP archive is checked separately.":
       "Choose one local copy of this input. STRATA reads the file without opening the disk or following other segments.";
     $("diskExpected").textContent=expected || "Unavailable";
     path.value="";
