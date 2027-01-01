@@ -356,7 +356,7 @@ def lastlog(stream, emit, warn, *, check):
         warn("Lastlog slot limit reached. Higher UID slots omitted.")
 
 
-def _lastlog2_rows(db, warn, check):
+def lastlog2_schema(db):
     """util-linux liblastlog2, one replaceable entry keyed by account name."""
     columns = downloads._columns(db, "Lastlog2")
     required = {"name": "TEXT", "time": "INTEGER", "tty": "TEXT", "remotehost": "TEXT", "service": "TEXT"}
@@ -364,6 +364,11 @@ def _lastlog2_rows(db, warn, check):
               db.execute("PRAGMA main.table_xinfo(Lastlog2)") if isinstance(kind, str)}
     if columns != required.keys() or any(schema.get(k) != (t, int(k == "name")) for k, t in required.items()):
         raise ValueError("Unsupported Lastlog2 schema or ambiguous primary key")
+    db.execute("SELECT rowid FROM main.Lastlog2 LIMIT 0")
+
+
+def _lastlog2_rows(db, warn, check):
+    lastlog2_schema(db)
     # Limit each field before returning it to Python. Keep NULL and empty
     # optional values distinct from invalid storage classes or oversized data.
     text = ", ".join(f"CASE WHEN {col} IS NULL THEN NULL "

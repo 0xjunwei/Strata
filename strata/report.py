@@ -30,6 +30,7 @@ _LIMITS = {
                                   "Separate Audit reports cannot establish duration or command execution.",
     "macOS FSEvents": "Coalesced changes are possible. The recorded flags cannot establish a precise time, "
                       "actor or rename pair. Compare identifiers only within a verified volume history.",
+    "Linux lastlog2": "An editable account entry cannot establish identity or a session. Check account reuse and authentication logs.",
     "macOS Safari history": "Check the selected database view and load flags. A host alone cannot establish a connection or user action.",
     "macOS Safari downloads": "List entries can have separate added and finished clocks. Verify file contents, transfer "
                                "outcome and any subsequent activity independently.",
@@ -72,7 +73,7 @@ _LIMITS = {
 
 
 def source_hash_label(kind):
-    if kind == "macOS Safari history":
+    if kind in ("macOS Safari history", "Linux lastlog2"):
         return "Main database SHA-256"
     if kind in ("Registry services", "Windows computer names", "Windows OS version", "Windows network profiles", "Windows DHCP settings", "Windows shutdown clock", "Windows timezone settings"):
         return "Main hive SHA-256"
@@ -437,7 +438,8 @@ def zone_citation(kind, details):
 def history_citation(kind, details):
     """Project only the reconstruction fields into bounded samples and path exports."""
     safari = kind == "macOS Safari history"
-    if not isinstance(details, dict) or not (safari or kind in ("Browser downloads", "Browser visits")):
+    accounts = kind == "Linux lastlog2"
+    if not isinstance(details, dict) or not (accounts or safari or kind in ("Browser downloads", "Browser visits")):
         return {}
     view = details.get("History view")
     if view not in ("Committed WAL", "Rollback candidate"):
@@ -454,6 +456,18 @@ def history_citation(kind, details):
             if isinstance(value, str) and re.fullmatch(pattern, value):
                 citation[key] = value
     names = ("history.db-wal", "history.db-journal") if safari else ("history-wal", "history-journal")
+    if accounts:
+        names = ("lastlog2.db-wal", "lastlog2.db-journal")
+        reference = details.get("History sidecar reference")
+        locator = details.get("Main History locator")
+        if isinstance(reference, str) and re.fullmatch(r"ext4 inode [0-9]{1,10} · parent inode [0-9]{1,10} · entry \+[0-9]{1,10}", reference):
+            citation["History sidecar reference"] = reference
+        if isinstance(locator, str) and re.fullmatch(r"Lastlog2 · rowid -?[0-9]{1,19}", locator):
+            citation["Main History locator"] = locator
+        changed = details.get("Changed History fields")
+        if (isinstance(changed, list) and 1 <= len(changed) <= 4
+                and all(k in ("Unix seconds", "Terminal", "Remote host", "PAM service") for k in changed)):
+            citation["Changed History fields"] = changed
     if isinstance(sidecar, str) and sidecar.casefold() in names:
         citation["History sidecar"] = sidecar
     frame = details.get("WAL commit frame")
@@ -543,7 +557,7 @@ def _finding(number, entry):
     if record["kind"] == "macOS APFS metadata" and record["action"] == quarantine_attr.ACTION:
         limit = quarantine_attr.CAUTION
     if citation:
-        limit += " Check the main file and sidecar hashes. Verify the locator in the reconstructed History view."
+        limit += " Check the main file and sidecar hashes. Verify the locator in the reconstructed database view."
     caution = f'<p class="limit">{_text(limit)}</p>' if limit else ""
     return f"""<article>
 <div class="label">Finding {number:02d} &nbsp; / &nbsp; {_text(record['kind'])}</div>

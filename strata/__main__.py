@@ -75,7 +75,7 @@ def main():
     ingest.add_argument("--command-lines", action="store_true",
                         help="retain sensitive process command lines from supported EVTX events")
     ingest.add_argument("--history-mode", choices=("wal", "both", "main"), default="wal",
-                        help="Chromium or Safari history view. Use validated WAL commits by default (wal), "
+                        help="Chromium, Safari or Linux lastlog2 database view. Use validated WAL commits by default (wal), "
                              "also consider a pre-transaction rollback journal view (both), or "
                              "read only the main database (main). Recovery uses private copies.")
     ingest.add_argument("--shadow", help="Import one in-volume shadow store by UUID using libvshadow-python")

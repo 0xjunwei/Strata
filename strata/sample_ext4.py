@@ -7,7 +7,7 @@ UUID_TEXT = "00000000-0000-4000-8000-000000000024"
 AUTH = b"2025-01-02T01:01:01Z test sshd[5]: Failed password for Demo from 192.0.2.7 port 22 ssh2\r\n"
 
 
-def image(*, payload=AUTH, name=b"auth.log", directory=None):
+def image(*, payload=AUTH, name=b"auth.log", directory=None, sidecar=None):
     if len(name) > (255 if directory else 8) or len(payload) > BLOCK:
         raise ValueError("Fixture exceeds its directory entry or data block")
     data = bytearray(32 * BLOCK)
@@ -58,7 +58,20 @@ def image(*, payload=AUTH, name=b"auth.log", directory=None):
             inode(12+i, 0o40755, BLOCK, 7+i)
             entries(block, current, [(12+i, component, BLOCK-24, 2)], parent)
             block, current, parent = 7+i, 12+i, current
-        entries(block, current, [(11, name, BLOCK-24, 1)], parent)
+        if sidecar:
+            label, content = sidecar
+            if len(components) > 4 or len(label) > 255 or len(content) > BLOCK:
+                raise ValueError("Oversized sidecar fixture")
+            put(BLOCK*2, "H", (1 << (8 + len(components))) - 1)
+            put(BLOCK*3, "H", (1 << (12 + len(components))) - 1)
+            ino = 12 + len(components)
+            data_block = 7 + len(components)
+            inode(ino, 0o100600, len(content), data_block)
+            data[data_block*BLOCK:data_block*BLOCK+len(content)] = content
+            length = (8+len(name)+3) & ~3
+            entries(block, current, [(11, name, length, 1), (ino, label, BLOCK-24-length, 1)], parent)
+        else:
+            entries(block, current, [(11, name, BLOCK-24, 1)], parent)
     else:
         entries(5, 2, [(11, name, 16, 1), (11, b"linked.log", BLOCK-40, 1)])
     data[BLOCK*6:BLOCK*6+len(payload)] = payload

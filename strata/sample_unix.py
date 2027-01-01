@@ -82,6 +82,22 @@ def tcc(path):
             ("kTCCServiceMicrophone", "/synthetic/OMIT_TOKEN", 1, 0, 4, 0, None, None)])
 
 
+def lastlog2_wal(root):
+    """Use a real SQLite REPLACE, then reuse the former rowid for a different spelling."""
+    database = root / "accounts.sqlite"
+    lastlog2(database)
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.executescript("""
+            BEGIN;
+            INSERT OR REPLACE INTO Lastlog2 VALUES ('Vale',2147483650,'pts/4','192.0.2.62','sshd');
+            INSERT INTO Lastlog2(rowid,Name,Time) VALUES (23,'vale',2147483651);
+            COMMIT;
+        """)
+        return database.read_bytes(), database.with_suffix(".sqlite-wal").read_bytes()
+
+
 def safari(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:

@@ -97,7 +97,7 @@
   .visitPage{grid-column:1}
   #inventory .historySources{padding:14px}
   .historyCounts{display:grid;grid-template-columns:1fr 1fr;gap:9px 14px}
-  .historyCounts div{display:block}
+  .historyCounts div{display:flex;flex-direction:column;gap:1px;justify-content:space-between}
   .historyFacts{display:block}
   .historyFacts dt{margin-top:12px}
   .historyFacts dd{margin-top:2px}

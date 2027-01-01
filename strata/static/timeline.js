@@ -370,7 +370,12 @@ function focusHistory(data){
   $("sourceScopeName").textContent=data.source;
   const source=info.sources.find(s=>s.id===Number(data.source_id));
   const current=source?.history;
-  $("sourceScopeProvider").textContent=historyView(current)+(source?.kind==="macOS Safari history"?
+  const accounts=source?.kind==="Linux lastlog2";
+  $("historyCompare").querySelector("p").textContent=accounts?
+    "Compare exact account names within this database. Row IDs can change or be reused. A matching name cannot establish identity.":
+    "Choose All records to include uncompared rows. Other filters compare parsed fields at the same visit or download ID.";
+  $("sourceScopeProvider").textContent=historyView(current)+(accounts?
+    " · Lastlog2 entries. Exports include account names and remote hosts.":source?.kind==="macOS Safari history"?
     " · Safari visits. Exports include sensitive hosts.":
     " · Visits and downloads from this profile. Exports include sensitive URLs and titles.");
   const recovered=["wal","rollback"].includes(current?.state);
