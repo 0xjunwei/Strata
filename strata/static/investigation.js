@@ -142,8 +142,8 @@ function investigationPanel(cases){
     '<select id="traceMode" data-search="Find a review" data-empty="No matching reviews"></select></div>'+
     '<label><span id="traceLabel"></span><input type="search" id="traceValue" maxlength="4096" spellcheck="false"></label>'+
     '<label id="captureShared" hidden><input type="checkbox"> Shared only</label>'+
-    '<details><summary>UTC range</summary><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
-    '<label>To (UTC)<input id="traceEnd" type="datetime-local" step="1"></label>'+
+    '<details><summary>UTC range</summary><div class="traceBounds"><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
+    '<label>To (UTC)<input id="traceEnd" type="datetime-local" step="1"></label></div>'+
     '<p id="traceRangeHint"></p></details>'+
     '<button id="traceRun" type="submit">Trace evidence</button>'+
     '<button type="button" id="traceStop" hidden>Cancel</button></form>'+

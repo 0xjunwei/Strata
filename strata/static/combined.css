@@ -123,6 +123,8 @@
 #investigation form details {min-width:0;max-width:100%}
 #investigation form details[open]:not([hidden]) {flex-basis:100%;display:grid;gap:6px}
 #investigation form details[open] summary {display:flex}
+#investigation .traceBounds {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));
+  gap:14px 20px;padding-bottom:12px}
 #investigation form details summary {padding:9px 2px}
 #investigation .tracePicker {flex:1 1 250px;min-width:0;position:relative}
 #investigation .tracePicker:has(.ftChoice:read-only:not([hidden]))::after {

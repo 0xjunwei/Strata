@@ -3245,6 +3245,12 @@ class WorkbenchLayout(unittest.TestCase):
                 page.locator("#traceStart").locator("xpath=ancestor::details[1]/summary").press("Enter")
                 self.assertIn("Matching NTFS snapshots stay undated", page.inner_text("#traceRangeHint"))
                 page.fill("#traceStart", "2022-06-18T04:26")
+                start = page.locator("#traceStart").bounding_box()
+                end = page.locator(".traceBounds label").last.bounding_box()
+                if width == 320:
+                    self.assertGreaterEqual(end["y"] - start["y"] - start["height"], 10)
+                else:
+                    self.assertGreaterEqual(end["x"] - start["x"] - start["width"], 10)
                 page.press("#traceRun", "Enter")
                 rows = page.locator("#traceRows .interfaceRow")
                 rows.nth(3).wait_for()
