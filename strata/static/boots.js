@@ -149,7 +149,10 @@
   }
   function journalEntry(row,index){
     return '<div class="journalGrid journalEntry"><div><button data-boot-record="'+index+'">Record R'+row.id+' ›</button><span>'+esc(row.locator)+' · '+num(row.entry_bytes)+' bytes</span>'+
-      (row.sequence!=null?'<div>Sequence <code>'+esc(row.sequence)+'</code></div>':"")+'</div>'+
+      (row.sequence!=null?'<div>Sequence <code>'+esc(row.sequence)+'</code></div>':"")+
+      (row.sequence_id?'<div>Sequence ID <code>'+esc(row.sequence_id)+'</code></div>':"")+
+      (row.sequence_status && !["Recorded","Unavailable"].includes(row.sequence_status)?
+        '<span class="warning">'+esc(row.sequence_status)+' sequence metadata</span>':"")+'</div>'+
       '<div><small>Reception · UTC</small>'+(row.time?journalTime(row.time):'<strong>Undated · '+esc(row.status)+'</strong>')+
       (row.realtime_us!=null?'<code>'+esc(row.realtime_us)+' µs</code>':"")+'</div>'+
       '<div><small>Monotonic time</small>'+(row.monotonic_us!=null?'<code>'+esc(row.monotonic_us)+' µs</code>':"Unavailable")+

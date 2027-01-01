@@ -417,6 +417,7 @@ function journalContext(data){
     ["Missing","Invalid","Repeated"].includes(status)?status+" reception time":"Unresolved reception time";
   return [clock,...coreLabels(data).map(esc),data.Transport && "Transport "+esc(data.Transport),
     data["Sequence number"] && "Sequence "+esc(data["Sequence number"]),
+    data["Sequence status"] && data["Sequence status"]!=="Recorded" && esc(data["Sequence status"])+" sequence metadata",
     data["Compressed fields"]?"Entry clocks only":""].filter(Boolean);
 }
 function apfsEntryContext(data){
@@ -1101,6 +1102,10 @@ function evidenceDetails(container, row, data, caseLabel) {
   if(accountListing(row.kind)){
     special.push(["Local account declaration",["User","Recorded UID","UID","Recorded GID","Primary GID",
                   "Name count","Encoding","Line number","Byte offset","Line bytes","Context"]]);
+  }
+  if(row.kind==="Linux journal export"){
+    special.push(["Export sequence",["Sequence ID","Sequence number","Sequence status","Sequence ID fields",
+                  "Sequence number fields","Sequence ID offset","Sequence number offset"]]);
   }
   if(row.kind==="Linux native journal"){
     special.push(["Entry clocks",["Recorded timestamp","Time basis","Precision","Time status","Monotonic microseconds",

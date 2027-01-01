@@ -42,6 +42,15 @@ test("File handles keep literal labels separate from PID pivots and escape conte
   assert.equal(page.fileHandleContext(row,row.details).length,0);
 });
 
+test("Journal sequence pivots keep integer text exact and omit incomplete addresses", () => {
+  const id="AB".repeat(16), number="18446744073709551615";
+  const d={"Sequence ID":id,"Sequence number":number,"Sequence status":"Recorded"};
+  assert.equal(page.sequenceSearch(d,""),id+":"+number);
+  assert.equal(page.sequenceSearch(d,id+":"+number),id);
+  d["Sequence status"]="Repeated";
+  assert.equal(page.sequenceSearch(d,""),null);
+});
+
 test("File handle pivots use the comparison path, never the process or object offset", () => {
   const path="\\Reports\\Café.txt ";
   const row={path:"reader.exe",details:{PID:0,"Volume-relative path":path,Offset:"0x10"}};
@@ -88,7 +97,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 55);
+  assert.equal(entries.length, 56);
+  assert.deepEqual(find("systemd seqnum"), ["journal-sequences"]);
   assert.deepEqual(find("handles ntfs"), ["windows-handles"]);
   assert.deepEqual(find("auditd user_start"), ["audit-sessions"]);
   assert.deepEqual(find("lsof apfs"), ["macos-descriptors"]);

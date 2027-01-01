@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -120,6 +120,10 @@ PATH_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles)}
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == journal_sequences.MODE:
+        if data["Sequence status"] != "Recorded":
+            return {"Sequence status": data["Sequence status"]}
+        return {k: data[k] for k in ("Sequence ID", "Sequence number")}
     if mode == linux_audit.MODE:
         field = "Audit session" if key is not None else "Record type"
         return {field: data[field]}
@@ -239,8 +243,10 @@ def _match(mode, key, row, data):
             values = {"User": data.get("User"), "Remote host": data.get("Remote host"), "Source": row[10]}
             return {role: value for role, value in values.items() if value == key}
         if kind in (case.unix_artifacts.NATIVE_JOURNAL, case.unix_artifacts.JOURNAL):
-            labels = ("System unit", "Sequence ID", "File ID") if kind == case.unix_artifacts.NATIVE_JOURNAL else ("System unit",)
+            labels = ("System unit", "File ID") if kind == case.unix_artifacts.NATIVE_JOURNAL else ("System unit",)
             matches = {label: key for label in labels if data.get(label) == key}
+            if journal_clock.same_boot(data.get("Sequence ID"), key):
+                matches["Sequence ID"] = data["Sequence ID"]
             if journal_clock.same_boot(data.get("Boot ID"), key):
                 matches["Boot ID"] = data["Boot ID"]
             return matches
@@ -432,6 +438,9 @@ def _record(index, row, data, roles, mode):
     if kind == linux_audit.KIND:
         details.update({k: str(data[k]) for k in ("Compression", "Hash scope", "Decoded bytes", "Decoded SHA-256")
                         if type(data.get(k)) in (int, str)})
+    if kind == case.unix_artifacts.JOURNAL:
+        details.update({k: str(v) for k, v in data.items()
+                        if k in case.unix_artifacts.journal_export.SEQUENCE_FIELDS and type(v) in (str, int)})
     if kind == case.unix_artifacts.NATIVE_JOURNAL:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.native_journal.FIELDS and type(v) in (str, int)})
@@ -576,6 +585,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if value and (len(value) > 255 or not value.isprintable()):
             raise ValueError("Use a WER application, event type, fault module, exception code or report ID.")
         key = observables.windows_key(value)
+    elif mode == journal_sequences.MODE:
+        key = journal_sequences.query(value)
     elif mode == linux_audit.MODE:
         key = linux_audit.query(value)
     elif mode == logon_guids.MODE:
@@ -712,7 +723,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                                 continue
                         row = row[:13]
                     validator = None
-                    if mode in (logon_guids.MODE, linux_audit.MODE):
+                    if mode == journal_sequences.MODE:
+                        data = journal_sequences.project(row, data, key, stats)
+                        if not data:
+                            continue
+                        row = row[:13]
+                    elif mode in (logon_guids.MODE, linux_audit.MODE):
                         reader = linux_audit if mode == linux_audit.MODE else logon_guids
                         data = reader.project(row, data, key, stats)
                         if not data:
@@ -782,7 +798,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     record = _record(index, row, data, roles, mode)
                     if mode == logon_guids.MODE:
                         record.update(details=data, path=data.get("TargetUserName", row[4]))
-                    if mode in (linux_inodes.MODE, mac_nodes.MODE, linux_audit.MODE):
+                    if mode in (linux_inodes.MODE, mac_nodes.MODE, linux_audit.MODE, journal_sequences.MODE):
                         record["details"] = {k: str(v) for k, v in data.items()}
                     elif stats.get("shadow"):
                         record["details"]["Shadow store"] = stats["shadow"]["id"]
@@ -832,6 +848,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                                          WHERE s.kind=? AND e.action IN (?,?) ORDER BY s.id,e.id""",
                                        (inode_owners.MAX_DETAILS, case.MEMORY, case.memory.DESCRIPTOR,
                                         "Memory handle observed")))
+                elif mode == journal_sequences.MODE:
+                    stats.update(unassigned_sequences=0, sequence_conflicts=0)
+                    consume(journal_sequences.rows(db))
                 elif mode == linux_audit.MODE:
                     stats.update(audit_starts=0, audit_ends=0, audit_failed=0, audit_unassigned=0, audit_conflicts=0)
                     consume(linux_audit.rows(db))
@@ -1035,6 +1054,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if mode != quarantine_attr.MODE:
             limits += " " + quarantine.CAUTION
         limits += " Main database only. Check WAL coverage."
+    if mode == journal_sequences.MODE:
+        journal_sequences.annotate(results, cases)
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Filter by sequence ID or reception time.")
+        limits = journal_sequences.CONTEXT
     if mode == linux_audit.MODE:
         limits = linux_audit.LIMITS
     elif any(r["kind"] == case.unix_artifacts.AUDIT for r in results):

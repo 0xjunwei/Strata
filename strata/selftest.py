@@ -410,6 +410,25 @@ def _network_settings(output):
               and "OMIT_TOKEN" not in row["details"], "NetworkList local profile clocks")
 
 
+def _journal_sequences(root):
+    from . import sample_journal
+
+    folder = root / "sequence-check"
+    folder.mkdir()
+    native = sample_journal.build()[0]
+    identity = native[72:88].hex()
+    (folder / "system.journal").write_bytes(native)
+    (folder / "journal.export").write_bytes((
+        f"__SEQNUM_ID={identity.upper()}\n__SEQNUM=001\n_BOOT_ID={sample_journal.BOOT}\n"
+        "__REALTIME_TIMESTAMP=1735689600123456\n__MONOTONIC_TIMESTAMP=1000000\n\n").encode("ascii"))
+    path = folder.with_suffix(".sqlite")
+    case.build(folder, path)
+    rows = investigation.scan([path], "journal-sequences", identity + ":1")["records"]
+    check(len(rows) == 2 and {r["details"]["Sequence number"] for r in rows} == {"001", "1"}
+          and all(r["details"]["Comparison"] == "Readings agree" for r in rows),
+          "Journal sequence comparison across native and export sources")
+
+
 def _audit_sessions(root):
     import gzip
 
@@ -787,6 +806,7 @@ def run():
                   "Prefetch accessed path citation")
         _network_settings(out)
         _profile_events(root)
+        _journal_sequences(root)
         _audit_sessions(root)
         _logon_guids(root)
         from .assistant import Assistant

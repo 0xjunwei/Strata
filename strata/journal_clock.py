@@ -9,7 +9,7 @@ LIMITATION = ("Difference = elapsed reception time minus elapsed monotonic time,
               "readings are compared. Suspend time, clock adjustments or an incomplete file can affect "
               "interpretation. Verify the host and boot independently. Timeline timestamps are unchanged.")
 DIRECTIONS = ("negative", "positive", "equal", "unknown")
-_SIDE = ("id", "boot_id", "locator", "entry_bytes", "status", "realtime_us", "monotonic_us")
+_SIDE = ("id", "boot_id", "sequence_id", "sequence", "sequence_status", "locator", "entry_bytes", "status", "realtime_us", "monotonic_us")
 FIELDS = ("source_id", "source", "sha256", "boot_id", "pairing", "reason", "direction", "delta_seconds",
           "realtime_elapsed_us", "monotonic_elapsed_us",
           *(side + "_" + key if key else side for side in ("previous", "current") for key in ("", *_SIDE)))
@@ -67,7 +67,8 @@ def _origin(fields):
 
 
 def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches, kind, *, source_clock=False):
-    fields = unique_metadata(raw)
+    # Investigation has already decoded this row with duplicate-field rejection.
+    fields = raw if isinstance(raw, dict) else unique_metadata(raw)
     binary = kind == native.KIND
     basis = native.BASIS if binary else journal.BASIS
     if (not fields or fields.get("Time basis") != basis or fields.get("Precision") != "Microseconds"
@@ -97,8 +98,15 @@ def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches, kin
                 or type(compressed) is not int or not 0 <= compressed <= links or length != 64 + width*links
                 or locator != native.locator(number, offset, slot) or not _unsigned(fields.get("Recorded timestamp"))):
             return None
+        sequence_id = identity[1]
+        sequence_status = "Recorded" if valid_boot(sequence_id) and int(sequence) else "Invalid"
     elif locator != f"Entry {number} · byte offset {offset}":
         return None
+    else:
+        sequence_status = journal.sequence_status(fields)
+        if sequence_status == "Inconsistent" or fields.get("Sequence status", "Unavailable") != sequence_status:
+            return None
+        sequence_id, sequence = fields.get("Sequence ID"), fields.get("Sequence number")
     boot = fields.get("Boot ID")
     mono = fields.get("Monotonic microseconds")
     wall = fields.get("Recorded timestamp")
@@ -134,7 +142,8 @@ def _entry(key, sid, stamp, raw, source, sha, locator, size, action_matches, kin
             return None
     return dict(id=key, source_id=sid, source=source, sha256=sha, boot_id=boot, locator=locator, number=number,
                 offset=offset, entry_bytes=length, status=status, time=stamp, realtime_us=wall, monotonic_us=mono,
-                reception_fields=count, sequence=sequence, identity=identity, **origin)
+                reception_fields=count, sequence=sequence, sequence_id=sequence_id,
+                sequence_status=sequence_status, identity=identity, **origin)
 
 
 def linux_rows(db, kinds=None):
@@ -226,10 +235,18 @@ def source_comparisons(db, columns, notices, max_rows, max_bytes):
 
 def _successive(previous, item):
     end = previous["offset"] + previous["entry_bytes"]
-    if previous["sequence"] is None:
-        return end == item["offset"]
+    if previous["identity"] is None:
+        if end != item["offset"]:
+            return False
+        # Legacy exports have no addressing fields. If present, require compatible order.
+        if previous["sequence_status"] == item["sequence_status"] == "Unavailable":
+            return True
+        return (previous["sequence_status"] == item["sequence_status"] == "Recorded"
+                and previous["sequence_id"].lower() == item["sequence_id"].lower()
+                and int(previous["sequence"]) < int(item["sequence"]))
     # DATA, FIELD and other objects can intervene between two native entries.
-    return (previous["identity"] == item["identity"] and end <= item["offset"]
+    return (previous["sequence_status"] == item["sequence_status"] == "Recorded"
+            and previous["identity"] == item["identity"] and end <= item["offset"]
             and 0 < int(previous["sequence"]) < int(item["sequence"]))
 
 
