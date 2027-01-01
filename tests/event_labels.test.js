@@ -18,6 +18,15 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("Download comparison retains exact byte counts and separates snapshots", () => {
+  const download = {"Received bytes":"9223372036854775807","Size comparison":"Received size differs"};
+  assert.deepEqual(Array.from(page.downloadHashValues(download,{path:"copy.exe"})),
+    ["copy.exe","Unknown","9223372036854775807","Received size differs"]);
+  const stream = {"File size":"0","Download rows":2};
+  assert.deepEqual(Array.from(page.downloadHashValues(stream,{kind:"MFT",historical_path:"\\Tools\\a.exe"})),
+    ["\\Tools\\a.exe","NTFS snapshot","0","2 downloads"]);
+});
+
 test("Review discovery searches only grouped catalog metadata and retains filter hints", () => {
   const choices = {window: {}};
   runInNewContext(readFileSync(join(__dirname, "../strata/static/choices.js"), "utf8"), choices);
@@ -27,7 +36,9 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 48);
+  assert.equal(entries.length, 49);
+  assert.deepEqual(find("chromium ntfs"), ["download-hashes"]);
+  assert.equal(entries.find(r => /^c/i.test(r.label)).id, "hostnames");
   assert.deepEqual(find("quarantine uuid"), ["macos-quarantine"]);
   assert.equal(new Set(find("")).size, entries.length);
   assert.equal(entries[0].id, "filename");

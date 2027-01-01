@@ -278,7 +278,8 @@ function reviewSource(row){
   return '<details class="reviewSource"><summary>Source and verification</summary>'+reviewFields(row)+'</details>';
 }
 function reviewFields(row){
-  const label=row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
+  const label=row.kind==="MFT"?"MFT source SHA-256":row.kind==="Browser downloads"?"Main database SHA-256":
+    row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
     ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":
     row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
   const fields={...row.event,...(row.kind==="Registry services"?row.service:{})};

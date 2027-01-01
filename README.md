@@ -1207,6 +1207,20 @@ The candidate must pass [SQLite quick_check](https://sqlite.org/pragma.html#prag
 
 **Privacy.** URLs are displayed as text. History, timeline exports and reports can contain access tokens, search terms and private page titles. The default AI projection hides visit sites, titles and URLs even with file paths enabled. Including raw details discloses them. Inspect the exact selection before sharing.
 
+## Compare Chromium download bytes with NTFS snapshots
+
+In **Combined timeline**, add the cases to compare. Open **Investigation**, choose **Chromium downloads · NTFS hashes** and run **Compare hashes**. Expand a row to see the complete digest and source citation. Choose **Compare only this SHA-256** to isolate every selected record with that digest. The shortened text in the table is for display only.
+
+```sh
+python -m strata trace ./history.sqlite ./disk.sqlite --mode download-hashes --format json
+```
+
+- Leave the hash blank or pass a full 64-digit hexadecimal digest with `--value`. **Matches by case** shows usable download hashes and indexed NTFS hashes before filtering. Older cases may lack these fields. The review reads saved indexes only and never opens a recorded path or URL.
+- UTC bounds select browser start times. Clear them to include undated downloads. Matching NTFS snapshots stay undated, including when a UTC range is selected. Repeated rows can represent copies or multiple names for one file.
+- Check the reported state, received bytes, and expected total separately. A negative count or nonpositive total leaves that comparison unknown. A browser hash may cover partial data. The review compares the received count with the size of the matching allocated NTFS unnamed stream. Conflicting stream sizes are flagged together. Only selected streams are hashed during indexing, so an absent match cannot establish absence on disk.
+- Use the original case record, History row ID or MFT byte offset to verify each observation. The database, recovery sidecar, reconstructed view and MFT source hashes describe different inputs from the content hashes. Equal hashes and sizes alone cannot establish completion, a transfer between machines, file identity or execution.
+- The review exports CSV and JSON with full digests, available raw download clocks, recorded paths and citations. URL columns are excluded. Paths and identifiers may still be sensitive.
+
 ## Check the origin of a downloaded file
 
 In a fresh demo choose **Evidence coverage → Zone.Identifier → Review in timeline**. Open `Travel.pdf` and select **Compare browser downloads**. The stream's `HostUrl` agrees with the recorded URL, and its `ReferrerUrl` agrees with the browser tab. The MFT snapshot places the file at `\Travel.pdf` while the browser recorded `C:\Documents\Travel.pdf`. Check the NTFS reference, other names and journal activity before explaining that difference. Open the candidate and choose **Compare zone streams** to check the reverse direction.

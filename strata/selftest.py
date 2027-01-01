@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import sqlite3
 import sys
 from contextlib import closing
 from hashlib import sha256
@@ -19,6 +20,22 @@ from .web import HOME, STATIC, VIEW
 def check(ok, message):
     if not ok:
         raise RuntimeError("STRATA self-test failed: " + message)
+
+
+def _download_review(root):
+    profile = root / "download-profile"
+    profile.mkdir()
+    digest = sha256(b"partial").digest()
+    with closing(sqlite3.connect(profile / "History")) as db, db:
+        db.execute("CREATE TABLE downloads(id INTEGER PRIMARY KEY,full_path,start_time,hash,state,received_bytes,total_bytes)")
+        db.execute("INSERT INTO downloads VALUES(1,'partial.zip',0,?,4,7,21)", (digest,))
+    dest = root / "download-review.sqlite"
+    case.build(profile, dest)
+    row, = investigation.scan([dest], "download-hashes", digest.hex())["records"]
+    check(row["time"] is None and row["details"]["Start time (raw)"] == "0"
+          and row["details"]["Download state"] == "Interrupted"
+          and row["details"]["Received versus total"] == "Below"
+          and row["details"]["Size comparison"] == "No indexed match", "Chromium partial download hash")
 
 
 def _monthly_task(root):
@@ -727,6 +744,7 @@ def run():
         check(history[case.BROWSER]["state"] == "wal" and history[case.BROWSER]["comparison"]["changed"] == 1
               and history[case.VISITS]["comparison"]["added"] == 1
               and history[case.VISITS]["comparison"]["unchanged"] == 2, "committed History WAL comparison")
+        _download_review(root)
         capture = root / "fixture.vmem"
         capture.write_bytes(b"\x00\n2026-03-12 15:27:04 ALLOW TCP 192.0.2.7 198.51.100.5 52134 443 "
                             b"0 - 0 0 0 - - - SEND 614\r\n")

@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 from .readers import utc
 
 
+HASH_SCOPE = "Browser-reported hash of complete or partial download data."
 STATES = {0: "In progress", 1: "Complete", 2: "Cancelled", 4: "Interrupted"}
 TEXT = {
     "guid": "GUID", "url": "URL", "referrer": "Referrer", "site_url": "Site URL", "tab_url": "Tab URL",
@@ -146,7 +147,7 @@ def _record(row, legacy, chain, warn):
     digest = row.get("hash")
     if isinstance(digest, bytes) and len(digest) == 32:
         meta["Browser SHA-256"] = digest.hex()
-        meta["Hash scope"] = "Browser-reported hash of complete or partial download data."
+        meta["Hash scope"] = HASH_SCOPE
     elif digest not in (None, b"", ""):
         warn(f"{locator}: expected a 32-byte browser hash")
 

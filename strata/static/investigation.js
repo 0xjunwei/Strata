@@ -50,6 +50,14 @@ function captureInventory(report){
   }).join("");
 }
 
+function downloadHashValues(d,r){
+  if(r.kind==="MFT"){
+    const count=d["Download rows"];
+    return [r.historical_path,"NTFS snapshot",d["File size"],count===1?"1 download":count+" downloads"];
+  }
+  return [r.path,d["Download state"] || "Unknown",d["Received bytes"] ?? "Unknown",d["Size comparison"]];
+}
+
 // Keep review discovery independent of the cases and the evidence filter.
 function investigationReviews(){
   return [
@@ -118,6 +126,9 @@ function investigationReviews(){
       ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
       ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
       ["memory","Memory · all observations","PID (optional)","pid"]
+    ]],
+    ["Browser and disk",[
+      ["download-hashes","Chromium downloads · NTFS hashes","Download SHA-256 (optional) · UTC filters download starts","browser bytes disk"]
     ]]
   ];
 }
@@ -131,9 +142,9 @@ function investigationPanel(cases){
     '<select id="traceMode" data-search="Find a review" data-empty="No matching reviews"></select></div>'+
     '<label><span id="traceLabel"></span><input type="search" id="traceValue" maxlength="4096" spellcheck="false"></label>'+
     '<label id="captureShared" hidden><input type="checkbox"> Shared only</label>'+
-    '<details><summary>UTC range</summary><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
-    '<label>To (UTC)<input id="traceEnd" type="datetime-local" step="1"></label>'+
-    '<p>Bounds include both whole seconds and exclude undated observations.</p></details>'+
+    '<details><summary>UTC range</summary><div class="traceBounds"><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
+    '<label>To (UTC)<input id="traceEnd" type="datetime-local" step="1"></label></div>'+
+    '<p id="traceRangeHint"></p></details>'+
     '<button id="traceRun" type="submit">Trace evidence</button>'+
     '<button type="button" id="traceStop" hidden>Cancel</button></form>'+
     '<p role="status" tabindex="-1" id="traceStatus"></p>'+
@@ -191,6 +202,8 @@ function investigationPanel(cases){
     wer:{action:"Compare reports",title:"Windows error reports",dated:true,style:"crashLine werLine",
       labels:["Application","Report type","Event (UTC)","Fault module"],
       values:(d,r)=>[d.Application,d.EventType,r.time?r.time.slice(0,10):"Undated",d["Fault Module Name"]||"—"]},
+    "download-hashes":{action:"Compare hashes",title:"Download hashes",dated:true,style:"crashLine hashLine",
+      labels:["Recorded path","State or source","Bytes","Comparison"],values:downloadHashValues},
     "macos-quarantine":{action:"Compare UUIDs",title:"Quarantine UUIDs",dated:true,style:"crashLine quarantineLine",
       labels:["File or agent","Record","Time (UTC)","Event UUID"],
       values:(d,r)=>[r.path,r.kind==="macOS quarantine"?"Launch Services":"APFS attribute",
@@ -227,8 +240,11 @@ function investigationPanel(cases){
     value.required=mode.value.endsWith("-owner") || !/^(wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
-    if(inventory) value.required=false;
+    if(inventory || mode.value==="download-hashes") value.required=false;
     $("traceStart").closest("details").hidden=inventory;
+    $("traceRangeHint").textContent=mode.value==="download-hashes"?
+      "Bounds include both whole seconds. Only dated download starts qualify. Matching NTFS snapshots stay undated.":
+      "Bounds include both whole seconds and exclude undated observations.";
     $("traceStart").disabled=$("traceEnd").disabled=inventory;
     run.textContent=view?.action || (inventory?"Build inventory":"Trace evidence");
     $("traceLabel").textContent=mode.selectedOptions[0].dataset.hint;
@@ -263,6 +279,8 @@ function investigationPanel(cases){
           tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
         '<p>'+num(c.direct)+countLabel+
         (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>')+
+      (c.download_rows!=null?'<p>Before filters · '+num(c.download_hashes)+' of '+num(c.download_rows)+
+        ' downloads with a usable hash · '+num(c.snapshot_hashes)+' hashed NTFS rows</p>':"")+
       (c.uid_roles?'<ul class="uidRoles">'+Object.entries(c.uid_roles).map(([role,n])=>
         '<li>'+esc(role)+' <strong>'+num(n)+'</strong></li>').join("")+'</ul>'+
         (c.listed_names>1?'<p class="warning">'+num(c.listed_names)+' listed names for this UID. Check each source.</p>':""):"")+
@@ -347,6 +365,16 @@ function investigationPanel(cases){
         if(variants>1) notes[1]="Same ID · "+variants+" hashes";
         if(d["Exception Code"]) notes[3]="Code "+d["Exception Code"];
       }
+      const hashes=result.mode==="download-hashes";
+      if(hashes){
+        const disk=r.kind==="MFT", hash=d["File SHA-256"] || d["Browser SHA-256"];
+        notes[0]="SHA-256 "+hash.slice(0,12)+"…"+hash.slice(-6);
+        notes[1]=disk?"Undated":d["Start time (UTC)"]?.slice(0,10) || "Undated";
+        const relation=d["Received versus total"];
+        notes[2]=disk?"Stream":relation==="Below" || relation==="Above"?relation+" total · "+d["Total bytes"]:"Received";
+        notes[3]=disk?(d["Rows with size conflicts"]?tally(d["Rows with size conflicts"],"size conflict"):""):
+          d["Download time status"] || (d["NTFS stream bytes"]!=null?"NTFS · "+d["NTFS stream bytes"]+" bytes":"");
+      }
       const quarantine=result.mode==="macos-quarantine";
       if(quarantine) notes[1]=d["Quarantine rowid"]?"Row "+d["Quarantine rowid"]:"Inode "+d.Inode;
       if(crash || wer) notes[2]=r.time?r.time.slice(11,-1):d["Time basis"];
@@ -370,9 +398,15 @@ function investigationPanel(cases){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
+      const review=hashes && (["Above","Below"].includes(d["Received versus total"]) || d["Download time status"] || d["Size comparison"]==="Received size differs" ||
+        d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
+        core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
       const extra=crash || wer || quarantine?{"Time (UTC)":r.time || "Undated"}:{};
+      if(hashes){
+        extra["Recorded path"]=r.historical_path || r.path;
+        if(r.reference) extra["NTFS reference"]=r.reference;
+      }
       if(core){
         extra["Reception UTC"]=r.time || "Undated";
         for(const key of ["Crash UTC","Crash clock","Clock review","COREDUMP_TIMESTAMP","Boot ID"])
@@ -383,7 +417,9 @@ function investigationPanel(cases){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const compare=quarantine && !result.value?
+      const compare=hashes && !result.value?
+        '<button type="button" class="hashCompare">Compare only this SHA-256</button>':
+        quarantine && !result.value?
         '<button type="button" class="uuidCompare">Compare this event UUID</button>':
         wer && d.ReportIdentifier && !r.matches.ReportIdentifier?
         '<button type="button" class="werCompare">Compare this report ID</button>':
@@ -488,11 +524,12 @@ function investigationPanel(cases){
     const slice=records.slice(n,end);
     $("traceRows").innerHTML=groups?inventoryPage(slice):
       result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
-    if(["wer","linux-coredumps","macos-quarantine"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
-      const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare");
+    if(["wer","linux-coredumps","macos-quarantine","download-hashes"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+      const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare");
       if(button) button.onclick=()=>{
         const field={"wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
-        value.value=slice[i].details[field[result.mode]];
+        const details=slice[i].details;
+        value.value=result.mode==="download-hashes"?details["File SHA-256"] || details["Browser SHA-256"]:details[field[result.mode]];
         value.focus();
         value.form.requestSubmit();
       };

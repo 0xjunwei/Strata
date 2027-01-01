@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, case, combined, core_report, defender, directory, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
+from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
 from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_cron, mac_crashes, mac_interfaces, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer
 
@@ -414,6 +414,8 @@ def _record(index, row, data, roles, mode):
     if kind == case.unix_artifacts.FSEVENTS:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.fsevents.FIELDS and type(v) in (str, int)})
+    if mode == "sha256" and kind in (case.BROWSER, "MFT"):
+        details.update(download_review.fields(kind, data))
     if kind == quarantine.KIND:
         details.update({k: data[k] for k in quarantine.FIELDS if isinstance(data.get(k), str)})
     if kind == case.apfs.KIND and action == quarantine_attr.ACTION:
@@ -548,6 +550,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if value and (len(value) > 255 or not value.isprintable()):
             raise ValueError("Use a WER application, event type, fault module, exception code or report ID.")
         key = observables.windows_key(value)
+    elif mode == download_review.MODE:
+        key = download_review.query(value)
     elif mode == quarantine_attr.MODE:
         key = quarantine_attr.identifier(value)
         if value and not key:
@@ -638,6 +642,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 if provenance and (image := review.unique_metadata(provenance[0])):
                     stats["shadow"] = image.get("shadow")
             cases.append(stats)
+            if mode == download_review.MODE:
+                continue
 
             owner_inodes, owner_paths = set(), set()
 
@@ -806,6 +812,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                 if stopped():
                     raise jobs.Cancelled from None
                 raise
+    if mode == download_review.MODE:
+        results = download_review.compare(paths, cases, key, first, last, progress, stopped, _record, LIMIT, MAX_BYTES)
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Filter by hash or start time.")
     if stopped():
         raise jobs.Cancelled
     if stamps != combined._stamps(paths):
@@ -872,6 +882,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
         limits = wer.CONTEXT + " Counts compare only the filtered rows. UTC bounds exclude undated reports."
+    if mode == download_review.MODE:
+        limits = download_review.CONTEXT
     if mode == quarantine_attr.MODE:
         limits = ("Only complete nonzero event UUIDs are compared, ignoring letter case. "
                   "UTC bounds exclude undated observations. " + quarantine_attr.CAUTION)
