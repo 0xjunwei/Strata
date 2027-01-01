@@ -156,6 +156,121 @@ class FileMappings(unittest.TestCase):
             with self.assertRaises(ValueError):
                 capture_check.verify(db, src, mapping="1")
 
+    def test_entry_word_width_offsets_and_excluded_values(self):
+        for machine in (3, 40, 62, 183):
+            wide = machine in (62, 183)
+            word = 8 if wide else 4
+            build = sample_tasks.elf if wide else sample_tasks.elf32
+            address = (BASE if wide else 0xfffff000) + 7
+            data = struct.pack("<" + ("Q" if wide else "I") * 8, 25, 1234, 9, address, 31, 5678, 0, 0)
+            raw = build(machine, notes=note(kind=6, data=data))
+
+            class Restricted(BytesIO):
+                def read(self, n=-1):
+                    if self.tell() >= 276 and (n != word or self.tell()-276 not in
+                                              (0, 2*word, 3*word, 4*word, 6*word)):
+                        raise AssertionError((self.tell(), n))
+                    return super().read(n)
+
+            with self.subTest(machine=machine):
+                layout = memory_layout.inspect(BytesIO(raw))
+                entry = elf_mapping.program_entry(Restricted(raw), layout, lambda: None)
+                self.assertEqual(entry["address"], hex(address))
+                self.assertEqual((entry["pair_index"], entry["pairs"]), (1, 4))
+                self.assertEqual(entry["tag_offset"], str(276 + 2*word))
+                self.assertEqual(entry["address_offset"], str(276 + 3*word))
+                self.assertEqual(entry["terminator_offset"], str(276 + 6*word))
+                self.assertEqual(entry["note_index_sha256"], layout.summary()["PT_NOTE index SHA-256"])
+                self.assertEqual(entry["address_bits"], 8 * word)
+
+    def test_auxiliary_vector_requires_unique_and_complete_entry(self):
+        entry = struct.pack("<QQ", 9, BASE + 7)
+        end = bytes(16)
+        valid = sample_tasks.entry_note()
+        for notes, reason in (
+                (note(owner=b"LINUX\0", kind=6, data=entry+end), "No auxiliary vector"),
+                (valid + valid, "Multiple auxiliary vectors"),
+                (valid + b"?", "Incomplete note header"),
+                (note(kind=6, data=entry*2 + end), "Multiple AT_ENTRY pairs"),
+                (note(kind=6, data=end), "No AT_ENTRY pair"),
+                (note(kind=6, data=entry + end + entry), "Data after AT_NULL"),
+                (note(kind=6, data=entry + end[:-1]), "Partial auxiliary pair"),
+                (note(kind=6, data=entry), "Missing AT_NULL"),
+                (note(kind=6, data=entry + end*128), "Auxiliary vector limit exceeded")):
+            with self.subTest(reason=reason):
+                src, db = self.build(sample_tasks.mapping_note()+notes)
+                with patch.object(elf_mapping, "review", side_effect=AssertionError):
+                    report = capture_check.verify(db, src, mapping="entry")
+                self.assertEqual(report["elf_entry"]["status"], reason)
+                self.assertNotIn("address", report["elf_entry"])
+                self.assertEqual(report["elf_mapping"], {"status": "No resolved entry address", "basis": "NT_AUXV"})
+                self.assertNotIn(b"OMIT_", capture_check.export(report, "csv"))
+        stream = BytesIO(sample_tasks.elf(notes=valid))
+        with self.assertRaises(jobs.Cancelled):
+            elf_mapping.program_entry(stream, memory_layout.inspect(stream),
+                                      lambda: (_ for _ in ()).throw(jobs.Cancelled()))
+
+    def test_entry_coverage_independent_of_file_and_load(self):
+        for addr, coverage in ((0, "Outside declared ranges"), (0x400000, "Unbacked"),
+                               (BASE, "File-backed"), (BASE + 4095, "Unbacked")):
+            aux = note(kind=6, data=struct.pack("<QQQQ", 9, addr, 0, 0))
+            for extra, reason in ((b"", "No matching note"), (sample_tasks.mapping_note()*2, "Multiple matching notes"),
+                                  (note(kind=elf_mapping.NT_FILE), "Incomplete mapping header")):
+                src, db = self.build(aux + extra)
+                report = capture_check.verify(db, src, mapping="entry")
+                self.assertEqual(report["elf_entry"]["address"], hex(addr))
+                m = report["elf_mapping"]
+                self.assertEqual((m["basis"], m["address"], m["mapping"]), ("NT_AUXV", hex(addr), coverage))
+                self.assertEqual(m.get("capture_offset"), "4096" if addr == BASE else None)
+                self.assertEqual(m["status"], reason)
+                self.assertEqual("review" in m, addr == 0x400000)
+                self.assertNotIn("mapped_file_offset", m)
+
+    def test_entry_opt_in_and_verification_gates(self):
+        src, db = self.build(sample_tasks.entry_note() + sample_tasks.mapping_note())
+        with patch.object(elf_mapping, "program_entry", side_effect=AssertionError):
+            for request in ({}, {"mapping": "1"}, {"review_signal": True, "mapping": "fault"}):
+                self.assertNotIn("elf_entry", capture_check.verify(db, src, **request))
+            raw = src.read_bytes()
+            src.write_bytes(raw[:-1] + b"!")
+            mismatch = capture_check.verify(db, src, mapping="entry")
+            src.write_bytes(raw)
+            with patch.object(capture_check, "_same_map", return_value=False):
+                bad_map = capture_check.verify(db, src, mapping="entry")
+            for report in (mismatch, bad_map):
+                for key in ("elf_entry", "elf_mapping"):
+                    self.assertEqual(report[key], {"status": "Withheld"})
+            with closing(sqlite3.connect(db)) as conn, conn:
+                legacy(conn)
+            with self.assertRaises(ValueError):
+                capture_check.verify(db, src, mapping="entry")
+
+    def test_entry_cli_with_separate_signal_thread_and_range(self):
+        src, db = self.build(sample_tasks.entry_note() + sample_tasks.mapping_note()
+                             + sample_tasks.signal_note() + sample_tasks.thread_note())
+        before = src.read_bytes(), db.read_bytes()
+        for fmt in ("csv", "json"):
+            blob = subprocess.check_output([sys.executable, "-m", "strata", "verify-memory", db, src,
+                                            "--elf-mapping", "entry", "--elf-signal", "--elf-threads",
+                                            "--address", hex(BASE), "--length", "3", "--format", fmt],
+                                           stderr=subprocess.DEVNULL, timeout=60)
+            self.assertNotIn(b"OMIT_", blob)
+            if fmt == "json":
+                report = json.loads(blob)
+                self.assertEqual(report["elf_signal"]["si_addr"], hex(BASE+3))
+                self.assertEqual(report["elf_entry"]["address"], hex(BASE+7))
+                self.assertEqual(report["elf_mapping"]["basis"], "NT_AUXV")
+                self.assertEqual(report["case_sha256"], sha256(before[0]).hexdigest())
+            else:
+                thread, part = csv.DictReader(StringIO(blob.decode("utf-8-sig")))
+                self.assertEqual((thread["record_type"], part["record_type"]), ("Thread note", "Range part"))
+                for row in (thread, part):
+                    self.assertEqual(row["elf_entry_address_offset"], "300")
+                    self.assertEqual(row["elf_mapping_capture_offset"], "4103")
+                    self.assertEqual(row["elf_mapping_mapped_file_offset"], "8199")
+                    self.assertEqual(row["elf_signal_file_offset"], "4099")
+        self.assertEqual((src.read_bytes(), db.read_bytes()), before)
+
     def test_independent_cli_exports_preserve_the_capture_and_case(self):
         src, db = self.build(sample_tasks.signal_note() + sample_tasks.thread_note() + sample_tasks.mapping_note())
         raw, before = src.read_bytes(), db.read_bytes()

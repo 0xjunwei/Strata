@@ -518,13 +518,17 @@ def _task_exports(root):
           "ELF32 ARM address provenance and final virtual byte")
     source = root / "linux.core"
     source.write_bytes(sample_tasks.elf(notes=sample_tasks.signal_note() + sample_tasks.thread_note()
-                                        + sample_tasks.mapping_note()))
+                                        + sample_tasks.mapping_note() + sample_tasks.entry_note()))
     dest = root / "elf.sqlite"
     case.build(source, dest, fmt="memory", memory_os="linux")
     hit, = investigation.scan([dest], "memory-banner")["records"]
     with closing(readonly(dest)) as db:
         byte = case.memory_layout.lookup(db, address="0xffff800000001003")["lookup"]
     check(hit["details"]["File offset"] == byte["file_offset"] == "4099", "ELF64 virtual mapping")
+    entry = capture_check.verify(dest, source, mapping="entry")
+    check(entry["elf_entry"]["address"] == "0xffff800000001007" and "OMIT_" not in str(entry)
+          and entry["elf_mapping"]["mapped_file_offset"] == "8199"
+          and entry["elf_mapping"]["capture_offset"] == "4103", "Linux AT_ENTRY and independent offsets")
     verified = capture_check.verify(dest, source, review_signal=True, review_threads=True, mapping="fault")
     mapping = verified["elf_mapping"]
     check(mapping["mapped_file_offset"] == "8195" and mapping["capture_offset"] == "4099"

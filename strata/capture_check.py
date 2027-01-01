@@ -28,7 +28,7 @@ def validate_mapping(value, signal):
     if value == "fault":
         if not signal:
             raise ValueError("Fault lookup requires Linux signal review.")
-    else:
+    elif value != "entry":
         memory_layout._number(value)
 
 
@@ -211,13 +211,16 @@ def _compare(data, value, progress, check, ranges, reviews, mapping, region):
             reviews["elf_signal"] = elf_signal.review(stream, fresh, check)
         if mapping is not None:
             progress(1, "Checking ELF file mappings", 100)
-            fault = mapping == "fault"
-            raw = reviews["elf_signal"].get("si_addr") if fault else mapping
+            raw, basis = mapping, "Analyst"
+            if mapping == "fault":
+                raw, basis = reviews["elf_signal"].get("si_addr"), "NT_SIGINFO"
+            elif mapping == "entry":
+                reviews["elf_entry"] = elf_mapping.program_entry(stream, fresh, check)
+                raw, basis = reviews["elf_entry"].get("address"), "NT_AUXV"
             if raw is None:
-                reviews["elf_mapping"] = dict(status="No resolved fault address", basis="NT_SIGINFO")
+                reviews["elf_mapping"] = dict(status=f"No resolved {mapping} address", basis=basis)
             else:
-                reviews["elf_mapping"] = elf_mapping.review(
-                    stream, fresh, check, memory_layout._number(raw), "NT_SIGINFO" if fault else "Analyst")
+                reviews["elf_mapping"] = elf_mapping.review(stream, fresh, check, memory_layout._number(raw), basis)
         if "elf_threads" in reviews:
             progress(1, "Checking ELF thread notes", 100)
             reviews["elf_threads"] = elf_threads.review(stream, fresh, check, reviews.get("elf_signal"))
@@ -281,7 +284,8 @@ def verify(path, capture, selection=None, review_signal=False, review_threads=Fa
         raise ValueError("Invalid Mach-O thread review option.")
     if review_mach_threads and mach_file.MARKER not in data.get("coverage", {}):
         raise ValueError("Thread review requires an indexed Mach-O command table.")
-    options = dict(elf_signal=review_signal, elf_threads=review_threads, elf_mapping=mapping is not None,
+    options = dict(elf_signal=review_signal, elf_threads=review_threads,
+                   elf_mapping=mapping is not None, elf_entry=mapping == "entry",
                    minidump_region=region is not None, minidump_module=region is not None,
                    minidump_threads=review_minidump_threads,
                    mach_threads=review_mach_threads)
@@ -324,7 +328,7 @@ def export(result, fmt):
     out = StringIO(newline="")
     writer = csv.writer(out)
     result = result.copy()
-    for section in ("elf_signal", "elf_mapping", "minidump_region", "minidump_module"):
+    for section in ("elf_signal", "elf_entry", "elf_mapping", "minidump_region", "minidump_module"):
         fields = result.pop(section, {})
         result.update({section + "_" + key: value for key, value in fields.items()})
     from .timeline import _spreadsheet

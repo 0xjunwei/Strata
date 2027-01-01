@@ -2047,7 +2047,7 @@ class WorkbenchLayout(unittest.TestCase):
         from strata import sample_tasks
 
         source = self.case_file.parent / "OMIT_mapping.core"
-        raw = sample_tasks.elf(notes=sample_tasks.signal_note() + sample_tasks.mapping_note())
+        raw = sample_tasks.elf(notes=sample_tasks.entry_note() + sample_tasks.signal_note() + sample_tasks.mapping_note())
         source.write_bytes(raw)
         path = source.with_suffix(".sqlite")
         case.build(source, path, fmt="memory", memory_os="linux", title="File mapping")
@@ -2070,6 +2070,10 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertFalse(lookup.is_checked())
                 self.assertTrue(address.is_hidden())
                 lookup.press("Space")
+                manual = form.get_by_role("radio", name="Enter address")
+                entry = form.get_by_role("radio", name="Program entry")
+                self.assertTrue(manual.evaluate("e=>document.activeElement===e"))
+                manual.press("Tab")
                 self.assertTrue(address.evaluate("e=>document.activeElement===e"))
                 address.fill("0xffff800000001003")
                 address.press("Enter")
@@ -2092,9 +2096,31 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(report.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(form.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
-                form.get_by_role("checkbox", name="Review Linux signal note").press("Space")
+                manual.press("ArrowRight")
+                self.assertTrue(entry.is_checked())
+                self.assertTrue(address.is_hidden())
                 self.assertTrue(report.is_hidden())
-                form.get_by_role("checkbox", name="Use fault address from signal note").press("Space")
+                form.get_by_role("button", name="Start verification").press("Enter")
+                report.get_by_text("Program entry source").press("Enter")
+                for label in ("Program entry", "0xffff800000001007", "8199", "4103", "CORE / NT_AUXV",
+                              "Pair index 1", "AT_ENTRY offset 292", "Address offset 300", "AT_NULL offset 324"):
+                    self.assertIn(label, report.inner_text())
+                self.assertNotIn("OMIT_", report.inner_text())
+                for node in (form, report, *report.locator("dl>div").all()):
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        form.get_by_role("link", name="Export capture check as "+fmt).press("Enter")
+                    data = download.value.path().read_bytes()
+                    for field in (b"NT_AUXV", b"address_offset", b"8199", b"4103"):
+                        self.assertIn(field, data)
+                    self.assertNotIn(b"OMIT_", data)
+                signal = form.get_by_role("checkbox", name="Review Linux signal note")
+                signal.press("Space")
+                self.assertTrue(report.is_hidden())
+                self.assertTrue(entry.is_checked())
+                entry.press("ArrowRight")
+                self.assertTrue(form.get_by_role("radio", name="Fault address from signal note").is_checked())
                 self.assertTrue(address.is_hidden())
                 form.get_by_role("button", name="Start verification").press("Enter")
                 report.wait_for()
@@ -2105,7 +2131,12 @@ class WorkbenchLayout(unittest.TestCase):
                     data = download.value.path().read_bytes()
                     self.assertIn(b"mapped_file_offset", data)
                     self.assertIn(b"8195", data)
+                    self.assertNotIn(b"NT_AUXV", data)
                     self.assertNotIn(b"OMIT_", data)
+                signal.press("Space")
+                self.assertTrue(report.is_hidden())
+                self.assertTrue(manual.is_checked())
+                self.assertEqual(address.input_value(), "0xffff800000001003")
                 form.get_by_role("button", name="Clear").press("Enter")
                 self.assertTrue(report.is_hidden())
                 self.assertFalse(lookup.is_checked())

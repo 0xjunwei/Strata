@@ -149,6 +149,14 @@ def signal_note(bits=64, *, number=11, code=2, address=None):
     return struct.pack("<III8s", 5, len(descriptor), 0x53494749, b"CORE\0") + descriptor
 
 
+def entry_note():
+    """Synthetic CORE/NT_AUXV with ignored values on either side of AT_ENTRY."""
+    import struct
+
+    data = struct.pack("<Q8sQQQ8sQQ", 25, b"OMIT_RND", 9, 0xffff800000001007, 31, b"OMIT_EXE", 0, 0)
+    return struct.pack("<III8s", 5, len(data), 6, b"CORE\0") + data
+
+
 def mapping_note():
     """One synthetic NT_FILE mapping at page two of a recorded file."""
     import struct

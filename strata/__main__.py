@@ -151,7 +151,7 @@ def main():
     verify.add_argument("--elf-signal", action="store_true",
                         help="Review a Linux CORE/NT_SIGINFO note after capture and map verification")
     verify.add_argument("--elf-mapping", metavar="ADDRESS",
-                        help="Look up a virtual address in Linux NT_FILE, or use 'fault' with --elf-signal")
+                        help="Check Linux NT_FILE for an address, 'entry' (AT_ENTRY), or 'fault' with --elf-signal")
     verify.add_argument("--elf-threads", action="store_true",
                         help="Review Linux CORE/NT_PRSTATUS IDs and signals on a verified process core")
     verify.add_argument("--minidump-region", metavar="ADDRESS",
