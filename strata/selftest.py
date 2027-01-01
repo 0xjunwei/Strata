@@ -466,6 +466,24 @@ def _lastlog2_history(root):
           and details["Remote host"] == "192.0.2.62", "Lastlog2 WAL, account replacement and locator reuse")
 
 
+def _quarantine_history(root):
+    from . import quarantine
+    from .sample_unix import quarantine_wal, put
+
+    main, wal = quarantine_wal(root / "scratch-quarantine")
+    folder = root / "quarantine-recovery"
+    put(folder, quarantine.NAME, main)
+    put(folder, quarantine.SIDECARS[0], wal)
+    path = root / "quarantine-wal.sqlite"
+    source, = case.build(folder, path)["sources"]
+    added, = investigation.scan([path], "macos-quarantine")["records"]
+    data = added["details"]
+    check(source["sha256"] == sha256(main).hexdigest() and data["History sidecar SHA-256"] == sha256(wal).hexdigest()
+          and data["History view SHA-256"] == source["history"]["view_sha256"] and data["History comparison"] == "View only"
+          and data["Data URL host"] == "wal.example" and "OMIT_" not in json.dumps(added),
+          "Launch Services WAL, host and UUID citation")
+
+
 def _safari_history(root):
     from .sample_unix import safari_wal, put
 
@@ -932,6 +950,7 @@ def run():
         _profile_events(root)
         _lastlog2_history(root)
         _safari_history(root)
+        _quarantine_history(root)
         _journal_sequences(root)
         _audit_sessions(root)
         _logon_guids(root)

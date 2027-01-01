@@ -220,7 +220,7 @@ def profile_sources(db, source_id):
     """Resolve both reader IDs from one acquisition, never a path or hash alone."""
     sid = _number(source_id, 2**53)
     kind, path, sha = _source(db, sid, [])
-    if kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2):
+    if kind in (case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2, case.unix_artifacts.QUARANTINE):
         return (sid,)
     if kind not in (case.VISITS, case.BROWSER):
         raise ValueError("Choose a browser History source.")

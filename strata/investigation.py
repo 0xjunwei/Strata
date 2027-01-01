@@ -486,7 +486,7 @@ def _record(index, row, data, roles, mode):
         details.update({k: data[k] for k in case.apfs.ENTRY_FIELDS if isinstance(data.get(k), str)})
     if kind in ("Shortcuts", "Jump Lists", case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND,
                 case.transfers.KIND, case.BROWSER, case.ZONE,
-                case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2):
+                case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2, quarantine.KIND):
         for citation in report.source_citations(kind, data).values():
             for label, field in citation.items():
                 details[label] = json.dumps(field, ensure_ascii=False) if isinstance(field, (list, dict)) else str(field)
@@ -740,9 +740,20 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     (unified_log.KIND,))}
             owner_inodes, owner_paths = set(), set()
             quarantine_links = {}
+            has_views = mode == quarantine_attr.MODE and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_recovery'").fetchone()
+
+            # Rows arrive in source order. Retain at most one bounded report.
+            def quarantine_view(sid):
+                if not has_views:
+                    return None
+                entry = db.execute("""SELECT CASE WHEN length(CAST(report AS BLOB))<=65536 THEN report END
+                                      FROM history_recovery WHERE source_id=?""", (sid,)).fetchone()
+                return (review.unique_metadata(entry[0]) or False) if entry else None
 
             def consume(rows, related=False):
                 nonlocal seen, size
+                prior_source, selected_view = None, None
                 for row in rows:
                     if seen % 512 == 0:
                         if stopped():
@@ -801,10 +812,13 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         source_id, row = row[13], row[:13]
                         if not quarantine_attr.identifier(data.get("Event identifier")):
                             continue
+                        if row[1] == quarantine.KIND and source_id != prior_source:
+                            prior_source, selected_view = source_id, quarantine_view(source_id)
                         if (not isinstance(row[11], str) or not re.fullmatch("[0-9a-fA-F]{64}", row[11])
                                 or not isinstance(row[10], str) or not row[10]
                                 or not (quarantine_attr.verified(data, row[5], row[6]) if row[1] == case.apfs.KIND
-                                        else quarantine.verified_row(data, row[5], row[6], case.unix_artifacts._apple_time))):
+                                        else quarantine.verified_row(data, row[5], row[6], case.unix_artifacts._apple_time,
+                                                                     selected_view, row[11]))):
                             stats["ambiguous"] += 1
                             continue
                     elif row[4] == core_report.ACTION and mode in (core_report.MODE, "linux"):
@@ -1126,7 +1140,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if any(r["kind"] == quarantine.KIND for r in results):
         if mode != quarantine_attr.MODE:
             limits += " " + quarantine.CAUTION
-        limits += " Main database only. Check WAL coverage."
+        limits += " Check the selected database view and sidecar pairing in Evidence coverage. Row IDs can be reused."
     if mode == journal_sequences.MODE:
         journal_sequences.annotate(results, cases)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:

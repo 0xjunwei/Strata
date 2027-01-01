@@ -52,9 +52,11 @@ HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
 HISTORY_SIDECARS = history_recovery.NAMES
-HISTORY_INPUTS = {BROWSER: "history", unix_artifacts.SAFARI: "history.db", unix_artifacts.LASTLOG2: "lastlog2.db"}
+HISTORY_INPUTS = {BROWSER: "history", unix_artifacts.SAFARI: "history.db", unix_artifacts.LASTLOG2: "lastlog2.db",
+                  unix_artifacts.QUARANTINE: history_recovery.QUARANTINE}
 HISTORY_FAMILIES = {"history": HISTORY_SIDECARS, "history.db": history_recovery.SAFARI_NAMES,
-                    "lastlog2.db": history_recovery.LASTLOG2_NAMES}
+                    "lastlog2.db": history_recovery.LASTLOG2_NAMES,
+                    history_recovery.QUARANTINE: history_recovery.QUARANTINE_NAMES}
 EXTRA = {**artifact_databases.READERS, wer.KIND: wer.read, packets.KIND: packets.read, device_history.BAGS: device_history.bags,
          device_history.SYSTEM: device_history.system, ntfs_history.LOG: ntfs_history.logfile,
          ntfs_history.SHADOW: ntfs_history.shadows, ext4.KIND: ext4.read, apfs.KIND: apfs.read, **unix_artifacts.READERS}

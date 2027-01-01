@@ -140,7 +140,7 @@ const hints = {
   "Hosts file mappings":"Undated static names and addresses. Verify actual resolution and connections separately.",
   "macOS network interfaces":"Undated interface inventory. A recorded address can differ from one used on Wi-Fi. Check the source and host independently.",
   "macOS privacy settings":"TCC main database only. The UTC time marks a row change. Settings do not prove effective permission or use. Check database scope and WAL separately.",
-  "macOS quarantine":"Launch Services main database only. Origin and data hosts come from separate URL fields. Check WAL coverage. Verify network activity, file receipt and execution independently.",
+  "macOS quarantine":"Check the Launch Services database view and sidecar pairing. Origin and data hosts come from separate URL fields. Verify network activity, file receipt and execution independently.",
   "Cloud transfers":"Client log entries for individual files. Compare starts with completion lines. Check the original clock and the year evidence. A filename alone cannot identify the exact bytes or recipient.",
   "Windows events":"Selected providers and event IDs only. Compare the computer, account, logon type, session ID and remote address before attributing activity. Process command lines require an opt-in during import. Script contents are omitted.",
   "Memory observations":"Kernel banners can be cached copies. Verify the active kernel, capture, symbols and recorded clock. Task names may change. Linux TIDs can differ from PIDs. Verify PID reuse independently.",
@@ -155,7 +155,7 @@ const hints = {
   "RecentDocs":"The Registry key timestamp is shared across values. It does not date this reference."
 };
 const browserKind=kind=>kind==="Browser visits" || kind==="Browser downloads";
-const historyKind=kind=>browserKind(kind) || kind==="macOS Safari history" || kind==="Linux lastlog2";
+const historyKind=kind=>browserKind(kind) || kind==="macOS Safari history" || kind==="Linux lastlog2" || kind==="macOS quarantine";
 const historyFields=["History view","History sidecar reference","Main History locator","History comparison","Changed History fields","History caution","History sidecar",
   "WAL commit frame","History sidecar SHA-256","History view SHA-256"];
 const pathLabels = new Map([
@@ -291,7 +291,7 @@ function reviewSource(row){
   return '<details class="reviewSource"><summary>Source and verification</summary>'+reviewFields(row)+'</details>';
 }
 function reviewFields(row){
-  const label=row.kind==="MFT"?"MFT source SHA-256":row.kind==="Browser downloads"?"Main database SHA-256":
+  const label=row.kind==="MFT"?"MFT source SHA-256":["Browser downloads","macOS quarantine"].includes(row.kind)?"Main database SHA-256":
     row.kind==="Zone.Identifier"?"Zone.Identifier stream SHA-256":
     ["Registry services","Windows computer names","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock","Windows timezone settings"].includes(row.kind)?"Main hive SHA-256":
     row.history?.["History view"]?"Main database SHA-256":"Source SHA-256";
@@ -571,7 +571,7 @@ function browserExportWarning(filters){
   if(filters.kind==="macOS network interfaces" || filters.activity==="network-interfaces") return " MAC addresses can be sensitive. Interface settings alone cannot establish identity or use.";
   if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
   if(filters.kind==="macOS Safari history") return " Host names can be sensitive. Verify the selected database view.";
-  if(filters.kind==="macOS quarantine") return " Host names can be sensitive. Main database only.";
+  if(filters.kind==="macOS quarantine") return " Host names can be sensitive. Verify the selected Launch Services view.";
   if(filters.activity==="visit" || filters.kind==="Browser visits" || filters.kind==="Firefox Places")
     return " Browser records may include sensitive hosts, URLs and titles.";
   return "";
@@ -618,6 +618,9 @@ function quarantineLabels(data){
     if(host) labels.push(role+" host · "+host);
   }
   if(!data["Quarantine rowid"]) labels.push("URL roles not indexed");
+  const view=data["History view"] || data["Database view"];
+  if(view) labels.push(view==="Main database" || view==="Main database only · WAL excluded"?"Main database only":view);
+  if(data["History comparison"]) labels.push(data["History comparison"]);
   if(data["Time status"]) labels.push(data["Time status"]);
   return labels;
 }
@@ -1399,14 +1402,15 @@ function evidenceDetails(container, row, data, caseLabel) {
   const listEvidence=zone?ntfsListFields.map(key=>[key,key==="Attribute list FILEs" && Array.isArray(data[key])
     && data[key].every(ref=>typeof ref==="string")?data[key].join(" · "):data[key]]):[];
   const changes=Array.isArray(data["Changed History fields"])?data["Changed History fields"].join(", "):data["Changed History fields"];
-  const history = accounts ? [
+  const launchServices = row.kind==="macOS quarantine";
+  const history = accounts || launchServices ? [
     ["Selected view",data["History view"]],["View locator",row.locator],
-    ["Main file locator",data["Main History locator"]],["Account comparison",data["History comparison"]],
+    ["Main file locator",data["Main History locator"]],[accounts?"Account comparison":"Row comparison",data["History comparison"]],
     ["Changed fields",changes],["Caution",data["History caution"]],["Sidecar",data["History sidecar"]],
     ["Sidecar reference",data["History sidecar reference"]],["WAL commit frame",data["WAL commit frame"]],
     ["Sidecar SHA-256",data["History sidecar SHA-256"]],["View SHA-256",data["History view SHA-256"]]
   ] : browser ? historyFields.map(key=>[key,key==="Changed History fields"?changes:data[key]]) : [];
-  if(accounts && data["Database view"]===data["History view"]) shown.add("Database view");
+  if((accounts || launchServices) && data["Database view"]===data["History view"]) shown.add("Database view");
   if(browser && !data["History view"] && !data["Database view"]) history.push(["History view","No view information in this index. Check Evidence coverage."]);
   if(browser && data["History comparison"]==="View only"){
     history.push(["Interpretation",accounts?"No exact account name match in the main file. Row IDs can be reused.":
@@ -1507,7 +1511,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       ["Volume path",row.historical_path],
       ["Explanation",row.path_explanation]
     ]],
-    [accounts?"Lastlog2 database":"Browser database",history],
+    [accounts?"Lastlog2 database":launchServices?"Launch Services database":"Browser database",history],
     ["NTFS attribute list",listEvidence],
     ...linkSections.map(([title,keys])=>[title,keys.map(key=>[key,data[key]])]),
     ...special.map(([title,keys])=>[title,keys.map(key=>[key,data[key]])]),
@@ -1755,7 +1759,7 @@ function browserInventory(s,issues){
     (file.error?'<p class="warning">'+esc(file.error)+'</p>':"")+'</dd>').join("");
   const facts=Object.entries(r?.facts||{}).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd>').join("");
   const canOpen=Number.isSafeInteger(s.id) && s.id>0 && /^[0-9a-f]{64}$/i.test(s.sha256);
-  const button=s.kind==="Linux lastlog2"?"Account timeline":"Profile timeline";
+  const button=s.kind==="Linux lastlog2"?"Account timeline":s.kind==="macOS quarantine"?"Quarantine timeline":"Profile timeline";
   const profile=canOpen && s.n?'<button type="button" data-history-source="'+s.id+'" aria-label="'+button+' for '+esc(s.path)+'">'+button+' ›</button>':"";
   const path=esc(s.path).replace(/[\\/]/g,"$&<wbr>");
   return '<article class="historyInventory"><div class="historyHeading"><strong><bdi>'+path+'</bdi></strong>'+profile+'</div>'+

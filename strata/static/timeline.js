@@ -379,10 +379,13 @@ function focusHistory(data){
   const source=info.sources.find(s=>s.id===Number(data.source_id));
   const current=source?.history;
   const accounts=source?.kind==="Linux lastlog2";
-  $("historyCompare").querySelector("p").textContent=accounts?
+  const quarantine=source?.kind==="macOS quarantine";
+  $("historyCompare").querySelector("p").textContent=quarantine?
+    "Compare indexed fields at the same Launch Services row ID. IDs can be reused. Check the event UUID and clock separately.":accounts?
     "Compare exact account names within this database. Row IDs can change or be reused. A matching name cannot establish identity.":
     "Choose All records to include uncompared rows. Other filters compare parsed fields at the same visit or download ID.";
-  $("sourceScopeProvider").textContent=historyView(current)+(accounts?
+  $("sourceScopeProvider").textContent=historyView(current)+(quarantine?
+    " · Launch Services events. Exports include sensitive hosts and event identifiers.":accounts?
     " · Lastlog2 entries. Exports include account names and remote hosts.":source?.kind==="macOS Safari history"?
     " · Safari visits. Exports include sensitive hosts.":
     " · Visits and downloads from this profile. Exports include sensitive URLs and titles.");

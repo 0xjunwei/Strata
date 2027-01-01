@@ -353,7 +353,7 @@ def _index(fs, volume, warn):
     return inodes, links, runs, attributes, origins
 
 
-def _safari_inputs(fs, inodes, runs, siblings):
+def _sqlite_inputs(fs, inodes, runs, siblings, kind):
     """Restrict lazy sidecar reads to the same directory and selected volume."""
     from io import BytesIO
     from . import history_recovery
@@ -366,14 +366,16 @@ def _safari_inputs(fs, inodes, runs, siblings):
             raise ValueError("APFS sidecar is not a regular file")
         return BytesIO(fs.contents(inode, runs[_u64(inode, 8)]))
 
+    main, allowed = (("history.db", history_recovery.SAFARI_NAMES) if kind == unix_artifacts.SAFARI
+                     else (history_recovery.QUARANTINE, history_recovery.QUARANTINE_NAMES))
     members = []
     targets = set()
     mains = 0
     for name, child, offset, _ in siblings:
         key = name.casefold()
-        if key == "history.db":
+        if key == main:
             mains += 1
-        elif key in history_recovery.SAFARI_NAMES:
+        elif key in allowed:
             reference = f"APFS inode {child} · directory record · container byte {offset}"
             members.append(history_recovery.Companion(name, lambda n=child: open_file(n), reference))
         else:
@@ -456,7 +458,9 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
             except ValueError as exc:
                 warn(f"Inode {number} · {exc}")
                 continue
-            inputs = _safari_inputs(fs, inodes, runs, links[parent]) if kind == unix_artifacts.SAFARI else None
+            inputs = None
+            if kind in (unix_artifacts.SAFARI, unix_artifacts.QUARANTINE):
+                inputs = _sqlite_inputs(fs, inodes, runs, links[parent], kind)
             if inputs and inputs.members:
                 artifact(kind, path, raw, meta, partner=inputs)
             else:

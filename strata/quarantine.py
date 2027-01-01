@@ -5,24 +5,66 @@ import struct
 
 from . import downloads, observables
 
+NAME = "com.apple.LaunchServices.QuarantineEventsV2"
+SIDECARS = (NAME + "-wal", NAME + "-journal")
 KIND = "macOS quarantine"
 ACTION = "Quarantine event recorded"
 CAUTION = ("Quarantine URL hosts are metadata. Verify file receipt, network activity, opening "
            "and execution independently.")
 ROLES = ("Origin URL", "Data URL")
-FIELDS = ("Clock storage", "Quarantine rowid",
+FIELDS = ("Clock storage", "Quarantine rowid", "Database view",
           *(role + suffix for role in ROLES for suffix in (" host", " scheme", " status")))
 _LABELS = ("Event identifier", "Agent", "Agent bundle ID")
+COMPARABLE = (*_LABELS, *FIELDS, "Quarantine type", "Recorded timestamp", "Date bits", "Event time (UTC)")
 _COLUMNS = ("LSQuarantineEventIdentifier", "LSQuarantineAgentName", "LSQuarantineAgentBundleIdentifier")
 _URLS = ("LSQuarantineOriginURLString", "LSQuarantineDataURLString")
 
 
-def verified_row(data, stamp, loc, convert_time):
+def verified_view(data, source, digest):
+    """Bind a UUID comparison to the source's saved reconstruction report."""
+    view = data.get("History view")
+    if source is None or (isinstance(source, dict) and source.get("state") in ("main", "skipped")):
+        # Old main-only cases have no reconstruction report.
+        if source is None:
+            if "History view" in data:
+                return False
+        elif view != "Main database" or source.get("view_sha256") != digest:
+            return False
+        return (data.get("Database view") == "Main database only · WAL excluded"
+                and not any(k in data for k in ("History sidecar", "History sidecar SHA-256", "History view SHA-256",
+                                                "History sidecar reference", "WAL commit frame", "History comparison")))
+    if not isinstance(source, dict) or source.get("state") not in ("wal", "rollback"):
+        return False
+    wal = source["state"] == "wal"
+    name = SIDECARS[0 if wal else 1]
+    expected = "Committed WAL" if wal else "Rollback candidate"
+    files, facts = source.get("sidecars"), source.get("facts")
+    if (view != expected or data.get("Database view") != expected or data.get("History sidecar") != name
+            or not isinstance(files, list) or not isinstance(facts, dict)):
+        return False
+    matches = [item for item in files if isinstance(item, dict) and item.get("name") == name]
+    if len(matches) != 1:
+        return False
+    sidecar, = matches
+    for key, value in (("History view SHA-256", source.get("view_sha256")),
+                       ("History sidecar SHA-256", sidecar.get("sha256"))):
+        if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value) or data.get(key) != value:
+            return False
+    if data.get("History sidecar reference") != sidecar.get("reference"):
+        return False
+    if not wal:
+        return "WAL commit frame" not in data
+    frame = facts.get("Commit frame")
+    return (type(frame) is int and 0 < frame < 2**32 and type(data.get("WAL commit frame")) is int
+            and data["WAL commit frame"] == frame)
+
+
+def verified_row(data, stamp, loc, convert_time, source, digest):
     """Check a saved Launch Services citation before comparing UUIDs."""
     rid = data.get("Quarantine rowid")
     if (not isinstance(rid, str) or not re.fullmatch(r"-?(?:0|[1-9][0-9]{0,18})", rid)
             or not -(1 << 63) <= int(rid) < 1 << 63 or loc != f"LSQuarantineEvent · rowid {rid}"
-            or data.get("Database view") != "Main database only · WAL excluded"
+            or not verified_view(data, source, digest)
             or data.get("Time basis") != "LSQuarantineTimeStamp · seconds since 2001-01-01 UTC"):
         return False
     raw = data.get("Recorded timestamp")
@@ -93,10 +135,17 @@ def _web(meta, role, raw, present, loc, warn):
         warn(f"{loc} · {role} · {status}")
 
 
-def events(db, warn, check, *, limit, convert_time):
+def schema(db):
     columns = downloads._columns(db, "LSQuarantineEvent")
     if "lsquarantinetimestamp" not in columns or columns.intersection(("rowid", "_rowid_", "oid")):
         raise ValueError("Unsupported LSQuarantineEvent table")
+    # A WITHOUT ROWID table cannot supply the reader's physical row locator.
+    db.execute("SELECT rowid FROM main.LSQuarantineEvent LIMIT 0")
+    return columns
+
+
+def events(db, warn, check, *, limit, convert_time):
+    columns = schema(db)
     category = ("CASE WHEN typeof(LSQuarantineTypeNumber)='integer' THEN LSQuarantineTypeNumber END"
                 if "lsquarantinetypenumber" in columns else "NULL")
     text = [_text_column(columns, name, 1020) for name in _COLUMNS]

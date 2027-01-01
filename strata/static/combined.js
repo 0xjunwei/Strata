@@ -463,6 +463,10 @@
       try{return '<span class="mergeContext">'+fsEventLabels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
       catch{return "";}
     }
+    if(r.kind==="macOS quarantine"){
+      try{return '<span class="mergeContext">'+quarantineLabels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
+      catch{return "";}
+    }
     if(r.kind==="Linux lastlog2" || r.kind==="Linux login accounting"){
       try{
         const d=JSON.parse(r.details);

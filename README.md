@@ -48,7 +48,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | `LaunchAgents/*.plist` and `LaunchDaemons/*.plist` | Binary and XML job labels, settings and [launchd schedules](#review-macos-launchd-schedules) | Up to 1 MiB each. Arguments, executable values and environment are omitted. Verify enabled state separately. |
 | `Library/Preferences/SystemConfiguration/NetworkInterfaces.plist` | [macOS network interfaces](#compare-macos-network-interfaces), BSD names and six-byte MAC addresses | Undated configuration. Check addresses against independent sources. |
 | macOS `Library/Preferences/SystemConfiguration/preferences.plist` | [Configured names](#compare-configured-names) and their individual plist keys | Binary or XML plist up to 2 MiB. Network service settings are excluded. |
-| `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid, timestamp and separate origin and data hosts from LSQuarantineEvent | Main database only. No WAL recovery, full URLs or inferred execution. |
+| `com.apple.LaunchServices.QuarantineEventsV2` | Agent, type, rowid, timestamp and separate origin and data hosts from LSQuarantineEvent | Main file, committed WAL or optional rollback candidate. No full URLs or inferred execution. |
 | `Library/Application Support/com.apple.TCC/TCC.db` | [Privacy settings](#review-macos-privacy-settings), service, bundle ID where available, stored decision and row modification time |
 | `.fseventsd/<16 hexadecimal digits>` | [macOS filesystem changes](#review-macos-fsevents), flags, volume-relative paths and IDs | Undated. A move flag does not identify a destination or user. |
 | `Safari/Downloads.plist` | [Safari download entries](#review-safari-downloads), reported added and finished dates, host, filename and progress | A list entry can produce two observations. Full URLs, containing directories and bookmarks are excluded. |
@@ -168,7 +168,7 @@ STRATA validates one [gzip member](https://www.rfc-editor.org/rfc/rfc1952) in me
 
 Choose **New case → Artifact folder** with the relative path above, or select a supported ext4 volume. In **Case timeline**, select **Artifact → Linux lastlog2**. Use **Account or SID** with the exact account spelling. An **IP address** filter checks the recorded remote host. Open a record to verify the main database SHA-256, table rowid and raw Unix seconds. Clear UTC bounds to include missing, non-integer, nonpositive or out-of-range times.
 
-Under **SQLite recovery**, keep **Committed WAL** to include the most recent validated commit in the adjacent `lastlog2.db-wal`. Use **Main file only** to skip sidecars or **WAL or rollback journal** to also consider an earlier candidate from `lastlog2.db-journal`. The shared CLI option `--history-mode wal|main|both` also applies to Chromium and Safari. Reimport into a new case to change the view. Verify pairing and the separate main, sidecar and reconstructed hashes in **Evidence coverage → Linux lastlog2**. A matching format cannot prove the files belong together.
+Under **SQLite recovery**, keep **Committed WAL** to include the most recent validated commit in the adjacent `lastlog2.db-wal`. Use **Main file only** to skip sidecars or **WAL or rollback journal** to also consider an earlier candidate from `lastlog2.db-journal`. The shared CLI option `--history-mode wal|main|both` also applies to Chromium, Safari and macOS quarantine. Reimport into a new case to change the view. Verify pairing and the separate main, sidecar and reconstructed hashes in **Evidence coverage → Linux lastlog2**. A matching format cannot prove the files belong together.
 
 Choose **Account timeline** to compare exact, case-sensitive names within one database. SQLite can assign a new rowid on replacement and reuse the previous rowid for another name. Check both locators. **Changed from main** compares raw seconds, terminal, remote host and PAM service. A rowid change alone leaves these fields unchanged. Differences cannot establish an account creation, deletion, login or edit time. Incomplete reads, ambiguous names or more than 8,388,608 account-name characters across both views disable comparison.
 
@@ -292,7 +292,7 @@ Import a folder that contains the Safari directory, or a supported APFS image. I
 
 Use **Combined timeline → Investigation → Host or domain** or **IP address** for exact host matches across cases. The CLI equivalent is `python -m strata trace ./mac.sqlite --mode domain --value review.example`. Compare the load and synthesis flags before saving a finding. Redirects, sync and imports can leave history rows. Verify the device of origin, user action and any network connection independently.
 
-* Under **Browser history**, keep **Committed WAL** to include the last verified commit in an adjacent `History.db-wal`. Choose **Main file only** to skip sidecars, or **WAL or rollback journal** to also consider a pre-transaction candidate from `History.db-journal`. The CLI equivalents are `--history-mode wal`, `main` and `both`. Reimport into a new case to change views. Existing cases keep their original readings.
+* Under **SQLite recovery**, keep **Committed WAL** to include the last verified commit in an adjacent `History.db-wal`. Choose **Main file only** to skip sidecars, or **WAL or rollback journal** to also consider a pre-transaction candidate from `History.db-journal`. The CLI equivalents are `--history-mode wal`, `main` and `both`. Reimport into a new case to change views. Existing cases keep their original readings.
 * In **Evidence coverage → macOS Safari history**, check the main file, sidecar and reconstructed view hashes separately. Verify that files belong together. A valid log alone cannot prove this. Recovery uses private copies, with a 512 MiB limit per input and additional APFS reader limits. Ambiguous names, conflicting active files or an invalid candidate leave the main view in place with a warning.
 * Open **Profile timeline** to compare indexed fields by visit ID within this source. A change of history item preserves both locators. **View only** and **Main only** describe differences between the reads. They cannot date an edit or prove deletion. Omitted URL components and titles are outside the comparison.
 * STRATA reads [Safari history tables](https://github.com/ydkhatri/mac_apt/blob/master/plugins/safari.py) with integer primary keys. It joins `history_visits.history_item` to `history_items.id`. The limit is 250,000 visits per view and 1 GiB for a main database.
@@ -304,8 +304,22 @@ Use **Combined timeline → Investigation → Host or domain** or **IP address**
 Import an artifact folder or supported APFS image. Select **Case timeline → Artifact → macOS quarantine** and open a record. Compare **Origin URL host** and **Data URL host** with Safari visits using **Combined timeline → Investigation → Host or domain** or **IP address**. A shared host is a lead. Verify file receipt, network activity, opening and execution independently.
 
 * The reader treats `LSQuarantineOriginURLString` and `LSQuarantineDataURLString` separately. Both roles remain visible when one event matches the same indicator twice. It counts once. Only the scheme and host of supported HTTP and HTTPS values up to 64 KiB are indexed from those columns. STRATA makes no network lookups. Check each status for missing columns, empty fields, unsupported schemes or invalid values.
-* The rowid identifies a row in the hashed main database. Write-ahead log changes are excluded. Check **Recorded timestamp** for seconds since 2001-01-01 UTC and **Date bits** for the SQLite floating-point value in big-endian hexadecimal. Missing, invalid, out-of-range or finer-than-nanosecond clocks stay undated. Clear UTC bounds to see these rows.
+* The rowid identifies a row in the selected database view. It can be reused. Check **Recorded timestamp** for seconds since 2001-01-01 UTC and **Date bits** for the SQLite floating-point value in big-endian hexadecimal. Missing, invalid, out-of-range or finer-than-nanosecond clocks stay undated. Clear UTC bounds to see these rows.
 * Treat hosts in findings and exports as sensitive. AI previews omit the two quarantine host fields. Existing cases stay unchanged. Import the source into a new case to index these fields.
+
+#### Review Launch Services transaction logs
+
+Keep `com.apple.LaunchServices.QuarantineEventsV2` and any matching `-wal` or `-journal` files from the same acquisition together. In **New case → SQLite recovery**, **Committed WAL** uses the latest verified commit in the continuous log prefix. **Main file only** skips the companions. **WAL or rollback journal** can also show a possible earlier state from a validated rollback journal. These options apply to new imports of artifact folders and supported APFS volumes.
+
+```sh
+python -m strata ingest ./artifacts ./selected.sqlite --history-mode wal
+python -m strata ingest ./artifacts ./baseline.sqlite --history-mode main
+python -m strata trace ./selected.sqlite --mode macos-quarantine --format csv
+```
+
+1. In **Evidence coverage → macOS quarantine**, inspect **Source files and SHA-256**. Check the main file, companion and reconstructed view separately. For APFS, verify the sidecar inode and directory record offset. A valid log cannot establish that the files belong together.
+2. Open **Quarantine timeline**. **View only**, **Changed from main** and **Same as main** compare indexed fields at the same rowid. Omitted URL components do not participate. Confirm the event UUID and clock independently. Main-only locators remain in coverage. Use a separate main-only import to inspect those rows.
+3. Review warnings before relying on the comparison. Ambiguous names, conflicting nonempty logs or a failed reconstruction keep the main file. A damaged tail can leave an earlier valid commit. An incomplete read suppresses comparison labels. The WAL frame identifies a database commit and cannot date an individual event.
 
 #### Compare file attributes with Launch Services
 
@@ -317,7 +331,7 @@ In **Combined timeline → Investigation → macOS · quarantine UUIDs**, add th
 python -m strata trace ./volume.sqlite ./database.sqlite --mode macos-quarantine --value A9BBD301-1000-4100-AA00-000000000001
 ```
 
-- The two clocks have different origins. STRATA interprets the second field of `com.apple.quarantine` as hexadecimal Unix seconds. Missing, zero, malformed and out-of-range values remain undated. The main database uses seconds since 2001. Inspect each clock separately.
+- The two clocks have different origins. STRATA interprets the second field of `com.apple.quarantine` as hexadecimal Unix seconds. Missing, zero, malformed and out-of-range values remain undated. Launch Services uses seconds since 2001. Inspect each clock separately.
 - The [APFS reader](#inspect-an-apfs-container) accepts only embedded quarantine attributes up to 1,024 bytes with four hexadecimal flag digits, a clock and an agent field, optionally followed by an event UUID. It omits the agent text and leaves flags uninterpreted. Missing or invalid UUIDs stay out of UUID comparisons. Duplicate attributes, external streams and malformed layouts produce warnings. Folder imports do not inspect host filesystem attributes.
 - A shared UUID is a lead. Hard links share the inode and can repeat a single attribute under several paths. Copied or edited metadata can also repeat. Verify host, file identity, network activity, receipt and execution independently. Findings and CSV/JSON exports can contain sensitive identifiers and paths. AI previews omit quarantine event IDs.
 
@@ -1388,7 +1402,7 @@ Distinguish [visit sources](https://github.com/chromium/chromium/blob/main/compo
 
 When a browser updates its History database, committed changes can still be in a separate write-ahead log (WAL). A rollback journal serves a different purpose. It can hold page contents from before an in-progress change. Preserve the full directory, including sidecars. Only use files acquired together.
 
-In **New case**, inspect an artifact folder or disk image. Choose the **Browser history** setting for this import.
+In **New case**, inspect an artifact folder or disk image. Choose the **SQLite recovery** setting for this import.
 
 | Setting | CLI equivalent | What reaches the timeline |
 | --- | --- | --- |
