@@ -55,6 +55,16 @@ class WorkbenchLayout(unittest.TestCase):
             page.click("#ftToggle")
         page.click("#" + tab)
 
+    def open_disk_source(self, page):
+        # The disk summary may be attached before coverage is visible. A GPT
+        # image also has its own, separate disclosure in the same panel.
+        panel = page.locator("#provenance")
+        heading = panel.locator(":scope > details:first-child > summary")
+        heading.wait_for()
+        heading.press("Enter")
+        panel.locator(":scope > details[open] > .sources").wait_for()
+        return panel
+
     def enter_memory_path(self, page, source):
         # The library appears after the initial state request. A hidden button
         # can already match a key press selector without receiving focus.
@@ -278,7 +288,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.set_default_timeout(9000)
                 page.goto(url)
                 self.navigate(page, "coverage")
-                page.locator("#provenance summary").press("Enter")
+                self.open_disk_source(page)
                 button = page.get_by_role("button", name="Verify extracted member…")
                 button.press("Enter")
                 dialog = page.locator("#diskCheck[open]")
@@ -875,8 +885,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#create", "Enter")
                 page.press("#view:visible", "Enter")
                 self.navigate(page, "coverage")
-                page.locator("#provenance summary").press("Enter")
-                source = page.locator("#provenance")
+                source = self.open_disk_source(page)
                 self.assertIn(digest, source.inner_text())
                 self.assertTrue(source.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 button = page.get_by_role("button", name="Verify range copy…")
@@ -905,6 +914,7 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("Range hash · Matched", pair.inner_text())
                 self.assertIn("different disk offsets", pair.inner_text())
                 panel.locator("summary").first.press("Enter")
+                panel.locator("details[open]").get_by_text(digest, exact=False).first.wait_for()
                 self.assertIn(digest, panel.inner_text())
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
@@ -4229,8 +4239,7 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 page.goto(url)
                 self.navigate(page, "coverage")
-                page.press("#provenance summary", "Enter")
-                info = page.locator("#provenance")
+                info = self.open_disk_source(page)
                 for term in ("MBR partition 2 omitted", "APFS volume 3", "MBR 1 · APFS slot 1", sample_apfs.SECOND):
                     self.assertIn(term, info.inner_text())
                 self.assertTrue(info.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
