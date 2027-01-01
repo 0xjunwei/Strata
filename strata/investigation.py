@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, owner_inventory, quarantine, quarantine_attr, systemd_timers, unix_accounts, wer
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -173,6 +173,9 @@ def _file_handle(row, data, key, stats):
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == linux_audit.MODE:
+        field = "Audit session" if key is not None else "Record type"
+        return {field: data[field]}
     if mode == logon_guids.MODE:
         role = data[logon_guids.BASIS]
         return {role: data[role]}
@@ -479,6 +482,9 @@ def _record(index, row, data, roles, mode):
                         if k in case.unix_artifacts.FIELDS and type(v) in (str, int, bool)})
     if action == core_report.ACTION and mode in (core_report.MODE, "linux"):
         details.update({k: data[k] for k in core_report.FIELDS if k in data})
+    if kind == linux_audit.KIND:
+        details.update({k: str(data[k]) for k in ("Compression", "Hash scope", "Decoded bytes", "Decoded SHA-256")
+                        if type(data.get(k)) in (int, str)})
     if kind == case.unix_artifacts.NATIVE_JOURNAL:
         details.update({k: str(v) for k, v in data.items()
                         if k in case.unix_artifacts.native_journal.FIELDS and type(v) in (str, int)})
@@ -623,6 +629,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if value and (len(value) > 255 or not value.isprintable()):
             raise ValueError("Use a WER application, event type, fault module, exception code or report ID.")
         key = observables.windows_key(value)
+    elif mode == linux_audit.MODE:
+        key = linux_audit.query(value)
     elif mode == logon_guids.MODE:
         key = logon_guids.query(value)
     elif mode == mac_descriptors.MODE:
@@ -745,7 +753,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         if not when or (first and when < first) or (last and when > last):
                             continue
                     data = (inode_owners.owner_metadata(row[7]) if mode in inode_owners.MODES or mode in MEMORY_FILES or mode in (
-                        "unix-uid", linux_inodes.MODE, mac_nodes.MODE, logon_guids.MODE)
+                        "unix-uid", linux_inodes.MODE, mac_nodes.MODE, logon_guids.MODE, linux_audit.MODE)
                             else host_labels.metadata(row[7]) if mode == "host-label" else review.unique_metadata(row[7]))
                     if data is None:
                         stats["ambiguous"] += 1
@@ -757,8 +765,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                                 continue
                         row = row[:13]
                     validator = None
-                    if mode == logon_guids.MODE:
-                        data = logon_guids.project(row, data, key, stats)
+                    if mode in (logon_guids.MODE, linux_audit.MODE):
+                        reader = linux_audit if mode == linux_audit.MODE else logon_guids
+                        data = reader.project(row, data, key, stats)
                         if not data:
                             continue
                     elif mode == mac_nodes.MODE:
@@ -826,7 +835,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     record = _record(index, row, data, roles, mode)
                     if mode == logon_guids.MODE:
                         record.update(details=data, path=data.get("TargetUserName", row[4]))
-                    if mode in (linux_inodes.MODE, mac_nodes.MODE):
+                    if mode in (linux_inodes.MODE, mac_nodes.MODE, linux_audit.MODE):
                         record["details"] = {k: str(v) for k, v in data.items()}
                     elif stats.get("shadow"):
                         record["details"]["Shadow store"] = stats["shadow"]["id"]
@@ -876,6 +885,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                                          WHERE s.kind=? AND e.action IN (?,?) ORDER BY s.id,e.id""",
                                        (inode_owners.MAX_DETAILS, case.MEMORY, case.memory.DESCRIPTOR,
                                         "Memory handle observed")))
+                elif mode == linux_audit.MODE:
+                    stats.update(audit_starts=0, audit_ends=0, audit_failed=0, audit_unassigned=0, audit_conflicts=0)
+                    consume(linux_audit.rows(db))
                 elif mode == logon_guids.MODE:
                     stats.update(guid_absent=0, guid_legacy=0)
                     consume(logon_guids.rows(db, case.EVENTS))
@@ -1076,7 +1088,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if mode != quarantine_attr.MODE:
             limits += " " + quarantine.CAUTION
         limits += " Main database only. Check WAL coverage."
-    if any(r["kind"] == case.unix_artifacts.AUDIT for r in results):
+    if mode == linux_audit.MODE:
+        limits = linux_audit.LIMITS
+    elif any(r["kind"] == case.unix_artifacts.AUDIT for r in results):
         limits += (" Audit results are reports. A matching account, node or address cannot establish "
                    "a common identity or a completed session.")
     if any(r["kind"] == case.unix_artifacts.DOWNLOADS for r in results):

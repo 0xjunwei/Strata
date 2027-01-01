@@ -86,7 +86,8 @@ class AuditReaderTests(unittest.TestCase):
 
     def test_reader_bounds_and_filename_scope(self):
         self.assertEqual(unix_artifacts.identify(("audit.log.12",)), linux_audit.KIND)
-        for name in ("audit.log.old", "other-audit.log", "audit.log.1.gz", "AUDIT.LOG"):
+        self.assertEqual(unix_artifacts.identify(("audit.log.1.gz",)), linux_audit.KIND)
+        for name in ("audit.log.old", "other-audit.log", "audit.log.1.gz.gz", "AUDIT.LOG"):
             self.assertNotEqual(unix_artifacts.identify((name,)), linux_audit.KIND)
         long = b"x" * 65537 + ROW
         with patch.object(unix_artifacts, "_MAX", 2):

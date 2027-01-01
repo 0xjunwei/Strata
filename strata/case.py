@@ -898,7 +898,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 first = db.execute("SELECT COALESCE(MAX(id), 0)+1 FROM events").fetchone()[0]
                 prior_issues = issues
             fs_log = kind == unix_artifacts.FSEVENTS
-            if fs_log or (kind in (unix_artifacts.AUTH, unix_artifacts.DPKG, unix_artifacts.SESSIONS)
+            if fs_log or (kind in (unix_artifacts.AUTH, unix_artifacts.AUDIT, unix_artifacts.DPKG, unix_artifacts.SESSIONS)
                           and label.endswith(".gz")):
                 progress("Validating gzip log", force=False)
                 decoded, fields = gzip_logs.decode(data, size, digest, progress, concatenated=fs_log)

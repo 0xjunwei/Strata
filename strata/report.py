@@ -26,8 +26,8 @@ _LIMITS = {
                         "independently. Origin and data hosts can differ.",
     "Linux native journal": "Entry realtime is the reception clock. Verify the boot and clock independently. "
                             "Compressed fields are omitted and journal seals are not checked.",
-    "Linux Audit authentication": "A reported authentication or login result cannot establish a completed session. "
-                                  "Verify the node, clock and account against independent sources.",
+    "Linux Audit authentication": "Session IDs can recur across boots and hosts. Verify the node, clock and account. "
+                                  "Separate Audit reports cannot establish duration or command execution.",
     "macOS FSEvents": "Coalesced changes are possible. The recorded flags cannot establish a precise time, "
                       "actor or rename pair. Compare identifiers only within a verified volume history.",
     "macOS Safari downloads": "List entries can have separate added and finished clocks. Verify file contents, transfer "

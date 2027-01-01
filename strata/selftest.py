@@ -410,6 +410,24 @@ def _network_settings(output):
               and "OMIT_TOKEN" not in row["details"], "NetworkList local profile clocks")
 
 
+def _audit_sessions(root):
+    import gzip
+
+    folder = root / "audit"
+    folder.mkdir()
+    path = root / "audit.sqlite"
+    raw = (b"type=USER_START msg=audit(1735689600.001:11): ses=0 msg='op=PAM:session_open res=success'\r\n"
+           b"type=USER_END msg=audit(1735689601.002:12): ses=0 msg='op=PAM:session_close res=failed'\r\n")
+    packed = gzip.compress(raw, mtime=0)
+    (folder / "audit.log.1.gz").write_bytes(packed)
+    case.build(folder, path)
+    review = investigation.scan([path], "audit-sessions", "0")
+    first, last = review["records"]
+    check(first["sha256"] == sha256(packed).hexdigest() and last["details"]["Decoded SHA-256"] == sha256(raw).hexdigest()
+          and review["cases"][0]["audit_starts"] == 1 and review["cases"][0]["audit_ends"] == 0
+          and last["action"] == "Audit session end failed", "Audit session reports in gzip rotation")
+
+
 def _logon_guids(root):
     from . import sample_evtx
 
@@ -757,6 +775,7 @@ def run():
                   "Prefetch accessed path citation")
         _network_settings(out)
         _profile_events(root)
+        _audit_sessions(root)
         _logon_guids(root)
         from .assistant import Assistant
         review = Assistant()

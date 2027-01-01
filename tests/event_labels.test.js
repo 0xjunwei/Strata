@@ -78,7 +78,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 53);
+  assert.equal(entries.length, 54);
+  assert.deepEqual(find("auditd user_start"), ["audit-sessions"]);
   assert.deepEqual(find("lsof apfs"), ["macos-descriptors"]);
   assert.deepEqual(find("kerberos 4648"), ["logon-guids"]);
   assert.deepEqual(find("fsevents apfs"), ["macos-nodes"]);
