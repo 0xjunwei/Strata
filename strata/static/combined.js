@@ -82,12 +82,23 @@
     </details>
     <div class="mergeBar">
       <span id="combinedStatus" tabindex="-1" role="status"></span>
+      <button id="combinedCount" type="button" aria-expanded="false" aria-controls="combinedCounts" hidden>Count by case</button>
       <button id="combinedReview" type="button" hidden>Preview masked page for MCP</button>
       <div id="combinedPager" hidden>
         <button id="combinedPrev" type="button">← Previous</button>
         <button id="combinedNext" type="button">Next →</button>
       </div>
     </div>
+    <section id="combinedCounts" aria-label="Filtered counts by case" hidden>
+      <div id="countStatus" role="status" tabindex="-1"></div>
+      <div id="countResults" hidden>
+        <div id="countCases"></div>
+        <div class="countFooter">
+          <p>Open a position to review its record. Repeated evidence counts separately. Zero matches cannot establish inactivity. Count exports include source hashes and omit titles, paths, notes and search text.</p>
+          <div class="exports"><a id="countCsv" download>Counts CSV</a><a id="countJson" download>Counts JSON</a></div>
+        </div>
+      </div>
+    </section>
     <aside id="sourceMatchSummary" aria-label="Source hash comparison" hidden></aside>
     <p id="combinedNotice" hidden></p>
     <section id="combinedTimes" aria-label="UTC comparison" hidden></section>
@@ -189,8 +200,121 @@
     pick.textContent=full?"Eight cases selected. Remove a case to choose another.":
       cases.length<2?"Add one to seven cases. No records are copied or changed.":"";
   }
+  const countRun=$("combinedCount"), countPanel=$("combinedCounts"), countStatus=$("countStatus");
+  let countData=null, countQuery=null;
+
+  function clearCounts(){
+    countData=countQuery=null;
+    countRun.hidden=countPanel.hidden=$("countResults").hidden=true;
+    countRun.disabled=false;
+    countRun.textContent="Count by case";
+    countRun.setAttribute("aria-expanded","false");
+    countStatus.textContent="";
+    $("countCases").replaceChildren();
+    for(const id of ["countCsv","countJson"]) $(id).removeAttribute("href");
+  }
+  function showCounts(data){
+    countData=data;
+    const hits=data.cases.filter(c=>c.total).length;
+    countStatus.textContent=num(data.total)+(data.total===1?" match":" matches")+" across all pages · "+
+      num(hits)+" of "+num(data.cases.length)+" cases with matches";
+    countPanel.hidden=$("countResults").hidden=false;
+    countRun.setAttribute("aria-expanded","true");
+    countRun.textContent="Hide counts";
+    const query=new URLSearchParams(countQuery);
+    query.set("counted",data.fingerprint);
+    $("countCsv").href="combined-counts.csv?"+query;
+    $("countJson").href="combined-counts.json?"+query;
+    $("countCases").innerHTML=data.cases.map((entry,i)=>{
+      function point(name,label){
+        const p=entry[name];
+        if(!p) return "";
+        const title=label+(p.time?" "+p.time:"")+" · Case "+entry.case+" · Position "+p.position+" · R"+p.record_id;
+        return '<div><small>'+label+'</small><button type="button" data-count-case="'+i+
+          '" data-count-point="'+name+'" aria-label="'+esc(title)+'">'+
+          (p.time?'<time>'+reviewTime(p.time)+'</time>':'')+
+          '<span>Position '+num(p.position)+' · R'+esc(p.record_id)+' ›</span></button></div>';
+      }
+      const total=entry.total?num(entry.total)+(entry.total===1?" match":" matches"):"No matches";
+      return '<article><div><strong>'+key(i)+total+'</strong>'+
+        '<small>'+num(entry.dated)+' dated · '+num(entry.undated)+' undated</small></div>'+
+        point("first",entry.dated===1?"Only dated · UTC":"First · UTC")+
+        (entry.dated>1?point("last","Last · UTC"):"")+point("first_undated","First undated")+'</article>';
+    }).join("");
+  }
+  countRun.onclick=async()=>{
+    if(!reviewed || !countQuery) return;
+    if(countData){
+      countPanel.hidden=!countPanel.hidden;
+      countRun.textContent=countPanel.hidden?"Show counts":"Hide counts";
+      countRun.setAttribute("aria-expanded",String(!countPanel.hidden));
+      return;
+    }
+    const request=revision;
+    countPanel.hidden=false;
+    countRun.disabled=true;
+    countRun.setAttribute("aria-expanded","true");
+    countStatus.textContent="Counting filtered records across all pages…";
+    try{
+      const response=await fetch("combined-counts?"+countQuery);
+      const data=await response.json();
+      if(request!==revision) return;
+      if(!response.ok) throw new Error(data.error || "Unable to count these records.");
+      showCounts(data);
+    }catch(error){
+      if(request===revision){
+        clear(error.message);
+        controls.open=true;
+        if(!panel.hidden && document.activeElement===document.body) status.focus();
+      }
+    }finally{
+      if(request===revision){
+        countRun.disabled=false;
+        if(!panel.hidden && document.activeElement===document.body) countStatus.focus();
+      }
+    }
+  };
+  $("countCases").onclick=async event=>{
+    const button=event.target.closest("button[data-count-point]");
+    if(!button || !reviewed || !countData) return;
+    const i=Number(button.dataset.countCase), point=countData.cases[i][button.dataset.countPoint];
+    const index=point.position-1, size=reviewed.page_size, offset=Math.floor(index/size)*size;
+    const prior=countData;
+    if(reviewed.offset!==offset) await build(offset);
+    if(!reviewed || prior!==countData || panel.hidden) return;
+    const local=index-offset, row=reviewed.records[local];
+    if(reviewed.offset!==offset || row?.case_index!==i || String(row.id)!==point.record_id ||
+       row.source_id!==point.source_id || row.time!==point.time){
+      clear("The selected record changed. Build the timeline again.");
+      controls.open=true;
+      return;
+    }
+    if(document.activeElement!==button && document.activeElement!==status && document.activeElement!==document.body) return;
+    const item=$("combinedRows").querySelector('[data-result="'+local+'"]');
+    item.open=true;
+    if(item.children.length===1) expand(item,row);
+    const actions=item.querySelector(".mergeActions");
+    if(!actions.querySelector("[data-count-return]")){
+      const back=document.createElement("button");
+      back.type="button";
+      back.dataset.countReturn="";
+      back.textContent="Back to counts";
+      const name=button.dataset.countPoint;
+      back.onclick=()=>{
+        if(countPanel.hidden) countRun.click();
+        const source=$("countCases").querySelector('[data-count-case="'+i+'"][data-count-point="'+name+'"]');
+        source.focus({preventScroll:true});
+        source.scrollIntoView({block:"center"});
+      };
+      actions.append(back);
+    }
+    item.querySelector("summary").focus({preventScroll:true});
+    item.scrollIntoView({block:"start"});
+  };
+
   function clear(message=""){
     ++revision;
+    clearCounts();
     discardPreview?.();
     discardPreview=null;
     $("combinedReview").hidden=true;
@@ -557,6 +681,7 @@
       return;
     }
     const prior=reviewed;
+    const priorCounts=countPanel.hidden?null:countData;
     const priorTimes=comparison.selected();
     clear("Reading selected cases…");
     status.focus({preventScroll:true});
@@ -571,13 +696,17 @@
     if(prior) query.set("reviewed",prior.fingerprint);
     try{
       const response=await fetch("combined?"+query);
-      const data=await response.json();
+      const data=parseEvidenceJSON(await response.text());
       if(request!==revision) return;
       if(!response.ok) throw new Error(data.error || "Check the selected cases and filters.");
       if(prior && prior.fingerprint!==data.fingerprint) throw new Error("Selection changed. Build the timeline again.");
       data.cases.forEach((entry,i)=>Object.assign(cases[i],entry));
       selection();
       reviewed=data;
+      countRun.hidden=false;
+      countQuery=new URLSearchParams(params);
+      countQuery.set("reviewed",data.fingerprint);
+      if(priorCounts) showCounts(priorCounts);
       const count=data.records.length;
       overlapSummary(data.source_match);
       if(!count){

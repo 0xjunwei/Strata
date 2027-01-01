@@ -829,8 +829,13 @@ def run():
         _unix_folders(root)
         _ext4(root)
         _apfs(root)
-        from . import disk_compare
-        pair, = disk_compare.compare([root / "ext4.sqlite", root / "apfs.sqlite"])["comparisons"]
+        from . import combined, combined_counts, disk_compare
+        paths = [root / "ext4.sqlite", root / "apfs.sqlite"]
+        page = combined.page(paths, {}, None)
+        counts = combined_counts.review(paths, {"reviewed": page["fingerprint"]}, None)
+        check(counts["total"] == len(page["records"]) and all(c["dated"] for c in counts["cases"]),
+              "combined Linux and macOS counts")
+        pair, = disk_compare.compare(paths)["comparisons"]
         check(pair["disk"] == "Different" and pair["shared_inputs"] == 0, "disk inventory comparison")
         _packet_clocks(root)
         _csv_boundaries(root)
