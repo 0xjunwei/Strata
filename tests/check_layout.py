@@ -2918,6 +2918,8 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(menu.is_visible())
                 picker.fill("memory")
                 self.assertEqual(menu.get_by_role("group").count(), 2)
+                memory = menu.get_by_role("group", name="Memory", exact=True)
+                self.assertTrue(memory.get_by_role("option", name="Linux · lsof and ext4").is_visible())
                 picker.press("ArrowDown")
                 picker.press("Escape")
                 self.assertEqual(picker.input_value(), "File history · name")

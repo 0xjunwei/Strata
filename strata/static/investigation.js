@@ -96,8 +96,7 @@ function investigationReviews(){
       ["linux-cron","Linux · cron schedules","Exact schedule, user, filename, source, System or Per-user (optional)","crontab spool jobs"],
       ["systemd-timers","Linux · systemd timers","Timer, target unit or directive (optional)"],
       ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
-      ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42","uid gid"],
-      ["linux-inodes","Linux · lsof and ext4","Exact absolute path or decimal inode","memory descriptors disk inode"]
+      ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42","uid gid"]
     ]],
     ["Disk ownership",[
       ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)"],
@@ -131,7 +130,8 @@ function investigationReviews(){
       ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
       ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
       ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
-      ["memory","Memory · all observations","PID (optional)","pid"]
+      ["memory","Memory · all observations","PID (optional)","pid"],
+      ["linux-inodes","Linux · lsof and ext4","Exact absolute path or decimal inode","descriptors disk inode"]
     ]],
     ["Browser and disk",[
       ["download-hashes","Chromium downloads · NTFS hashes","Download SHA-256 (optional) · UTC filters download starts","browser bytes disk"]

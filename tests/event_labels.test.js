@@ -47,6 +47,7 @@ test("Review discovery searches only grouped catalog metadata and retains filter
   };
   assert.equal(entries.length, 50);
   assert.deepEqual(find("lsof ext4"), ["linux-inodes"]);
+  assert.deepEqual(find("memory linux inode"), ["linux-inodes"]);
   assert.deepEqual(find("chromium ntfs"), ["download-hashes"]);
   assert.equal(entries.find(r => /^c/i.test(r.label)).id, "hostnames");
   assert.deepEqual(find("quarantine uuid"), ["macos-quarantine"]);
