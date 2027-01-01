@@ -9,6 +9,7 @@ function initTimeline(){
   if($("kind").options.length===1 && info){
     for(const kind of info.kinds) $("kind").add(new Option(kind,kind));
   }
+  $("pamFilter").hidden=!info?.kinds.includes("Linux authentication");
   $("inodeFilter").hidden=!info?.kinds.some(kind=>kind==="Linux ext4 metadata" || kind==="macOS APFS metadata");
   page("timeline");
 }
@@ -79,7 +80,7 @@ $("families").addEventListener("click",event=>{
 const timelineFieldLabels={
   q:"Search",kind:"Artifact",activity:"Activity",status:"Path evidence",start:"From UTC",end:"To UTC",
   reference:"NTFS reference",time_scope:"Time coverage",memory_clock:"Memory CSV clocks",zone_id:"Zone ID",host_label:"Host label",
-  pid:"Process ID",uid:"Unix UID",principal:"Account or SID",ip:"IP address",detail:"Details",
+  pid:"Process ID",uid:"Unix UID",pam_by:"PAM “by”",principal:"Account or SID",ip:"IP address",detail:"Details",
   usn_file_id:"USN v3 file ID",inode_owner:"Inode ownership",family:"Event family",event_id:"Event IDs",
   record_id:"EVTX record ID",computer:"Computer"
 };
@@ -177,6 +178,13 @@ async function timelinePage(offset=0){
       return;
     }
     filters.zone_id=String(Number(id));
+  }
+  if(filters.pam_by && !validPamBy(filters.pam_by)){
+    filterChanged();
+    $("eventFilters").open=true;
+    warnTimeline(pamError);
+    $("filters").elements.pam_by.focus();
+    return;
   }
   if(filters.uid && !validUnixUid(filters.uid)){
     filterChanged();

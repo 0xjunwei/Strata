@@ -4,13 +4,14 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
-from . import hosts_file, launchd, link_clocks, linux_cron, linux_login, mac_crashes, mac_interfaces, prefetch, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms
+from . import hosts_file, launchd, link_clocks, linux_cron, linux_login, linux_pam, mac_crashes, mac_interfaces, prefetch, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms
 
 
 _LIMITS = {
     wer.KIND: wer.CONTEXT,
     mac_crashes.KIND: mac_crashes.CONTEXT,
     unified_log.KIND: unified_log.CONTEXT,
+    linux_pam.KIND: linux_pam.CAUTION,
     "Linux login accounting": linux_login.CAUTION,
     launchd.KIND: "Job configuration cannot establish enablement or execution. Verify job state independently.",
     systemd_timers.KIND: systemd_timers.CONTEXT,

@@ -177,6 +177,7 @@
         <option value="systemd-timers">Linux systemd timers</option>
         <option value="linux-coredumps">Linux core dump reports</option>
         <option value="kernel-modules">Kernel modules</option>
+        <option value="linux-pam">Linux PAM sessions</option>
         <option value="linux-login-conflicts">Linux login IP discrepancies</option>
         <option value="hosts-file">Hosts file mappings</option>
         <option value="apfs-entry">APFS directory entries</option>
@@ -243,12 +244,13 @@
             <label>Host label<input name="host_label" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="Full name across sources" aria-describedby="hostHint"></label>
             <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
             <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="uidScope"></label>
+            <label id="pamFilter" hidden>PAM “by”<input name="pam_by" placeholder="Exact name or UID 42" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="uidScope"></label>
             <label>Account or SID<input name="principal" placeholder="Exact name or SID" spellcheck="false"></label>
             <label>IP address<input name="ip" placeholder="IPv4 or IPv6" spellcheck="false"></label>
             <label>Details contain<input name="detail" placeholder="Hash, URL or logon ID" spellcheck="false"></label>
           </div>
           <p id="hostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
-          <p id="uidScope">Unix UID matches local account listings, PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
+          <p id="uidScope">Unix UID matches local account listings, PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate. PAM “by” searches the separate name or UID on session opens.</p>
         </fieldset>
         <fieldset>
           <legend>Windows events</legend>

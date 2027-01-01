@@ -201,7 +201,7 @@ def _unix_folders(root):
               and json.loads(auth["details"])["Audit serial"] == "72" and "OMIT_TOKEN" not in auth["details"],
               "Audit result, clock and excluded payloads")
         check(timeline.page(db, {"uid": "42", "kind": unix_artifacts.LASTLOG})["total"] == 1 and
-              timeline.page(db, {"uid": "1001", "kind": unix_artifacts.AUTH})["total"] == 1,
+              timeline.page(db, {"uid": "1001", "kind": unix_artifacts.AUTH, "pam_by": "UID 0"})["total"] == 1,
               "Linux lastlog and PAM user IDs")
         login, = timeline.page(db, {"activity": "linux-login-conflicts", "ip": "2001:db8::46"})["records"]
         check(json.loads(login["details"])["Address byte offset"] == 348 and login["sha256"],

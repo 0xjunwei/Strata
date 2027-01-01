@@ -6,12 +6,12 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, core_report, evtx, indicator_fields, inode_owners, instants, linux_login, review, srum, unix_accounts, zone
+from . import __version__, case, core_report, evtx, indicator_fields, inode_owners, instants, linux_login, linux_pam, review, srum, unix_accounts, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
 EVENT_FILTERS = frozenset(("family", "event_id", "record_id", "log_source", "provider", "computer"))
-SOURCE_FILTERS = EVENT_FILTERS | {"source_id", "memory_source", "memory_clock", "usn_file_id", "host_label", "uid", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
+SOURCE_FILTERS = EVENT_FILTERS | {"source_id", "memory_source", "memory_clock", "usn_file_id", "host_label", "uid", "pam_by", "pid", "principal", "ip", "history_source", "zone_id", "zone_anchor", "zone_key",
                                  "link_anchor", "link_key", "ext4_owner", "inode_owner"}
 
 PAGE_SIZE = 75
@@ -25,6 +25,7 @@ ACTIONS = {
     "download": ("Browser download", *case.unix_artifacts.safari_downloads.ACTIONS.values()),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
     core_report.MODE: (core_report.ACTION,),
+    linux_pam.MODE: linux_pam.ACTIONS,
     linux_login.MODE: tuple(linux_login.ACTIONS),
     "kernel-modules": (case.memory.KERNEL,),
     case.wer.MODE: tuple(case.wer.ACTIONS.values()),
@@ -65,6 +66,7 @@ ACTIONS = {
 _ACTIVITY_SOURCES = {"apfs-quarantine": case.apfs.KIND, "apfs-wherefroms": case.apfs.KIND,
                      "apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
                      case.wer.MODE: case.wer.KIND,
+                     linux_pam.MODE: linux_pam.KIND,
                      linux_login.MODE: case.unix_artifacts.SESSIONS,
                      "kernel-modules": case.MEMORY,
                      case.unix_artifacts.unified_log.MODE: case.unix_artifacts.unified_log.KIND,
@@ -342,6 +344,9 @@ def _filter(db, args, *, times_only=False, coordinates_only=False):
                        + host_labels.METADATA_SQL + ",?)")
         params.extend((host_labels.MAX_METADATA, needle))
         conditions["host_label"] = args["host_label"]
+    if "pam_by" in args:
+        linux_pam.filter_rows(db, args["pam_by"], clauses, params)
+        conditions["pam_by"] = args["pam_by"]
     if "uid" in args:
         value = uid_number(args["uid"])
         db.create_function("matches_uid", 7, _uid_match, deterministic=True)

@@ -220,6 +220,7 @@ function investigationReviews(){
     ["Linux",[
       ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)","systemd journalctl"],
       ["journal-sequences","Linux · journal sequences","Sequence ID or ID:number (optional)","systemd journalctl seqnum boot"],
+      ["linux-pam","Linux · PAM sessions","by UID 42, by River or user root (optional)","pam_unix session account roles su sudo sshd login"],
       ["audit-sessions","Linux · Audit sessions","Decimal Audit session ID (optional)","auditd user_start user_end user_auth user_login ses pam"],
       ["linux-coredumps","Linux · core dump reports","Process, boot ID, PID 42, SIGSEGV or Signal 11 (optional)","coredump crash pid signal"],
       ["linux-cron","Linux · cron schedules","Exact schedule, user, filename, source, System or Per-user (optional)","crontab spool jobs"],
@@ -362,6 +363,9 @@ function investigationPanel(cases,openRecord){
       labels:["Sequence ID","Number","Reception (UTC)","Comparison"],
       values:(d,r)=>[d["Sequence ID"] || "Unavailable",d["Sequence number"] || "—",
         r.time?r.time.slice(0,10):"Undated",d.Comparison]},
+    "linux-pam":{action:"Review sessions",title:"Linux PAM sessions",dated:true,style:"crashLine auditLine",
+      labels:["Session user","Host · service","Logged (UTC)","By field"],
+      values:(d,r)=>[d.User,d.Computer,r.time?r.time.slice(0,10):"Undated",d["PAM by name"] || d["PAM by status"]]},
     "audit-sessions":{action:"Review reports",title:"Linux Audit sessions",dated:true,style:"crashLine auditLine",
       labels:["Node · account","Session ID","Logged (UTC)","Reported result"],
       values:(d,r)=>[d["Audit node"]||"Node unavailable",d["Audit session"]||"Unrecorded",
@@ -631,6 +635,13 @@ function investigationPanel(cases,openRecord){
         notes[3]=d["Conflicting fields"] || (d["Distinct citations"]?
           tally(d["Entries at address"],"entry","entries")+" · "+tally(d["Distinct citations"],"citation"):d["Sequence status"]);
       }
+      const pam=result.mode==="linux-pam";
+      if(pam){
+        notes[0]=d.UID && "UID "+d.UID;
+        notes[1]=(d["PAM service"] || d.Program)+" · "+r.action.slice(12);
+        notes[2]=r.time?r.time.slice(11,-1):d["Time status"];
+        notes[3]=d["PAM by UID"] && "UID "+d["PAM by UID"];
+      }
       const audit=result.mode==="audit-sessions";
       if(audit){
         notes[0]=d.User || (d["Account ID"]?"Account ID "+d["Account ID"]:"Account unavailable");
@@ -745,6 +756,7 @@ function investigationPanel(cases,openRecord){
         unified?(r.time?"":" needsReview")+(d["Distinct UTC readings"]>1?" byteWarning":""):
         sequences?(r.time?"":" needsReview")+
         (d["Conflicting fields"] || d.Comparison==="Unassigned" || d.Comparison==="Incomplete readings"?" byteWarning":""):
+        pam?(r.time?"":" needsReview")+(["Unresolved","Not indexed"].includes(d["PAM by status"])?" byteWarning":""):
         audit?(r.time?"":" needsReview")+
         (d["Operation warning"] || d["Audit result"]==="failed"?" byteWarning":""):
         guids?(r.time?"":" needsReview")+
@@ -757,7 +769,7 @@ function investigationPanel(cases,openRecord){
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const extra=modules || unified || crash || wer || quarantine || guids || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
+      const extra=modules || unified || crash || wer || quarantine || guids || pam || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
       if(starts) Object.assign(extra,{"Source ID":r.source_id,"PID":r.pid,"Creation UTC":r.utc || "Unresolved",
         "Comparison":r.comparison});
       if(stopCode){
@@ -783,7 +795,7 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(modules || unified || quarantine || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(modules || unified || quarantine || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
       const compare=modules && d["Module base"] && !result.value.startsWith("base:")?
@@ -795,6 +807,8 @@ function investigationPanel(cases,openRecord){
         '<button type="button" class="uuidCompare">Filter to '+esc(r.hex_code)+'</button>':
         sequences && sequenceSearch(d,result.value)?
         '<button type="button" class="uuidCompare">'+(result.value.includes(":")?"Show this sequence ID":"Compare this ID and number")+'</button>':
+        pam && validUnixUid(d["PAM by UID"]) && !result.value?
+        '<button type="button" class="uuidCompare">Filter to this “by” UID</button>':
         audit && validUnixUid(d["Audit session"]) && !result.value?
         '<button type="button" class="uuidCompare">Review this session ID</button>':
         guids && !result.value?
@@ -941,7 +955,7 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
@@ -957,6 +971,7 @@ function investigationPanel(cases,openRecord){
           result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
           result.mode==="windows-handles"?handleSearch(slice[i],result.value):
           result.mode==="macos-descriptors"?descriptorSearch(slice[i],result.value):
+          result.mode==="linux-pam"?"by UID "+details["PAM by UID"]:
           result.mode==="linux-inodes"?inodeSearch(slice[i],result.value):
           result.mode==="macos-quarantine" && details["Related quarantine UUID"]?details["Related quarantine UUID"]:
           result.mode==="download-hashes"?details["File SHA-256"] || details["Browser SHA-256"]:details[field[result.mode]];

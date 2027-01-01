@@ -56,6 +56,7 @@
             <label>Provider<input name="provider" spellcheck="false" placeholder="Exact provider"></label>
             <label>Process ID<input name="pid" maxlength="10" placeholder="3280 or 0xcd0" spellcheck="false"></label>
             <label>Unix UID<input name="uid" inputmode="numeric" placeholder="Decimal UID" spellcheck="false" aria-describedby="combinedUidScope"></label>
+            <label>PAM “by”<input name="pam_by" placeholder="Exact name or UID 42" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="combinedUidScope"></label>
             <label>Account or SID<input name="principal" spellcheck="false" placeholder="Exact name or SID"></label>
             <label>IP address<input name="ip" spellcheck="false" placeholder="IPv4 or IPv6"></label>
             <label>Inode ownership<input name="inode_owner" placeholder="UID 42 or GID 20" spellcheck="false" autocapitalize="off"></label>
@@ -70,7 +71,7 @@
           </div>
           <p id="sourceMatchHelp">Compare source hashes across cases after filtering, up to 250,000 records. Repeated rows are kept. For clock differences, compare up to 25,000 PowerShell transcript rows.</p>
           <p id="combinedHostHint">Host label includes event, transcript and Linux authentication headers plus machine-name settings. A shared name cannot identify a device.</p>
-          <p id="combinedUidScope">Unix UID matches local account listings, PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate.</p>
+          <p id="combinedUidScope">Unix UID matches local account listings, PAM session users, lastlog slots and Linux or macOS process UIDs. Effective IDs are separate. PAM “by” searches the separate name or UID on session opens.</p>
           <p>Event fields, computer and provider search Windows logs. Record IDs can repeat across logs. USN v3 file IDs are local to a journal. Verify the source before linking matches.</p>
         </details>
         <div class="mergeRun">
@@ -679,6 +680,13 @@
       controls.open=true;
       $("combinedMore").open=true;
       form.elements.host_label.focus();
+      return;
+    }
+    if(form.elements.pam_by.value && !validPamBy(form.elements.pam_by.value.trim())){
+      clear(pamError);
+      controls.open=true;
+      $("combinedMore").open=true;
+      form.elements.pam_by.focus();
       return;
     }
     if(form.elements.uid.value && !validUnixUid(form.elements.uid.value)){

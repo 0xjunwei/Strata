@@ -766,6 +766,11 @@ function auditLabels(data,target){
 function validUnixUid(text){
   return typeof text==="string" && /^[0-9]{1,10}$/.test(text) && Number(text)<4294967295;
 }
+const pamError="Enter an exact PAM name or use UID followed by a number from 0 to 4294967294.";
+const pamAccount=/^[A-Za-z0-9_.][A-Za-z0-9_.$@+-]{0,254}$/;
+function validPamBy(text){
+  return pamAccount.test(text) || validUnixUid(/^UID +([0-9]+)$/i.exec(text)?.[1]);
+}
 const uidError="Enter a decimal Unix UID from 0 to 4294967294.";
 function uidNotice(uid){
   return "UID "+Number(uid)+" can be reused. Check the host, namespace and time before attributing activity. ";
@@ -791,9 +796,18 @@ function uidContext(row,fields){
   if(accountListing(row.kind) && row.action==="Local account listed" && fields)
     return accountLabels(fields).map(esc);
   const value=fields?.UID;
-  if(row.kind==="Linux authentication" && ["PAM session opened","PAM session closed"].includes(row.action))
-    return validUnixUid(value)?["PAM session UID "+value,
-      ...(typeof fields.Computer==="string" && fields.Computer.length<=255?["Host "+esc(fields.Computer)]:[])]:[];
+  if(row.kind==="Linux authentication" && ["PAM session opened","PAM session closed"].includes(row.action)){
+    const labels=validUnixUid(value)?["PAM session UID "+value]:[];
+    if(typeof fields?.Computer==="string" && fields.Computer.length<=255) labels.push("Host "+esc(fields.Computer));
+    const name=fields?.["PAM by name"], uid=fields?.["PAM by UID"], status=fields?.["PAM by status"];
+    if(status==="Unresolved") labels.push("PAM by unresolved");
+    if(row.action==="PAM session opened" && validUnixUid(uid)){
+      if(status==="Name and UID" && typeof name==="string" && pamAccount.test(name))
+        labels.push("By "+esc(name),"By UID "+uid);
+      if(status==="UID only" && name===undefined) labels.push("By UID "+uid);
+    }
+    return labels;
+  }
   if(!Number.isInteger(value) || value<0 || value>=4294967295) return [];
   if(row.kind==="Linux lastlog" && row.action==="Last login slot recorded") return [esc(row.locator)];
   if(row.kind!=="Memory observations") return [];
@@ -1159,6 +1173,12 @@ function evidenceDetails(container, row, data, caseLabel) {
   if(accountListing(row.kind)){
     special.push(["Local account declaration",["User","Recorded UID","UID","Recorded GID","Primary GID",
                   "Name count","Encoding","Line number","Byte offset","Line bytes","Context"]]);
+  }
+  if(row.kind==="Linux authentication" && ["PAM session opened","PAM session closed"].includes(row.action)){
+    hint="User and UID describe the session target. The name and UID after “by” may have different origins. Verify operator identity and execution separately.";
+    special.push(["Session target",["User","UID","PAM service","Computer","Program","Log PID"]],
+                 ["Reported by field",["PAM by status","PAM by name","PAM by UID"]],
+                 ["Log clock",["Recorded timestamp","UTC offset","Time basis","Time status"]]);
   }
   if(row.kind==="Linux journal export"){
     special.push(["Export sequence",["Sequence ID","Sequence number","Sequence status","Sequence ID fields",
