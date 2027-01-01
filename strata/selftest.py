@@ -372,7 +372,11 @@ def _apfs(root):
     event_id = "bb221100-ccdd-4012-9234-000000000007"
     value = b"0083;66851e00;OMIT_AGENT;" + event_id.encode()
     attribute = (17, b"com.apple.quarantine\0", pack("<HH", 2, len(value)) + value)
-    path.write_bytes(sample_apfs.image(second=True, attributes=[attribute]))
+    import plistlib
+    from . import where_froms
+    urls = plistlib.dumps(["https://source.example/OMIT_QUERY", "https://other.example/"], fmt=plistlib.FMT_BINARY)
+    origin = (17, where_froms.NAME, pack("<HH", 2, len(urls)) + urls)
+    path.write_bytes(sample_apfs.image(second=True, attributes=[attribute, origin]))
     output = root / "apfs.sqlite"
     summary = case.build(path, output, volume=1, hash_disk_range=True)
     check(summary["image"]["serial"] == sample_apfs.UUID_TEXT, "APFS volume")
@@ -397,7 +401,10 @@ def _apfs(root):
     check(descriptor["time"] is None and descriptor["details"]["FD"] == 0
           and entry["details"]["Comparison"] == "Path only" and entry["details"]["Inode"] == "17",
           "macOS descriptor label and APFS path")
-    row, = investigation.scan([output], "macos-quarantine", event_id.upper())["records"]
+    row, related = investigation.scan([output], "macos-quarantine", event_id.upper())["records"]
+    check(related["time"] is None and related["action"] == where_froms.ACTION
+          and related["details"]["Item 1 host"] == "source.example" and "OMIT_QUERY" not in str(related)
+          and related["details"]["Quarantine record ID"] == str(row["id"]), "Undated APFS WhereFroms citation")
     check(row["time"] == "2024-07-03T09:46:40.0000000Z" and "OMIT_AGENT" not in str(row)
           and row["details"]["Event identifier"] == event_id, "APFS quarantine attribute and UUID lookup")
     from . import disk_compare

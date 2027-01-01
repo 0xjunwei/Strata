@@ -18,6 +18,13 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("WhereFroms labels keep position, escape text and omit other attribute data", () => {
+  const labels = page.whereFromsLabels({"Item 1 status":"Empty", "Item 2 host":"<img>",
+    "Quarantine locator":"OMIT_LOCATOR", "URL":"https://example.org/OMIT_PATH"});
+  assert.deepEqual([...labels], ["Item 1 · <bdi>Empty</bdi>", "Item 2 · <bdi>&lt;img&gt;</bdi>",
+    "Quarantine on same inode"]);
+});
+
 test("Stop codes show only opposite source cases and preserve exclusion reasons", () => {
   const row={status:"Recorded",kind:"Dump header",counterpart_cases:[1,7]};
   assert.equal(page.stopCodePeers(row),"Event 41 · B, H");

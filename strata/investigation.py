@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, module_review, owner_inventory, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, module_review, owner_inventory, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -139,6 +139,8 @@ def _match(mode, key, row, data):
     if mode == linux_inodes.MODE:
         return {"Recorded path": path} if isinstance(key, str) else {"Inode": str(key)}
     if mode == quarantine_attr.MODE:
+        if action == where_froms.ACTION:
+            return {"Related quarantine UUID": data["Related quarantine UUID"]}
         event = data.get("Event identifier")
         if not quarantine_attr.identifier(event) or key and key != event.lower():
             return {}
@@ -218,6 +220,12 @@ def _match(mode, key, row, data):
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
     host_search = kind in (case.unix_artifacts.SESSIONS, case.unix_artifacts.SAFARI, case.unix_artifacts.DOWNLOADS, case.unix_artifacts.LASTLOG2, quarantine.KIND) and mode in ("ip", "domain")
+    if kind == case.apfs.KIND and action == where_froms.ACTION:
+        if not where_froms.verified(data, row[5], row[6]):
+            return {}
+        if mode in ("ip", "domain"):
+            return {label: host for k, host, label in where_froms.hosts(data)
+                    if k == mode and observables.key(k, host) == key}
     audit_address = kind == case.unix_artifacts.AUDIT and mode == "ip"
     if not (host_search or audit_address) and (kind in case.unix_artifacts.READERS or kind in case.unix_artifacts.DISKS
                             or kind in (case.configured_names.WINDOWS, case.registry_version.KIND)):
@@ -283,6 +291,8 @@ def _match(mode, key, row, data):
             # An escaped basename can be a different entry's literal name.
             values.pop("Name")
             values["Escaped path"] = values.pop("Target")
+        if kind == case.apfs.KIND and action == where_froms.ACTION:
+            values.update({label: host for _, host, label in where_froms.hosts(data)})
         if kind == quarantine.KIND and action == quarantine.ACTION:
             values.update({label: host for _, host, label, _ in quarantine.hosts(data)})
         return {role: v for role, v in values.items() if v == key}
@@ -466,6 +476,12 @@ def _record(index, row, data, roles, mode):
         details.update({k: data[k] for k in quarantine.FIELDS if isinstance(data.get(k), str)})
     if kind == case.apfs.KIND and action == quarantine_attr.ACTION:
         details.update({k: str(data[k]) for k in quarantine_attr.FIELDS if type(data.get(k)) in (int, str)})
+    if kind == case.apfs.KIND and action == where_froms.ACTION:
+        keys = (*where_froms.FIELDS, "Inode", "Inode byte offset", "Filesystem UUID", "Container UUID",
+                "Checkpoint XID", "Volume XID", "Directory entry offset")
+        if mode == quarantine_attr.MODE:
+            keys += (*where_froms.PEER, "Related quarantine UUID", "Quarantine record ID")
+        details = {k: str(data[k]) for k in keys if type(data.get(k)) in (int, str)}
     if kind == case.apfs.KIND and action == case.apfs.ENTRY:
         details.update({k: data[k] for k in case.apfs.ENTRY_FIELDS if isinstance(data.get(k), str)})
     if kind in ("Shortcuts", "Jump Lists", case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND,
@@ -723,6 +739,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     "SELECT path,sha256,bytes FROM sources WHERE kind=? GROUP BY path,sha256 HAVING count(*)=1",
                     (unified_log.KIND,))}
             owner_inodes, owner_paths = set(), set()
+            quarantine_links = {}
 
             def consume(rows, related=False):
                 nonlocal seen, size
@@ -771,7 +788,17 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         data = linux_inodes.project(row, data, key, stats)
                         if not data:
                             continue
+                    elif mode == quarantine_attr.MODE and row[4] == where_froms.ACTION:
+                        if not where_froms.verified(data, row[5], row[6]):
+                            stats["ambiguous"] += 1
+                            continue
+                        peer = quarantine_links.get(where_froms.peer_key(row, data, row[13]))
+                        if not peer:
+                            continue
+                        data["Related quarantine UUID"], data["Quarantine record ID"] = peer
+                        row = row[:13]
                     elif mode == quarantine_attr.MODE:
+                        source_id, row = row[13], row[:13]
                         if not quarantine_attr.identifier(data.get("Event identifier")):
                             continue
                         if (not isinstance(row[11], str) or not re.fullmatch("[0-9a-fA-F]{64}", row[11])
@@ -827,6 +854,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         roles = _match(mode, key, row, data)
                     if not roles:
                         continue
+                    if mode == quarantine_attr.MODE and row[4] == quarantine_attr.ACTION:
+                        # Cache only validated, filter-matched rows in this case. Withhold duplicate links.
+                        if citation := where_froms.peer_key(row, data, source_id):
+                            quarantine_links[citation] = (None if citation in quarantine_links else
+                                                          (data["Event identifier"], row[0]))
                     record = _record(index, row, data, roles, mode)
                     if mode == logon_guids.MODE:
                         record.update(details=data, path=data.get("TargetUserName", row[4]))
@@ -898,13 +930,16 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     stats.update(disk_names=0, descriptors=0)
                     consume(linux_inodes.rows(db, key, case.MEMORY))
                 elif mode == quarantine_attr.MODE:
-                    consume(db.execute("""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
-                                         CASE WHEN length(CAST(e.details AS BLOB))<=8192 THEN e.details END,
-                                         NULL,NULL,s.path,s.sha256,e.entity
-                                         FROM sources s CROSS JOIN events e ON e.source_id=s.id
-                                         WHERE (s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?)
+                    fields = """SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
+                                CASE WHEN length(CAST(e.details AS BLOB))<=8192 THEN e.details END,
+                                NULL,NULL,s.path,s.sha256,e.entity,s.id
+                                FROM sources s CROSS JOIN events e ON e.source_id=s.id """
+                    consume(db.execute(fields + """WHERE (s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?)
                                          ORDER BY s.id,e.id""", (case.apfs.KIND, quarantine_attr.ACTION,
                                                                 quarantine.KIND, quarantine.ACTION)))
+                    if quarantine_links and not (first or last):
+                        consume(db.execute(fields + "WHERE s.kind=? AND e.action=? ORDER BY s.id,e.id",
+                                           (case.apfs.KIND, where_froms.ACTION)))
                 elif mode in (core_report.MODE, "linux"):
                     consume(journal_clock.linux_rows(db, case.unix_artifacts.LINUX if mode == "linux" else None))
                 elif mode == "host-label":
@@ -1037,7 +1072,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         limits = download_review.CONTEXT
     if mode == quarantine_attr.MODE:
         limits = ("Only complete nonzero event UUIDs are compared, ignoring letter case. "
-                  "UTC bounds exclude undated observations. " + quarantine_attr.CAUTION)
+                  "UTC bounds exclude undated observations. WhereFroms rows refer to a separate quarantine "
+                  "attribute on the same APFS inode. The UUID belongs to that attribute. " + quarantine_attr.CAUTION)
     if mode == unified_log.MODE:
         unified_log.compare(results)
         limits = unified_log.CONTEXT + " Counts apply to filtered rows. UTC bounds exclude undated observations."
@@ -1085,6 +1121,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == "packages":
         limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")
+    if any(r.get("action") == where_froms.ACTION for r in results):
+        limits += " " + where_froms.CAUTION
     if any(r["kind"] == quarantine.KIND for r in results):
         if mode != quarantine_attr.MODE:
             limits += " " + quarantine.CAUTION

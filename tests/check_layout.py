@@ -4313,6 +4313,92 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(text.encode(), data)
                     self.assertNotIn(b"OMIT_SECRET", data)
 
+    def test_apfs_where_froms_review(self):
+        from hashlib import sha256
+        from tests.test_where_froms import EVENT, URLS, fixtures
+
+        first, second = fixtures(self.case_file.parent)
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 930})) as page:
+                blocked = []
+                def local(route):
+                    if route.request.url.startswith(self.base):
+                        return route.continue_()
+                    blocked.append(True)
+                    route.abort()
+                page.route("**/*", local)
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+
+                def select(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    page.keyboard.type("apfs")
+                    page.keyboard.press("ArrowDown")
+                    page.keyboard.press("ArrowDown")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "apfs-wherefroms")
+
+                select("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=apfs-wherefroms"]')
+                button = page.locator("#results button.event")
+                self.assertIn("Files.Example", button.inner_text())
+                self.assertIn("2001:db8::5", button.inner_text())
+                button.press("Enter")
+                dialog = page.locator("#record[open]")
+                for term in ("WhereFroms · recorded order", "Array marker offset", "Undated", "Item 2 host",
+                             "Files.Example", "Quarantine locator", sha256(URLS).hexdigest()):
+                    self.assertIn(term, dialog.inner_text())
+                self.assertNotIn("OMIT_", dialog.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                dialog.locator(".recordGroup").filter(has_text="WhereFroms · recorded order").scroll_into_view_if_needed()
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                select("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                page.wait_for_selector("#combinedReview")
+                rows = page.locator("#combinedRows details[data-result]")
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("Files.Example", rows.locator("summary").inner_text())
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "macos-quarantine")
+                page.press("#traceRun", "Enter")
+                matches = page.locator("#traceRows .interfaceRow")
+                matches.nth(3).wait_for()
+                item = matches.filter(has_text="WhereFroms")
+                item.locator("summary").press("Enter")
+                item.locator(".uuidCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="Quarantine UUIDs · 3 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), EVENT)
+                self.assertIn("Launch Services", matches.first.inner_text())
+                self.assertIn("Undated", item.inner_text())
+                self.assertIn("From quarantine R", item.inner_text())
+                item.locator("summary").press("Enter")
+                for term in ("Related quarantine UUID", "Item 1 marker offset", "Quarantine attribute SHA-256"):
+                    self.assertIn(term, item.inner_text())
+                self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for term in (EVENT, "Related quarantine UUID", "Files.Example", sha256(URLS).hexdigest()):
+                        self.assertIn(term.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                item.get_by_role("button", name="Open record in case A").press("Enter")
+                dialog.wait_for()
+                for term in ("kMDItemWhereFroms", "Quarantine locator", sha256(URLS).hexdigest()):
+                    self.assertIn(term, dialog.inner_text())
+                self.assertFalse(blocked)
+
     def test_apfs_quarantine_uuid_review(self):
         from tests.test_quarantine_attr import EVENT, pair
 

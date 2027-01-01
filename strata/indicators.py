@@ -43,6 +43,11 @@ def _record(bucket, kind, row, observed, field, details):
         bucket["undated"] += 1
     counts = bucket["by_source"]
     counts[kind] = counts.get(kind, 0) + 1
+    if kind == case.apfs.KIND and action == case.apfs.where_froms.ACTION:
+        hosts = list(case.apfs.where_froms.hosts(details))
+        if (len(hosts) == 2 and hosts[0][0] == hosts[1][0]
+                and observables.key(*hosts[0][:2]) == observables.key(*hosts[1][:2])):
+            field = "Item 1 and 2 host"
     if kind == quarantine.KIND:
         hosts = list(quarantine.hosts(details))
         if len(hosts) == 2 and hosts[0][0] == hosts[1][0] and hosts[0][3] == hosts[1][3]:
@@ -174,6 +179,8 @@ def _search(db, wanted, progress, stopped):
             and kinds.intersection(("ip", "domain"))):
         warnings.append("A host in browser history may come from a redirect, sync or import. "
                         "Corroborate local network activity independently.")
+    if sources.get(case.apfs.KIND) and kinds.intersection(("ip", "domain")):
+        warnings.append(case.apfs.where_froms.CAUTION)
     if sources.get(quarantine.KIND) and kinds.intersection(("ip", "domain")):
         warnings.append(quarantine.CAUTION)
     if sources.get(case.unix_artifacts.AUDIT) and "ip" in kinds:

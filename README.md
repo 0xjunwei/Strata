@@ -318,8 +318,24 @@ python -m strata trace ./volume.sqlite ./database.sqlite --mode macos-quarantine
 ```
 
 - The two clocks have different origins. STRATA interprets the second field of `com.apple.quarantine` as hexadecimal Unix seconds. Missing, zero, malformed and out-of-range values remain undated. The main database uses seconds since 2001. Inspect each clock separately.
-- The [APFS reader](#inspect-an-apfs-container) accepts only embedded attributes up to 1,024 bytes with four hexadecimal flag digits, a clock and an agent field, optionally followed by an event UUID. It omits the agent text and leaves flags uninterpreted. Missing or invalid UUIDs stay out of UUID comparisons. Duplicate attributes, external streams and malformed layouts produce warnings. Folder imports do not inspect host filesystem attributes.
+- The [APFS reader](#inspect-an-apfs-container) accepts only embedded quarantine attributes up to 1,024 bytes with four hexadecimal flag digits, a clock and an agent field, optionally followed by an event UUID. It omits the agent text and leaves flags uninterpreted. Missing or invalid UUIDs stay out of UUID comparisons. Duplicate attributes, external streams and malformed layouts produce warnings. Folder imports do not inspect host filesystem attributes.
 - A shared UUID is a lead. Hard links share the inode and can repeat a single attribute under several paths. Copied or edited metadata can also repeat. Verify host, file identity, network activity, receipt and execution independently. Findings and CSV/JSON exports can contain sensitive identifiers and paths. AI previews omit quarantine event IDs.
+
+#### Review APFS WhereFroms hosts
+
+Import a supported APFS volume into a **new case**. In **Case timeline** or **Combined timeline**, choose **Activity → APFS WhereFroms attributes** and clear any UTC bounds. Open an undated record to inspect the file path, hosts in recorded order, inode, volume, partition and attribute hashes, and container byte offsets for the array and its string objects.
+
+Use **Indicators** or a domain or IP trace to find an exact host. Equal hosts in both positions count once per record in Indicators. Hard links can repeat that record under different paths.
+
+```sh
+python -m strata trace ./volume.sqlite --mode domain --value files.example --format csv
+```
+
+**Combined timeline → macOS · quarantine UUIDs** also shows a WhereFroms row when a separate quarantine record matches in the same case, source, volume, checkpoint, inode and path, with the cited attribute locator and hash. **From quarantine R…** identifies the record supplying the UUID. Open the original record to verify its source. WhereFroms never inherits that UUID or clock. A missing match leaves the attribute available in the timeline.
+
+- STRATA reads embedded `com.apple.metadata:kMDItemWhereFroms` binary plists up to 4,096 bytes with one or two strings. Duplicate attributes, unsupported storage and malformed layouts produce warnings. Existing cases stay unchanged.
+- For HTTP and HTTPS, STRATA retains only scheme and host from each valid address. Other entries retain their position and a status. The reader performs no network lookups. Hosts and file paths in findings and exports may be sensitive.
+- Array order alone cannot identify a referrer or download source. Metadata can be copied or edited. Verify file receipt, network contact and execution independently.
 
 ### Compare declared operating system versions
 

@@ -498,8 +498,9 @@
     if(timezoneKind(r.kind)){
       return '<span class="mergeContext">'+timezoneLabels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';
     }
-    if(r.kind==="macOS APFS metadata" && r.action==="APFS quarantine attribute"){
-      try{return '<span class="mergeContext">'+attributeLabels(JSON.parse(r.details)).join(" · ")+'</span>';}
+    if(r.kind==="macOS APFS metadata" && ["APFS quarantine attribute","APFS WhereFroms attribute"].includes(r.action)){
+      const labels=r.action==="APFS WhereFroms attribute"?whereFromsLabels:attributeLabels;
+      try{return '<span class="mergeContext">'+labels(JSON.parse(r.details)).join(" · ")+'</span>';}
       catch{return "";}
     }
     if(r.kind==="macOS APFS metadata" && r.action==="APFS directory entry added"){

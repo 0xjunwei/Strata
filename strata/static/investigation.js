@@ -235,7 +235,7 @@ function investigationReviews(){
       ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501","uid gid"],
       ["apfs","macOS · APFS inode, directory and attribute times","Exact path or filename (optional)"],
       ["macos","macOS · FSEvents, Safari, privacy and system records","Exact user, UID 501, path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)","quarantine downloads tcc"],
-      ["macos-quarantine","macOS · quarantine UUIDs","Complete event UUID (optional)","apfs launch services quarantine"],
+      ["macos-quarantine","macOS · quarantine UUIDs","Complete event UUID (optional)","apfs launch services quarantine wherefroms"],
       ["network-interfaces","macOS · network interfaces","BSD name or MAC address (optional)"],
       ["launchd-schedules","macOS · launchd schedules","Exact job label, plist name, directory or trigger (optional)","plist"],
       ["macos-unified","macOS · Unified Log","Process, subsystem, category, PID 42, UUID or boot UUID@tick (optional)","ndjson mach timestamp boot"],
@@ -393,8 +393,9 @@ function investigationPanel(cases,openRecord){
       labels:["Recorded path","State or source","Bytes","Comparison"],values:downloadHashValues},
     "macos-quarantine":{action:"Compare UUIDs",title:"Quarantine UUIDs",dated:true,style:"crashLine quarantineLine",
       labels:["File or agent","Record","Time (UTC)","Event UUID"],
-      values:(d,r)=>[r.path,r.kind==="macOS quarantine"?"Launch Services":"APFS attribute",
-        r.time?r.time.slice(0,10):"Undated",d["Event identifier"]]},
+      values:(d,r)=>[r.path,r.kind==="macOS quarantine"?"Launch Services":
+        d["Related quarantine UUID"]?"WhereFroms":"APFS attribute",
+        r.time?r.time.slice(0,10):"Undated",d["Related quarantine UUID"] || d["Event identifier"]]},
     "macos-unified":{action:"Compare log entries",title:"Unified Log",dated:true,style:"crashLine unifiedLine",
       labels:["Process","Subsystem","UTC","Boot and tick"],
       values:(d,r)=>[d.Process,d.Subsystem,r.time?.slice(0,10) || "Undated",
@@ -684,6 +685,10 @@ function investigationPanel(cases,openRecord){
       if(quarantine) notes[1]=d["Quarantine rowid"]?"Row "+d["Quarantine rowid"]:"Inode "+d.Inode;
       if(crash || wer) notes[2]=r.time?r.time.slice(11,-1):d["Time basis"];
       if(quarantine) notes[2]=r.time?r.time.slice(11,d.Precision==="seconds"?19:-1):d["Time status"];
+      if(quarantine && d["Related quarantine UUID"]){
+        notes[0]=[d["Item 1 host"],d["Item 2 host"]].filter(Boolean).join(" · ");
+        notes[3]="From quarantine R"+d["Quarantine record ID"];
+      }
       if(crash){
         if(d.PID) notes[0]="PID "+d.PID;
         notes[1]=d["Clock review"] || d["Clock field"];
@@ -757,7 +762,7 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(modules || unified) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(modules || unified || quarantine) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
       const compare=modules && d["Module base"] && !result.value.startsWith("base:")?
@@ -930,6 +935,7 @@ function investigationPanel(cases,openRecord){
           result.mode==="windows-handles"?handleSearch(slice[i],result.value):
           result.mode==="macos-descriptors"?descriptorSearch(slice[i],result.value):
           result.mode==="linux-inodes"?inodeSearch(slice[i],result.value):
+          result.mode==="macos-quarantine" && details["Related quarantine UUID"]?details["Related quarantine UUID"]:
           result.mode==="download-hashes"?details["File SHA-256"] || details["Browser SHA-256"]:details[field[result.mode]];
         value.focus();
         value.form.requestSubmit();
