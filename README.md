@@ -497,6 +497,19 @@ python -m strata trace capture.sqlite --mode memory-file --value 73 --format jso
 
 Check **Source and verification** for the CSV locator and hash. A descriptor can refer to a socket, pipe or device. A shared number or name across snapshots cannot establish identity. Compare the host, capture and filesystem independently. Linux changed, modified and accessed clocks describe the inode. Only explicit clock offsets permit UTC conversion. The descriptor stays undated, even when all inode times resolve. Neither those times nor granted rights can prove an open, read, write or deletion by that process. CSV and JSON exports can include sensitive names. AI previews omit descriptor paths, task names and handle labels.
 
+### Compare macOS memory descriptors with APFS names
+
+Open **Combined timeline → Investigation → macOS · lsof and APFS** with a Volatility 3 `mac.lsof.csv` case and the relevant APFS volume cases. Enter a decimal PID to see descriptor labels from each export alongside APFS directory entries with the same literal path. Expand a row and choose **Compare this path** to see other matching descriptors, including other PIDs. **Review this PID** searches that number across the selected exports.
+
+```sh
+python -m strata trace memory.sqlite volume.sqlite --mode macos-descriptors --value 73 --format json
+python -m strata trace memory.sqlite volume.sqlite --mode macos-descriptors --value /LaunchAgents/review.plist --format csv
+```
+
+- **Path only** means the spellings agree. The CSV supplies no file ID or volume. Verify the host, volume, mount point, links and collection times independently. The review preserves case, Unicode spelling, spaces and suffixes. It never opens the recorded paths. Non-path labels and paths with empty or dot components remain visible under a PID, outside the comparison.
+- **Multiple APFS entries** flags competing citations. Check the container hashes, volume UUIDs, checkpoints and directory offsets. Copies of one citation remain separate rows. An unavailable inode stays unresolved. Missing matches can reflect case coverage or different mount paths.
+- Repeated PID and descriptor numbers with different labels are flagged within each CSV during PID searches. A PID can be reused. A descriptor cannot establish who opened a file or when. The view groups by path and takes no UTC bounds. The APFS clock records when the directory entry was added. Descriptor rows retain their CSV line and byte span and stay undated.
+
 ### Compare Linux memory descriptors with ext4 names
 
 Select the relevant cases under **Combined timeline → Investigation → Linux · lsof and ext4**. Use an exact absolute path to check for conflicting inode numbers. Expand a row and choose **Compare this inode** to look for other names, including hard links. **Compare this path** returns to a literal name. General file and timeline searches also recognize forward slashes in memory cases, but those searches are case-insensitive.

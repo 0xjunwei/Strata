@@ -355,6 +355,16 @@ def _apfs(root):
         check(fields["Parent inode"] == "16" and fields["Directory time (raw)"] == "1720000000000000000"
               and int(fields["Clock byte offset"]) == fields["Directory entry offset"]+8
               and entry["time"] == "2024-07-03T09:46:40.0000000Z", "APFS directory entry clock")
+    exports = root / "mac-descriptors"
+    exports.mkdir()
+    (exports / "mac.lsof.csv").write_bytes(
+        b"PID,File Descriptor,File Path\r\n73,0,/LaunchAgents/review.plist\r\n")
+    capture = root / "mac-descriptors.sqlite"
+    case.build(exports, capture)
+    descriptor, entry = investigation.scan([output, capture], "macos-descriptors", "73")["records"]
+    check(descriptor["time"] is None and descriptor["details"]["FD"] == 0
+          and entry["details"]["Comparison"] == "Path only" and entry["details"]["Inode"] == "17",
+          "macOS descriptor label and APFS path")
     row, = investigation.scan([output], "macos-quarantine", event_id.upper())["records"]
     check(row["time"] == "2024-07-03T09:46:40.0000000Z" and "OMIT_AGENT" not in str(row)
           and row["details"]["Event identifier"] == event_id, "APFS quarantine attribute and UUID lookup")

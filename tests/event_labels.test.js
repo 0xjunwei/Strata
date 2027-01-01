@@ -27,6 +27,15 @@ test("APFS pivots distinguish log inodes and event numbers from node IDs", () =>
   assert.equal(page.nodeSearch({details:{"Referenced file ID":"99"}},"/a"),"99");
 });
 
+test("macOS pivots preserve PID zero, path spelling and non-path exclusions", () => {
+  const row={path:"/Café/Name ",details:{PID:0,Comparison:"Path only"}};
+  assert.equal(page.descriptorSearch(row,"73"),row.path);
+  assert.equal(page.descriptorSearch(row,row.path),"0");
+  assert.equal(page.descriptorSearch({...row,details:{Inode:"73"}},row.path),null);
+  row.details.Comparison="Label outside comparison";
+  assert.equal(page.descriptorSearch(row,"73"),null);
+});
+
 test("Linux inode pivots retain decimal text and refuse escaped or relative path labels", () => {
   const row = {details:{Inode:"18446744073709551615"},path:"/Report (deleted)"};
   assert.equal(page.inodeSearch(row,row.path), row.details.Inode);
@@ -54,7 +63,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 52);
+  assert.equal(entries.length, 53);
+  assert.deepEqual(find("lsof apfs"), ["macos-descriptors"]);
   assert.deepEqual(find("kerberos 4648"), ["logon-guids"]);
   assert.deepEqual(find("fsevents apfs"), ["macos-nodes"]);
   assert.deepEqual(find("lsof ext4"), ["linux-inodes"]);

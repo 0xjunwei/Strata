@@ -3277,6 +3277,64 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(text.encode(), data)
                     self.assertNotIn(b"OMIT_", data)
 
+    def test_mac_descriptor_review(self):
+        from tests.test_mac_descriptors import NAME, pair, sample_apfs
+
+        disk, capture = pair(self.case_file.parent)
+        url = self.base + self.app.register(disk)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 910})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(capture))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("lsof apfs")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "macos-descriptors")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                self.assertTrue(page.locator("#traceValue").evaluate("e=>e.required"))
+                page.fill("#traceValue", "73")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(4).wait_for()
+                self.assertEqual(rows.count(), 5)
+                self.assertIn("1 descriptor label outside path comparison", page.inner_text("#traceCoverage"))
+                self.assertIn("No APFS entry", rows.first.inner_text())
+                self.assertIn("2 labels for this PID and FD", rows.nth(1).inner_text())
+                self.assertIn("Path only", rows.nth(2).inner_text())
+                self.assertIn("Leading or trailing space", rows.nth(3).inner_text())
+                self.assertIn("Label outside comparison", rows.last.inner_text())
+                self.assertEqual(rows.last.locator(".inodeCompare").count(), 0)
+                rows.nth(2).locator("summary").press("Enter")
+                for label in ("date_added +8", sample_apfs.UUID_TEXT, "1720000000000000000", "SHA-256"):
+                    self.assertIn(label, rows.nth(2).inner_text())
+                for node in [rows.nth(2), *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.nth(2).locator(".inodeCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="3 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), NAME)
+                self.assertIn("PID 0", rows.nth(1).inner_text())
+                rows.nth(1).locator("summary").press("Enter")
+                for label in ("Undated", "CSV row 5", "CSV byte offset", "mac.lsof.Lsof.csv"):
+                    self.assertIn(label, rows.nth(1).inner_text())
+                rows.nth(1).locator(".inodeCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="2 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), "0")
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in (NAME, "Path only", "CSV row 5", "date_added +8", "CSV byte offset"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+
     def test_mac_node_review(self):
         from tests.test_mac_nodes import pair, DIRECTORY, sample_apfs
 
