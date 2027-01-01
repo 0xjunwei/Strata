@@ -11,7 +11,7 @@ from xml.parsers.expat import ExpatError
 from . import fsevents, journal_export, native_journal
 from . import hosts_file, launchd, mac_crashes, mac_interfaces, systemd_timers, tcc, unified_log, unix_accounts
 from . import quarantine as quarantine_events
-from . import linux_audit, linux_cron
+from . import linux_audit, linux_cron, linux_login
 from . import safari_downloads
 from . import artifact_databases, clock_settings, configured_names, downloads, install_history, instants, os_release, registry_version
 
@@ -291,7 +291,7 @@ def sessions(stream, emit, warn, *, check, filename):
             continue
         seconds, micros = struct.unpack_from("<ii", block, 340)
         when = utmp_time(seconds, micros)
-        meta = {"Record type": kind, "Layout": "Linux utmp · 384 bytes · little-endian",
+        meta = {"Record type": kind, "Layout": linux_login.LAYOUT,
                 "Unix seconds": seconds, "Microseconds": micros, "Time basis": "ut_tv · Unix UTC"}
         if marker:
             meta.update({"Clock marker": marker, "Record number": i+1, "Byte offset": 384*i,
@@ -306,6 +306,10 @@ def sessions(stream, emit, warn, *, check, filename):
             value = raw.partition(b"\0")[0].decode("utf-8", "replace")
             if value and _text(value, 256) and "\ufffd" not in value:
                 meta[label] = value
+            elif value and label == "Remote host" and (failed or kind == 7):
+                warn(loc + " · invalid remote host text omitted")
+        if failed or kind == 7:
+            meta.update(linux_login.describe(block[348:364], meta.get("Remote host"), i*384))
         if when is None:
             meta["Time status"] = "Invalid or unset login clock"
             warn(loc + " · unresolved login time")

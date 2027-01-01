@@ -37,7 +37,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Linux `audit.log` and numeric rotations, plain or gzip | [Audit authentication, login and session results](#review-linux-audit-authentication) with serial, reported IDs, node and literal address | Selected text records only. Authentication alone cannot establish a session. |
 | Linux `etc/timezone` | [Timezone declaration](#review-timezone-declarations), line and byte offset | One text setting. No automatic conversion. |
 | Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
-| Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
+| Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Compare [login addresses](#compare-linux-login-addresses) and check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
 | `var/log/lastlog` | Most recent recorded login per numeric UID slot, terminal, remote host and byte offset | Linux glibc 292-byte little-endian layout with unsigned 32-bit Unix seconds only. Verify layout and UID reuse separately. No account mapping or login history. |
 | `var/lib/lastlog/lastlog2.db` | [lastlog2 account entries](#review-linux-lastlog2-entries), Unix seconds, terminal, remote host and PAM service | Validated WAL commits by default. Account names can be reused. Check sessions separately. |
 | `systemd/system/*.timer` and `systemd/user/*.timer` | [Timer settings and resets](#compare-linux-systemd-timers), target units and service leads | Undated assignments from one file at a time. No trigger calculation or execution inference. |
@@ -141,6 +141,20 @@ python -m strata trace ./linux.sqlite ./peer.sqlite --mode systemd-timers --valu
 - **Scope** covers selected single-line calendar expressions, monotonic durations, clock-change flags and options such as `Persistent`, `AccuracySec` and `RandomizedDelaySec`. STRATA records the text without evaluating it or checking whether a particular systemd version accepts it. Inspect [unit file syntax](https://man7.org/linux/man-pages/man7/systemd.syntax.7.html), overrides, drop-ins, enablement and independent execution evidence separately. Verify the source host before comparing names. Exports can reveal sensitive names and schedules.
 
 The reader accepts simple ASCII unit names including named instances. It skips templates, specifier expansion, escaped names, descriptions, environment variables and commands. Check **Evidence coverage** for omitted settings, including unsupported values or values over 255 bytes. Files with continued lines, malformed section headers, NUL bytes or exceeded limits yield no settings. Limits are 1 MiB, 16,384 lines, 8,192 bytes per line and 256 supported assignments per file.
+
+### Compare Linux login addresses
+
+Import `wtmp` or `btmp` and their supported rotations from a folder or ext4 volume. In **Case timeline** or **Combined timeline**, select **Activity → Linux login IP discrepancies** to find login records whose literal remote IP text differs from all binary candidates. Under **Time & advanced filters**, an account and IP can narrow the same record. Clear the activity filter to include matching addresses, hostnames and records with just one usable field. Clear UTC bounds to include unresolved clocks.
+
+Expand a record to check its source SHA-256 and the [Linux utmp fields](https://man7.org/linux/man-pages/man5/utmp.5.html). For the supported 384-byte layout, `ut_host` starts at byte 76 and `ut_addr_v6` at byte 348 within each record. STRATA reports zero-based offsets from the start of the log. For gzip, offsets refer to the decoded stream. Check both hashes.
+
+- The reader keeps all 16 address bytes in network order for wtmp type 7 and btmp types 6 and 7. An all-zero slot supplies no candidate. Twelve trailing zero bytes allow both the conventional four-byte IPv4 reading and a full IPv6 reading. Check both against independent sources.
+- IPv4-mapped IPv6 compares equal to the corresponding IPv4 literal. Hostnames stay separate and are never resolved. Account names and terminal labels cannot supply an address. A mismatch alone proves neither tampering nor a connection.
+- In **Combined timeline → Investigation → IP address**, inspect the matching field and source citation. Indicators count a matching record once even when both fields agree. Login terms and addresses can be sensitive. Older cases remain unchanged. Import into a new case to examine the binary fields.
+
+```sh
+python -m strata trace ./linux.sqlite ./peer.sqlite --mode ip --value 2001:db8::46 --format csv
+```
 
 ### Review compressed Linux logs
 

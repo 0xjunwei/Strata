@@ -6047,6 +6047,83 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 self.assertEqual(remote, [])
 
+    def test_linux_login_addresses(self):
+        from hashlib import sha256
+        from tests.test_login_addresses import fixtures, HOST, IP, V6, PLAIN, FAILED
+
+        first, second = fixtures(self.case_file.parent/"accounting")
+        url = self.base + self.app.register(first)
+        digest = sha256(PLAIN).hexdigest()
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                family = page.locator("#families > details > summary").filter(has_text="Linux login accounting")
+                family.wait_for()
+                family.press("Enter")
+                self.assertIn(digest, page.inner_text("#families"))
+                for tab, form, more, run, link in (
+                        ("timeline", "#filters", "#eventFilters", "#filters [type=submit]", "#json"),
+                        ("combined", "#combinedForm", "#combinedMore", "#combinedRun:enabled", "#combinedJson")):
+                    self.navigate(page, tab)
+                    if tab == "combined":
+                        page.fill("#combinedPath", str(second))
+                        page.press("#combinedPath", "Enter")
+                        page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    choices = page.locator(form+" [name=activity] option").evaluate_all("opts=>opts.map(o=>o.value)")
+                    page.keyboard.press("End")
+                    for _ in range(choices[::-1].index("linux-login-conflicts")):
+                        page.keyboard.press("ArrowUp")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "linux-login-conflicts")
+                    page.press(more+" > summary", "Enter")
+                    page.fill(form+" [name=principal]", "River")
+                    page.fill(form+" [name=ip]", IP)
+                    page.press(run, "Enter")
+                    page.locator(link+"[href]").wait_for()
+                    if tab == "timeline":
+                        row = page.locator("#results button.event")
+                        row.wait_for()
+                        self.assertIn("Different IP literals", row.inner_text())
+                        row.press("Enter")
+                        record = page.locator("#record[open]")
+                        record.wait_for()
+                        for marker in (HOST, IP, V6, digest, "Record 2", "Address byte offset", "732"):
+                            self.assertIn(marker, record.inner_text())
+                        self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                        page.keyboard.press("Escape")
+                    else:
+                        hits = page.locator("#combinedRows details")
+                        hits.nth(1).wait_for()
+                        self.assertEqual(hits.count(), 2)
+                        self.assertIn("IPv6 candidate", hits.last.inner_text())
+                        self.assertIn("Undated observations", page.inner_text("#combinedRows"))
+                        self.assertIn("Invalid or unset login clock", hits.last.inner_text())
+                        with page.expect_download() as download:
+                            page.press(link, "Enter")
+                        rows = json.loads(download.value.path().read_bytes())["records"]
+                        self.assertEqual(len(rows), 2)
+                        self.assertEqual(rows[1]["details"]["Decoded SHA-256"], sha256(FAILED).hexdigest())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "ip")
+                page.fill("#traceValue", IP)
+                page.press("#traceRun", "Enter")
+                hits = page.locator("#traceRows article")
+                hits.nth(2).wait_for()
+                hits.last.locator("summary").press("Enter")
+                hits.last.locator("details[open] dd").first.wait_for()
+                self.assertNotIn("Observed value", hits.last.inner_text())
+                for marker in ("IPv6 candidate", "Decoded SHA-256", "Gzip · decoded log", IP):
+                    self.assertIn(marker, hits.last.inner_text())
+                self.assertTrue(hits.last.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_lastlog2_account_and_remote_host(self):
         from strata.sample_unix import lastlog2
 

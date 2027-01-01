@@ -534,6 +534,8 @@ function recentDocsLabels(data){
   return labels;
 }
 function browserExportWarning(filters){
+  if(filters.kind==="Linux login accounting" || filters.activity==="linux-login-conflicts")
+    return " Login names, host text and address bytes may be sensitive.";
   if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Verify the selected database view.";
   if(filters.kind==="macOS FSEvents") return " Volume-relative paths can be sensitive. Entries have no individual timestamp.";
   if(filters.kind==="macOS Safari downloads") return " Safari hosts and destination names can be sensitive.";
@@ -556,6 +558,19 @@ function browserExportWarning(filters){
   if(filters.activity==="visit" || filters.kind==="Browser visits" || filters.kind==="Firefox Places")
     return " Browser records may include sensitive hosts, URLs and titles.";
   return "";
+}
+function loginLabels(d){
+  const host=d["Remote host"], v4=d["IPv4 candidate"], v6=d["IPv6 candidate"];
+  return [d.Terminal,host && "Host text · "+host,
+    v4 && "IPv4 candidate · "+v4,v6 && "IPv6 candidate · "+v6,
+    v6 && d["Address comparison"],d["Time status"]].filter(Boolean);
+}
+function loginSummary(d){
+  const labels=loginLabels(d);
+  if(!labels.length) return "";
+  return '<span class="loginFields">'+labels.map(label=>
+    label==="Different IP literals" && label===d["Address comparison"]?
+      '<b class="loginConflict">Different IP literals</b>':'<bdi>'+esc(label)+'</bdi>').join("")+'</span>';
 }
 function lastlog2Labels(data){
   return [data["PAM service"] && "PAM · "+data["PAM service"],data.Terminal,
@@ -832,6 +847,7 @@ function eventLabel(e, related) {
   if(e.kind==="macOS FSEvents") context.push(...fsEventLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS quarantine") context.push(...quarantineLabels(JSON.parse(e.details)).map(esc));
   if(browserKind(e.kind) || e.kind==="macOS Safari history" || e.kind==="macOS Safari downloads") context.push(...browserLabels(e.kind,JSON.parse(e.details)));
+  const login=e.kind==="Linux login accounting";
   if(e.kind==="Linux lastlog2") context.push(...lastlog2Labels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows events"){
     const a=JSON.parse(e.details);
@@ -899,12 +915,12 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && e.kind!=="Windows Error Reporting" && e.kind!=="macOS crash reports" && e.kind!=="macOS Unified Log" && e.action!=="launchd schedule setting" && e.kind!=="Linux cron" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && !login && e.kind!=="Windows Error Reporting" && e.kind!=="macOS crash reports" && e.kind!=="macOS Unified Log" && e.action!=="launchd schedule setting" && e.kind!=="Linux cron" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
     '<small><bdi class="event-path">'+esc(e.historical_path || e.path)+'</bdi>'+
-    (profile ? "<br>"+context.join("<br>") : context.length ? ' · '+context.join(" · ") : "")+'</small>';
+    (login ? loginSummary(JSON.parse(e.details)) : profile ? "<br>"+context.join("<br>") : context.length ? ' · '+context.join(" · ") : "")+'</small>';
 }
 let info, files=[], selected, mode="history", events=[], more=false, listRequest=0, eventRequest=0;
 async function api(route, params={}) {
@@ -1295,6 +1311,13 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["Quarantine URL fields",["Origin URL host","Origin URL scheme","Origin URL status",
       "Data URL host","Data URL scheme","Data URL status"]]);
     special.push(["Quarantine clock",["Time basis","Recorded timestamp","Clock storage","Date bits","Time status"]]);
+  }
+  if(row.kind==="Linux login accounting" && data["Address comparison"]){
+    hint="Compare the recorded host text with the 16 address bytes. IPv4 uses the first four bytes. "+
+      "Twelve trailing zeros also allow an IPv6 reading. Neither field verifies a connection or identity.";
+    special.push(["Remote address comparison",["Address comparison","Remote host","IPv4 candidate","IPv6 candidate"]],
+                 ["Login record",["User","Terminal","Log PID","Record type","Layout","Unix seconds","Microseconds","Time basis","Time status"]],
+                 ["Field offsets in the "+(data.Compression==="gzip"?"decoded log":"log"),["Host byte offset","Address byte offset","Address bytes"]]);
   }
   const shown=new Set(special.flatMap(([,keys])=>keys));
   if(row.kind==="Windows DHCP settings") shown.add("Lease obtained (UTC)");

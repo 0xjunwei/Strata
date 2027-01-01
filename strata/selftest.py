@@ -195,6 +195,9 @@ def _unix_folders(root):
         check(timeline.page(db, {"uid": "42", "kind": unix_artifacts.LASTLOG})["total"] == 1 and
               timeline.page(db, {"uid": "1001", "kind": unix_artifacts.AUTH})["total"] == 1,
               "Linux lastlog and PAM user IDs")
+        login, = timeline.page(db, {"activity": "linux-login-conflicts", "ip": "2001:db8::46"})["records"]
+        check(json.loads(login["details"])["Address byte offset"] == 348 and login["sha256"],
+              "Linux remote fields and binary address provenance")
         change, = clock.page(db, {"scope": "wtmp"})["records"]
         check(change["delta_seconds"] == "-300.000001" and change["current_id"] != change["previous_id"],
               "Linux wtmp clock readings")

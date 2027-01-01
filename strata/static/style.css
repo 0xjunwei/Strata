@@ -64,6 +64,9 @@ time{font:13px var(--mono);color:#51635d;width:68px;flex:none}
 .blue .track:after{background:#5985cc}.grey .track:after{background:#8b9c94}.red .track:after{background:#ce6844}
 .action{flex:1;align-self:stretch;display:flex;flex-direction:column;justify-content:center;padding:13px 0;min-width:0}
 .event-title{display:flex;gap:5px 10px;align-items:center;flex-wrap:wrap}
+.loginFields{display:flex;flex-wrap:wrap;gap:3px 16px;margin-top:4px;line-height:1.55;overflow-wrap:anywhere}
+.loginFields bdi{min-width:0;max-width:100%;color:#3e5873}
+.loginFields .loginConflict{color:#85400c;font-weight:650}
 .event-path{font-family:var(--mono);font-size:12px;line-height:1.5}
 .path-state{font-size:11px;font-weight:550;color:var(--muted);line-height:1.6}
 .path-state.reconstructed{color:#157052}

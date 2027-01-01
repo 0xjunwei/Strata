@@ -463,8 +463,12 @@
       try{return '<span class="mergeContext">'+fsEventLabels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
       catch{return "";}
     }
-    if(r.kind==="Linux lastlog2"){
-      try{return '<span class="mergeContext">'+lastlog2Labels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';}
+    if(r.kind==="Linux lastlog2" || r.kind==="Linux login accounting"){
+      try{
+        const d=JSON.parse(r.details);
+        return '<span class="mergeContext">'+(r.kind==="Linux lastlog2"?
+          lastlog2Labels(d).map(esc).join(" · "):loginSummary(d))+'</span>';
+      }
       catch{return "";}
     }
     if(["Linux ext4 metadata","Linux native journal","Linux journal export","Memory observations","Cloud transfers","Firewall records"].includes(r.kind)){

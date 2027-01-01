@@ -47,6 +47,14 @@ def _record(bucket, kind, row, observed, field, details):
         hosts = list(quarantine.hosts(details))
         if len(hosts) == 2 and hosts[0][0] == hosts[1][0] and hosts[0][3] == hosts[1][3]:
             field = "Origin and data URL host"
+    if kind == case.unix_artifacts.SESSIONS and field == "Remote host":
+        # The sweep counts one hit per record. Keep both roles when they agree.
+        login = case.unix_artifacts.linux_login
+        address = login.literal(observed)
+        if address is not None:
+            for candidate in login.CANDIDATES:
+                if address == login.literal(details.get(candidate)):
+                    field += " and " + candidate
     fields_seen = bucket["by_field"]
     fields_seen[field] = fields_seen.get(field, 0) + 1
     if bucket.get("sample_limited"):
@@ -158,6 +166,8 @@ def _search(db, wanted, progress, stopped):
     if sources.get(case.BAM) and kinds.intersection(("registry", "account", "path", "filename")):
         warnings.append("BAM/DAM activity is associated with a SID. It cannot identify the person who "
                         "initiated the activity or establish a process start time.")
+    if sources.get(case.unix_artifacts.SESSIONS) and kinds.intersection(("ip", "domain")):
+        warnings.append(case.unix_artifacts.linux_login.CAUTION)
     if sources.get(case.unix_artifacts.LASTLOG2) and kinds.intersection(("ip", "domain")):
         warnings.append("Lastlog2 remote hosts are editable account metadata. Check session logs and the selected database view.")
     if (any(sources.get(k) for k in (case.VISITS, case.artifact_databases.FIREFOX, case.unix_artifacts.SAFARI))
