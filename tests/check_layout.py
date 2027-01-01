@@ -3495,7 +3495,11 @@ class WorkbenchLayout(unittest.TestCase):
                 picker.press("Enter")
                 self.assertTrue(menu.is_visible())
                 picker.fill("memory")
-                self.assertEqual(menu.get_by_role("group").count(), 2)
+                self.assertEqual(menu.get_by_role("group").count(), 3)
+                mac = menu.get_by_role("group", name="macOS", exact=True)
+                self.assertTrue(mac.get_by_role("option", name="macOS · process starts").is_visible())
+                files = menu.get_by_role("group", name="Files and accounts", exact=True)
+                self.assertTrue(files.get_by_role("option", name="Unix UID · accounts, logins and memory").is_visible())
                 memory = menu.get_by_role("group", name="Memory", exact=True)
                 self.assertTrue(memory.get_by_role("option", name="Linux · lsof and ext4").is_visible())
                 picker.press("ArrowDown")
@@ -5362,6 +5366,59 @@ class WorkbenchLayout(unittest.TestCase):
                 rows.first.get_by_role("button", name="Open record in case B").press("Enter")
                 record.wait_for()
                 self.assertIn("Network", record.inner_text())
+
+    def test_macos_process_starts(self):
+        from hashlib import sha256
+        from tests.test_mac_starts import pair, IPS, CSV, ROW, CLOCK
+
+        raw = CSV + ROW.replace(CLOCK, CLOCK[:-4])
+        first, second = pair(self.case_file.parent / "process-starts", tasks=raw)
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "macos-crashes")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.first.locator("summary").press("Enter")
+                rows.first.get_by_role("button", name="Compare starts for PID 7251").press("Enter")
+                rows.nth(2).wait_for()
+                self.assertEqual(page.input_value("#traceMode"), "macos-process-starts")
+                self.assertEqual(page.input_value("#traceValue"), "7251")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                self.assertIn("1 unresolved start", page.inner_text("#traceCoverage"))
+                self.assertIn("Mixed readings", rows.first.inner_text())
+                self.assertIn("05:14:00.123456789", rows.first.inner_text())
+                self.assertIn("Shared digits", rows.nth(1).inner_text())
+                self.assertIn("Zone unspecified", rows.last.inner_text())
+                for item in rows.locator("summary").all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.first.locator("summary.macStartLine").press("Enter")
+                for label in ("B R1 · Different label", "/captureTime", sha256(IPS).hexdigest(), "00.123456789 +0545"):
+                    self.assertIn(label, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for value in ("CSV row 3", "/procLaunch", "Shared digits", sha256(raw).hexdigest(), "Zone unspecified"):
+                        self.assertIn(value.encode(), data)
+                    self.assertNotIn(b"OMIT_", data)
+                rows.last.locator("summary").press("Enter")
+                rows.last.get_by_role("button", name="Open record in case B").press("Enter")
+                record = page.locator("#record[open]")
+                record.wait_for()
+                for marker in ("Example Worker", "CSV row 3", "Zone unspecified", "IPS launch", sha256(raw).hexdigest()):
+                    self.assertIn(marker, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
     def test_macos_crash_report_review(self):
         from tests.test_mac_crashes import fixtures, IPS, PEER

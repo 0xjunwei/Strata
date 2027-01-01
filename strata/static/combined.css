@@ -354,6 +354,7 @@
 #traceRows .crashLine {grid-template-columns:92px minmax(0,1.2fr) 124px 164px minmax(0,1fr) 14px;
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .crashLine>span,.crashLine bdi {min-width:0}
+#traceRows .macStartLine {grid-template-columns:90px minmax(0,1fr) 118px 158px minmax(0,1.2fr) 14px}
 #traceRows .moduleLine {grid-template-columns:92px minmax(0,1.1fr) 100px 172px minmax(0,1fr) 14px}
 .moduleLine>span:nth-child(2) bdi {white-space:break-spaces}
 #traceRows .moduleLine>span:nth-child(5) bdi {font:600 13px/1.6 var(--sans,system-ui)}
@@ -369,13 +370,13 @@
 #traceRows .handleLine {grid-template-columns:92px minmax(0,1.2fr) 118px 208px minmax(0,1fr) 14px}
 #traceRows .guidLine {grid-template-columns:96px minmax(0,1fr) 146px 146px minmax(0,1.6fr) 14px}
 @container (min-width:481px) {
-  #traceRows :is(.werLine,.guidLine,.auditLine,.taskIdsLine,.sequenceLine,.descriptorLine,.coreLine,.quarantineLine,.hashLine,.inodeLine,.nodeLine)~dl {grid-template-columns:minmax(140px,200px) minmax(0,1fr)}
+  #traceRows :is(.werLine,.guidLine,.auditLine,.taskIdsLine,.macStartLine,.sequenceLine,.descriptorLine,.coreLine,.quarantineLine,.hashLine,.inodeLine,.nodeLine)~dl {grid-template-columns:minmax(140px,200px) minmax(0,1fr)}
 }
 #traceRows :is(.werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare) {margin:10px 6px;max-width:calc(100% - 12px);color:#174f80;white-space:normal}
 #traceRows :is(.werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare):hover {background:#eaf2fa}
 .descriptorLine>span:nth-child(2) bdi {white-space:break-spaces}
 .descriptorLine>span:nth-child(2) small {color:#85400c;font-weight:600}
-:is(.hashLine,.inodeLine,.nodeLine,.descriptorLine,.auditLine,.sequenceLine,.unifiedLine,.moduleLine).byteWarning>span:nth-child(5) :is(bdi,small) {color:#85400c;font-weight:600}
+:is(.hashLine,.inodeLine,.nodeLine,.descriptorLine,.auditLine,.sequenceLine,.unifiedLine,.macStartLine,.moduleLine).byteWarning>span:nth-child(5) :is(bdi,small) {color:#85400c;font-weight:600}
 .hashLine>span:nth-child(2) small {font-family:var(--mono)}
 .guidLine.ticketWarning>span:nth-child(3) small,.werLine>span:nth-child(3) small {color:#834208;font-weight:600}
 .werLine>span:last-child small {font-family:var(--mono)}

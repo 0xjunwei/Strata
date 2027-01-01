@@ -18,6 +18,14 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("macOS start clocks show recorded precision and never borrow a crash time", ()=>{
+  const d={"Start UTC":"2025-01-01T00:00:01.1234000Z"};
+  for(const [n,text] of [[4,"00:00:01.1234"],[7,"00:00:01.1234000"],[9,"00:00:01.123400000"]])
+    assert.equal(page.macStartTime({...d,"Start fraction digits":n}),text);
+  assert.equal(page.macStartTime({"Start UTC":"2025-01-01T00:00:01.0000000Z","Start fraction digits":0}),"00:00:01");
+  assert.equal(page.macStartTime({"Crash UTC":d["Start UTC"],"Start issue":"No procLaunch"}),"No procLaunch");
+});
+
 test("Minidump process flags keep zero and absent clocks out of the PID pivot", () => {
   const render=MiscInfoStream=>page.minidumpProcess({Layout:"Minidump · MemoryListStream",MiscInfoStream});
   assert.equal(render(undefined),"");
@@ -171,7 +179,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 64);
+  assert.equal(entries.length, 65);
+  assert.deepEqual(find("ips pslist"), ["macos-process-starts"]);
   assert.deepEqual(find("psscan visibility"), ["windows-processes"]);
   assert.deepEqual(find("pslist effective"), ["linux-task-ids"]);
   assert.deepEqual(find("pslist minidump"), ["windows-dump-process"]);

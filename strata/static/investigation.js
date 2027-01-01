@@ -1,5 +1,12 @@
 "use strict";
 
+function macStartTime(d){
+  const stamp=d["Start UTC"], digits=d["Start fraction digits"];
+  if(!stamp) return d["Start issue"] || "Unresolved";
+  const whole=stamp.slice(11,19), fraction=stamp.slice(20,-1).padEnd(9,"0");
+  return digits?whole+"."+fraction.slice(0,digits):whole;
+}
+
 function stopCodePeers(row){
   if(row.status!=="Recorded") return row.status;
   const letters=row.counterpart_cases.map(i=>String.fromCharCode(65+i));
@@ -240,6 +247,7 @@ function investigationReviews(){
       ["network-interfaces","macOS · network interfaces","BSD name or MAC address (optional)"],
       ["launchd-schedules","macOS · launchd schedules","Exact job label, plist name, directory or trigger (optional)","plist"],
       ["macos-unified","macOS · Unified Log","Process, subsystem, category, PID 42, UUID or boot UUID@tick (optional)","ndjson mach timestamp boot"],
+      ["macos-process-starts","macOS · process starts","Decimal PID from an IPS report or mac.pslist","ips launch pslist memory start time"],
       ["macos-crashes","macOS · crash reports","Process, incident ID, exception, signal or PID followed by a number (optional)","ips pid"],
       ["macos-nodes","macOS · FSEvents and APFS","Node ID or exact path starting with /","file id directory flags"]
     ]],
@@ -422,6 +430,10 @@ function investigationPanel(cases,openRecord){
       labels:["Process","Subsystem","UTC","Boot and tick"],
       values:(d,r)=>[d.Process,d.Subsystem,r.time?.slice(0,10) || "Undated",
         d["Rows at boot and tick"]?tally(d["Rows at boot and tick"],"row"):"Incomplete"]},
+    "macos-process-starts":{action:"Compare starts",title:"macOS process starts",style:"crashLine macStartLine",
+      labels:["Process · PID","Source field","Start (UTC)","Clock comparison"],
+      empty:"No rows for this PID. Check IPS launch and mac.pslist coverage.",
+      values:d=>[d.Process || d["Task name"] || "Unnamed",d["Start field"],d["Start UTC"]?.slice(0,10) || "—",d.Comparison]},
     "macos-crashes":{action:"Review crashes",title:"Crash reports",dated:true,style:"crashLine",
       labels:["Process","Observation","Time (UTC)","Exception"],
       values:(d,r)=>[d.Process,d["Clock field"]==="procLaunch"?"Launch":"Crash",
@@ -456,7 +468,7 @@ function investigationPanel(cases,openRecord){
     value.required=mode.value.endsWith("-owner") || !/^(journal-sequences|audit-sessions|logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
-    if(inventory || mode.value==="download-hashes") value.required=["linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(mode.value);
+    if(inventory || mode.value==="download-hashes") value.required=["macos-process-starts","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(mode.value);
     const range=mode.value==="memory-ranges";
     $("rangeAxis").hidden=$("rangeAxis").disabled=$("rangeLength").hidden=$("traceBytes").disabled=!range;
     $("traceBytes").value="";
@@ -489,7 +501,9 @@ function investigationPanel(cases,openRecord){
     if(shared.checked) value.value="";
   };
   function showSpacing(){
-    $("traceSpacing").textContent=mode.value==="linux-coredumps"?
+    $("traceSpacing").textContent=mode.value==="macos-process-starts"?
+      "Compare IPS launch and mac.pslist start clocks for one PID across the selected cases. PIDs can recur.":
+      mode.value==="linux-coredumps"?
       "Check the selected cases, boot and PID namespace. Numbers can recur.":
       ["memory-file","windows-handles"].includes(mode.value) && value.value.trim()?nameSpacing(value.value):"";
   }
@@ -528,6 +542,9 @@ function investigationPanel(cases,openRecord){
           tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
         '<p>'+num(c.direct)+countLabel+
         (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>')+
+      (c.no_pid?'<p>'+tally(c.no_pid,"IPS report")+' without an indexed PID</p>':"")+
+      (c.ips_rows!=null?'<p>'+tally(c.ips_rows,"IPS report")+' · '+tally(c.task_rows,"pslist row")+
+        ' · '+tally(c.unresolved_starts,"unresolved start")+'</p>':"")+
       (c.process_pair?'<p'+(c.process_pair==="Paired exports"?"":' class="warning"')+'>'+esc(c.process_pair)+
         (c.process_basis?" · "+esc(c.process_basis):"")+'</p>':"")+
       (c.module_pair?'<p'+(c.module_pair==="Paired exports"?"":' class="warning"')+'>'+esc(c.module_pair)+'</p>':"")+
@@ -750,6 +767,13 @@ function investigationPanel(cases,openRecord){
         const basis=d["Target basis"]==="Filename default"?"Default":d["Target locator"]?.split(" · ")[0];
         notes[3]=[basis,d["Service record"]?"Service lead R"+d["Service record"]:""].filter(Boolean).join(" · ");
       }
+      const macStarts=result.mode==="macos-process-starts";
+      if(macStarts){
+        notes[0]="PID "+d.PID;
+        notes[1]=d["Start fraction digits"]!=null?tally(d["Start fraction digits"],"fraction digit"):"Check source";
+        notes[2]=macStartTime(d);
+        notes[3]=d["Label comparison"] && d["Label comparison"]+" · "+tally(d["Other rows at PID"],"peer");
+      }
       const processes=result.mode==="windows-processes";
       if(processes){
         notes[0]=d["CSV method"]+" · "+r.locator;
@@ -786,7 +810,9 @@ function investigationPanel(cases,openRecord){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=processes?(d.Comparison==="Indexed fields agree"?"":" byteWarning"):
+      const review=macStarts?(d["Start UTC"]?"":" needsReview")+
+        (d.Comparison==="Same UTC" && d["Label comparison"]==="Same label"?"":" byteWarning"):
+        processes?(d.Comparison==="Indexed fields agree"?"":" byteWarning"):
         modules?(d.Comparison==="Fields agree"?"":" byteWarning"):
         unified?(r.time?"":" needsReview")+(d["Distinct UTC readings"]>1?" byteWarning":""):
         sequences?(r.time?"":" needsReview")+
@@ -805,6 +831,7 @@ function investigationPanel(cases,openRecord){
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
       const extra=processes || modules || unified || crash || wer || quarantine || guids || tasks || pam || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
+      if(macStarts) Object.assign(extra,{"Observation":r.action,"Record UTC":r.time || "Undated"});
       if(starts) Object.assign(extra,{"Source ID":r.source_id,"PID":r.pid,"Creation UTC":r.utc || "Unresolved",
         "Comparison":r.comparison});
       if(stopCode){
@@ -830,10 +857,12 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
-      const compare=processes && (!result.value || result.value===":review")?
+      const compare=crash && Number.isInteger(d.PID)?
+        '<button type="button" class="uuidCompare">Compare starts for PID '+esc(d.PID)+'</button>':
+        processes && (!result.value || result.value===":review")?
         '<button type="button" class="uuidCompare">Review PID '+esc(d.PID)+'</button>':
         modules && d["Module base"] && !result.value.startsWith("base:")?
         '<button type="button" class="uuidCompare">Review this image base</button>':
@@ -994,13 +1023,21 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["macos-crashes","macos-process-starts","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
         const field={"audit-sessions":"Audit session","logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
+        if(result.mode==="macos-crashes"){
+          mode.value="macos-process-starts";
+          mode.dispatchEvent(new Event("change",{bubbles:true}));
+          value.value=String(details.PID);
+          value.focus();
+          value.form.requestSubmit();
+          return;
+        }
         if(["windows-modules","windows-processes"].includes(result.mode)) moduleReview.checked=value.disabled=false;
         value.value=result.mode==="windows-processes"?String(details.PID):
           result.mode==="windows-modules"?"base:"+details["Module base"]:
@@ -1041,6 +1078,11 @@ function investigationPanel(cases,openRecord){
     reset();
     const inventory=mode.value==="disk-uids", view=inventories[mode.value];
     const undated=inventory || !!view && !view.dated;
+    if(mode.value==="macos-process-starts" && (!/^[1-9][0-9]{0,9}$/.test(value.value) || Number(value.value)>=2147483648)){
+      status.textContent="Enter a positive decimal PID from 1 to 2147483647.";
+      value.focus();
+      return;
+    }
     if((mode.value==="unix-uid" || (inventory && value.value)) && !validUnixUid(value.value)){
       status.textContent=uidError;
       value.focus();
@@ -1122,7 +1164,7 @@ function investigationPanel(cases,openRecord){
           '<summary>Case coverage · '+result.cases.length+' selected'+(excluded?' · Check exclusions or conflicts':'')+
           '</summary><ul class="captureScope">'+casesHTML+'</ul></details>';
       }else if(view){
-        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names ||
+        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names || c.unresolved_starts ||
           c.process_pair && c.process_pair!=="Paired exports" || c.module_pair && c.module_pair!=="Paired exports");
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
           ' · '+num(c.direct)+'</span>').join(" ");
