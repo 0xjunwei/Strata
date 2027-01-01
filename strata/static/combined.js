@@ -390,6 +390,10 @@
       }
       catch{return "";}
     }
+    if(r.kind==="Linux Audit authentication"){
+      try{return '<span class="mergeContext">'+auditLabels(JSON.parse(r.details),r.path).map(esc).join(" · ")+'</span>';}
+      catch{return "";}
+    }
     if(r.kind==="Windows network profiles" || r.kind==="Windows DHCP settings"){
       const labels=r.kind==="Windows DHCP settings"?dhcpLabels:networkProfileLabels;
       try{return '<span class="mergeContext">'+labels(JSON.parse(r.details)).map(esc).join("<br>")+'</span>';}

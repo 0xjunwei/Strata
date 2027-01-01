@@ -112,7 +112,7 @@ def identify(parts):
     log = name.removesuffix(".gz")
     if re.fullmatch(r"(?:auth\.log|secure)(?:\.[0-9]+|-[0-9]{8})?", log):
         return AUTH
-    if re.fullmatch(r"audit\.log(?:\.[0-9]+)?", name):
+    if re.fullmatch(r"audit\.log(?:\.[0-9]+)?", log):
         return AUDIT
     if re.fullmatch(r"dpkg\.log(?:\.[0-9]+)?", log):
         return DPKG

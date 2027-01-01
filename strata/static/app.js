@@ -110,7 +110,7 @@ const hints = {
   "Linux native journal":"Only entries linked by the file index are shown. Verify boot IDs, source integrity and system clocks separately. Unit labels do not establish execution. Message bodies and arguments are excluded.",
   "Linux journal export":"Journal reception orders the timeline. Verify boot IDs and system clocks independently. Messages and arguments are omitted. A unit label does not prove execution.",
   "Linux authentication":"SSH outcomes and session messages. Clocks without a year or explicit offset remain undated. Verify activity independently.",
-  "Linux Audit authentication":"USER_AUTH and USER_LOGIN results only. Verify the node and account separately. A result cannot establish a completed session. Commands, arguments and enriched fields are omitted.",
+  "Linux Audit authentication":"Authentication, login and session reports. Session IDs can recur across hosts and boots. Verify the node, account and clock. Commands, arguments and enriched fields are omitted.",
   "Linux login accounting":"Selected Linux 384-byte little-endian wtmp and btmp records. Verify the layout. Compare adjacent wtmp clock markers in Clock changes.",
   "Unix passwd entries":"Undated local account entry. Check the original file, host, namespace and account history. Shared UIDs do not identify a person or prove a login.",
   "macOS local accounts":"Undated local directory record. Only the first short name is shown. Verify account history and host before comparing UIDs.",
@@ -704,6 +704,7 @@ function versionLabels(kind,d){
 function auditLabels(data,target){
   return [data["Record type"]!==target && data["Record type"],data["Audit serial"] && "Serial "+data["Audit serial"],
     data["Audit node"] && "Node "+data["Audit node"],data.SourceIp && "Address "+data.SourceIp,
+    data["Audit session"] && "Session "+data["Audit session"],data["Operation warning"],
     data["Account ID"] && "Account ID "+data["Account ID"],data["Time status"]].filter(Boolean);
 }
 function validUnixUid(text){
@@ -1122,9 +1123,10 @@ function evidenceDetails(container, row, data, caseLabel) {
                   "Time status","Entry clocks","Encoding","Context"]]);
   }
   if(row.kind==="Linux Audit authentication"){
-    special.push(["Audit result",["Record type","Audit result","Audit node","SourceIp","User","Account encoding","Account ID"]],
+    special.push(["Audit result",["Record type","Audit result","Audit operation","Operation warning","Audit node","SourceIp","User","Account encoding","Account ID"]],
                  ["Record clock",["Recorded timestamp","Recorded precision","Time basis","Time status","Audit serial"]],
-                 ["Reported identifiers",["Log PID","Audit UID","Login UID","Audit session","Context"]]);
+                 ["Reported identifiers",["Log PID","Audit UID","Login UID","Audit session","Context"]],
+                 ["Compressed source",["Compression","Hash scope","Decoded bytes","Decoded SHA-256"]]);
   }
   if(row.kind==="Linux ext4 metadata"){
     hint="Inode clocks can be shared by hard links. Verify the generation and volume. Field offsets start at the inode byte offset. Precision cannot establish clock accuracy.";
@@ -1757,7 +1759,7 @@ function coverageValue(value){
 }
 function gzipSource(s){
   return typeof s.path==="string" && s.path.endsWith(".gz") &&
-    ["Linux authentication","Linux login accounting","Linux dpkg history"].includes(s.kind);
+    ["Linux authentication","Linux Audit authentication","Linux login accounting","Linux dpkg history"].includes(s.kind);
 }
 function canReviewSource(s){
   if(!s.n) return false;

@@ -34,7 +34,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Linux `auth.log`, `secure` and [log rotations](#review-compressed-linux-logs) | Selected SSH outcomes, PAM session messages and logind session starts | Traditional syslog has no year or offset. It stays undated. Explicit ISO offsets resolve to UTC through nine fractional digits. An authentication result does not establish a session. |
 | Linux `*.journal` or `*.journal~` | [Native journal entries](#review-native-linux-journals), reception and boot clocks, selected metadata | No message contents, carving or seal verification |
 | Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
-| Linux `audit.log` and uncompressed numeric rotations | [Audit authentication and login results](#review-linux-audit-authentication) with serial, reported IDs, node and literal address | Selected text records only. Authentication alone cannot establish a session. |
+| Linux `audit.log` and numeric rotations, plain or gzip | [Audit authentication, login and session results](#review-linux-audit-authentication) with serial, reported IDs, node and literal address | Selected text records only. Authentication alone cannot establish a session. |
 | Linux `etc/timezone` | [Timezone declaration](#review-timezone-declarations), line and byte offset | One text setting. No automatic conversion. |
 | Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
@@ -128,7 +128,7 @@ The reader accepts simple ASCII unit names including named instances. It skips t
 
 ### Review compressed Linux logs
 
-Use **New case → Folder** or import a supported ext4 volume. Leave gzip files intact. STRATA recognizes `auth.log`, `secure`, `wtmp`, `btmp` and their numeric or date rotations, plus `dpkg.log` and its numeric rotations, with an optional lowercase `.gz` suffix. Examples include `auth.log.2.gz`, `secure-20250131.gz`, `wtmp.1.gz` and `dpkg.log.4.gz`.
+Use **New case → Folder** or import a supported ext4 volume. Leave gzip files intact. STRATA recognizes `auth.log`, `secure`, `wtmp`, `btmp` and their numeric or date rotations, plus `audit.log`, `dpkg.log` and their numeric rotations, with an optional lowercase `.gz` suffix. Examples include `auth.log.2.gz`, `secure-20250131.gz`, `wtmp.1.gz` and `dpkg.log.4.gz`.
 
 Check **Evidence coverage** for warnings. Source size and SHA-256 describe the original compressed file. Each decoded observation includes the decoded length and SHA-256 in its details. A **Gzip · decoded log** locator counts lines or records from one and byte offsets from zero in the decompressed bytes. On ext4, check the inode fields separately. The gzip filename, modification time and rotation suffix never supply a host, event date or timezone. Only adjacent markers within one decoded wtmp file can form a clock comparison.
 
@@ -204,10 +204,20 @@ Import an extracted folder containing the Library tree above or a supported APFS
 
 Import a folder with `var/log/audit/audit.log`, a file named `audit.log.1` or similar, or a supported ext4 image. In **Case timeline → Artifact**, choose **Linux Audit authentication**. Use **Account or SID** for the exact case-sensitive account and **IP address** for a literal IPv4 or IPv6 address. For example, with synthetic data, use `python -m strata trace ./linux.sqlite --mode linux --value Brook`.
 
-* STRATA reads [Linux Audit](https://github.com/linux-audit/audit-userspace) text records with a numeric `msg=audit(seconds.milliseconds:serial)` header, a single quoted message and a `success` or `failed` result. It keeps `USER_AUTH` and `USER_LOGIN` separate, including records sharing a serial. A successful authentication alone cannot establish a completed login or command execution.
+* STRATA reads [Linux Audit](https://github.com/linux-audit/audit-userspace) text records with a numeric `msg=audit(seconds.milliseconds:serial)` header, a single quoted message and a `success` or `failed` result. It keeps `USER_AUTH`, `USER_LOGIN`, `USER_START` and `USER_END` separate, including records sharing a serial. A successful authentication alone cannot establish a completed login or command execution.
 * **Record clock** preserves the recorded Unix time and precision. Unsupported numeric precision and out-of-range times remain undated. Check **Evidence coverage** for malformed, duplicate or unsupported fields. The source digest, line number and zero-based byte offset identify the record. A serial can recur across hosts and boots.
 * Compare the reported account (`acct`, a simple quoted name or ASCII name encoded in hexadecimal) and account ID (`id`) separately from the emitting process UID (`uid`), login UID (`auid`) and audit session (`ses`). Unset identifiers remain labelled. STRATA performs no account or hostname lookup. It excludes command text, arguments, executable paths, enrichment data and unrelated records such as `EXECVE`.
 * In **Combined timeline → Investigation**, use **Linux** for exact account, node or address text. Use **IP address** for normalized address matches. A reported node is a label. Verify the host independently. Matching addresses are leads and cannot identify a person. PID searches do not treat an Audit writer PID as a process identity.
+
+In **Combined timeline → Investigation**, select **Linux · Audit sessions** to review those four report types across the selected cases. Leave the ID blank to include missing and unset IDs. Expand a row and choose **Review this session ID** for numeric equality on `ses` alone. Zero is valid and leading zeros remain visible. Check the node and boot independently. IDs can recur, so STRATA does not pair rows or calculate a duration.
+
+* Counts reflect filtered reports, including copies. Successful starts and ends exclude conflicts between the record type and a recognized operation (`PAM:session_open`, `PAM:session_close`, `PAM:authentication` or `login`). Failures include all four record types. UTC filters exclude undated reports.
+* For [gzip rotations](#review-compressed-linux-logs) such as `audit.log.1.gz`, use the original digest to identify the file and the decoded digest and byte offset to verify the record. Older cases stay unchanged. Reimport the original logs into a new case to include previously skipped reports.
+
+```sh
+python -m strata trace ./first.sqlite ./second.sqlite --mode audit-sessions --format json
+python -m strata trace ./first.sqlite ./second.sqlite --mode audit-sessions --value 0 --format csv
+```
 
 ### Review Safari downloads
 

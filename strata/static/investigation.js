@@ -123,6 +123,7 @@ function investigationReviews(){
     ]],
     ["Linux",[
       ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)","systemd journalctl"],
+      ["audit-sessions","Linux · Audit sessions","Decimal Audit session ID (optional)","auditd user_start user_end user_auth user_login ses pam"],
       ["linux-coredumps","Linux · core dump reports","Process, boot ID, PID 42, SIGSEGV or Signal 11 (optional)","coredump crash pid signal"],
       ["linux-cron","Linux · cron schedules","Exact schedule, user, filename, source, System or Per-user (optional)","crontab spool jobs"],
       ["systemd-timers","Linux · systemd timers","Timer, target unit or directive (optional)"],
@@ -241,6 +242,10 @@ function investigationPanel(cases){
       labels:["Process","Signal","Received (UTC)","Crash (UTC)"],
       values:(d,r)=>[d.COREDUMP_COMM||"Unavailable",d.COREDUMP_SIGNAL_NAME||"—",
         r.time?r.time.slice(0,10):"Undated",d["Crash UTC"]?d["Crash UTC"].slice(0,10):"Unresolved"]},
+    "audit-sessions":{action:"Review reports",title:"Linux Audit sessions",dated:true,style:"crashLine auditLine",
+      labels:["Node · account","Session ID","Logged (UTC)","Reported result"],
+      values:(d,r)=>[d["Audit node"]||"Node unavailable",d["Audit session"]||"Unrecorded",
+        r.time?r.time.slice(0,10):"Undated",r.action.slice(6)]},
     "logon-guids":{action:"Compare GUIDs",title:"Windows logon GUIDs",dated:true,style:"crashLine guidLine",
       labels:["Computer · target","Security event","Logged (UTC)","Comparison GUID"],
       values:(d,r)=>[r.host,d["Event ID"]+" · "+({"4624":"Logon","4648":"Attempt","4769":"Request"})[d["Event ID"]],
@@ -298,7 +303,7 @@ function investigationPanel(cases){
     value.disabled=shared.checked=exact.checked=false;
     $("exactFileName").hidden=mode.value!=="memory-file";
     $("captureShared").hidden=mode.value!=="memory-captures";
-    value.required=mode.value.endsWith("-owner") || !/^(logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
+    value.required=mode.value.endsWith("-owner") || !/^(audit-sessions|logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
     if(inventory || mode.value==="download-hashes") value.required=["linux-inodes","macos-nodes","macos-descriptors"].includes(mode.value);
@@ -352,6 +357,9 @@ function investigationPanel(cases){
       (c.legacy_names?'<p class="warning">'+tally(c.legacy_names,"older File handle")+
         ' with unverified name spacing. Excluded from exact searches. Reimport into a new case to verify.</p>':"")+
       (c.unnamed_handles?'<p>'+tally(c.unnamed_handles,"File handle")+' without a recorded name</p>':"")+
+      (c.audit_starts!=null?'<p>Successful reports · '+tally(c.audit_starts,"start")+' · '+tally(c.audit_ends,"end")+'</p>'+
+        '<p>'+tally(c.audit_failed,"failure")+' · '+num(c.audit_unassigned)+' without usable session ID</p>':"")+
+      (c.audit_conflicts?'<p class="warning">'+tally(c.audit_conflicts,"operation conflict")+' · excluded from successful starts and ends</p>':"")+
       (c.guid_absent?'<p>'+num(c.guid_absent)+' with missing or zero GUID in time range</p>':"")+
       (c.guid_legacy?'<p class="warning">'+num(c.guid_legacy)+' without verified GUID fields. Reimport into a new case to compare.</p>':"")+
       (c.entries!=null?'<p>'+tally(c.entries,"APFS name")+' · '+tally(c.events,"event")+
@@ -444,6 +452,13 @@ function investigationPanel(cases){
         if(variants>1) notes[1]="Same ID · "+variants+" hashes";
         if(d["Exception Code"]) notes[3]="Code "+d["Exception Code"];
       }
+      const audit=result.mode==="audit-sessions";
+      if(audit){
+        notes[0]=d.User || (d["Account ID"]?"Account ID "+d["Account ID"]:"Account unavailable");
+        notes[1]=d["Login UID"] && "Login UID "+d["Login UID"];
+        notes[2]=r.time?r.time.slice(11,23):d["Time status"];
+        notes[3]=d["Operation warning"] || d["Record type"]+" · Serial "+d["Audit serial"];
+      }
       const guids=result.mode==="logon-guids";
       if(guids){
         notes[0]=d.TargetUserName || "Target unavailable";
@@ -511,7 +526,9 @@ function investigationPanel(cases){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=guids?(r.time?"":" needsReview")+
+      const review=audit?(r.time?"":" needsReview")+
+        (d["Operation warning"] || d["Audit result"]==="failed"?" byteWarning":""):
+        guids?(r.time?"":" needsReview")+
         (d["Ticket status"] && d["Ticket status"]!=="Zero status"?" ticketWarning":""):
         descriptors && d.Comparison!=="Path only"?" byteWarning":
         nodes && (d["Same ID with conflicting type (rows)"] || d.Comparison!=="ID and path agree")?" byteWarning":
@@ -521,7 +538,7 @@ function investigationPanel(cases){
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const extra=crash || wer || quarantine || guids?{"Time (UTC)":r.time || "Undated"}:{};
+      const extra=crash || wer || quarantine || guids || audit?{"Time (UTC)":r.time || "Undated"}:{};
       if(inodes || nodes || descriptors){
         extra["Recorded path"]=r.path;
         extra["Record type"]=r.action;
@@ -541,7 +558,9 @@ function investigationPanel(cases){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const compare=guids && !result.value?
+      const compare=audit && validUnixUid(d["Audit session"]) && !result.value?
+        '<button type="button" class="uuidCompare">Review this session ID</button>':
+        guids && !result.value?
         '<button type="button" class="uuidCompare">Compare only this GUID</button>':
         descriptors && descriptorSearch(r,result.value)?
         '<button type="button" class="inodeCompare">'+(result.value.startsWith("/")?"Review this PID":"Compare this path")+'</button>':
@@ -676,10 +695,10 @@ function investigationPanel(cases){
         };
       });
     }
-    if(["wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
-        const field={"logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
+        const field={"audit-sessions":"Audit session","logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
         value.value=result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
           result.mode==="macos-descriptors"?descriptorSearch(slice[i],result.value):

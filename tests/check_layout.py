@@ -3821,6 +3821,73 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(field, hit.inner_text())
                 self.assertTrue(hit.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_linux_audit_sessions(self):
+        from tests.test_audit_sessions import pair
+
+        first, second = pair(self.case_file.parent)
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 910})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                events = page.locator("#results button.event")
+                events.nth(1).wait_for()
+                self.assertIn("Session 0", events.first.inner_text())
+                events.first.press("Enter")
+                panel = page.locator("#record[open]")
+                panel.wait_for()
+                for text in ("PAM:session_open", "Decoded SHA-256", "Original gzip file", "1735689600.021"):
+                    self.assertIn(text, panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedRun", "Enter")
+                merged = page.locator("#combinedRows details")
+                merged.nth(2).wait_for()
+                self.assertIn("Session 000", merged.nth(1).inner_text())
+                self.assertIn("Node edge-b", merged.nth(1).inner_text())
+                if page.is_hidden("#investigation"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("auditd user_start")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "audit-sessions")
+                self.assertTrue(page.is_enabled("#traceStart"))
+                self.assertFalse(page.locator("#traceValue").evaluate("e=>e.required"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(4).wait_for()
+                self.assertEqual(rows.count(), 5)
+                self.assertIn("2 starts · 1 end", page.inner_text("#traceCoverage"))
+                self.assertIn("session end failed", rows.nth(3).inner_text())
+                self.assertIn("Undated", rows.last.inner_text())
+                self.assertEqual(rows.nth(3).locator("button").count(), 0)
+                rows.first.locator("summary").press("Enter")
+                for label in ("9007199254740993", "Decoded SHA-256", "PAM:session_open", "Line 1 · byte offset 0"):
+                    self.assertIn(label, rows.first.inner_text())
+                for node in [rows.first, *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.get_by_role("button", name="Review this session ID").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="3 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), "0")
+                self.assertIn("edge-b", rows.nth(1).inner_text())
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for text in ("USER_END", "9007199254740993", "PAM:session_open", "edge-b", "Decoded SHA-256"):
+                        self.assertIn(text.encode(), data)
+                    self.assertNotIn(b"OMIT_TOKEN", data)
+                    self.assertNotIn(b"Audit session end failed", data)
+
     def test_linux_audit_review(self):
         from strata.sample_unix import AUDIT, put
 
