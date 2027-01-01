@@ -1147,6 +1147,88 @@ class WorkbenchLayout(unittest.TestCase):
                 page.press("#stopAgent", "Enter")
                 page.wait_for_selector("#managerAgent", state="hidden")
 
+    def test_masked_citation_review(self):
+        from hashlib import sha256
+        from tests.test_transcript_zones import FILENAME, transitions
+
+        root = self.case_file.parent
+        folder = root / "transcripts"
+        folder.mkdir()
+        raw = transitions()
+        (folder / FILENAME).write_bytes(raw)
+        first, second = root/"winter.sqlite", root/"summer.sqlite"
+        case.build(folder, first, title="First reading", transcript_offset="-05:00")
+        case.build(folder, second, title="Second reading", transcript_offset="-04:00")
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 940})) as page:
+                blocked = []
+                def local(route):
+                    if route.request.url.startswith(self.base):
+                        return route.continue_()
+                    blocked.append(True)
+                    route.abort()
+                page.route("**/*", local)
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                page.press("#combinedRun:enabled", "Enter")
+                page.press("#combinedReview:visible", "Enter")
+                page.wait_for_selector("#aiChoose:enabled")
+                self.assertFalse(page.is_checked("#aiCompareCitations"))
+                self.assertTrue(page.is_hidden("#aiRepeated"))
+                self.assertNotIn("citation_group", page.text_content("#aiJSON"))
+                page.press("#aiConsent:enabled", "Space")
+                page.press("#aiCompareCitations", "Space")
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertEqual(page.text_content("#aiJSON"), "")
+                page.press("#aiPreview:enabled", "Enter")
+                groups = page.locator("#aiRepeatedGroups article")
+                groups.nth(5).wait_for()
+                self.assertIn("Check differing times", groups.first.inner_text())
+                self.assertIn("2 UTC readings", groups.first.inner_text())
+                self.assertEqual(groups.first.locator("code").all_text_contents(),
+                                 ["2025-03-09T05:59:59.0000000Z", "2025-03-09T06:59:59.0000000Z"])
+                payload = page.text_content("#aiJSON")
+                for hidden in (FILENAME, "Avery", "OMIT", "Second reading", sha256(raw).hexdigest(), "Byte offset"):
+                    self.assertNotIn(hidden, payload)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertTrue(page.locator("#aiRepeatedGroups").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.press("#aiConsent:enabled", "Space")
+                select = page.get_by_role("button", name="Select L2", exact=True)
+                select.press("Enter")
+                checked = page.locator("#aiPickRows input:checked")
+                self.assertEqual(checked.count(), 2)
+                self.assertTrue(checked.first.evaluate("e=>e===document.activeElement"))
+                self.assertFalse(page.is_checked("#aiConsent"))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                page.press("#aiCancel", "Enter")
+                self.assertTrue(select.evaluate("e=>e===document.activeElement"))
+                self.assertEqual(page.text_content("#aiJSON"), payload)
+                select.press("Enter")
+                page.press("#aiKeep:enabled", "Enter")
+                page.wait_for_selector("#aiRepeatedGroups article:only-child")
+                kept = json.loads(page.text_content("#aiJSON"))
+                self.assertEqual([r["citation_group"] for r in kept["records"]], ["L1", "L1"])
+                self.assertNotIn("L2", json.dumps(kept))
+                self.assertTrue(page.is_disabled("#aiSubmit"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                groups.first.locator("div button").filter(has_text="B ·").press("Enter")
+                opened = page.locator("#combinedRows details[open]")
+                opened.locator("button[data-open]").wait_for()
+                self.assertIn("Second reading", opened.locator("summary").inner_text())
+                self.assertTrue(opened.locator("summary").evaluate("e=>e===document.activeElement"))
+                page.press("#combinedReview", "Enter")
+                page.wait_for_selector("#aiChoose:enabled")
+                self.assertFalse(page.is_checked("#aiCompareCitations"))
+                self.assertEqual(groups.count(), 0)
+                self.assertFalse(blocked)
+
     def test_combined_mcp_page(self):
         for width in (340, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 880})) as page:
