@@ -6,8 +6,8 @@ import struct
 
 import olefile
 
-from . import destlist, link_extra, link_info, link_items, observables
-from .readers import LIMIT, LINK, bounded, target_name, utc
+from . import destlist, link_clocks, link_extra, link_info, link_items, observables
+from .readers import LIMIT, LINK, bounded, target_name
 
 
 _STRINGS = ((4, "Link description"), (8, "Relative path"), (16, "Working directory"),
@@ -61,12 +61,8 @@ def decode(data, warn):
         meta["Hot key"] = hex(hotkey)
     if flags & 64:
         meta["Icon index"] = icon
-    for field, ticks in (("Target creation", created), ("Target access", accessed),
-                         ("Target modification", written)):
-        try:
-            meta[field] = utc(ticks)
-        except OverflowError:
-            warn(f"Out-of-range {field} FILETIME omitted")
+    for field, ticks in zip(link_clocks.TARGETS, (created, accessed, written)):
+        link_clocks.record(meta, field, ticks, warn)
     pos = 76
     items = path = ""
     if flags & 1:

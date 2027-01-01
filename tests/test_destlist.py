@@ -52,6 +52,9 @@ class DestListTests(unittest.TestCase):
             "DestList birth file droid": "33323130-3534-3736-3839-3a3b3c3d3e3f",
             "DestList score (raw float)": 2.5,
             "DestList last modified": "2020-01-01T00:00:00.0000007Z",
+            "FILETIME basis": "Unsigned 100 ns ticks since 1601-01-01 00:00:00 UTC",
+            "DestList FILETIME": "132223104000000007", "DestList FILETIME offset": 132,
+            "DestList FILETIME status": "Converted to UTC",
             "DestList pin status": "Pinned", "DestList pin index": 0,
         })
         self.assertEqual(rows[3]["DestList offset"], 32 + len(first))

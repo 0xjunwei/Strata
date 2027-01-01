@@ -14,7 +14,7 @@ from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, case, inode_owners, instants, notebook, report, review, timeline
+from . import __version__, case, inode_owners, instants, link_clocks, notebook, report, review, timeline
 from . import transcript_comparison, transcripts
 from .manager import readonly
 
@@ -296,6 +296,9 @@ def _clock(row):
             values = {"Computer": data.get("Computer"), "Event creation SystemTime": clocks["system_time_raw"],
                       "Event creation FILETIME": clocks["creation_filetime"], "Creation status": clocks["creation_status"],
                       "Sysmon UtcTime (separate)": clocks["event_time_raw"], "Sysmon status": clocks["event_time_status"]}
+            keys = values
+        elif kind in ("Shortcuts", "Jump Lists"):
+            values = link_clocks.citation(kind, data)
             keys = values
         elif kind == case.MEMORY:
             values = case.memory.clock_citation(data)

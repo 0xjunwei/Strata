@@ -491,6 +491,10 @@
         return clock.length?'<span class="mergeContext">'+clock.join(" · ")+'</span>':"";
       }catch{return "";}
     }
+    if(r.kind==="Jump Lists"){
+      const labels=linkClockContext(r,JSON.parse(r.details));
+      return labels.length?'<span class="mergeContext">'+labels.join(" · ")+'</span>':"";
+    }
     if(timezoneKind(r.kind)){
       return '<span class="mergeContext">'+timezoneLabels(JSON.parse(r.details)).map(esc).join(" · ")+'</span>';
     }

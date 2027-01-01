@@ -468,7 +468,8 @@ def _record(index, row, data, roles, mode):
         details.update({k: str(data[k]) for k in quarantine_attr.FIELDS if type(data.get(k)) in (int, str)})
     if kind == case.apfs.KIND and action == case.apfs.ENTRY:
         details.update({k: data[k] for k in case.apfs.ENTRY_FIELDS if isinstance(data.get(k), str)})
-    if kind in (case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE,
+    if kind in ("Shortcuts", "Jump Lists", case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND,
+                case.transfers.KIND, case.BROWSER, case.ZONE,
                 case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2):
         for citation in report.source_citations(kind, data).values():
             for label, field in citation.items():

@@ -902,6 +902,12 @@ def run():
         out = root / "selftest.sqlite"
         info = case.build(root / "input", out, demo=True)
         with closing(readonly(out)) as db:
+            shortcut, = timeline.page(db, {"kind": "Shortcuts"})["records"]
+            target = json.loads(shortcut["details"])
+            check(shortcut["time"] is None and target["Target creation FILETIME"] == str(sample.stamp("08:04:15"))
+                  and target["Target access FILETIME"] == "0" and not target.get("Target access")
+                  and target["Target modification FILETIME"] == str(sample.stamp("09:38:20")),
+                  "Shell Link target FILETIMEs remain separate from timeline dates")
             pf, = programs.page(db, {"program": "EXAMPLE.EXE", "source": "Prefetch"})["records"]
             check(pf["event"]["FILETIME"] == str(sample.stamp("09:10:00"))
                   and pf["event"]["Decoded slot offset"] == 128 and pf["event"]["Decoded run count offset"] == 200,

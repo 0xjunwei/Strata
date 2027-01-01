@@ -31,7 +31,7 @@ def _host(raw):
 
 
 def _metadata(data, version, start, number, path, pin, warn):
-    from .readers import utc
+    from . import link_clocks
 
     result = {"DestList version": version, "DestList offset": start,
               "DestList entry": number, "DestList path": path}
@@ -53,11 +53,8 @@ def _metadata(data, version, start, number, path, pin, warn):
         result["DestList score (raw float)"] = score
     else:
         warn(f"{where}: nonfinite score omitted")
-    if ticks and ticks != 0xffffffffffffffff:
-        try:
-            result["DestList last modified"] = utc(ticks)
-        except OverflowError:
-            warn(f"{where}: out-of-range FILETIME omitted")
+    link_clocks.record(result, link_clocks.ENTRY, ticks, lambda message: warn(f"{where}: {message}"),
+                       entry_offset=start)
     if pin == -1:
         result["DestList pin status"] = "Unpinned"
     elif pin >= 0:

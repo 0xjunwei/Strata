@@ -692,6 +692,78 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIsNone(page.get_attribute("#countCsv", "href"))
                 self.assertEqual(cards.count(), 0)
 
+    def test_jump_list_clock_evidence(self):
+        from tests.test_link_clocks import NAME, TICKS, automatic
+
+        root = self.case_file.parent
+        paths = []
+        for i in range(2):
+            folder = root / f"links{i}"
+            folder.mkdir()
+            (folder / NAME).write_bytes(automatic(TICKS+i))
+            if not i:
+                (folder / "b.automaticDestinations-ms").write_bytes(automatic(0))
+            paths.append(root / f"links{i}.sqlite")
+            case.build(folder, paths[-1], title=f"List {i+1}")
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 912})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                buttons = page.locator("#results button.event")
+                buttons.filter(has_text="Entry time unavailable").wait_for()
+                buttons.filter(has_text="DestList modified").press("Enter")
+                dialog = page.locator("#record[open]")
+                dialog.wait_for()
+                entry = dialog.locator(".recordGroup").filter(has_text="Entry clock")
+                target = dialog.locator(".recordGroup").filter(has_text="Target clocks")
+                for value in (str(TICKS), "132", "2020-01-01T00:00:00.0000007Z"):
+                    self.assertIn(value, entry.inner_text())
+                for value in (str(TICKS-1), "Zero · unavailable", str(TICKS+1), "creation +28"):
+                    self.assertIn(value, target.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                entry.scroll_into_view_if_needed()
+                dialog.get_by_role("searchbox").fill("DestList FILETIME")
+                self.assertTrue(target.is_hidden())
+                self.assertIn(str(TICKS), entry.inner_text())
+                page.keyboard.press("Escape")
+                if dialog.is_visible():
+                    page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(paths[1]))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                page.press("#combinedRun:enabled", "Enter")
+                page.wait_for_selector("#combinedReview")
+                rows = page.locator("#combinedRows details[data-result]")
+                self.assertIn("Entry time unavailable", rows.last.locator("summary").first.inner_text())
+                for i in range(2):
+                    rows.nth(i).locator("summary").first.press("Enter")
+                    rows.nth(i).locator("[data-compare-time]").press("Enter")
+                panel = page.locator("#combinedTimes")
+                self.assertTrue(panel.locator("h2").evaluate("e=>e===document.activeElement"))
+                self.assertIn("+0.000000100 s", panel.inner_text())
+                panel.locator("summary").first.press("Enter")
+                for value in (str(TICKS), "DestList FILETIME offset", "Source SHA-256", "Target access FILETIME"):
+                    self.assertIn(value, panel.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("json", "csv"):
+                    with page.expect_download() as event:
+                        panel.get_by_role("button", name="Export time comparison as "+fmt.upper()).press("Enter")
+                    blob = event.value.path().read_bytes()
+                    self.check_native_export(panel.locator('[data-format="'+fmt+'"]'), "time-comparison", fmt, blob)
+                    self.assertNotIn(b"Schedule.xlsx", blob)
+                    if fmt == "json":
+                        clocks = [r["clock"] for r in json.loads(blob)["records"]]
+                    else:
+                        clocks = [json.loads(r["clock"]) for r in csv.DictReader(io.StringIO(blob.decode("utf-8-sig")))]
+                    self.assertEqual([c["DestList FILETIME"] for c in clocks], [str(TICKS), str(TICKS+1)])
+                    self.assertEqual(clocks[0]["Target creation FILETIME"], str(TICKS-1))
+
     def test_combined_time_comparison(self):
         from tests.test_transcript_zones import FILENAME, ZONE, transitions
 
