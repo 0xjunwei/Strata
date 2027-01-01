@@ -92,8 +92,8 @@ function investigationReviews(){
     ["macOS",[
       ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501","uid gid"],
       ["apfs","macOS · APFS inode, directory and attribute times","Exact path or filename (optional)"],
-      ["macos-quarantine","macOS · quarantine UUIDs","Complete event UUID (optional)","apfs launch services quarantine"],
       ["macos","macOS · FSEvents, Safari, privacy and system records","Exact user, UID 501, path, FSEvent ID, node ID, bundle ID, service, decision, host or label (optional)","quarantine downloads tcc"],
+      ["macos-quarantine","macOS · quarantine UUIDs","Complete event UUID (optional)","apfs launch services quarantine"],
       ["network-interfaces","macOS · network interfaces","BSD name or MAC address (optional)"],
       ["launchd-schedules","macOS · launchd schedules","Exact job label, plist name, directory or trigger (optional)","plist"],
       ["macos-crashes","macOS · crash reports","Process, incident ID, exception, signal or PID followed by a number (optional)","ips pid"]
