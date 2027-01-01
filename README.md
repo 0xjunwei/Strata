@@ -510,6 +510,19 @@ python -m strata trace capture.sqlite --mode memory-file-name --value 73 --forma
 
 Check **Source and verification** for the CSV locator and hash. A descriptor can refer to a socket, pipe or device. A shared number or name across snapshots cannot establish identity. Compare the host, capture and filesystem independently. Linux changed, modified and accessed clocks describe the inode. Only explicit clock offsets permit UTC conversion. The descriptor stays undated, even when all inode times resolve. Neither those times nor granted rights can prove an open, read, write or deletion by that process. CSV and JSON exports can include sensitive names. AI previews omit descriptor paths, task names and handle labels.
 
+### Compare Windows File handles with NTFS names
+
+Add a case containing a Volatility 3 `windows.handles.csv` and a case containing the relevant `$MFT` in **Combined timeline**. A single case containing both sources works too. In **Investigation → Windows · File handles and MFT**, enter a decimal PID or a volume-relative path such as `\Reports\Review.txt`. Choose **Compare paths**. Expand a result to compare that path across PIDs or return to the selected PID.
+
+```sh
+python -m strata trace memory.sqlite disk.sqlite --mode windows-handles --value 73 --format json
+python -m strata trace memory.sqlite disk.sqlite --mode windows-handles --value '\Reports\Review.txt' --format csv
+```
+
+* PID searches include File handles from each selected export. Check the **Object name**, **Prefix removed** and **Volume-relative path**. STRATA accepts a single leading backslash or removes one drive prefix (`C:`, `\??\C:`) or numbered local device prefix (`\Device\HarddiskVolume7`). It makes no drive-to-volume assignment. Verify the host, boot, volume and acquisition independently.
+* Comparison preserves case, spaces and Unicode spelling. It requires a complete allocated MFT snapshot path. No basename matching, alias expansion, stream matching or filesystem lookups occur. UNC names, named pipes, unsupported namespaces, renderer escapes with doubled separators, dot components, unnamed handles and older names with unverified spacing stay outside comparison. PID searches retain those rows. Reimport older exports into a new case to verify spelling.
+* **Path only** is a lead. Multiple MFT candidates count distinct combinations of source SHA-256 and NTFS reference. Copies remain visible. Different handle prefixes may indicate unrelated volumes. A missing candidate cannot establish deletion. Expand the rows to compare CSV byte spans, object offsets, MFT record locations and parent references. Both snapshots stay undated. File clocks and granted rights cannot establish when a process accessed a file.
+
 ### Compare macOS memory descriptors with APFS names
 
 Open **Combined timeline → Investigation → macOS · lsof and APFS** with a Volatility 3 `mac.lsof.csv` case and the relevant APFS volume cases. Enter a decimal PID to see descriptor labels from each export alongside APFS directory entries with the same literal path. Expand a row and choose **Compare this path** to see other matching descriptors, including other PIDs. **Review this PID** searches that number across the selected exports.

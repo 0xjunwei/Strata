@@ -501,7 +501,8 @@ def _descriptor_exports(root):
     folder.mkdir()
     for filename, data in sample_tasks.DESCRIPTORS.items():
         if filename == "windows.handles.csv":
-            data += b"0,reader.exe,0xffff800000000003,0x18,File,0x120089,73 \r\n"
+            data += (b"0,reader.exe,0xffff800000000003,0x18,File,0x120089,73 \r\n"
+                     b"42,viewer.exe,0xffff800000000004,0x24,File,0x80,\\Device\\HarddiskVolume7\\Review.txt\r\n")
         (folder / filename).write_bytes(data)
     dest = root / "descriptors.sqlite"
     case.build(folder, dest)
@@ -516,6 +517,17 @@ def _descriptor_exports(root):
     check(handle["details"]["Name spacing"] == "1 trailing space" and handle["details"]["PID"] == "0"
           and not investigation.scan([dest], "memory-file-name", "73")["records"],
           "literal Windows File name and independent PID search")
+    disk = root / "handle-disk"
+    disk.mkdir()
+    (disk / "$MFT").write_bytes(sample.file_record(0, "$MFT", "10:00:00") + bytes(4096)
+                                + sample.file_record(5, ".", "10:00:00", seq=1, directory=True)
+                                + sample.file_record(6, "Review.txt", "10:00:01"))
+    path = root / "handle-disk.sqlite"
+    case.build(disk, path)
+    handle, entry = investigation.scan([path, dest], "windows-handles", "42")["records"]
+    check(handle["details"]["Prefix removed"] == r"\Device\HarddiskVolume7"
+          and entry["reference"] == "ntfs:6:3" and entry["details"]["Comparison"] == "Path only",
+          "Windows handle and MFT comparison")
 
 
 def _task_exports(root):

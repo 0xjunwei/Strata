@@ -354,6 +354,7 @@
 #traceRows .crashLine {grid-template-columns:92px minmax(0,1.2fr) 124px 164px minmax(0,1fr) 14px;
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .crashLine>span,.crashLine bdi {min-width:0}
+#traceRows .handleLine {grid-template-columns:92px minmax(0,1.2fr) 118px 208px minmax(0,1fr) 14px}
 #traceRows .guidLine {grid-template-columns:96px minmax(0,1fr) 146px 146px minmax(0,1.6fr) 14px}
 @container (min-width:481px) {
   #traceRows :is(.werLine,.guidLine,.auditLine,.descriptorLine,.coreLine,.quarantineLine,.hashLine,.inodeLine,.nodeLine)~dl {grid-template-columns:minmax(140px,200px) minmax(0,1fr)}
