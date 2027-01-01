@@ -322,6 +322,16 @@ def _apfs(root):
         check(fields["Parent inode"] == "16" and fields["Directory time (raw)"] == "1720000000000000000"
               and int(fields["Clock byte offset"]) == fields["Directory entry offset"]+8
               and entry["time"] == "2024-07-03T09:46:40.0000000Z", "APFS directory entry clock")
+    path = root / "unresolved.raw"
+    path.write_bytes(sample_apfs.image(target=29, added=1, other_link=0))
+    output = path.with_suffix(".sqlite")
+    summary = case.build(path, output)
+    with closing(readonly(output)) as db:
+        first, second = timeline.page(db, {"activity": "apfs-entry", "detail": "Inode unavailable"})["records"]
+        check(len(summary["sources"]) == 1 and first["entity"] != second["entity"]
+              and first["time"] == "1970-01-01T00:00:00.000000001Z" and second["time"] is None
+              and json.loads(first["details"])["Referenced file ID"] == "29",
+              "APFS directory clocks without a resolved target")
 
 
 def _network_settings(output):

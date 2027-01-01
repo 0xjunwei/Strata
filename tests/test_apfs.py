@@ -9,7 +9,8 @@ import struct
 from tempfile import TemporaryDirectory
 import unittest
 
-from strata import apfs, case, combined, investigation, notebook, sample_apfs as sample, timeline, unix_artifacts
+from strata import apfs, assistant, case, combined, investigation, notebook, report
+from strata import sample_apfs as sample, timeline, unix_artifacts
 from strata.images import open_image
 from strata.manager import readonly
 from tests.test_images import gpt, mbr, ntfs
@@ -257,6 +258,97 @@ class ApfsTests(unittest.TestCase):
             self.assertNotIn(b"OMIT_TOKEN", exported)
             self.assertNotIn(sample.SECOND.encode(), exported)
         self.assertEqual(self.output.read_bytes(), before)
+
+    def test_missing_target_keeps_only_the_directory_record(self):
+        stamp = 1720000000123456789
+        target = 2**64-1
+        data = sample.image(target=target, added=stamp, other_link=0, second=True)
+        self.source.write_bytes(data)
+        summary = case.build(self.source, self.output, volume=1)
+        sibling = self.root / "sibling.sqlite"
+        case.build(self.source, sibling, volume=2)
+        disk, = summary["sources"]
+        self.assertEqual((disk["kind"], disk["undated"], disk["issues"]), (apfs.KIND, 1, 3))
+        self.assertEqual(disk["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(disk["warnings"].count("APFS inode unavailable"), 2)
+        self.assertNotIn("review.plist", disk["warnings"])
+        before = self.output.read_bytes()
+        args = {"activity": "apfs-entry", "detail": "Inode unavailable"}
+        with closing(readonly(self.output)) as db:
+            dated, undated = timeline.page(db, args)["records"]
+            self.assertEqual(dated["time"], "2024-07-03T09:46:40.123456789Z")
+            self.assertIsNone(undated["time"])
+            self.assertNotEqual(dated["entity"], undated["entity"])
+            self.assertEqual(timeline.page(db, dict(args, start="2024-07-03T09:46:40"))["records"], [dated])
+            self.assertEqual(timeline.page(db, dict(args, time_scope="undated"))["records"], [undated])
+            hist = timeline.histogram(db, args)
+            self.assertEqual((hist["dated"], hist["undated"]), (1, 1))
+            for row, raw, parent in ((dated, stamp, 16), (undated, 0, 2)):
+                self.assertEqual(timeline.page(db, {"q": row["path"]})["total"], 1)
+                self.assertEqual(timeline.page(db, {"q": row["path"], "inode_owner": "UID 0"})["total"], 0)
+                self.assertEqual(case.search(db, row["path"])[0]["n"], 1)
+                fields = json.loads(row["details"])
+                self.assertEqual(fields["Target status"], "Inode unavailable")
+                self.assertEqual(fields["Referenced file ID"], str(target))
+                self.assertEqual(fields["Parent inode"], str(parent))
+                self.assertEqual(fields["Directory time (raw)"], str(raw))
+                for key in ("Inode", "Inode byte offset", "Directory", "Mode", "Owner UID", "Group GID"):
+                    self.assertNotIn(key, fields)
+                pos = fields["Directory entry offset"]
+                self.assertEqual(struct.unpack_from("<QQ", data, pos), (target, raw))
+                self.assertEqual(int(fields["Clock byte offset"]), pos+8)
+                self.assertIn(f"container byte {pos} · date_added +8", row["locator"])
+            for fmt in ("csv", "json"):
+                exported = b"".join(timeline.export(db, args, fmt))
+                for value in ("Inode unavailable", str(stamp), str(target), disk["sha256"], sample.UUID_TEXT):
+                    self.assertIn(value.encode(), exported)
+        result = investigation.scan([self.output], "apfs", dated["path"])
+        entry, = result["records"]
+        self.assertEqual(entry["details"]["Referenced file ID"], str(target))
+        self.assertIn(b"Inode unavailable", investigation.export_csv(result))
+        inventory = investigation.scan([self.output], "disk-uids")["cases"][0]
+        self.assertEqual((inventory["owner_inodes"], inventory["checked_clocks"]), (2, 8))
+        notes = notebook.Notebook(self.root / "library")
+        notes.save(self.output, dated["id"], "Verify target separately")
+        self.assertIn(b"Inode unavailable", report.render(notes.report(self.output)))
+        for scope in ("timeline", "findings"):
+            preview = assistant.preview(self.output, notes, dict(scope=scope, filters=args, paths=True, details=True))
+            for value in ("review.plist", "alias.bin", str(target), "OMIT_TOKEN"):
+                self.assertNotIn(value, json.dumps(preview))
+        paths = [self.output, sibling]
+        self.assertEqual(len(combined.page(paths, args, lambda _: notes)["records"]), 2)
+        args["scope"] = "findings"
+        page = combined.page(paths, args, lambda _: notes)
+        selected, = page["records"]
+        self.assertEqual(selected["locator"], dated["locator"])
+        for fmt in ("csv", "json"):
+            payload = b"".join(combined.export(paths, args, lambda _: notes, fmt, page["fingerprint"]))
+            for value in ("Verify target separately", str(target), str(stamp), "Inode unavailable", disk["sha256"]):
+                self.assertIn(value.encode(), payload)
+            self.assertNotIn(b"OMIT_TOKEN", payload)
+        self.assertEqual(self.output.read_bytes(), before)
+        self.assertEqual(self.source.read_bytes(), data)
+
+    def test_unresolved_directory_does_not_expose_descendants(self):
+        data = sample.image(hashed=True, other_link=1)
+        needle = struct.pack("<QQH", 16, 1720000000000000000, 4)
+        self.assertEqual(data.count(needle), 1)
+        pos = data.index(needle)
+        struct.pack_into("<QQ", data, pos, 0, 1 << 63)
+        sample.seal(data, pos//B)
+        self.source.write_bytes(data)
+        disk, = case.build(self.source, self.output)["sources"]
+        self.assertEqual(disk["issues"], 3)
+        self.assertIn("outside the reachable APFS root", disk["warnings"])
+        with closing(readonly(self.output)) as db:
+            row, = timeline.page(db, {"q": "LaunchAgents"})["records"]
+            self.assertEqual(row["path"], "/LaunchAgents")
+            self.assertIsNone(row["time"])
+            fields = json.loads(row["details"])
+            self.assertEqual(fields["Referenced file ID"], "0")
+            self.assertEqual(fields["Directory time (raw)"], str(1 << 63))
+            self.assertIn("High bit", fields["Time status"])
+            self.assertEqual(timeline.page(db, {"q": "alias.bin"})["total"], 5)
 
     def test_short_directory_value_rejected_before_clock_read(self):
         raw = sample.image()

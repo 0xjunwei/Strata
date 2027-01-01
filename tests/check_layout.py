@@ -3097,6 +3097,48 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("Hard links", notice.inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
 
+    def test_apfs_missing_inode_review(self):
+        from strata import sample_apfs
+
+        image = self.case_file.parent / "missing.raw"
+        image.write_bytes(sample_apfs.image(target=2**64-1, added=1720000000123456789, other_link=0))
+        dest = image.with_suffix(".sqlite")
+        case.build(image, dest)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event").filter(has_text="Inode unavailable")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("Zero directory clock", rows.last.inner_text())
+                self.assertIn("Parent inode 16", rows.first.inner_text())
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                for term in ("Referenced file ID", str(2**64-1), "Inode unavailable", "date_added +8",
+                             "2024-07-03T09:46:40.123456789Z", "could not resolve the file ID"):
+                    self.assertIn(term, record.inner_text())
+                self.assertNotIn("Owner UID", record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(self.other))
+                page.press("#combinedAdd", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.press("#combinedMore > summary", "Enter")
+                page.fill("#combinedForm input[name=detail]", "Inode unavailable")
+                page.press("#combinedRun:enabled", "Enter")
+                results = page.locator("#combinedRows details")
+                results.nth(1).wait_for()
+                self.assertEqual(results.count(), 2)
+                self.assertIn("Inode unavailable", results.first.locator("summary").inner_text())
+                results.last.locator("summary").press("Enter")
+                self.assertIn(str(2**64-1), results.last.locator(".mergeEvidence").inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_apfs_directory_review(self):
         from strata import sample_apfs
 

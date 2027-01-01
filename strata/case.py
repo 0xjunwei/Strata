@@ -695,6 +695,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             # Repeated profile names cannot group connections across sources.
             entity = (f"artifact:{sid}:{count}" if meta["Category"] == network_profiles.FAMILY else
                       "event:" + meta["Category"] + ":" + observables.windows_key(path))
+        elif kind == apfs.KIND and action == apfs.ENTRY and identity is None:
+            # Even repeated unavailable file IDs are separate source observations.
+            entity = f"artifact:{sid}:{count}"
         elif kind in unix_artifacts.DISKS:
             prefix = "apfs" if kind == apfs.KIND else "ext4"
             entity = f"{prefix}:{sid}:{identity}"

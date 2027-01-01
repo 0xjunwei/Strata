@@ -17,7 +17,7 @@ def seal(raw, i):
 
 
 def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.plist", payload=PLIST,
-          added=1720000000000000000, other_link=None):
+          added=1720000000000000000, other_link=None, target=17):
     if len(payload) > BLOCK:
         raise ValueError("Fixture exceeds its data block")
     data = bytearray(BLOCK*24)
@@ -66,7 +66,7 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
         text = name.encode()+b"\0"
         size = pack("<I", 0xabcdef00 & ~0x3ff | len(text)) if hashed else pack("<H", len(text))
         return (pack("<Q", (9 << 60) | parent)+size+text,
-                pack("<QQH", num, stamp, 4 if num != 17 else 8))
+                pack("<QQH", target if num == 17 else num, stamp, 4 if num != 17 else 8))
 
     buf = obj(0, 1, 0x80000001)
     pack_into("<4sIQ", buf, 32, b"NXSB", BLOCK, 24)
