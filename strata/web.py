@@ -19,6 +19,7 @@ STATIC = Path(__file__).with_name("static")
 FILE_READERS = {"mach-file": mach_file, "elf-file": elf_file, "minidump-file": minidump_file}
 FILE_EXPORTS = {name + "." + fmt: reader for name, reader in FILE_READERS.items() for fmt in ("csv", "json")}
 STRICT_REVIEW_ROUTES = (*FILE_READERS, *FILE_EXPORTS,
+                        "window-coverage", "window-coverage.csv", "window-coverage.json",
                         "memory-gaps", "memory-gaps.csv", "memory-gaps.json",
                         "boots", "boots.csv", "boots.json",
                         "sessions", "sessions.csv", "sessions.json",
@@ -69,6 +70,7 @@ VIEW = {"strata.svg": ("strata.svg", "image/svg+xml"),
         "combined.js": ("combined.js", "text/javascript"),
         "combined.css": ("combined.css", "text/css"),
         "timeline.js": ("timeline.js", "text/javascript"),
+        "window-coverage.js": ("window-coverage.js", "text/javascript"),
         "timeline.css": ("timeline.css", "text/css"),
         "findings.js": ("findings.js", "text/javascript"),
         "findings.css": ("findings.css", "text/css"),
@@ -101,6 +103,9 @@ def query(db, route, args):
         return data
     if route == "files":
         return case.search(db, args.get("q", ""), offset)
+    if route == "window-coverage":
+        from . import window_coverage
+        return window_coverage.review(db, args)
     if route == "histogram":
         return timeline.histogram(db, args)
     if route == "timeline":
@@ -446,6 +451,9 @@ def server(path=None, port=0, *, manager=None):
                     if route in ("memory-gaps.csv", "memory-gaps.json"):
                         payload = case.memory_layout.export_gaps(db, args, route.split(".")[1])
                         return self.download((payload,), route)
+                    if route in ("window-coverage.csv", "window-coverage.json"):
+                        from . import window_coverage
+                        return self.download((window_coverage.export(db, args, route.split(".")[1]),), route)
                     if route in ("folder-coverage.csv", "folder-coverage.json"):
                         from . import folder_coverage
                         if values:
