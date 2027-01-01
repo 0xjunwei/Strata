@@ -527,6 +527,13 @@ def fields(kinds, source_kind, name, path, historical_path, path_status, details
         if action == case.unix_artifacts.LASTLOG2_ACTION and path == details.get("User"):
             yield from _host(kinds, _text(details, "Remote host"), "Remote host")
         return
+    if source_kind == case.apfs.KIND and action == case.apfs.where_froms.ACTION:
+        origins = case.apfs.where_froms
+        if origins.verified(details, time, locator):
+            for kind, host, label in origins.hosts(details):
+                if kind in kinds:
+                    yield kind, host, label
+        return
     if source_kind == quarantine.KIND:
         if action == quarantine.ACTION and ("ip" in kinds or "domain" in kinds):
             for kind, host, label, _ in quarantine.hosts(details):

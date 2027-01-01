@@ -596,6 +596,16 @@ function lastlog2Labels(data){
     data["History comparison"]].filter(Boolean);
 }
 
+function whereFromsLabels(data){
+  const labels=[];
+  for(const slot of ["Item 1","Item 2"]){
+    const value=data[slot+" host"] || data[slot+" status"];
+    if(typeof value==="string") labels.push(slot+" · <bdi>"+esc(value)+"</bdi>");
+  }
+  if(data["Quarantine locator"]) labels.push("Quarantine on same inode");
+  return labels;
+}
+
 function attributeLabels(data){
   return [data["Quarantine flags (hex)"] && "Flags "+data["Quarantine flags (hex)"],
     data["Time status"],data["Identifier status"] || data["Event identifier"]].filter(Boolean).map(esc);
@@ -838,6 +848,8 @@ function eventLabel(e, related) {
     catch{context.push("Ownership unavailable");}
   }
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
+  if(e.kind==="macOS APFS metadata" && e.action==="APFS WhereFroms attribute")
+    context.push(...whereFromsLabels(JSON.parse(e.details)));
   if(e.kind==="macOS APFS metadata" && e.action==="APFS quarantine attribute")
     context.push(...attributeLabels(JSON.parse(e.details)));
   if(e.kind==="macOS APFS metadata" && e.action==="APFS directory entry added")
@@ -1254,6 +1266,16 @@ function evidenceDetails(container, row, data, caseLabel) {
     special.push(["Source process",["SourceImage","SourceProcessId","SourceProcessGuid","SourceUser"]],
                  ["Target process",["TargetImage","TargetProcessId","TargetProcessGuid","TargetUser"]],
                  ["Reported operation",["GrantedAccess","Sysmon fields omitted"]]);
+  }
+  if(row.kind==="macOS APFS metadata" && row.action==="APFS WhereFroms attribute"){
+    hint="The array records order only. Verify URL roles and network contact independently. Hard links share this undated attribute.";
+    special.push(["WhereFroms · recorded order",["Item 1 host","Item 1 scheme","Item 1 status",
+                  "Item 2 host","Item 2 scheme","Item 2 status"]],
+                 ["Binary plist · container bytes",["Attribute value offset","Payload offset","Array marker offset",
+                  "Item 1 marker offset","Item 2 marker offset","Item count","Attribute flags","Attribute bytes","Attribute SHA-256"]],
+                 ["Separate quarantine attribute on this inode",["Quarantine locator","Quarantine attribute SHA-256"]],
+                 ["APFS source",["Inode","Inode byte offset","Directory entry offset","Filesystem UUID",
+                  "Container UUID","Checkpoint XID","Volume XID"]]);
   }
   if(row.kind==="macOS APFS metadata" && row.action==="APFS quarantine attribute"){
     hint="The attribute can be copied or edited. Hard links share its inode. A matching UUID is a lead only. Verify receipt and execution independently.";

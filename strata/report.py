@@ -4,7 +4,7 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
-from . import hosts_file, launchd, link_clocks, linux_cron, linux_login, mac_crashes, mac_interfaces, prefetch, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer
+from . import hosts_file, launchd, link_clocks, linux_cron, linux_login, mac_crashes, mac_interfaces, prefetch, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms
 
 
 _LIMITS = {
@@ -561,6 +561,8 @@ def _finding(number, entry):
     limit = _LIMITS.get(record["kind"])
     if record["kind"] == "macOS APFS metadata" and record["action"] == quarantine_attr.ACTION:
         limit = quarantine_attr.CAUTION
+    if record["kind"] == "macOS APFS metadata" and record["action"] == where_froms.ACTION:
+        limit = where_froms.CAUTION
     if citation:
         limit += " Check the main file and sidecar hashes. Verify the locator in the reconstructed database view."
     caution = f'<p class="limit">{_text(limit)}</p>' if limit else ""

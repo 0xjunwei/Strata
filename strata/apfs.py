@@ -10,13 +10,13 @@ import stat
 from struct import unpack_from
 from uuid import UUID
 
-from . import quarantine_attr, unix_artifacts
+from . import quarantine_attr, unix_artifacts, where_froms
 
 KIND = unix_artifacts.APFS
 ENTRY = "APFS directory entry added"
 ENTRY_FIELDS = ("Clock field", "Directory time (raw)", "Clock byte offset", "Target status", "Referenced file ID")
 SCOPE = ("Current APFS records only. A target inode can be unavailable. "
-         "Source hash covers the shared container partition. Only embedded com.apple.quarantine values are reviewed. "
+         "Source hash covers the shared container partition. Only embedded quarantine and WhereFroms attributes are reviewed. "
          "Directory entry clocks describe individual names. They cannot prove file creation, a move or execution. "
          "No snapshots, sealed or encrypted volumes, "
          "firmlink merging, symlink traversal, compressed content or deleted-file recovery. "
@@ -305,7 +305,7 @@ def _index(fs, volume, warn):
     mapping = fs.omap(_u64(volume, 128), version)
     inodes, links, runs = {}, defaultdict(list), defaultdict(list)
     names = set()
-    attributes = {}
+    attributes, origins = {}, {}
     for key, val, pos in fs.tree(_u64(volume, 136), version, mapping):
         oid = _u64(key, 0)
         kind, num = oid >> 60, oid & _MASK
@@ -313,14 +313,21 @@ def _index(fs, volume, warn):
             if len(key) != 8 or len(val) < 92 or num in inodes:
                 raise ValueError("Invalid or duplicate APFS inode")
             inodes[num] = val, pos
-        elif kind == 4 and key[10:].split(b"\0", 1)[0] == quarantine_attr.NAME[:-1]:
-            if num in attributes:
-                warn(f"Inode {num} · container byte {pos} · duplicate quarantine attributes withheld")
-                attributes[num] = None
+        elif kind == 4:
+            field = key[10:].split(b"\0", 1)[0]
+            if field == quarantine_attr.NAME[:-1]:
+                table, reader, label = attributes, quarantine_attr, "quarantine"
+            elif field == where_froms.NAME[:-1]:
+                table, reader, label = origins, where_froms, "WhereFroms"
             else:
-                if len(attributes) >= MAX_NODES:
-                    raise ValueError("APFS quarantine attribute limit exceeded")
-                attributes[num] = quarantine_attr.decode(num, key, val, pos, warn)
+                continue
+            if num in table:
+                warn(f"Inode {num} · container byte {pos} · duplicate {label} attributes withheld")
+                table[num] = None
+            else:
+                if len(table) >= MAX_NODES:
+                    raise ValueError(f"APFS {label} attribute limit exceeded")
+                table[num] = reader.decode(num, key, val, pos, warn)
         elif kind == 9 and num != 1:
             start = 12 if hashed else 10
             if len(key) < start or len(val) < 18:
@@ -343,7 +350,7 @@ def _index(fs, volume, warn):
             runs[num].append((_u64(key, 8), *unpack_from("<QQQ", val)))
         if len(inodes) > MAX_NODES or len(names) > MAX_NODES:
             raise ValueError("APFS name or inode limit exceeded")
-    return inodes, links, runs, attributes
+    return inodes, links, runs, attributes, origins
 
 
 def _safari_inputs(fs, inodes, runs, siblings):
@@ -381,7 +388,7 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
     if len(selected) != 1:
         raise ValueError("Selected APFS volume is missing or unsupported")
     volume, = selected
-    inodes, links, runs, attributes = _index(fs, volume, warn)
+    inodes, links, runs, attributes, origins = _index(fs, volume, warn)
     observed = set()
     queue = deque([(2, (), None, None, None)])
     visited = set()
@@ -418,6 +425,14 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
             observed.add(number)
             loc, fields, when = attribute
             emit(path, quarantine_attr.ACTION, loc, {**meta, **fields}, identity=str(number), time=when)
+        if origin := origins.get(number):
+            observed.add(number)
+            location, values = origin
+            sibling = {}
+            if attribute:
+                sibling = {"Quarantine locator": attribute[0],
+                           "Quarantine attribute SHA-256": attribute[1]["Attribute SHA-256"]}
+            emit(path, where_froms.ACTION, location, {**meta, **values, **sibling}, identity=str(number))
         ownership = _ownership(inode, number, pos, warn)
         for field, base in _CLOCKS:
             when, details = _clock(unpack_from("<q", inode, base)[0], "APFS inode · Unix UTC")
@@ -448,5 +463,7 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
                 artifact(kind, path, raw, meta)
     if any(record and number not in observed for number, record in attributes.items()):
         warn("Some quarantine attributes had no reachable inode and were omitted.")
+    if any(record and number not in observed for number, record in origins.items()):
+        warn("Some WhereFroms attributes had no reachable inode and were omitted.")
     if links.keys()-visited:
         warn("Some directory records were outside the reachable APFS root or omitted.")
