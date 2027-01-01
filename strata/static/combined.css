@@ -314,8 +314,8 @@
 }
 
 /* Native memory inputs have case-local source citations, even with no timeline rows. */
-#investigation :is(#captureShared,#exactFileName):not([hidden]) {display:flex;align-items:center;gap:7px;flex:0 0 auto;min-height:38px}
-#combinedView :is(#captureShared,#exactFileName) input {width:17px;height:17px;min-height:0;flex:none;padding:0;accent-color:#194973;margin:0}
+#investigation :is(#captureShared,#exactFileName,#moduleReviewOnly):not([hidden]) {display:flex;align-items:center;gap:7px;flex:0 0 auto;min-height:38px}
+#combinedView :is(#captureShared,#exactFileName,#moduleReviewOnly) input {width:17px;height:17px;min-height:0;flex:none;padding:0;accent-color:#194973;margin:0}
 .captureScope {margin:0;padding:0;list-style:none}
 .captureScope li {display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap;padding:9px 4px;border-top:1px solid var(--line)}
 .captureScope li>span:last-child {margin-left:auto}
@@ -354,6 +354,9 @@
 #traceRows .crashLine {grid-template-columns:92px minmax(0,1.2fr) 124px 164px minmax(0,1fr) 14px;
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .crashLine>span,.crashLine bdi {min-width:0}
+#traceRows .moduleLine {grid-template-columns:92px minmax(0,1.1fr) 100px 172px minmax(0,1fr) 14px}
+.moduleLine>span:nth-child(2) bdi {white-space:break-spaces}
+#traceRows .moduleLine>span:nth-child(5) bdi {font:600 13px/1.6 var(--sans,system-ui)}
 #traceRows .unifiedLine {grid-template-columns:92px minmax(0,1fr) minmax(0,1.15fr) 164px minmax(0,1fr) 14px}
 #traceRows .stopLine {grid-template-columns:98px minmax(0,1fr) 128px 168px minmax(0,1fr) 14px}
 #traceRows .stopLine small{display:block;font:13px/1.5 var(--mono);color:#475f76}
@@ -368,7 +371,7 @@
 #traceRows :is(.werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare):hover {background:#eaf2fa}
 .descriptorLine>span:nth-child(2) bdi {white-space:break-spaces}
 .descriptorLine>span:nth-child(2) small {color:#85400c;font-weight:600}
-:is(.hashLine,.inodeLine,.nodeLine,.descriptorLine,.auditLine,.sequenceLine,.unifiedLine).byteWarning>span:nth-child(5) :is(bdi,small) {color:#85400c;font-weight:600}
+:is(.hashLine,.inodeLine,.nodeLine,.descriptorLine,.auditLine,.sequenceLine,.unifiedLine,.moduleLine).byteWarning>span:nth-child(5) :is(bdi,small) {color:#85400c;font-weight:600}
 .hashLine>span:nth-child(2) small {font-family:var(--mono)}
 .guidLine.ticketWarning>span:nth-child(3) small,.werLine>span:nth-child(3) small {color:#834208;font-weight:600}
 .werLine>span:last-child small {font-family:var(--mono)}

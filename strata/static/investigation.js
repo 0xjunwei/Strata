@@ -262,6 +262,7 @@ function investigationReviews(){
       ["memory-ranges","Memory · address range coverage","Start address · decimal or 0x hex","physical virtual mapped gaps"],
       ["memory-banner","Memory · kernel banners","Exact kernel release (optional)"],
       ["memory-kernel","Memory · kernel modules","Exact module name (optional)"],
+      ["windows-modules","Windows · module list vs scan","Exact name or base:0x… (optional)","memory kernel modules modscan pool"],
       ["memory-file","Memory · descriptors and File handles","PID or exact object name (optional)","pid"],
       ["memory","Memory · all observations","PID (optional)","pid"],
       ["linux-inodes","Linux · lsof and ext4","Exact absolute path or decimal inode","descriptors disk inode"],
@@ -287,6 +288,7 @@ function investigationPanel(cases,openRecord){
     '<label id="rangeLength" hidden>Byte count · decimal or 0x hex<input id="traceBytes" type="text" maxlength="20" spellcheck="false" disabled></label>'+
     '<fieldset id="rangeAxis" hidden><legend>Address space</legend><label><input type="radio" name="axis" value="virtual" checked> Virtual</label>'+
     '<label><input type="radio" name="axis" value="physical"> Physical</label></fieldset>'+
+    '<label id="moduleReviewOnly" hidden><input type="checkbox"> Differences and gaps</label>'+
     '<label id="captureShared" hidden><input type="checkbox"> Shared only</label>'+
     '<details><summary>UTC range</summary><div class="traceBounds"><label>From (UTC)<input id="traceStart" type="datetime-local" step="1"></label>'+
     '<label>To (UTC)<input id="traceEnd" type="datetime-local" step="1"></label></div>'+
@@ -304,6 +306,7 @@ function investigationPanel(cases,openRecord){
     '<span id="traceRange"></span><button type="button" id="traceNext">Next →</button></div>'+
     '<div id="traceRows"></div></div></details>';
   const mode=$("traceMode"), value=$("traceValue"), status=$("traceStatus"), stop=$("traceStop");
+  const moduleReview=$("moduleReviewOnly").querySelector("input");
   const shared=$("captureShared").querySelector("input");
   const exact=$("exactFileName").querySelector("input");
   const run=$("traceRun"), report=$("traceReport"), pageSize=25;
@@ -369,6 +372,9 @@ function investigationPanel(cases,openRecord){
       empty:"No matching node or path. Check the selected volumes and log coverage.",
       labels:["Recorded path","Record","Node or file ID","Comparison"],
       values:(d,r)=>[r.path,d.Layout?"FSEvents":"APFS",d["Node ID"] || d.Inode || d["Referenced file ID"] || "—",d.Comparison]},
+    "windows-modules":{action:"Compare exports",title:"Module list vs scan",style:"crashLine moduleLine",
+      labels:["Module","Method","Image base","Comparison"],
+      values:d=>[d["Kernel module"],d["CSV method"]==="modules"?"List":"Pool scan",d["Module base"],d.Comparison]},
     "windows-handles":{action:"Compare paths",title:"Windows File handles and MFT",style:"crashLine descriptorLine handleLine",
       empty:"No matching File handles or allocated MFT paths. Check the PID, exact spelling and case inputs.",
       labels:["Volume-relative path or label","Observation","Handle or reference","Comparison"],
@@ -421,7 +427,8 @@ function investigationPanel(cases,openRecord){
     reset();
     value.value="";
     $("traceSpacing").textContent="";
-    value.disabled=shared.checked=exact.checked=false;
+    value.disabled=shared.checked=exact.checked=moduleReview.checked=false;
+    $("moduleReviewOnly").hidden=mode.value!=="windows-modules";
     $("exactFileName").hidden=mode.value!=="memory-file";
     $("captureShared").hidden=mode.value!=="memory-captures";
     value.required=mode.value.endsWith("-owner") || !/^(journal-sequences|audit-sessions|logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
@@ -447,6 +454,11 @@ function investigationPanel(cases,openRecord){
     reset();
     value.required=exact.checked;
     $("traceLabel").textContent=exact.checked?"Exact name, including digits and spaces":mode.selectedOptions[0].dataset.hint;
+  };
+  moduleReview.onchange=()=>{
+    reset();
+    value.disabled=moduleReview.checked;
+    if(moduleReview.checked) value.value="";
   };
   shared.onchange=()=>{
     reset();
@@ -487,6 +499,7 @@ function investigationPanel(cases,openRecord){
           tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
         '<p>'+num(c.direct)+countLabel+
         (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>')+
+      (c.module_pair?'<p'+(c.module_pair==="Paired exports"?"":' class="warning"')+'>'+esc(c.module_pair)+'</p>':"")+
       (c.legacy_names?'<p class="warning">'+tally(c.legacy_names,"older File handle")+
         ' with unverified name spacing. Excluded from exact searches. Reimport into a new case to verify.</p>':"")+
       (c.unnamed_handles?'<p>'+tally(c.unnamed_handles,"File handle")+' without a recorded name</p>':"")+
@@ -684,6 +697,13 @@ function investigationPanel(cases,openRecord){
         const basis=d["Target basis"]==="Filename default"?"Default":d["Target locator"]?.split(" · ")[0];
         notes[3]=[basis,d["Service record"]?"Service lead R"+d["Service record"]:""].filter(Boolean).join(" · ");
       }
+      const modules=result.mode==="windows-modules";
+      if(modules){
+        notes[0]=r.locator;
+        notes[1]=d["CSV method"];
+        notes[2]=d["Module size"]?"Size "+d["Module size"]:"Size unavailable";
+        notes[3]=d["List rows at base"]!=null?"List "+d["List rows at base"]+" · Scan "+d["Scan rows at base"]:"Check source coverage";
+      }
       const stopCode=result.mode==="windows-stop-codes";
       if(stopCode){
         notes[0]=r.id?r.computer || "Unknown computer":"Type "+d["Dump type"];
@@ -695,7 +715,8 @@ function investigationPanel(cases,openRecord){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=unified?(r.time?"":" needsReview")+(d["Distinct UTC readings"]>1?" byteWarning":""):
+      const review=modules?(d.Comparison==="Fields agree"?"":" byteWarning"):
+        unified?(r.time?"":" needsReview")+(d["Distinct UTC readings"]>1?" byteWarning":""):
         sequences?(r.time?"":" needsReview")+
         (d["Conflicting fields"] || d.Comparison==="Unassigned" || d.Comparison==="Incomplete readings"?" byteWarning":""):
         audit?(r.time?"":" needsReview")+
@@ -710,7 +731,7 @@ function investigationPanel(cases,openRecord){
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const extra=unified || crash || wer || quarantine || guids || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
+      const extra=modules || unified || crash || wer || quarantine || guids || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
       if(stopCode){
         Object.assign(extra,{"Source ID":r.source_id,"Recorded decimal":r.recorded,"Code status":r.status,
           "Computer":r.computer,"Same code in":stopCodePeers(r),"Citation copies":r.citation_copies});
@@ -734,10 +755,12 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=unified && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(modules || unified) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
-      const compare=unified && unifiedSearch(d,result.value)?
+      const compare=modules && d["Module base"] && !result.value.startsWith("base:")?
+        '<button type="button" class="uuidCompare">Review this image base</button>':
+        unified && unifiedSearch(d,result.value)?
         '<button type="button" class="uuidCompare">'+(result.value.includes("@")?"Review this boot":"Compare this boot and tick")+'</button>':
         stopCode && r.code!=null && !result.value?
         '<button type="button" class="uuidCompare">Filter to '+esc(r.hex_code)+'</button>':
@@ -889,14 +912,16 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["macos-unified","windows-stop-codes","journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["windows-modules","macos-unified","windows-stop-codes","journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
         const field={"audit-sessions":"Audit session","logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
-        value.value=result.mode==="macos-unified"?unifiedSearch(details,result.value):
+        if(result.mode==="windows-modules") moduleReview.checked=value.disabled=false;
+        value.value=result.mode==="windows-modules"?"base:"+details["Module base"]:
+          result.mode==="macos-unified"?unifiedSearch(details,result.value):
           result.mode==="windows-stop-codes"?slice[i].hex_code:
           result.mode==="journal-sequences"?sequenceSearch(details,result.value):
           result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
@@ -946,7 +971,7 @@ function investigationPanel(cases,openRecord){
     try{
       const query=mode.value==="memory-ranges"?
         [$("rangeAxis").querySelector(":checked").value,value.value.trim(),$("traceBytes").value.trim()].join(" "):
-        shared.checked?"shared":value.value;
+        moduleReview.checked?":review":shared.checked?"shared":value.value;
       let state=await post({action:"start",mode:exact.checked?"memory-file-name":mode.value,value:query,start:undated?"":$("traceStart").value,
         end:undated?"":$("traceEnd").value,peers:cases.slice(1).map(c=>c.token)});
       if(current!==revision){post({action:"clear",job:state.job}).catch(()=>{});return;}
@@ -1008,7 +1033,7 @@ function investigationPanel(cases,openRecord){
           '<summary>Case coverage · '+result.cases.length+' selected'+(excluded?' · Check exclusions or conflicts':'')+
           '</summary><ul class="captureScope">'+casesHTML+'</ul></details>';
       }else if(view){
-        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names);
+        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names || c.module_pair && c.module_pair!=="Paired exports");
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
           ' · '+num(c.direct)+'</span>').join(" ");
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+

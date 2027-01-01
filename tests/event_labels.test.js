@@ -153,7 +153,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 59);
+  assert.equal(entries.length, 60);
+  assert.deepEqual(find("modscan"), ["windows-modules"]);
   assert.deepEqual(find("ndjson boot"), ["macos-unified"]);
   assert.deepEqual(find("bugcheck 41"), ["windows-stop-codes"]);
   assert.deepEqual(find("physical virtual gaps"), ["memory-ranges"]);

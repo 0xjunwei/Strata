@@ -607,12 +607,32 @@ For **Memory · kernel modules**, import one of the following Volatility 3 CSV l
 | Plugin and filename | Required columns | Retained fields |
 | --- | --- | --- |
 | [windows.modules](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/windows/modules.py) · `windows.modules.csv` | Offset, Base, Size, Name, Path, File output | Offset, base, size in hex and module name |
+| [windows.modscan](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/windows/modscan.py) · `windows.modscan.csv` | Offset, Base, Size, Name, Path, File output | Pool scan result, module name, hex offset, base and size. [Compare with the list](#compare-windows-module-exports). |
 | [linux.lsmod](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/symbols/linux/utilities/modules.py) · `linux.lsmod.csv` | Offset, Module Name, Code Size, Taints, Load Arguments, File Output | Offset, code size in hex and module name |
 | [mac.lsmod](https://github.com/volatilityfoundation/volatility3/blob/stable/volatility3/framework/plugins/mac/lsmod.py) · `mac.lsmod.csv` | Offset, Name, Size | Offset, name and decimal size in bytes |
 
 Open **Combined timeline → Investigation → Memory · kernel modules**, clear UTC bounds and leave the name blank or enter an exact case-sensitive name. Check platform, source digest, row and offset before comparing cases. These lists have no load time, PID or host identity. They remain undated. Identical addresses or names across captures do not establish a link. Lists can be incomplete and cannot establish execution, integrity or the absence of hidden modules. Path, arguments, taints and dump output are excluded. The AI preview masks module names by default. Opting into details exposes names and addresses.
 
 Generate the CSV offline on a trusted analysis system with Volatility 3 and matching local symbol tables. Linux requires symbols matching the captured kernel build and banner. macOS requires matching kernel symbols for a supported build and architecture. Check the plugin requirements, capture format and symbol selection there. STRATA reads the export and cannot confirm the symbols, completeness, host or capture hash from a CSV. Keep those records with the acquisition. Use UTF-8 CSV with one header and no tool banner. Each Linux, macOS or Windows kernel module export and each Linux or macOS task export is limited to 128 MiB, 250,000 nonempty data rows, 64 columns and 64 KiB per logical row. Inspect **Evidence coverage** for omissions.
+
+### Compare Windows module exports
+
+In **New case → Artifact folder**, import one `windows.modules.csv` and one `windows.modscan.csv` together. The class suffixes `.Modules` and `.ModScan` before `.csv` are optional. Keep the original columns. The filename supplies the method. Verify independently that both exports used the same capture, filters and symbols. Use one case per capture.
+
+1. In **Case timeline → Activity → Kernel modules**, check the source and recorded fields. All platforms remain undated. Check **Evidence coverage** for missing, rejected or skipped rows.
+2. In **Combined timeline → Investigation → Windows · module list vs scan**, choose **Compare exports**. The review compares only within a case. A pair needs two distinct, nonempty CSVs with matching folder and exact prefix, complete row coverage and valid bases, names and sizes. Older cases remain unchanged. To check original name spacing, import into a new case.
+3. Select **Differences and gaps** to hide agreements. Expand a row for CSV hashes, physical lines, byte span and any unique peer citation. **Review this image base** shows all rows at that numeric base in each selected case. An exact name filter is applied after comparison, preserving competing names.
+
+**Fields agree** means the reported image base, case-sensitive module name including spaces, and numeric size agree. The object offsets can use different address spaces. **List only** and **Scan only** describe the two exports. A pool scan can return stale records. Repeated bases have no unique pairing, and identical CSV hashes supply no independent comparison. Check the capture before inferring presence, integrity, activity or concealment. Paths and output fields are excluded.
+
+```sh
+python -m strata trace ./capture.sqlite --mode windows-modules --value :review
+python -m strata trace ./capture.sqlite --mode windows-modules --value base:0xffffabcd12345678 --format csv
+```
+
+The review checks up to 128 Windows module exports and 20,000 rows per case. Narrow the result to at most 2,000 records and 12 MiB. These limits apply to this comparison.
+
+### Review memory processes
 
 Open **Combined timeline → Investigation → Memory · processes**. Search by PID or leave it blank. Verify the CSV digest, row, offset, clock basis and identifiers in **Source and verification**. Only explicit offsets or UTC markers enter the UTC sequence at representable precision. Kernel names are mutable labels. Do not infer a user, an executable path, a unique lifetime or a link between captures from a label or numeric ID. The parser excludes argument columns and dump output. Explicit AI details can include sensitive task names and numeric IDs.
 

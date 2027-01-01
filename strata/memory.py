@@ -57,8 +57,23 @@ _SOCKET_HEADERS = {
 UNIX_FIELDS = ("Platform", "Task name", "TID", "UID", "GID", "EUID", "EGID", "PID", "PPID", "Context", "CSV method")
 KERNEL = "Kernel module observed"
 KERNEL_FIELDS = ("Platform", "Kernel module", "Offset", "Module base", "Module size",
-                 "Code size", "Size (bytes)", "CSV method")
-_MODULE_FILE = re.compile(r"(?:^|[._ -])(?:(windows)\.modules(?:\.modules)?|(linux|mac)\.lsmod(?:\.lsmod)?)\.csv\Z")
+                 "Code size", "Size (bytes)", "CSV method", "Module name basis")
+_MODULE_FILE = re.compile(r"(?:^|[._ -])(?:(windows)\.(modules|modscan)(?:\.\2)?|(linux|mac)\.lsmod(?:\.lsmod)?)\.csv\Z",
+                          re.ASCII | re.I)
+NAME_BASIS = "Literal CSV field"
+
+
+def windows_module_source(path):
+    """Match only the source label. Never resolve it on the examiner's filesystem."""
+    if not isinstance(path, str) or not path.isprintable() or len(path) > 4096:
+        return None
+    name = ntpath.basename(path)
+    match = _MODULE_FILE.search(name)
+    if match and match[1]:
+        return path[:len(path)-len(name)+match.start(1)], match[2].lower()
+    return None
+
+
 _MODULE_HEADERS = {
     "windows": {"offset", "base", "size", "name", "path", "fileoutput"},
     "linux": {"offset", "modulename", "codesize", "taints", "loadarguments", "fileoutput"},
@@ -68,8 +83,9 @@ _MODULE_HEADERS = {
 
 def supported(name):
     """Match e.g. ws-pslist.csv and windows.pslist.PsList.csv."""
-    name = ntpath.basename(name).casefold()
-    return bool(_DESCRIPTOR_FILE.search(name) or _MODULE_FILE.search(name) or _SOCKET_FILE.search(name) or re.search(
+    label = ntpath.basename(name)
+    name = label.casefold()
+    return bool(_DESCRIPTOR_FILE.search(name) or _MODULE_FILE.search(label) or _SOCKET_FILE.search(name) or re.search(
         r"(?:^|[._ -])(?:pslist|psscan|pstree|sessions|netscan|netstat|dlllist|handles|svcscan|malfind)\.csv\Z", name))
 
 
@@ -311,6 +327,7 @@ def _kernel_module(system, row):
     platform = {"windows": "Windows", "linux": "Linux", "mac": "macOS"}[system]
     meta = {"Platform": platform, "Kernel module": name, "Offset": _module_hex(row["offset"], 16)}
     if system == "windows":
+        meta["Module name basis"] = NAME_BASIS
         meta["Module base"] = _module_hex(row["base"], 16)
         meta["Module size"] = _module_hex(row["size"], 16)
     elif system == "linux":
@@ -563,6 +580,8 @@ def citation(details):
     provenance = run_citation(details)
     fields.update(provenance)
     if "Kernel module" in details:
+        if details.get("Module name basis") == NAME_BASIS:
+            fields["Module name basis"] = NAME_BASIS
         for key in ("Platform", "Kernel module", "CSV method"):
             value = details.get(key)
             if isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable():
@@ -637,8 +656,8 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
     """Index only allowlisted fields. Warnings never include input row values."""
     system = re.search(r"(?:^|[._ -])(linux|mac)\.pslist(?:\.pslist)?\.csv\Z",
                        ntpath.basename(filename or "").casefold())
-    module = _MODULE_FILE.search(ntpath.basename(filename or "").casefold())
-    kernel = (module[1] or module[2]) if module else None
+    module = _MODULE_FILE.search(ntpath.basename(filename or ""))
+    kernel = (module[1] or module[3]).lower() if module else None
     socket_file = _SOCKET_FILE.search(ntpath.basename(filename or "").casefold())
     sockets = (socket_file[1] or socket_file[2]) if socket_file else None
     descriptor = _DESCRIPTOR_FILE.search(ntpath.basename(filename or "").casefold())
@@ -673,7 +692,7 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
             if schema != _MODULE_HEADERS[kernel] and not reduced:
                 warn("Kernel module filename and Volatility CSV schema disagree. Check the export.")
                 return
-            method = "modules" if kernel == "windows" else "lsmod"
+            method = module[2].lower() if kernel == "windows" else "lsmod"
         elif system or kinds[0] in UNIX_ACTIONS:
             if not system or system[1] != kinds[0]:
                 warn("Use matching linux.pslist.csv or mac.pslist.csv names and Volatility 3 headers.")
@@ -712,6 +731,8 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                         continue
                     path, action, meta, created = observation
                 elif kernel:
+                    if kernel == "windows" and row["name"] is not None:
+                        row["name"] = values[fields.index("name")]
                     path, action, meta, created = _kernel_module(kernel, row)
                 else:
                     # Decide missing markers using the normalized token above, but
