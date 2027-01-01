@@ -306,6 +306,14 @@ def _ext4(root):
 
 def _apfs(root):
     from . import sample_apfs, unix_artifacts
+    from .images import open_image
+
+    mixed = root / "mixed.raw"
+    mixed.write_bytes(sample_apfs.mixed_disk())
+    with open_image(mixed) as disk:
+        check([v.number for v in disk.volumes] == [1, 3] and disk.select(3).serial == sample_apfs.SECOND
+              and "MBR partition 2 omitted" in disk.warnings[0], "APFS selectors reserve omitted partitions")
+
     path = root / "apfs.raw"
     path.write_bytes(sample_apfs.image(second=True))
     output = root / "apfs.sqlite"

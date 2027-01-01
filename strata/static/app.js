@@ -1545,6 +1545,8 @@ function imageDetails(image) {
     "Volume size":bytes(image.size),
     [image.filesystem?"Filesystem UUID":"NTFS serial"]:esc(image.serial)
   };
+  if(typeof image.scheme==="string" && image.scheme)
+    facts[image.filesystem==="APFS"?"Container and slot":"Partition scheme"]=esc(image.scheme);
   if (image.shadow) {
     facts["Shadow store"]=esc(image.shadow.id);
     facts["Shadow creation · UTC"]=reviewTime(image.shadow.created);

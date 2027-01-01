@@ -715,6 +715,7 @@
 #diskCheck .modalhead{padding:14px 16px 10px clamp(14px,4vw,24px);background:white}
 #diskClose{min-width:38px;min-height:38px;border:1px solid #ced8e2;border-radius:6px}
 #diskClose:hover,.diskVerify:hover,#diskForm a:hover{background:#e3edf7}
+#provenance .sources:has(>div:only-of-type){max-height:none}
 @media(max-width:560px){
   #provenance .sources dl{grid-template-columns:minmax(0,1fr);gap:4px}
   #provenance .sources dt{font-weight:600}

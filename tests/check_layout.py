@@ -3201,6 +3201,43 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(result["filters"]["activity"], "apfs-entry")
                 self.assertIsNone(result["records"][-1]["time"])
 
+    def test_mixed_apfs_partition_selection(self):
+        from strata import sample_apfs
+
+        source = self.case_file.parent / "mixed.raw"
+        source.write_bytes(sample_apfs.mixed_disk())
+        dest = source.with_suffix(".sqlite")
+        case.build(source, dest, volume=3)
+        url = self.base + self.app.register(dest)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 870})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(8000)
+                page.goto(self.base)
+                page.press("#libNew:visible", "Enter")
+                page.press("#typePath:visible", "Enter")
+                page.fill("#sourcePath", str(source))
+                page.press("#inspect", "Enter")
+                choices = page.locator("input[name=volume]")
+                choices.first.wait_for()
+                self.assertEqual(choices.evaluate_all("nodes=>nodes.map(e=>e.value)"), ["1", "3"])
+                choices.first.press("Space")
+                choices.first.press("ArrowDown")
+                self.assertTrue(choices.last.is_checked())
+                panel = page.locator("#volumes")
+                for term in ("MBR partition 2 omitted", "102,400 bytes", "APFS volume 3", sample_apfs.SECOND):
+                    self.assertIn(term, panel.inner_text())
+                self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.press("#provenance summary", "Enter")
+                info = page.locator("#provenance")
+                for term in ("MBR partition 2 omitted", "APFS volume 3", "MBR 1 · APFS slot 1", sample_apfs.SECOND):
+                    self.assertIn(term, info.inner_text())
+                self.assertTrue(info.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(info.locator(".sources").evaluate("e=>e.scrollHeight<=e.clientHeight+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_apfs_sibling_selection(self):
         from strata import sample_apfs
 

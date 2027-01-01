@@ -404,6 +404,10 @@ Search accepts decimal IDs from 0 through 4294967294. The all-ones value retains
 
 ### Inspect an APFS container
 
+Run `inspect` again before reusing an APFS volume number on a mixed disk. STRATA reserves partition numbers even when it cannot identify a supported volume. If a previous APFS selector collided with an omitted partition, use the new number shown for the same partition, slot and UUID. Other selectors stay unchanged. For example, an APFS container on partition 1 with two readable volumes and an unsupported partition 2 can offer volumes 1 and 3.
+
+Inspection and **Source and verification** show the partition table’s reported offset and size for up to four omitted partitions, then a count of further omissions. These warnings do not identify the filesystem or explain why a partition was unreadable. Existing cases keep their original selection metadata.
+
 Use **New case → Disk image**. Identify the container by partition and byte offset, then select a volume by its APFS slot and UUID. Use the volume number shown by `inspect` for the CLI. A container with several readable volumes has a separate selector for each one. The source size and SHA-256 cover the shared container partition. They can be identical across sibling cases. Verify the volume UUID, container UUID, checkpoint and volume transaction IDs (XIDs), inode and container-relative offsets under **Source and verification**. Launchd and quarantine files read from the tree have separate file hashes.
 
 ```sh
