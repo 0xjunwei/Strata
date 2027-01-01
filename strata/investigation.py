@@ -26,6 +26,7 @@ File SHA-256|Hashes|File reference|Parent reference|Reason mask|USN|State|Status
 SourceIp|SourcePort|Initiated|Protocol|Direction|Action Name|Threat Name|Detection ID|Path|PID|PPID|
 CSV method|Exit evidence|Tree depth|Offset|Offset (V)|Offset (P)|Lifetime warning|Time basis|Capture SHA-256|
 Volatility version|Plugin|Plugin version|Module path|Module name|Object name|Object type|Handle|Granted access|
+Object name basis|Name length|Name spacing|
 Service|Service type|Display name|Tag|Protection|Start VPN|End VPN|Context|Local address|Local port|Foreign address|
 Foreign port|Recorded creation|Recorded exit|Recorded load|Created (UTC)|Exited (UTC)|Loaded (UTC)|UtcTime|
 Event creation SystemTime|Event creation FILETIME|Event creation status|Local time status|IANA zone|UTC offset|
@@ -111,6 +112,63 @@ def _stages(kind, action, data, roles):
     if provider == defender.PROVIDER and "Path" in roles and code != "5007":
         return ["Defender"]
     return []
+
+
+MEMORY_FILES = ("memory-file", "memory-file-name")
+
+
+def _file_handle(row, data, key, stats):
+    """Verify the CSV span and stored spelling before offering an exact File name."""
+    if data.get("Object type") != "File":
+        return
+    pid = data.get("PID")
+    if type(key) is int and pid != key:
+        return
+    span = case.memory.csv_citation(data)
+    name = data.get("Object name")
+    if (type(pid) is not int or not 0 <= pid < 2**32 or row[5] is not None
+            or not isinstance(row[10], str) or not row[10] or not row[10].isprintable()
+            or not isinstance(row[11], str) or not re.fullmatch("[0-9a-fA-F]{64}", row[11])
+            or not isinstance(row[3], str) or row[3] != data.get("Process")
+            or not row[3].isprintable() or not 1 <= len(row[3]) <= 256
+            or not isinstance(row[6], str) or not re.fullmatch("CSV row [1-9][0-9]{0,18}", row[6])
+            or name is not None and (not isinstance(name, str) or len(name) > 4096
+                                     or not name.isprintable() or not name.strip())
+            or name is None and any(k in data for k in ("Object name basis", "Name length", "Name spacing"))
+            or any(k in data and (not isinstance(data[k], str) or not re.fullmatch("0[xX][0-9a-fA-F]{1,16}", data[k]))
+                   for k in ("Handle", "Granted access", "Offset"))):
+        stats["ambiguous"] += 1
+        return
+    fields = {k: data[k] for k in ("PID", "Process", "Object type", "Handle", "Granted access", "Offset")
+              if k in data}
+    fields["Context"] = case.memory.HANDLE_CONTEXT
+    if data.get("CSV method") == "handles":
+        fields["CSV method"] = "handles"
+    if span and row[6] == f"CSV row {span['CSV first line']}" and row[12] == f"memory:{row[13]}:{row[6]}" and (
+            type(row[14]) is int and int(span["CSV byte offset"])+span["CSV row bytes"] <= row[14]):
+        fields.update(span)
+    elif "Object name basis" in data:
+        stats["ambiguous"] += 1
+        return
+    if name is not None:
+        fields["Object name"] = name
+        if "Object name basis" not in data:
+            stats["legacy_names"] += 1
+            if isinstance(key, str):
+                return
+            fields["Object name basis"] = "Older index · spacing unverified"
+        else:
+            expected = case.memory.name_details(name)
+            if (type(data.get("Name length")) is not int
+                    or any(data.get(k) != v for k, v in expected.items())
+                    or data.get("Name spacing") != expected.get("Name spacing")):
+                stats["ambiguous"] += 1
+                return
+            fields.update(expected)
+    else:
+        stats["unnamed_handles"] += 1
+    fields.update(case.memory.run_citation(data))
+    return fields
 
 
 def _match(mode, key, row, data):
@@ -316,7 +374,7 @@ def _match(mode, key, row, data):
         if kind == case.MEMORY and action == case.memory.KERNEL and (not key or data.get("Kernel module") == key):
             return {"Observation": action}
         return {}
-    if mode == "memory-file":
+    if mode in MEMORY_FILES:
         if kind != case.MEMORY:
             return {}
         if action == case.memory.DESCRIPTOR:
@@ -329,6 +387,9 @@ def _match(mode, key, row, data):
             return {}
         if isinstance(key, str) and target != key:
             return {}
+        if isinstance(key, str):
+            field = "Object name" if action == "Memory handle observed" else "Descriptor label"
+            return {"Observation": action, "Matched field": field}
         return {"Observation": action}
     if mode.startswith("memory"):
         if kind != case.MEMORY or (key is not None and data.get("PID") != key):
@@ -448,6 +509,8 @@ def _record(index, row, data, roles, mode):
             details = {k: str(v) for k, v in case.raw_memory.citation(data).items()}
         elif action == case.memory.DESCRIPTOR:
             details = {k: str(v) for k, v in case.memory.citation(data).items()}
+        elif action == "Memory handle observed" and mode in MEMORY_FILES:
+            details = {k: str(v) for k, v in data.items()}
         elif action == case.memory.KERNEL:
             details = {k: str(v) for k, v in case.memory.citation(data).items() if k in (*case.memory.KERNEL_FIELDS, *case.memory.CSV_FIELDS)}
         elif action == case.memory.NETWORK:
@@ -617,9 +680,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if len(value) > 256 or not value.isprintable():
             raise ValueError("Use an exact name or kernel release up to 256 printable characters or leave it empty.")
         key = value
-    elif mode == "memory-file" and value and not re.fullmatch("[0-9]+", value):
+    elif mode == "memory-file-name" or (mode == "memory-file" and value and not re.fullmatch("[0-9]+", value)):
         if not value.isprintable() or not value.strip():
-            raise ValueError("Enter a decimal PID, an exact recorded name or leave the field empty.")
+            raise ValueError("Enter an exact recorded name of up to 4,096 printable characters.")
         key = value
     elif mode in ("memory", "memory-process", "memory-region", "memory-file"):
         if value and (not re.fullmatch("[0-9]{1,10}", value) or int(value) >= 2**32):
@@ -681,12 +744,18 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         when = row[5]
                         if not when or (first and when < first) or (last and when > last):
                             continue
-                    data = (inode_owners.owner_metadata(row[7]) if mode in inode_owners.MODES or mode in (
+                    data = (inode_owners.owner_metadata(row[7]) if mode in inode_owners.MODES or mode in MEMORY_FILES or mode in (
                         "unix-uid", linux_inodes.MODE, mac_nodes.MODE, logon_guids.MODE)
                             else host_labels.metadata(row[7]) if mode == "host-label" else review.unique_metadata(row[7]))
                     if data is None:
                         stats["ambiguous"] += 1
                         continue
+                    if mode in MEMORY_FILES:
+                        if row[4] == "Memory handle observed":
+                            data = _file_handle(row, data, key, stats)
+                            if not data:
+                                continue
+                        row = row[:13]
                     validator = None
                     if mode == logon_guids.MODE:
                         data = logon_guids.project(row, data, key, stats)
@@ -799,6 +868,14 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         results.append(record)
                         stats["direct"] += 1
                         stats["undated"] += 1
+                elif mode in MEMORY_FILES:
+                    stats.update(legacy_names=0, unnamed_handles=0)
+                    consume(db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
+                                         {inode_owners.DETAILS_SQL},NULL,NULL,s.path,s.sha256,e.entity,s.id,s.bytes
+                                         FROM sources s CROSS JOIN events e ON e.source_id=s.id
+                                         WHERE s.kind=? AND e.action IN (?,?) ORDER BY s.id,e.id""",
+                                       (inode_owners.MAX_DETAILS, case.MEMORY, case.memory.DESCRIPTOR,
+                                        "Memory handle observed")))
                 elif mode == logon_guids.MODE:
                     stats.update(guid_absent=0, guid_legacy=0)
                     consume(logon_guids.rows(db, case.EVENTS))
@@ -880,7 +957,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode in ("memory", "memory-banner"):
         limits += (" Kernel banners are undated strings. File offsets are byte positions in the input. "
                    "Cached copies can differ from the active kernel. Clear UTC bounds to see them.")
-    if mode in ("memory", "memory-file"):
+    if mode in MEMORY_FILES:
+        limits = ("Exact names include spaces, case and renderer escapes. Clear UTC bounds to see snapshots. "
+                  "PIDs can recur. Inode times and granted rights cannot establish a read, write or open time.")
+    if mode == "memory":
         limits += (" Clear UTC bounds for descriptor and File handle snapshots. Names can identify pipes, devices "
                    "or sockets. Inode times and granted rights cannot establish an open, read or write time. "
                    "Check capture, process lifetime and filesystem separately. PIDs and descriptors can be reused.")

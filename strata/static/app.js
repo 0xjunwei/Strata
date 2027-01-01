@@ -747,6 +747,15 @@ function uidContext(row,fields){
   return labels;
 }
 
+function fileHandleContext(row,d){
+  if(row.action!=="Memory handle observed" || d["Object type"]!=="File") return [];
+  const labels=[d.Handle?"File handle "+esc(d.Handle):"File handle"];
+  if(!d["Object name"]) labels.push("Name unavailable");
+  else if(d["Object name basis"]!=="Literal CSV Name field") labels.push("Name spacing unverified");
+  else if(d["Name spacing"]) labels.push(esc(d["Name spacing"]));
+  return labels;
+}
+
 function eventLabel(e, related) {
   const status = pathLabels.get(e.path_status);
   const badge = status ? '<span class="path-state '+e.path_status+'">'+status+'</span>' : "";
@@ -863,7 +872,7 @@ function eventLabel(e, related) {
     if(a.Owner) context.push("Owner "+esc(a.Owner));
     if(a.State) context.push(esc(a.State));
     if(a["File offset"]!=null) context.push("File offset "+esc(a["File offset"]));
-    context.push(...uidContext(e,a),...memoryClockContext(a));
+    context.push(...fileHandleContext(e,a),...uidContext(e,a),...memoryClockContext(a));
     context.push(esc(e.source));
   }
   // A rename pair can also record a move. Keep the observed parent IDs visible
@@ -1219,6 +1228,12 @@ function evidenceDetails(container, row, data, caseLabel) {
                                                    "Time basis","Inferred year","Year evidence"]]);
   }
   if(row.kind==="Memory observations"){
+    if(row.action==="Memory handle observed" && data["Object type"]==="File"){
+      hint="The handle offset and CSV byte offset refer to different sources. Granted rights cannot establish a read or write.";
+      if(data["Object name"] && !data["Object name basis"]) hint+=" Older index. Verify name spacing in the original CSV.";
+      special.push(["Windows File handle",["Process","PID","Handle","Object name","Object name basis",
+        "Name length","Name spacing","Offset","Granted access","Context"]]);
+    }
     if(row.action==="Memory descriptor observed"){
       special.push(["Descriptor snapshot",["Platform","Task name","PID","TID","FD","Device","Inode","Inode type",
         "File mode","Size (bytes)","Context"]]);

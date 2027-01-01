@@ -352,7 +352,7 @@
           return (clock.length?line(clock):"")+line(ext4OwnerContext(data));
         }
         if(r.kind==="Memory observations"){
-          clock.push(...uidContext(r,data));
+          clock.push(...fileHandleContext(r,data),...uidContext(r,data));
           if(data.PID!=null && !pidInTaskLabel(r,data)) clock.unshift("PID "+esc(data.PID));
           if(data.Owner) clock.push("Owner "+esc(data.Owner));
           if(data.State) clock.push(esc(data.State));

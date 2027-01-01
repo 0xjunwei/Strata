@@ -355,6 +355,23 @@ def _module(row):
     return path or name, "Memory module observed", {k: v for k, v in details.items() if v is not None}, loaded
 
 
+FILE_NAME_BASIS = "Literal CSV Name field"
+HANDLE_CONTEXT = "Open handle. Granted rights do not establish an operation."
+
+
+def name_details(name):
+    """Keep the renderer spelling. Count spaces without making them part of a display escape."""
+    fields = {"Object name basis": FILE_NAME_BASIS, "Name length": len(name)}
+    spaces = []
+    for side, count in (("leading", len(name)-len(name.lstrip(" "))),
+                        ("trailing", len(name)-len(name.rstrip(" ")))):
+        if count:
+            spaces.append(f"{count} {side} space" + ("s" if count > 1 else ""))
+    if spaces:
+        fields["Name spacing"] = " · ".join(spaces)
+    return fields
+
+
 def _object(kind, row):
     # Keep kernel identifiers as strings. Never ingest service commands,
     # disassembly, hex dumps, output files or arbitrary plugin columns.
@@ -378,10 +395,12 @@ def _object(kind, row):
             name = row["name"]
             if name and (not name.isprintable() or len(name) > 4096):
                 raise ValueError
+            if name and row["type"] == "File":
+                meta.update(name_details(name))
             meta.update({"Handle": _module_hex(row["handlevalue"], 16),
                          "Granted access": _module_hex(row["grantedaccess"], 16),
                          "Object type": _identifier(row["type"]), "Object name": name,
-                         "Context": "Open handle. Granted rights do not establish an operation."})
+                         "Context": HANDLE_CONTEXT})
         else:
             action = "Memory region flagged"
             start, end = (_module_hex(row[key], 16) for key in ("startvpn", "endvpn"))
@@ -695,6 +714,10 @@ def read(stream, emit, warn, *, check=lambda: None, filename=None, provenance=No
                 elif kernel:
                     path, action, meta, created = _kernel_module(kernel, row)
                 else:
+                    # Decide missing markers using the normalized token above, but
+                    # never trim a Windows File name or unescape its backslashes.
+                    if kinds[0] == "handles" and row["type"] == "File" and row["name"] is not None:
+                        row["name"] = values[fields.index("name")]
                     path, action, meta, created = _observation(kinds[0], row)
                 if method:
                     meta["CSV method"] = method

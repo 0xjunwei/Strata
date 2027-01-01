@@ -482,6 +482,8 @@ def _descriptor_exports(root):
     folder = root / "descriptors"
     folder.mkdir()
     for filename, data in sample_tasks.DESCRIPTORS.items():
+        if filename == "windows.handles.csv":
+            data += b"0,reader.exe,0xffff800000000003,0x18,File,0x120089,73 \r\n"
         (folder / filename).write_bytes(data)
     dest = root / "descriptors.sqlite"
     case.build(folder, dest)
@@ -492,6 +494,10 @@ def _descriptor_exports(root):
     check(len(rows) == 4 and all(r["time"] is None for r in rows)
           and any(r["details"].get("Inode changed (UTC)") == "2025-04-01T19:17:03.123456789Z" for r in rows),
           "memory descriptors and Windows File handles")
+    handle, = investigation.scan([dest], "memory-file-name", "73 ")["records"]
+    check(handle["details"]["Name spacing"] == "1 trailing space" and handle["details"]["PID"] == "0"
+          and not investigation.scan([dest], "memory-file-name", "73")["records"],
+          "literal Windows File name and independent PID search")
 
 
 def _task_exports(root):
