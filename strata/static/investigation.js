@@ -75,6 +75,11 @@ function memoryFilePivot(row,filter){
   return target && target.length<=4096?{label:"Find this name",value:target,exact:true}:null;
 }
 
+function sequenceSearch(d,filter){
+  if(d["Sequence status"]!=="Recorded") return null;
+  return filter.includes(":")?d["Sequence ID"]:d["Sequence ID"]+":"+d["Sequence number"];
+}
+
 function handleSearch(row,filter){
   const d=row.details;
   if(filter.startsWith("\\")) return d.PID==null?null:String(d.PID);
@@ -130,6 +135,7 @@ function investigationReviews(){
     ]],
     ["Linux",[
       ["linux","Linux · journal, logins, Audit, services and cron","Exact unit, boot ID, journal file or sequence ID, user, UID 42, host or IP (optional)","systemd journalctl"],
+      ["journal-sequences","Linux · journal sequences","Sequence ID or ID:number (optional)","systemd journalctl seqnum boot"],
       ["audit-sessions","Linux · Audit sessions","Decimal Audit session ID (optional)","auditd user_start user_end user_auth user_login ses pam"],
       ["linux-coredumps","Linux · core dump reports","Process, boot ID, PID 42, SIGSEGV or Signal 11 (optional)","coredump crash pid signal"],
       ["linux-cron","Linux · cron schedules","Exact schedule, user, filename, source, System or Per-user (optional)","crontab spool jobs"],
@@ -250,6 +256,10 @@ function investigationPanel(cases){
       labels:["Process","Signal","Received (UTC)","Crash (UTC)"],
       values:(d,r)=>[d.COREDUMP_COMM||"Unavailable",d.COREDUMP_SIGNAL_NAME||"—",
         r.time?r.time.slice(0,10):"Undated",d["Crash UTC"]?d["Crash UTC"].slice(0,10):"Unresolved"]},
+    "journal-sequences":{action:"Compare entries",title:"Linux journal sequences",dated:true,style:"crashLine sequenceLine",
+      labels:["Sequence ID","Number","Reception (UTC)","Comparison"],
+      values:(d,r)=>[d["Sequence ID"] || "Unavailable",d["Sequence number"] || "—",
+        r.time?r.time.slice(0,10):"Undated",d.Comparison]},
     "audit-sessions":{action:"Review reports",title:"Linux Audit sessions",dated:true,style:"crashLine auditLine",
       labels:["Node · account","Session ID","Logged (UTC)","Reported result"],
       values:(d,r)=>[d["Audit node"]||"Node unavailable",d["Audit session"]||"Unrecorded",
@@ -316,7 +326,7 @@ function investigationPanel(cases){
     value.disabled=shared.checked=exact.checked=false;
     $("exactFileName").hidden=mode.value!=="memory-file";
     $("captureShared").hidden=mode.value!=="memory-captures";
-    value.required=mode.value.endsWith("-owner") || !/^(audit-sessions|logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
+    value.required=mode.value.endsWith("-owner") || !/^(journal-sequences|audit-sessions|logon-guids|wer|dhcp|memory|directory|network|transfers|artifacts|linux|macos|ext4|apfs|packages|releases|timezones|hostnames)/.test(mode.value);
     const view=inventories[mode.value];
     const inventory=mode.value==="disk-uids" || !!view && !view.dated;
     if(inventory || mode.value==="download-hashes") value.required=["linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(mode.value);
@@ -347,7 +357,7 @@ function investigationPanel(cases){
   change();
   const letter=i=>'<span class="mergeKey">'+String.fromCharCode(65+i)+'</span>';
   const literal=v=>'<bdi>'+esc(String(v))+'</bdi>';
-  const tally=(n,label)=>num(n)+" "+label+(n===1?"":"s");
+  const tally=(n,label,plural=label+"s")=>num(n)+" "+(n===1?label:plural);
   function coverage(c,i){
     if(result.mode==="memory-captures"){
       const state=c.coverage==="Indexed" && !c.direct?"Excluded by filter":c.coverage;
@@ -370,6 +380,8 @@ function investigationPanel(cases){
       (c.legacy_names?'<p class="warning">'+tally(c.legacy_names,"older File handle")+
         ' with unverified name spacing. Excluded from exact searches. Reimport into a new case to verify.</p>':"")+
       (c.unnamed_handles?'<p>'+tally(c.unnamed_handles,"File handle")+' without a recorded name</p>':"")+
+      (c.sequence_conflicts?'<p class="warning">'+tally(c.sequence_conflicts,"entry","entries")+' with conflicting readings</p>':"")+
+      (c.unassigned_sequences?'<p>'+num(c.unassigned_sequences)+' without usable sequence metadata in time range</p>':"")+
       (c.audit_starts!=null?'<p>Successful reports · '+tally(c.audit_starts,"start")+' · '+tally(c.audit_ends,"end")+'</p>'+
         '<p>'+tally(c.audit_failed,"failure")+' · '+num(c.audit_unassigned)+' without usable session ID</p>':"")+
       (c.audit_conflicts?'<p class="warning">'+tally(c.audit_conflicts,"operation conflict")+' · excluded from successful starts and ends</p>':"")+
@@ -468,6 +480,14 @@ function investigationPanel(cases){
         if(variants>1) notes[1]="Same ID · "+variants+" hashes";
         if(d["Exception Code"]) notes[3]="Code "+d["Exception Code"];
       }
+      const sequences=result.mode==="journal-sequences";
+      if(sequences){
+        notes[0]=d["System unit"];
+        notes[1]=r.kind==="Linux native journal"?"Native":"Export";
+        notes[2]=r.time?r.time.slice(11,26):d["Time status"];
+        notes[3]=d["Conflicting fields"] || (d["Distinct citations"]?
+          tally(d["Entries at address"],"entry","entries")+" · "+tally(d["Distinct citations"],"citation"):d["Sequence status"]);
+      }
       const audit=result.mode==="audit-sessions";
       if(audit){
         notes[0]=d.User || (d["Account ID"]?"Account ID "+d["Account ID"]:"Account unavailable");
@@ -550,7 +570,9 @@ function investigationPanel(cases){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=audit?(r.time?"":" needsReview")+
+      const review=sequences?(r.time?"":" needsReview")+
+        (d["Conflicting fields"] || d.Comparison==="Unassigned" || d.Comparison==="Incomplete readings"?" byteWarning":""):
+        audit?(r.time?"":" needsReview")+
         (d["Operation warning"] || d["Audit result"]==="failed"?" byteWarning":""):
         guids?(r.time?"":" needsReview")+
         (d["Ticket status"] && d["Ticket status"]!=="Zero status"?" ticketWarning":""):
@@ -562,7 +584,7 @@ function investigationPanel(cases){
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
         (crash || wer?d["Clock review"] || !r.time:result.mode==="launchd-schedules" && d.Review)?" needsReview":"";
-      const extra=crash || wer || quarantine || guids || audit || handles?{"Time (UTC)":r.time || "Undated"}:{};
+      const extra=crash || wer || quarantine || guids || audit || handles || sequences?{"Time (UTC)":r.time || "Undated"}:{};
       if(inodes || nodes || descriptors){
         extra["Recorded path"]=r.path;
         extra["Record type"]=r.action;
@@ -582,7 +604,9 @@ function investigationPanel(cases){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const compare=audit && validUnixUid(d["Audit session"]) && !result.value?
+      const compare=sequences && sequenceSearch(d,result.value)?
+        '<button type="button" class="uuidCompare">'+(result.value.includes(":")?"Show this sequence ID":"Compare this ID and number")+'</button>':
+        audit && validUnixUid(d["Audit session"]) && !result.value?
         '<button type="button" class="uuidCompare">Review this session ID</button>':
         guids && !result.value?
         '<button type="button" class="uuidCompare">Compare only this GUID</button>':
@@ -721,12 +745,13 @@ function investigationPanel(cases){
         };
       });
     }
-    if(["audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["journal-sequences","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const button=el.querySelector(".werCompare,.bootCompare,.uuidCompare,.hashCompare,.inodeCompare");
       if(button) button.onclick=()=>{
         const field={"audit-sessions":"Audit session","logon-guids":"Comparison GUID","wer":"ReportIdentifier","linux-coredumps":"Boot ID","macos-quarantine":"Event identifier"};
         const details=slice[i].details;
-        value.value=result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
+        value.value=result.mode==="journal-sequences"?sequenceSearch(details,result.value):
+          result.mode==="macos-nodes"?nodeSearch(slice[i],result.value):
           result.mode==="windows-handles"?handleSearch(slice[i],result.value):
           result.mode==="macos-descriptors"?descriptorSearch(slice[i],result.value):
           result.mode==="linux-inodes"?inodeSearch(slice[i],result.value):
@@ -816,7 +841,7 @@ function investigationPanel(cases){
           '<summary>Case coverage · '+result.cases.length+' selected'+(excluded?' · Check exclusions or conflicts':'')+
           '</summary><ul class="captureScope">'+casesHTML+'</ul></details>';
       }else if(view){
-        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names);
+        const warnings=result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names);
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
           ' · '+num(c.direct)+'</span>').join(" ");
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+

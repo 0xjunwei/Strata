@@ -348,13 +348,14 @@ Limits per file are 128 MiB, two million objects, 250,000 entries, 1,024 referen
 
 Use **New case → Artifact folder** with an existing binary-safe [Journal Export Format](https://systemd.io/JOURNAL_EXPORT_FORMATS/) file named `journal.export` or ending in `.journal-export`. Preserve its original bytes, including LF separators and binary lengths. Supported ext4 images can contain these exports too. JSON output and console text require a separate export. STRATA never invokes journalctl or consults the running system.
 
-Open **Evidence coverage → Linux journal export** to compare dated and undated counts and inspect warnings. Cite the export SHA-256, entry number, zero-based byte offset and entry length. These identify a location in the export. Keep the original journal and export procedure separately. In the combined timeline, use the Linux investigation search for an exact system unit or 32-digit hexadecimal boot ID. Verify the source and boot independently before comparing entries.
+Open **Evidence coverage → Linux journal export** to compare dated and undated counts and inspect warnings. Cite the export SHA-256, entry number, zero-based byte offset and entry length. These identify a location in the export. Keep the original journal and export procedure separately. In the combined timeline, use the Linux investigation search for an exact system unit, boot ID or sequence ID. Verify the source and boot independently before comparing entries.
 
 | [Journal field](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) | Interpretation |
 | --- | --- |
 | `__REALTIME_TIMESTAMP` | Journal reception in Unix microseconds. Only a single valid text value enters UTC order. Missing, repeated, invalid and out-of-range values stay undated. For duplicates, the record gives the count and valid decimal samples from the first two fields. |
 | `_SOURCE_REALTIME_TIMESTAMP` | Source Unix microseconds, retained separately even when reception time is missing. New imports record the field count and status. For repeated fields, the record keeps valid decimal samples from the first two fields without choosing a time. |
 | `__MONOTONIC_TIMESTAMP` and `_BOOT_ID` | Boot-relative microseconds and a boot identifier. Compare monotonic readings only within an independently verified boot. |
+| `__SEQNUM_ID` and `__SEQNUM` | Sequence ID and unsigned 64-bit number. STRATA preserves valid text spelling, field counts and zero-based offsets of the field names. Missing, binary, repeated, zero and invalid values cannot form a comparison pair. |
 | `_SYSTEMD_UNIT` and `_TRANSPORT` | Selected plain unit names and transport labels. A unit label alone cannot prove execution, process identity or host identity. |
 
 The reader skips binary values by declared length. It excludes messages, command lines, cursor strings, host names, machine IDs and sender PIDs. [Core dump reports](#review-linux-core-dump-reports) can identify the reported subject PID. Explicit AI detail sharing can expose boot IDs and unit names. Unsupported or repeated unit, transport, boot and monotonic fields are omitted with a warning. An entry needs at least one selected field and a terminating blank line. Broken framing stops parsing before the damaged entry. Earlier complete entries remain available. Limits per export are 250,000 entries and 256 MiB of parsing, with 1,024 fields, 8 MiB per entry and 64 KiB per text line. The full export is hashed. The ext4 reader additionally limits individual files to 64 MiB.
@@ -363,6 +364,18 @@ The reader skips binary values by declared length. It excludes messages, command
 python -m strata trace ./linux.sqlite --mode linux --value example.service
 python -m unittest tests.test_journal_export
 ```
+
+### Compare native and exported journal entries
+
+Open **Combined timeline → Investigation → Linux · journal sequences**. Enter a 32-digit hexadecimal sequence ID, optionally followed by a colon and decimal number. Clear the field to include unassigned entries. Expand a result to compare that ID and number or return to the full sequence. Use a reception UTC range for larger journals. The range excludes undated entries. Counts describe the filtered rows only.
+
+```sh
+python -m strata trace ./native.sqlite ./export.sqlite --mode journal-sequences --value 0123456789abcdef0123456789abcdef:42 --format json
+```
+
+* STRATA compares both parts of the [journal address](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) across selected sources. Hexadecimal case and decimal padding do not affect equality. Original spelling remains visible. Groups appear in ID and numeric sequence order, with unassigned entries last.
+* Check conflicting boot IDs, reception times and monotonic readings against the source bytes. Matching readings cannot establish identical message content or a shared host. Copies remain visible. The distinct citation count uses source SHA-256 and entry locator. Native offsets point to the binary ID in the file header and the number in the ENTRY object. Export offsets point to the field names.
+* **Boot activity → Linux journal → View entries** shows sequence details within one source. Older cases remain unchanged. Reimport into a new case to recover previously skipped fields if the export includes them. AI previews omit sequence IDs and numbers even with parser details enabled.
 
 ### Review Linux core dump reports
 
@@ -1699,7 +1712,7 @@ When two records appear out of order, open **Clock changes** before drawing conc
 
 ### Linux journal clock comparisons
 
-After importing a [native journal](#review-native-linux-journals) or [journal export](#review-linux-journal-exports), select **Linux journal**. STRATA compares neighboring entries in native index or export order, even when reception timestamps run backward. Each pair must have consecutive entry numbers in one source and the same recorded boot ID. Native entries must have increasing sequence numbers and nonoverlapping ranges. Export entries must be contiguous. A skipped entry breaks the sequence. A middle entry can contribute to both neighboring pairs.
+After importing a [native journal](#review-native-linux-journals) or [journal export](#review-linux-journal-exports), select **Linux journal**. STRATA compares neighboring entries in native index or export order, even when reception timestamps run backward. Each pair must have consecutive entry numbers in one source and the same recorded boot ID. Native entries must have increasing sequence numbers and nonoverlapping ranges. Export entries must be contiguous. When either export entry carries sequence metadata, both must have complete addresses with the same sequence ID and increasing numbers. Exports with no sequence metadata retain the original adjacency rule. A skipped entry breaks the sequence. A middle entry can contribute to both neighboring pairs.
 
 The signed difference is the time elapsed on the [journal reception clock](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html) minus the elapsed monotonic time. If reception advances four seconds while the monotonic clock advances one second, the difference is +3 seconds. Linux [CLOCK_MONOTONIC](https://man7.org/linux/man-pages/man3/clock_gettime.3.html) excludes time spent suspended. Verify suspend history, clock adjustments, host, boot and export completeness separately. A nonzero difference alone cannot establish a clock change or its cause.
 

@@ -6929,6 +6929,79 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.is_hidden("#clockOriginIntro"))
                 self.assertEqual(page.input_value("#clockBoot"), "")
 
+    def test_journal_sequences(self):
+        import csv
+        import io
+        import json
+        from tests.test_journal_sequences import BOOT, ID, pair
+
+        native, exported = pair(self.case_file.parent)
+        url = self.base + self.app.register(exported)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 910})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "boots")
+                group = page.locator(".journalGroup").filter(has_text=BOOT[:12].upper())
+                group.locator("[data-journal-group]").press("Enter")
+                readings = page.locator(".journalEntry")
+                readings.nth(2).wait_for()
+                self.assertIn(ID.upper(), readings.first.inner_text())
+                self.assertIn(str(2**64-1), readings.nth(1).inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                readings.first.locator("button").press("Enter")
+                page.wait_for_selector("#record[open]")
+                for label in ("Export sequence", "Sequence number offset", "Sequence ID offset", ID.upper()):
+                    self.assertIn(label, page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(native))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("systemd seqnum")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "journal-sequences")
+                self.assertTrue(page.is_enabled("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(5).wait_for()
+                self.assertEqual(rows.count(), 6)
+                self.assertIn("1 entry with conflicting readings", page.inner_text("#traceCoverage"))
+                self.assertIn("Readings agree", rows.first.inner_text())
+                self.assertIn("Boot ID, Reception", rows.nth(2).inner_text())
+                self.assertIn("Undated", rows.nth(4).inner_text())
+                self.assertIn(str(2**64-1), rows.nth(4).inner_text())
+                self.assertIn("Unassigned", rows.last.inner_text())
+                self.assertEqual(rows.last.locator("button").count(), 0)
+                rows.nth(2).locator("summary").press("Enter")
+                for label in ("Boot ID", "Recorded timestamp", "Source SHA-256", "Record locator"):
+                    self.assertIn(label, rows.nth(2).inner_text())
+                for node in [rows.nth(2), *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.nth(2).locator(".uuidCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="2 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue").lower(), ID+":2")
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    records = (json.loads(data)["records"] if fmt == "JSON" else
+                               list(csv.DictReader(io.StringIO(data.decode("utf-8-sig")))))
+                    self.assertEqual(len(records), 2)
+                    self.assertIn("index slot", records[0]["locator"])
+                    self.assertIn("Entry 2 · byte offset", records[1]["locator"])
+                    self.assertIn(b"Boot ID, Reception", data)
+                    self.assertNotIn(b"OMIT_", data)
+                rows.first.locator("summary").press("Enter")
+                rows.first.locator(".uuidCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="5 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue").lower(), ID)
+
     def test_journal_boot_groups(self):
         from strata import boots, sample_journal
         from strata.sample_unix import JOURNAL_BOOT, JOURNAL_CLOCKS, journal_reading, put

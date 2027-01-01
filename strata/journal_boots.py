@@ -9,7 +9,7 @@ LIMITATION = ("Reception bounds describe observed entries only. They do not esta
               "uptime. Verify host and boot independently. Equal IDs across sources remain separate. "
               "Entries without a usable ID cannot be assigned to a boot.")
 _SOURCE = ("source_id", "source", "sha256", "kind", "boot_id")
-_READING = ("id", "number", "locator", "entry_bytes", "sequence", "time", "status", "realtime_us", "monotonic_us")
+_READING = ("id", "number", "locator", "entry_bytes", "sequence", "sequence_id", "sequence_status", "time", "status", "realtime_us", "monotonic_us")
 _COUNTS = ("entries", "dated", "undated", "monotonic_readings")
 _EXAMPLES = ("earliest", "latest", "undated_example")
 
