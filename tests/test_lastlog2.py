@@ -37,7 +37,7 @@ class Lastlog2Tests(unittest.TestCase):
         ua.lastlog2(io.BytesIO(self.main.read_bytes()), emit, warnings.append, check=check)
         return rows, warnings
 
-    def test_default_path_only_main_db_and_no_lookups(self):
+    def test_default_path_invalid_wal_and_no_lookups(self):
         before = self.main.read_bytes()
         sidecar = sample_unix.put(self.folder, "var/lib/lastlog/lastlog2.db-wal", b"OMIT_TOKEN")
         for name in ("lastlog2.db", "var/lib/lastlog2.db", "var/lib/lastlog/Lastlog2.db.bak"):
@@ -45,7 +45,8 @@ class Lastlog2Tests(unittest.TestCase):
         with patch("socket.getaddrinfo", side_effect=AssertionError("unexpected lookup")):
             source, = case.build(self.folder, self.dest)["sources"]
         self.assertEqual(source["kind"], ua.LASTLOG2)
-        self.assertEqual(source["issues"], 0)
+        self.assertEqual(source["issues"], 1)
+        self.assertEqual(source["history"]["state"], "skipped")
         self.assertEqual(source["sha256"], sha256(before).hexdigest())
         self.assertEqual(self.main.read_bytes(), before)
         self.assertEqual(sidecar.read_bytes(), b"OMIT_TOKEN")

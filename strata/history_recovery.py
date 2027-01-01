@@ -1,4 +1,4 @@
-"""Select a source-scoped, read-only Chromium or Safari history view.
+"""Select a source-scoped, read-only SQLite view for browser history or Linux lastlog2.
 
 Only private, inert copies are passed to the page readers. Copied sidecars
 never receive a SQLite-recognized companion name. The main database and the
@@ -15,6 +15,7 @@ from . import downloads, history_journal, history_wal, visits
 
 NAMES = ("history-wal", "history-journal")
 SAFARI_NAMES = ("history.db-wal", "history.db-journal")
+LASTLOG2_NAMES = ("lastlog2.db-wal", "lastlog2.db-journal")
 LIMIT = 512 * 1024 * 1024
 CHANGES = {"added": "View only", "changed": "Changed from main", "unchanged": "Same as main"}
 LABELS = {"wal": "Committed WAL", "rollback": "Rollback candidate"}
@@ -64,12 +65,17 @@ def _copy(member, path, info, check):
         info["sha256"] = digest.hexdigest()
 
 
-def _check_database(snapshot, check, safari=False):
+def _check_database(snapshot, check, allowed):
     """Apply the same SQLite restrictions and table checks as the corresponding reader."""
     def probe(db, warn, check):
         if db.execute("PRAGMA main.quick_check(1)").fetchone() != ("ok",):
             raise ValueError("SQLite quick_check failed")
-        if safari:
+        if allowed == LASTLOG2_NAMES:
+            from .unix_artifacts import lastlog2_schema
+            lastlog2_schema(db)
+            yield {"lastlog2"}
+            return
+        if allowed == SAFARI_NAMES:
             from .unix_artifacts import safari_schema
             safari_schema(db)
             yield {"history_visits"}
@@ -127,10 +133,9 @@ def _dimensions(main, facts):
     return ""
 
 
-def prepare(main, inputs, mode, check, *, safari=False):
+def prepare(main, inputs, mode, check, *, allowed=NAMES):
     """Select a validated candidate or explain why the main file was retained."""
     check()
-    allowed = SAFARI_NAMES if safari else NAMES
     sidecars = []
     report = dict(state="main", mode=mode, sidecars=sidecars, view_sha256=main.sha256,
                   view_bytes=main.size, facts={}, comparison=None)
@@ -158,7 +163,8 @@ def prepare(main, inputs, mode, check, *, safari=False):
     if mode == "main":
         return baseline(f"{names} present. Main database only selected. Sidecars were not read.", skipped=True)
     if (not inputs.unique or len({s["name"].casefold() for s in sidecars}) != len(sidecars)
-            or any(s["name"].casefold() not in allowed for s in sidecars)):
+            or any(s["name"].casefold() not in allowed for s in sidecars)
+            or (allowed == LASTLOG2_NAMES and any(s["name"] not in allowed for s in sidecars))):
         return baseline(f"{names} present. Ambiguous names or unresolved parent. No pairing.", skipped=True)
     if main.size > LIMIT:
         return baseline(f"{names} present. Main database exceeds the 512 MiB recovery limit.", skipped=True)
@@ -199,13 +205,13 @@ def prepare(main, inputs, mode, check, *, safari=False):
         facts = engine.recover(main.path, source, output, check)
         selected = _file(output, check)
         try:
-            supported = _check_database(selected, check, safari)
+            supported = _check_database(selected, check, allowed)
         except ValueError as exc:
             raise ValueError("Candidate failed SQLite or table validation") from exc
         if not supported:
             raise ValueError("No supported History tables in candidate")
         try:
-            prior = _check_database(main, check, safari)
+            prior = _check_database(main, check, allowed)
         except ValueError:
             prior = None
         if prior is not None and not prior <= supported:
@@ -229,7 +235,7 @@ def prepare(main, inputs, mode, check, *, safari=False):
     fields.update({"History view": LABELS[state], "History view SHA-256": selected.sha256,
                    "History sidecar": item["name"], "History sidecar SHA-256": item["sha256"],
                    "History caution": reason})
-    if safari:
+    if allowed in (SAFARI_NAMES, LASTLOG2_NAMES):
         fields["Database view"] = LABELS[state]
         if item.get("reference"):
             fields["History sidecar reference"] = item["reference"]
@@ -238,7 +244,7 @@ def prepare(main, inputs, mode, check, *, safari=False):
     return View(main, selected, report, fields, warning)
 
 
-def compare(db, sid, first, view, visit_reader, incomplete, check, *, safari=False, provenance=None):
+def compare(db, sid, first, view, visit_reader, incomplete, check, *, allowed=NAMES, provenance=None):
     """Merge two monotonically ordered, source-local ID streams.
 
     Only update existing event details. A failed or lossy comparison must not
@@ -248,6 +254,10 @@ def compare(db, sid, first, view, visit_reader, incomplete, check, *, safari=Fal
         return None
     if incomplete or not view.report["main_checked"]:
         return {"state": "unavailable", "reason": "Reader issues or an unverified main database."}
+
+    if allowed == LASTLOG2_NAMES:
+        return _compare_accounts(db, sid, first, view, check)
+    safari = allowed == SAFARI_NAMES
 
     def stop(message):
         raise ValueError("Cannot establish a complete baseline")
@@ -315,4 +325,60 @@ def compare(db, sid, first, view, visit_reader, incomplete, check, *, safari=Fal
         db.execute("ROLLBACK TO history_compare")
         counts = {"state": "unavailable", "reason": "Main database reader reported incomplete evidence."}
     db.execute("RELEASE history_compare")
+    return counts
+
+
+def _compare_accounts(db, sid, first, view, check):
+    """Match the exact account key in one pair. REPLACE can move or reuse a rowid."""
+    from .unix_artifacts import _lastlog2_rows
+
+    def stop(message):
+        raise ValueError("Incomplete Lastlog2 comparison")
+
+    counts = dict(state="complete", added=0, changed=0, unchanged=0, main_only=0)
+    fields = ("Unix seconds", "Terminal", "Remote host", "PAM service")
+    selected, seen = {}, set()
+    # Both readers cap rows and name lengths. Also bound the total stored name characters.
+    budget = 8 * 1024 * 1024
+    db.execute("SAVEPOINT account_compare")
+    try:
+        for key, user in db.execute("SELECT id,path FROM events WHERE id>=? AND source_id=?", (first, sid)):
+            check()
+            budget -= len(user)
+            if budget < 0 or user in selected:
+                stop(None)
+            selected[user] = key
+        with closing(downloads._history(view.main.path, stop, check, _lastlog2_rows, label="Lastlog2")) as rows:
+            for user, _, locator, prior, _ in rows:
+                budget -= len(user)
+                if budget < 0 or user in seen:
+                    stop(None)
+                seen.add(user)
+                key = selected.pop(user, None)
+                if key is None:
+                    counts["main_only"] += 1
+                    if counts["main_only"] <= 12:
+                        counts.setdefault("main_only_locators", []).append(locator)
+                    continue
+                raw, = db.execute("SELECT details FROM events WHERE id=?", (key,)).fetchone()
+                current = json.loads(raw)
+                changes = [k for k in fields if current.get(k) != prior.get(k)]
+                category = "changed" if changes else "unchanged"
+                counts[category] += 1
+                current["History comparison"] = CHANGES[category]
+                current["Main History locator"] = locator
+                if changes:
+                    current["Changed History fields"] = changes
+                db.execute("UPDATE events SET details=? WHERE id=?", (json.dumps(current), key))
+        for key in selected.values():
+            check()
+            raw, = db.execute("SELECT details FROM events WHERE id=?", (key,)).fetchone()
+            current = json.loads(raw)
+            current["History comparison"] = CHANGES["added"]
+            db.execute("UPDATE events SET details=? WHERE id=?", (json.dumps(current), key))
+        counts["added"] = len(selected)
+    except ValueError:
+        db.execute("ROLLBACK TO account_compare")
+        counts = dict(state="unavailable", reason="Incomplete main read, ambiguous account keys or comparison limit.")
+    db.execute("RELEASE account_compare")
     return counts

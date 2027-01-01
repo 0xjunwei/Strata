@@ -307,6 +307,32 @@ def name_citation(path, fields):
     return {k: str(v) for k, v in citation.items()}
 
 
+def _lastlog2_inputs(fs, entries, parent, main):
+    """Use allocated regular siblings from one completely read directory."""
+    from io import BytesIO
+    from . import history_recovery
+
+    def open_file(number):
+        inode, _ = fs.inode(number)
+        if not stat.S_ISREG(_u16(inode, 0)):
+            raise ValueError("Lastlog2 sidecar is not a regular file")
+        size = _u32(inode, 4) | (_u32(inode, 108) << 32)
+        return BytesIO(fs.content(inode, size, MAX_FILE))
+
+    members = []
+    targets = {main}
+    mains = 0
+    for child, name, entry in entries:
+        if name.casefold() == "lastlog2.db":
+            mains += 1
+        if name.casefold() not in history_recovery.LASTLOG2_NAMES:
+            continue
+        ref = f"ext4 inode {child} · parent inode {parent} · entry +{entry}"
+        members.append(history_recovery.Companion(name, lambda n=child: open_file(n), ref))
+        targets.add(child)
+    return history_recovery.Inputs(members, mains == 1 and len(targets) == 1 + len(members))
+
+
 def _enqueue(fs, queue, inode, size, parts, number, loc, seen, warn):
     # An entry near the end can invalidate the first pathname in the directory.
     # Count exact names before selecting any file parser or traversing a child.
@@ -345,7 +371,10 @@ def _enqueue(fs, queue, inode, size, parts, number, loc, seen, warn):
             warn(f"{loc} · entry +{entry} · duplicate name · inode {child} · metadata only")
         elif not complete:
             status = "Incomplete directory"
-        queue.append((child, (*parts, name), number, entry, status, count))
+        inputs = None
+        if not status and name == "lastlog2.db" and unix_artifacts.identify((*parts, name)) == unix_artifacts.LASTLOG2:
+            inputs = _lastlog2_inputs(fs, pending, number, child)
+        queue.append((child, (*parts, name), number, entry, status, count, inputs))
     return seen
 
 
@@ -355,12 +384,12 @@ def read(stream, emit, warn, *, check, artifact):
         warn(f"ext4 creator OS code {fs.creator} · Linux inode ownership unavailable")
     if fs.dirty:
         warn("Unclean ext4 volume. No journal replay. Corroborate all metadata.")
-    queue = deque([(2, (), 0, 0, "", 1)])
+    queue = deque([(2, (), 0, 0, "", 1, None)])
     directories = set()
     seen = 1
     while queue:
         check()
-        number, parts, parent, offset, status, count = queue.popleft()
+        number, parts, parent, offset, status, count, inputs = queue.popleft()
         loc = f"Inode {number}"
         try:
             inode, pos = fs.inode(number)
@@ -411,7 +440,8 @@ def read(stream, emit, warn, *, check, artifact):
                 if seen is None:
                     return
             elif not display and stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)):
-                artifact(kind, path, fs.content(inode, size, MAX_FILE), meta)
+                options = {"partner": inputs} if inputs and inputs.members else {}
+                artifact(kind, path, fs.content(inode, size, MAX_FILE), meta, **options)
         except (ValueError, EOFError, OSError) as error:
             if not parts:
                 raise ValueError("Cannot index ext4 root directory") from error

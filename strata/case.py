@@ -52,7 +52,9 @@ HIVES = ("RecentDocs", SERVICES, PROFILES, AMCACHE)
 HIVE_LOGS = {name + suffix: name for name in ("system", "software", "ntuser.dat", "amcache.hve")
              for suffix in (".log", ".log1", ".log2")}
 HISTORY_SIDECARS = history_recovery.NAMES
-HISTORY_FAMILIES = {"history": HISTORY_SIDECARS, "history.db": history_recovery.SAFARI_NAMES}
+HISTORY_INPUTS = {BROWSER: "history", unix_artifacts.SAFARI: "history.db", unix_artifacts.LASTLOG2: "lastlog2.db"}
+HISTORY_FAMILIES = {"history": HISTORY_SIDECARS, "history.db": history_recovery.SAFARI_NAMES,
+                    "lastlog2.db": history_recovery.LASTLOG2_NAMES}
 EXTRA = {**artifact_databases.READERS, wer.KIND: wer.read, packets.KIND: packets.read, device_history.BAGS: device_history.bags,
          device_history.SYSTEM: device_history.system, ntfs_history.LOG: ntfs_history.logfile,
          ntfs_history.SHADOW: ntfs_history.shadows, ext4.KIND: ext4.read, apfs.KIND: apfs.read, **unix_artifacts.READERS}
@@ -394,7 +396,7 @@ def collect(root, *, check=lambda: None, counts=None):
                 if kind == BROWSER and p.parent != root and not _history_candidate(
                         (part.casefold() for part in p.parent.parts), lambda: _open_regular(p)):
                     continue
-                partner = _local_history(p) if kind in (BROWSER, unix_artifacts.SAFARI) else _companion(kind, name, siblings)
+                partner = _local_history(p) if kind in HISTORY_INPUTS else _companion(kind, name, siblings)
                 if kind == TASK_XML:
                     partner = _task_name(p.parts)
                 if kind in HIVES:
@@ -406,7 +408,7 @@ def collect(root, *, check=lambda: None, counts=None):
                 counts["primary"] += 1
                 if kind in HIVES:
                     companions.update(log.name for log in partner)
-                elif kind in (BROWSER, unix_artifacts.SAFARI):
+                elif kind in HISTORY_INPUTS:
                     companions.update(member.name for member in partner.members)
                 elif kind == "Recycle Bin" and isinstance(partner, str):
                     companions.add(partner)
@@ -419,7 +421,7 @@ def collect(root, *, check=lambda: None, counts=None):
                 counts["skipped"] += 1
             else:
                 counts["unrecognized"] += 1
-                sidecar = key in HIVE_LOGS or key in HISTORY_SIDECARS or key in history_recovery.SAFARI_NAMES
+                sidecar = key in HIVE_LOGS or any(key in names for names in HISTORY_FAMILIES.values())
                 counts[folder_coverage.hint(key, in_fsevents, sidecar)] += 1
     if sum(k == "MFT" for k, _, _ in found) > 1 or sum(k == "USN Journal" for k, _, _ in found) > 1:
         raise ValueError("Use one volume per case. Multiple $MFT or $J inputs found")
@@ -650,7 +652,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
     count = 0
     comparison = None
     browser_report = None
-    safari = kind == unix_artifacts.SAFARI
+    database = HISTORY_INPUTS.get(kind)
     clock_counts = {}
     clock_basis = {}
 
@@ -786,18 +788,19 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                            (source_id INTEGER PRIMARY KEY, report TEXT NOT NULL)""")
                 if report["state"] in ("skipped", "partial"):
                     warn(report["reason"])
-            elif safari or kind in (BROWSER, VISITS):
+            elif database or kind == VISITS:
                 if browser is None:
-                    if safari and f.seek(0, os.SEEK_END) > artifact_databases.LIMIT:
+                    if kind in unix_artifacts.READERS and f.seek(0, os.SEEK_END) > artifact_databases.LIMIT:
                         raise ValueError("Database exceeds 1 GiB")
                     inputs = partner or history_recovery.Inputs([])
                     inputs.verify()
                     main = temporary.enter_context(downloads.snapshot(f, progress.check))
                     if f.seek(0, os.SEEK_END) != main.size:
-                        raise ValueError("Incomplete browser history copy")
+                        raise ValueError("Incomplete SQLite database copy")
                     if inputs.members:
-                        progress(f"Checking browser database · {label}", force=False)
-                    browser = history_recovery.prepare(main, inputs, history_mode, progress.check, safari=safari)
+                        progress(f"Checking SQLite database · {label}", force=False)
+                    browser = history_recovery.prepare(main, inputs, history_mode, progress.check,
+                                                       allowed=HISTORY_FAMILIES[database or "history"])
                     inputs.verify()
                     if local and _memory_stamp(before) != _memory_stamp(os.fstat(f.fileno())):
                         raise ValueError("Input changed while copying History. Records discarded")
@@ -920,7 +923,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             if browser:
                 browser_report["comparison"] = history_recovery.compare(
                     db, sid, first, browser, kind == VISITS, issues != prior_issues, progress.check,
-                    safari=safari, provenance=provenance)
+                    allowed=HISTORY_FAMILIES[database or "history"], provenance=provenance)
             if local and not browser:
                 after = os.fstat(f.fileno())
                 if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):

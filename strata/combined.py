@@ -262,7 +262,7 @@ def _clock(row):
         span = datetime.fromisoformat(stamp[:19]) - datetime(1970, 1, 1)
         ns = str((span.days * 86400 + span.seconds) * 10**9 + int(stamp[20:-1].ljust(9, "0")))
     kind = row["kind"]
-    browser = kind in (case.VISITS, case.BROWSER, case.unix_artifacts.SAFARI)
+    browser = kind in (case.VISITS, case.BROWSER, case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2)
     scope = "Main database SHA-256" if browser else report.source_hash_label(kind)
     fields = {}
     raw = row["details"]

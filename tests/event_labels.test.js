@@ -418,6 +418,15 @@ test("timeline clocks keep each tick, including trailing zeroes", () => {
   assert.doesNotMatch(page.eventTime('"><img>'),/<img>/);
 });
 
+test("Lastlog2 WAL comparison labels escape stored evidence", () => {
+  const details={"History view":"Committed WAL","History comparison":"<changed>","Other":"OMIT_TOKEN"};
+  const html=page.eventLabel({kind:"Linux lastlog2",action:"Last login entry recorded",path:"Vale",
+    name:"Vale",details:JSON.stringify(details)});
+  assert.match(html,/Committed WAL/);
+  assert.match(html,/&lt;changed&gt;/);
+  assert.doesNotMatch(html,/Main database only|<changed>|OMIT_TOKEN/);
+});
+
 test("Lastlog2 labels keep the remote host separate and escape stored text", () => {
   const details={"PAM service":"<test>",Terminal:"pts&2","Remote host":"node.example",
     "Time status":"Nonpositive or out of range","Other":"OMIT_TOKEN"};

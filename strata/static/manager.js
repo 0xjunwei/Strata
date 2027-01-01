@@ -39,7 +39,7 @@ function historyMode(){
 function historyCount(data){
   if(!data.history_mains) return "";
   const n=data.history_mains, journals=data.history_journals, wals=data.history_sidecars-journals;
-  const items=[n+" History file"+(n===1?"":"s")];
+  const items=[n+" database"+(n===1?"":"s")];
   if(wals) items.push(wals+" WAL file"+(wals===1?"":"s"));
   if(journals) items.push(journals+" rollback journal"+(journals===1?"":"s"));
   if(!data.history_sidecars) items.push("No adjacent WAL or journal");
@@ -47,7 +47,7 @@ function historyCount(data){
 }
 function historyHelp(){
   $("historyHelp").textContent={
-    wal:"Use the last valid commit in the write-ahead log (WAL) when available. Verify that the log belongs to this profile. STRATA works on copies.",
+    wal:"Use the last valid commit in the write-ahead log (WAL) when available. Verify that the log belongs to this database. STRATA works on copies.",
     both:"Use a valid WAL or try to reconstruct the state before a transaction from a rollback journal. Verify the file pairing. A valid journal alone cannot prove it was active at capture. STRATA works on copies.",
     main:"Skip adjacent logs and journals. The main database may lack recent commits or include an interrupted write. STRATA reads a copy."
   }[historyMode()];
@@ -340,7 +340,7 @@ function showVolumes(data) {
       const unix=["ext4","APFS"].includes(v.filesystem);
       hidden("commandPanel",unix);
       hidden("memoryPanel",false);
-      hidden("historyPanel",v.filesystem==="ext4");
+      hidden("historyPanel",false);
       hidden("registryPanel",unix);
       transcript.reset(!unix);
       buttons();
@@ -390,7 +390,7 @@ async function inspectSource(path) {
     const needsVolume=kind==="image" && result.volumes.length!==1;
     const unix=result.volumes.length===1 && ["ext4","APFS"].includes(result.volumes[0].filesystem);
     transcript.reset(!capture && !needsVolume && !unix);
-    hidden("historyPanel",capture || (unix && result.volumes[0].filesystem==="ext4") || kind==="folder" && !result.history_mains);
+    hidden("historyPanel",capture || needsVolume || kind==="folder" && !result.history_mains);
     hidden("registryPanel",capture || unix);
     hidden("commandPanel",capture || needsVolume || unix);
     hidden("memoryPanel",kind==="folder" || needsVolume);

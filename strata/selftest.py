@@ -410,6 +410,23 @@ def _network_settings(output):
               and "OMIT_TOKEN" not in row["details"], "NetworkList local profile clocks")
 
 
+def _lastlog2_history(root):
+    from .sample_unix import lastlog2_wal, put
+
+    main, wal = lastlog2_wal(root / "account-scratch")
+    folder = root / "account-history"
+    put(folder, "var/lib/lastlog/lastlog2.db", main)
+    put(folder, "var/lib/lastlog/lastlog2.db-wal", wal)
+    path = root / "account-history.sqlite"
+    source, = case.build(folder, path)["sources"]
+    with closing(readonly(path)) as db:
+        row, = timeline.page(db, dict(history_source=source["id"], history_change="changed", principal="Vale"))["records"]
+    details = json.loads(row["details"])
+    check(source["sha256"] == sha256(main).hexdigest() and details["History sidecar SHA-256"] == sha256(wal).hexdigest()
+          and details["Main History locator"] == "Lastlog2 · rowid 23" and row["locator"] == "Lastlog2 · rowid 24"
+          and details["Remote host"] == "192.0.2.62", "Lastlog2 WAL, account replacement and locator reuse")
+
+
 def _safari_history(root):
     from .sample_unix import safari_wal, put
 
@@ -822,6 +839,7 @@ def run():
                   "Prefetch accessed path citation")
         _network_settings(out)
         _profile_events(root)
+        _lastlog2_history(root)
         _safari_history(root)
         _journal_sequences(root)
         _audit_sessions(root)

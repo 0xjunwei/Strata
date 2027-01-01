@@ -115,7 +115,7 @@ const hints = {
   "Unix passwd entries":"Undated local account entry. Check the original file, host, namespace and account history. Shared UIDs do not identify a person or prove a login.",
   "macOS local accounts":"Undated local directory record. Only the first short name is shown. Verify account history and host before comparing UIDs.",
   "Linux lastlog":"Latest recorded slot per numeric UID, using the 292-byte little-endian layout. Verify the account and session independently.",
-  "Linux lastlog2":"One editable last-login entry per account in the main database. WAL changes are excluded. Check account reuse, session logs and the remote host separately.",
+  "Linux lastlog2":"One editable last-login entry per account name. Check the selected database view in Evidence coverage. Check account reuse, session logs and the remote host separately.",
   "Linux systemd timers":"Individual unit files only. Resets apply within the file. Check overrides and execution separately.",
   "Linux systemd services":"Service file metadata only. Drop-ins, enabled state and execution are not inferred.",
   "Linux cron":"System and per-user schedules. A spool filename cannot confirm ownership. Verify execution separately.",
@@ -154,7 +154,7 @@ const hints = {
   "RecentDocs":"The Registry key timestamp is shared across values. It does not date this reference."
 };
 const browserKind=kind=>kind==="Browser visits" || kind==="Browser downloads";
-const historyKind=kind=>browserKind(kind) || kind==="macOS Safari history";
+const historyKind=kind=>browserKind(kind) || kind==="macOS Safari history" || kind==="Linux lastlog2";
 const historyFields=["History view","History sidecar reference","Main History locator","History comparison","Changed History fields","History caution","History sidecar",
   "WAL commit frame","History sidecar SHA-256","History view SHA-256"];
 const pathLabels = new Map([
@@ -533,7 +533,7 @@ function recentDocsLabels(data){
   return labels;
 }
 function browserExportWarning(filters){
-  if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Main database only.";
+  if(filters.kind==="Linux lastlog2") return " Account names and remote hosts can be sensitive. Verify the selected database view.";
   if(filters.kind==="macOS FSEvents") return " Volume-relative paths can be sensitive. Entries have no individual timestamp.";
   if(filters.kind==="macOS Safari downloads") return " Safari hosts and destination names can be sensitive.";
   if(filters.activity==="download" || filters.kind==="Browser downloads")
@@ -557,7 +557,9 @@ function browserExportWarning(filters){
 }
 function lastlog2Labels(data){
   return [data["PAM service"] && "PAM · "+data["PAM service"],data.Terminal,
-    data["Remote host"] && "Remote · "+data["Remote host"],data["Time status"],"Main database only"].filter(Boolean);
+    data["Remote host"] && "Remote · "+data["Remote host"],data["Time status"],
+    data["History view"] && data["History view"]!=="Main database"?data["History view"]:"Main database only",
+    data["History comparison"]].filter(Boolean);
 }
 
 function attributeLabels(data){
@@ -1291,6 +1293,7 @@ function evidenceDetails(container, row, data, caseLabel) {
   if(row.kind==="Windows DHCP settings") shown.add("Lease obtained (UTC)");
   const registry = row.entity?.startsWith("registry:");
   const browser = historyKind(row.kind);
+  const accounts = row.kind==="Linux lastlog2";
   const zone = row.kind==="Zone.Identifier";
   const shortcut=shortcutKind(row.kind);
   if(shortcut && networkIcon(data))
@@ -1318,13 +1321,22 @@ function evidenceDetails(container, row, data, caseLabel) {
     "Attribute list bytes","Attribute list SHA-256"];
   const listEvidence=zone?ntfsListFields.map(key=>[key,key==="Attribute list FILEs" && Array.isArray(data[key])
     && data[key].every(ref=>typeof ref==="string")?data[key].join(" · "):data[key]]):[];
-  const history = browser ? historyFields.map(key=>[key,
-    key==="Changed History fields" && Array.isArray(data[key])?data[key].join(", "):data[key]]) : [];
+  const changes=Array.isArray(data["Changed History fields"])?data["Changed History fields"].join(", "):data["Changed History fields"];
+  const history = accounts ? [
+    ["Selected view",data["History view"]],["View locator",row.locator],
+    ["Main file locator",data["Main History locator"]],["Account comparison",data["History comparison"]],
+    ["Changed fields",changes],["Caution",data["History caution"]],["Sidecar",data["History sidecar"]],
+    ["Sidecar reference",data["History sidecar reference"]],["WAL commit frame",data["WAL commit frame"]],
+    ["Sidecar SHA-256",data["History sidecar SHA-256"]],["View SHA-256",data["History view SHA-256"]]
+  ] : browser ? historyFields.map(key=>[key,key==="Changed History fields"?changes:data[key]]) : [];
+  if(accounts && data["Database view"]===data["History view"]) shown.add("Database view");
   if(browser && !data["History view"] && !data["Database view"]) history.push(["History view","No view information in this index. Check Evidence coverage."]);
   if(browser && data["History comparison"]==="View only"){
-    history.push(["Interpretation","The main database lacks this locator. The comparison cannot date the change."]);
+    history.push(["Interpretation",accounts?"No exact account name match in the main file. Row IDs can be reused.":
+      "The main database lacks this locator. The comparison cannot date the change."]);
   }else if(browser && data["History comparison"]==="Changed from main"){
-    history.push(["Interpretation","The same row ID has different indexed fields. Import a new case with Main file only to compare values."]);
+    history.push(["Interpretation",accounts?"The same account spelling has different fields. Verify account reuse and the prior row in a separate main-only import.":
+      "The same row ID has different indexed fields. Import a new case with Main file only to compare values."]);
   }
   const recovered=(registry || row.kind==="RecentDocs" || row.kind==="UserAssist") &&
     Array.isArray(data["Applied Registry logs"]) && data["Applied Registry logs"].every(log=>log && typeof log==="object");
@@ -1416,7 +1428,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       ["Volume path",row.historical_path],
       ["Explanation",row.path_explanation]
     ]],
-    ["Browser database",history],
+    [accounts?"Lastlog2 database":"Browser database",history],
     ["NTFS attribute list",listEvidence],
     ...linkSections.map(([title,keys])=>[title,keys.map(key=>[key,data[key]])]),
     ...special.map(([title,keys])=>[title,keys.map(key=>[key,data[key]])]),
@@ -1623,13 +1635,13 @@ function pathReport(counts) {
       '<div><strong>'+esc(num(counts[key] ?? 0))+'</strong><span class="path-state '+key+'">'+label+'</span></div>'
     ).join("")+'</div>';
 }
-function historyComparison(c){
+function historyComparison(c,button){
   if(!c) return "";
   if(c.state!=="complete") return '<p>Comparison unavailable. '+esc(c.reason||"")+'</p>';
   const values=[["View only",c.added],["Changed from main",c.changed],["Same as main",c.unchanged],["Main only",c.main_only]];
   const locators=Array.isArray(c.main_only_locators)?c.main_only_locators.slice(0,12):[];
   return '<dl class="historyCounts">'+values.map(([label,n])=>'<div><dt>'+label+'</dt><dd>'+num(n)+'</dd></div>').join("")+'</dl>'+
-    (c.added || c.changed?'<p>Open <strong>Profile timeline</strong> and choose <strong>View only</strong> or <strong>Changed from main</strong> to inspect the differences.</p>':"")+
+    (c.added || c.changed?'<p>Open <strong>'+button+'</strong> and choose <strong>View only</strong> or <strong>Changed from main</strong> to inspect the differences.</p>':"")+
     (c.main_only?'<p>Main-only records are outside this timeline. Import a new case with <strong>Main file only</strong> to review them.</p>':"")+
     (locators.length?'<details><summary>Main-only locators · '+num(locators.length)+' of '+num(c.main_only)+'</summary>'+
       '<code>'+locators.map(esc).join(" · ")+'</code></details>':"");
@@ -1656,12 +1668,13 @@ function browserInventory(s,issues){
     (file.error?'<p class="warning">'+esc(file.error)+'</p>':"")+'</dd>').join("");
   const facts=Object.entries(r?.facts||{}).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd>').join("");
   const canOpen=Number.isSafeInteger(s.id) && s.id>0 && /^[0-9a-f]{64}$/i.test(s.sha256);
-  const profile=canOpen && s.n?'<button type="button" data-history-source="'+s.id+'" aria-label="Profile timeline for '+esc(s.path)+'">Profile timeline ›</button>':"";
+  const button=s.kind==="Linux lastlog2"?"Account timeline":"Profile timeline";
+  const profile=canOpen && s.n?'<button type="button" data-history-source="'+s.id+'" aria-label="'+button+' for '+esc(s.path)+'">'+button+' ›</button>':"";
   const path=esc(s.path).replace(/[\\/]/g,"$&<wbr>");
   return '<article class="historyInventory"><div class="historyHeading"><strong><bdi>'+path+'</bdi></strong>'+profile+'</div>'+
     '<div class="historyState">'+historyView(r)+' · '+num(s.n)+(s.n===1?" record":" records")+'</div>'+
     (r?.reason && !issues.includes(esc(r.reason))?'<p>'+esc(r.reason)+'</p>':"")+issues+
-    historyComparison(r?.comparison)+sourceReview(s)+
+    historyComparison(r?.comparison,button)+sourceReview(s)+
     '<details><summary>Source files and SHA-256</summary><dl class="historyFacts">'+
     (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
 }

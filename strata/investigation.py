@@ -456,7 +456,7 @@ def _record(index, row, data, roles, mode):
     if kind == case.apfs.KIND and action == case.apfs.ENTRY:
         details.update({k: data[k] for k in case.apfs.ENTRY_FIELDS if isinstance(data.get(k), str)})
     if kind in (case.PREFETCH, case.TRANSCRIPTS, case.firewall.KIND, case.transfers.KIND, case.BROWSER, case.ZONE,
-                case.unix_artifacts.SAFARI):
+                case.unix_artifacts.SAFARI, case.unix_artifacts.LASTLOG2):
         for citation in report.source_citations(kind, data).values():
             for label, field in citation.items():
                 details[label] = json.dumps(field, ensure_ascii=False) if isinstance(field, (list, dict)) else str(field)
@@ -1071,8 +1071,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         limits += (" Check the selected Safari history view and any sidecar pairing. A URL host is a mention. "
                    "Verify load flags, synchronization and device of origin separately.")
     if any(r["kind"] == case.unix_artifacts.LASTLOG2 for r in results):
-        limits += (" Lastlog2 shows editable account entries from the main database only. "
-                   "Check WAL changes and verify the remote host and session separately.")
+        limits += (" Lastlog2 compares editable entries by exact account name. Check the database view, "
+                   "WAL or journal pairing, account reuse and session logs independently.")
     if mode in DIRECTORY_MODES:
         stages = ["Authentication", "Privileges", "Accounts", "Groups", "Directory objects"]
         limits += (" Compare the recorded computer and domain on each row. Account events can be local. "

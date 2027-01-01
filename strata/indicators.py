@@ -159,7 +159,7 @@ def _search(db, wanted, progress, stopped):
         warnings.append("BAM/DAM activity is associated with a SID. It cannot identify the person who "
                         "initiated the activity or establish a process start time.")
     if sources.get(case.unix_artifacts.LASTLOG2) and kinds.intersection(("ip", "domain")):
-        warnings.append("Lastlog2 remote hosts are editable account metadata. Check session logs and WAL changes.")
+        warnings.append("Lastlog2 remote hosts are editable account metadata. Check session logs and the selected database view.")
     if (any(sources.get(k) for k in (case.VISITS, case.artifact_databases.FIREFOX, case.unix_artifacts.SAFARI))
             and kinds.intersection(("ip", "domain"))):
         warnings.append("A host in browser history may come from a redirect, sync or import. "

@@ -99,7 +99,7 @@ def _history_stamp(folders):
     entries = {}
     for folder, main in folders:
         if case._link(folder):
-            raise ValueError("Browser History folder changed. Inspect the evidence again.")
+            raise ValueError("History folder changed. Inspect the evidence again.")
         entries[folder, main] = case._history_inventory(folder, main)
     return entries
 
@@ -196,7 +196,7 @@ class Manager:
             parts = list(dict.fromkeys(p for _, p, _ in inputs))
             hives = {(p.parent, p.name.casefold()) for k, p, _ in inputs if k in case.HIVES}
             logs = _registry_stamp(hives)
-            histories = [p for k, p, _ in inputs if k in (case.BROWSER, case.unix_artifacts.SAFARI)]
+            histories = [p for k, p, _ in inputs if k in case.HISTORY_INPUTS]
             history_files = _history_stamp({(p.parent, p.name.casefold()) for p in histories})
             sidecars = [name.casefold() for (_, main), files in history_files.items() for name in files
                         if name.casefold() in case.HISTORY_FAMILIES[main]]
@@ -397,7 +397,7 @@ class Manager:
             if registry_replay and hives and _registry_stamp(hives) != logs:
                 raise ValueError("Registry logs changed after inspection. Inspect the evidence again.")
             if history_mode != "main" and history_files and _history_stamp(history_files.keys()) != history_files:
-                raise ValueError("Browser History files changed after inspection. Inspect the evidence again.")
+                raise ValueError("History files changed after inspection. Inspect the evidence again.")
             options = {"registry_replay": registry_replay, "history_mode": history_mode}
             if folder_import:
                 options["expected_primary"] = parts
