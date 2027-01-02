@@ -181,7 +181,9 @@ test("Review discovery searches only grouped catalog metadata and retains filter
   };
   assert.equal(entries.length, 68);
   assert.deepEqual(find("apfs symlink"), ["disk-links"]);
-  assert.deepEqual(find("ext4 symlink"), ["disk-links", "ext4-links"]);
+  assert.deepEqual(find("ext4 symlink"), ["ext4-links", "disk-links"]);
+  assert.equal(find("disk")[0], "disk-uids");
+  assert.deepEqual(find("disk ownership"), ["disk-uids", "inode-owner"]);
   assert.deepEqual(find("4688 pslist"), ["windows-process-clocks"]);
   assert.deepEqual(find("ips pslist"), ["macos-process-starts"]);
   assert.deepEqual(find("psscan visibility"), ["windows-processes"]);

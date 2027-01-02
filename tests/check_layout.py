@@ -3631,7 +3631,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.on("request", lambda r: requests.append(r.method) if "investigation" in r.url else None)
                 picker.press("Enter")
                 menu = page.locator("#ftChoiceList")
-                menu.get_by_role("group", name="Disk ownership").wait_for()
+                menu.get_by_role("group", name="Disk metadata").wait_for()
                 self.assertEqual(picker.get_attribute("aria-expanded"), "true")
                 picker.fill("<unmatched>")
                 self.assertEqual(menu.inner_text(), "No matching reviews")

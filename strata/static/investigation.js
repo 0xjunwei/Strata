@@ -203,7 +203,6 @@ function investigationReviews(){
       ["filename","File history · name","Exact filename"],
       ["path","File history · path","Exact recorded path"],
       ["sha256","File history · SHA-256","File hash, 64 hex digits","hash"],
-      ["disk-links","Disk · symbolic links","Exact link path or target SHA-256 (optional)","symlink apfs ext4 macos linux bytes"],
       ["account","Account","Account or SID","sid"],
       ["unix-uid","Unix UID · accounts, logins and memory","Decimal UID, e.g. 501","linux macos"]
     ]],
@@ -237,9 +236,10 @@ function investigationReviews(){
       ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
       ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42","uid gid"]
     ]],
-    ["Disk ownership",[
-      ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)"],
-      ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42","linux macos gid"]
+    ["Disk metadata",[
+      ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)","ownership"],
+      ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42","linux macos gid"],
+      ["disk-links","Disk · symbolic links","Exact link path or target SHA-256 (optional)","symlink apfs ext4 macos linux bytes"]
     ]],
     ["macOS",[
       ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501","uid gid"],
