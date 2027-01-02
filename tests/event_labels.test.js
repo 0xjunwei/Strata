@@ -179,7 +179,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 65);
+  assert.equal(entries.length, 66);
+  assert.deepEqual(find("4688 pslist"), ["windows-process-clocks"]);
   assert.deepEqual(find("ips pslist"), ["macos-process-starts"]);
   assert.deepEqual(find("psscan visibility"), ["windows-processes"]);
   assert.deepEqual(find("pslist effective"), ["linux-task-ids"]);

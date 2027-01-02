@@ -672,6 +672,10 @@ def _task_exports(root):
           "Kernel module lists from three platforms")
     pair = root / "process-exports"
     pair.mkdir()
+    from . import sample_evtx
+    (pair / "Security.evtx").write_bytes(sample_evtx.generate([
+        (17, 4688, [("NewProcessId", "0x414"), ("NewProcessName", r"C:\Example\example.exe")],
+         "2026-03-12T09:10:00.0000001Z")]))
     (pair / "windows.pslist.csv").write_bytes(case.memory.sample())
     (pair / "windows.psscan.csv").write_bytes(case.memory.sample().replace(b"1044", b"2055"))
     dest = pair.with_suffix(".sqlite")
@@ -679,6 +683,9 @@ def _task_exports(root):
     rows = investigation.scan([dest], "windows-processes", ":review")["records"]
     check([r["details"]["Comparison"] for r in rows] == ["List only", "Scan only"] and
           rows[0]["details"]["Other CSV SHA-256"] == rows[1]["sha256"], "Windows process list and scan")
+    rows = investigation.scan([dest], "windows-process-clocks", "1044")["records"]
+    check(len(rows) == 2 and all(r["details"]["Comparison"] == "+0.0000001" for r in rows),
+          "Security 4688 logged time minus memory creation")
     pair = root / "module-exports"
     pair.mkdir()
     (pair / "windows.modules.csv").write_bytes(sample_tasks.MODULES["windows.modules.Modules.csv"])

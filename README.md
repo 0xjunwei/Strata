@@ -732,6 +732,21 @@ python -m strata trace ./capture.sqlite --mode windows-processes --value 1044 --
 
 Windows process names remain masked in AI previews unless you explicitly include details. Check the preview and any tool's retention settings before sharing. Argument columns and dump output stay excluded.
 
+### Compare Windows event and memory clocks
+
+In **Combined timeline → Investigation**, select **Windows · event and memory clocks**. Add cases containing Security or Sysmon EVTX logs and Windows Volatility 3 process CSVs. Enter a positive decimal or hexadecimal PID. You can also expand **Windows · process list vs scan** and choose **Compare event clocks for PID**.
+
+```sh
+python -m strata trace ./logs.sqlite ./memory.sqlite --mode windows-process-clocks --value 0x2a --format json
+```
+
+Each event is compared with every matching `pslist`, `psscan` and `pstree` row across the selection. **Event − creation (s)** subtracts memory `CreateTime` from the event clock. A positive value means the event clock is later. The seven decimal places show the arithmetic in 100 ns ticks. Check the raw fields for source precision and clock accuracy.
+
+- Security 4688 uses the child `NewProcessId` and the logged `SystemTime`. Logging can lag creation. Sysmon 1 uses `ProcessId` and its own `UtcTime`. The logged time and its difference from `UtcTime` appear separately. A missing or unusable `UtcTime` stays unresolved.
+- Expand **Mixed readings** for each signed difference and its case and record reference. Memory starts with unknown offsets (including negative zero), missing clocks or reversed lifetimes stay outside the calculation. The indexed record times remain unchanged. Open a record to inspect or bookmark the original observation.
+- Different event computer labels trigger a warning. Compare capture hashes, hosts, boot intervals and process GUIDs independently. A shared PID or clock cannot identify a process. Pool scans can include stale entries. Repeated exports can reflect one capture. Check **Matches by case** for incomplete inputs.
+- CSV and JSON comparisons include citations, names and clock fields. They exclude command lines even when indexed. The review rejects UTC bounds and stops above 256 matching observations overall. Each case is limited to 500,000 candidate events, 512 MiB of event metadata and the process export limits above. Narrow the case selection when necessary.
+
 ### Review memory processes
 
 Open **Combined timeline → Investigation → Memory · processes**. Search by PID or leave it blank. Verify the CSV digest, row, offset, clock basis and identifiers in **Source and verification**. Only explicit offsets or UTC markers enter the UTC sequence at representable precision. Kernel names are mutable labels. Do not infer a user, an executable path, a unique lifetime or a link between captures from a label or numeric ID. The parser excludes argument columns and dump output. Explicit AI details can include sensitive task names and numeric IDs.
