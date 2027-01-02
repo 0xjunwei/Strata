@@ -70,6 +70,7 @@ const ident = key => key.startsWith("usn3:") ?
   (/^usn3:\d+:[a-f0-9]{32}$/.test(key) ? "USN v3 · "+key.split(":")[2] : "USN v3 · ungrouped") :
   key.startsWith("ntfs:") ? "NTFS " + key.slice(5) :
   /^(apfs|ext4):\d+:\d+$/.test(key) ? (key.startsWith("apfs:")?"APFS":"ext4")+" inode "+key.split(":")[2] :
+  key.startsWith("bin:") ? "Recycle Bin metadata · source "+key.split(":")[1] :
   key.startsWith("artifact:") ? "Source observation" :
   key.startsWith("event:") ? "Event group · "+key.split(":")[1] :
   key.startsWith("observation:") ? "Matching name in one source" :
@@ -733,6 +734,12 @@ function launchdLabels(d){
   if(typeof d.Disabled==="boolean") labels.push("Disabled = "+d.Disabled);
   return labels;
 }
+function binLabels(d){
+  const status=d["Original path status"];
+  return [status && status!=="Recorded" && status,
+    d["Time status"]!=="Recorded UTC" && d["Time status"],
+    d["Paired size matches"]===false || d["Paired size matches"]==="False"?"Paired size differs":""].filter(Boolean);
+}
 function trashLabels(d){
   const clock=d["Time status"]==="Local time only"?d.DeletionDate+" · Local time only":d["Time status"];
   const repeated=["Path","DeletionDate"].filter(key=>d[key+" occurrences"]>1);
@@ -908,6 +915,7 @@ function eventLabel(e, related) {
   if(e.kind==="Windows Error Reporting") context.push(...werLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS Unified Log") context.push(...unifiedLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS crash reports") context.push(...crashLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="Recycle Bin") context.push(...binLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux Trash metadata") context.push(...trashLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux cron") context.push(...cronLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux systemd timers") context.push(...timerLabels(JSON.parse(e.details)).map(esc));
@@ -1043,7 +1051,7 @@ function eventLabel(e, related) {
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
-    '<small><bdi class="event-path">'+esc(e.historical_path || e.path)+'</bdi>'+
+    '<small><bdi class="event-path">'+esc(e.historical_path || e.path || (e.kind==="Recycle Bin"?"Original path unresolved":""))+'</bdi>'+
     (login ? loginSummary(JSON.parse(e.details)) : profile ? "<br>"+context.join("<br>") : context.length ? ' · '+context.join(" · ") : "")+'</small>';
 }
 let info, files=[], selected, mode="history", events=[], more=false, listRequest=0, eventRequest=0;
@@ -1077,6 +1085,7 @@ async function loadFiles(append=false){
   const request=++listRequest;
   const batch=await api("files",{q:$("search").value,offset:append?files.length:0});
   if(request!==listRequest) return;
+  for(const f of batch) if(f.entity.startsWith("bin:")) f.name="Unresolved Recycle Bin path";
   files=append?files.concat(batch):batch;
   more=batch.length===60;
   if(!append) {
@@ -1133,6 +1142,7 @@ async function loadEvents(append=false){
     journal?(f.entity.includes(":row-")?"The stored file ID is unusable. This observation is separate.":
       "Same 128-bit file ID in one journal. Names may change. Verify the parent ID and source before linking records."):
     inode?esc(ident(f.entity))+" on one volume. Hard links share inode clocks. Check each name and parent separately.":
+    f.entity.startsWith("bin:")?"The original path is unresolved. Check the header and source independently.":
     f.entity.startsWith("artifact:")?"One source observation. Check the original record and corroborate related activity.":
     f.entity.startsWith("task:")?hints["Task definitions"]:
     f.entity.startsWith("zone:")?hints["Zone.Identifier"]:
@@ -1140,7 +1150,7 @@ async function loadEvents(append=false){
     ntfs?"":"Grouped by matching path or name only. Different files may have used this location.";
   let html='<div class="subject">'+fileIcon(f.name)+'<div><h2>'+esc(f.name)+'</h2><p>'+subtitle+'</p></div></div>'+
     '<div class="tabs"><button data-mode="history" aria-pressed="'+(!related)+'" class="'+(!related?"active":"")+'">Timeline</button>'+
-    (visit?"":'<button data-mode="related" aria-pressed="'+related+'" class="'+(related?"active":"")+'">Possible matches</button>')+
+    (visit || f.entity.startsWith("bin:")?"":'<button data-mode="related" aria-pressed="'+related+'" class="'+(related?"active":"")+'">Possible matches</button>')+
     (related?'':'<button class="toCase" id="scopeFile">Filter &amp; export</button>')+
     '<span class="utc">UTC</span></div>';
   if(explanation) html+='<p class="notice">'+explanation+'</p>';
@@ -1250,6 +1260,12 @@ function evidenceDetails(container, row, data, caseLabel) {
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
   const special=[];
+  if(row.kind==="Recycle Bin"){
+    if(!row.path) hint="Original path unresolved. The header and any same-folder $R pairing are independent of the path. Verify both before attributing a file.";
+    special.push(["Recycle Bin header",["$I version","Original size","FILETIME","Time basis","Time status","Precision"]],
+      ["Original path field",["Original path status","Path field offset","Declared UTF-16 units","Path field bytes","Terminator offset","Trailing bytes"]],
+      ["Same-folder companion",["Paired $R in folder","Paired $R NTFS reference","Paired $R bytes","Paired size matches","Paired $R SHA-256"]]);
+  }
   if(row.kind==="RecentDocs" && data["MRU order"]){
     hint="Position 1 is most recent within this key. The shared key time cannot date a reference or prove a file was opened.";
     special.push(["RecentDocs order",["RecentDocs list","Value name","MRU order","MRU position","MRU slots",
@@ -1630,7 +1646,7 @@ function evidenceDetails(container, row, data, caseLabel) {
     ["Target domain",data.TargetDomainName], ["Source address",data.IpAddress],
     ["Host",data.Computer], ["Event ID",data["Event ID"]]
   ] : [
-    ["Name",row.name], ["File or target",row.path === row.name ? null : row.path],
+    ["Name",row.kind==="Recycle Bin" && !row.path?null:row.name], ["File or target",row.path === row.name ? null : row.path],
     ["Grouping",row.entity && ident(row.entity)]
   ];
   if(core || timezoneKind(row.kind) || ["Windows Error Reporting","macOS crash reports","macOS Unified Log","Windows OS version","Windows network profiles","Windows DHCP settings","Windows shutdown clock"].includes(row.kind)) subject.forEach(([key])=>shown.add(key));
@@ -1714,7 +1730,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.action==="Kernel module observed" || e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.kind==="macOS Unified Log" || e.action==="launchd schedule setting" || e.kind==="Linux cron" || e.kind==="Linux Trash metadata" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.kind==="Recycle Bin" && !e.path || e.action==="Kernel module observed" || e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.kind==="macOS Unified Log" || e.action==="launchd schedule setting" || e.kind==="Linux cron" || e.kind==="Linux Trash metadata" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

@@ -1544,6 +1544,12 @@ Replace `STORE-UUID` with the full catalog identifier. Treat catalog and snapsho
 
 ## Recycle Bin content verification
 
+In **Case timeline** or **Combined timeline**, select **Activity → Recycle Bin · unresolved path**. Open a row to check the header, original path field and companion separately. A complete 24-byte version 1 or 2 `$I` header can preserve the original size and UTC FILETIME at byte 16 even if the path is damaged. Zero or out-of-range clocks remain undated. This metadata alone cannot establish permanent deletion or identify who moved the item.
+
+Offsets are zero-based within the `$I` stream. Version 1 has a 520-byte UTF-16LE field at byte 24. Version 2 records a count at byte 24 including the terminating NUL, with text at byte 28. STRATA checks up to 32,768 UTF-16 units within the 32 MiB parser limit. A truncated, empty, undecodable or nonprintable field, inconsistent terminator or nonzero suffix leaves the path blank. See the [format notes](https://github.com/libyal/dtformats/blob/main/documentation/Windows%20Recycle.Bin%20file%20formats.asciidoc).
+
+Check **Evidence coverage** for warnings. Unresolved paths stay separate in file history and cannot match a filename or path query. Timeline exports keep the status, available lengths, offsets and source hash without the damaged text. Existing cases stay unchanged. Import into a new case for the additional checks.
+
 For a unique same-folder pair, STRATA hashes the available regular `$R` stream up to 256 MiB. Compare the paired size with the original size. The CLI can export a verified copy to a new `.bin` file in a separate output directory. Select the case row for the `$I` observation and supply the indexed disk image or the exact extracted companion. The command verifies the paired content digest before publication. Disk recovery also checks image provenance and the allocated NTFS reference. It never uses the recorded original path as an output destination. Treat recovered bytes as untrusted and never execute them.
 
 ```sh

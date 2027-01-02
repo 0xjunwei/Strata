@@ -549,13 +549,14 @@
       catch{return "";}
     }
     const browser=browserKind(r.kind) || r.kind==="macOS Safari history" || r.kind==="macOS Safari downloads";
-    if(browser || r.kind==="Windows Error Reporting" || r.kind==="macOS crash reports" || r.kind==="macOS Unified Log" || r.kind==="Prefetch" || r.action==="launchd schedule setting" || r.kind==="Linux cron" || r.kind==="Linux Trash metadata" || r.kind==="Linux systemd timers" || r.kind==="Hosts file mappings" || r.kind==="macOS network interfaces" || r.kind==="macOS privacy settings" || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
+    if(browser || r.kind==="Recycle Bin" || r.kind==="Windows Error Reporting" || r.kind==="macOS crash reports" || r.kind==="macOS Unified Log" || r.kind==="Prefetch" || r.action==="launchd schedule setting" || r.kind==="Linux cron" || r.kind==="Linux Trash metadata" || r.kind==="Linux systemd timers" || r.kind==="Hosts file mappings" || r.kind==="macOS network interfaces" || r.kind==="macOS privacy settings" || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
       try{
         const context=versionKind(r.kind)?versionLabels(r.kind,JSON.parse(r.details)).map(esc):
           r.kind==="Windows Error Reporting"?werLabels(JSON.parse(r.details)).map(esc):
           r.kind==="macOS Unified Log"?unifiedLabels(JSON.parse(r.details)).map(esc):
           r.kind==="macOS crash reports"?crashLabels(JSON.parse(r.details)).map(esc):
           r.action==="launchd schedule setting"?launchdLabels(JSON.parse(r.details)).map(esc):
+          r.kind==="Recycle Bin"?binLabels(JSON.parse(r.details)).map(esc):
           r.kind==="Linux Trash metadata"?trashLabels(JSON.parse(r.details)).map(esc):
           r.kind==="Linux cron"?cronLabels(JSON.parse(r.details)).map(esc):
           r.kind==="Linux systemd timers"?timerLabels(JSON.parse(r.details)).map(esc):
@@ -637,7 +638,7 @@
       }
       html+='<details data-result="'+i+'"><summary>'+eventTime(r.time)+
         '<span class="mergeCase">'+key(r.case_index)+'<bdi>'+brief(r.case_title)+'</bdi></span>'+
-        '<span class="mergeAction"><strong>'+esc(r.action)+'</strong><bdi>'+brief(r.historical_path || r.path)+'</bdi>'+
+        '<span class="mergeAction"><strong>'+esc(r.action)+'</strong><bdi>'+brief(r.historical_path || r.path || (r.kind==="Recycle Bin"?"Original path unresolved":""))+'</bdi>'+
         (data.filters.host_label?'<span class="mergeContext">'+hostLabelCaption(r)+'</span>':"")+
         eventLabel(r)+sourceLabel(r)+(r.note?'<span class="mergeComment">Note · '+brief(r.note)+'</span>':'')+'</span>'+
         '<span class="mergeCitation">'+esc(r.kind)+'<small>R'+esc(r.id)+'</small></span></summary></details>';

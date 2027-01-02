@@ -225,25 +225,73 @@ def bounded(f):
     return data
 
 
+BIN_FIELDS = ("$I version", "Original path status", "Path field offset", "Declared UTF-16 units",
+              "Path field bytes", "Terminator offset", "Trailing bytes", "Time basis", "Time status",
+              "Precision", "FILETIME status")
+
+
+def _bin_path(data, version, meta):
+    """Check the declared UTF-16LE field separately from the 24-byte header."""
+    start = 24 if version == 1 else 28
+    meta["Path field offset"] = start
+    if len(data) < start:
+        return "", "Truncated length field"
+    units = 260
+    if version == 2:
+        units = struct.unpack_from("<I", data, 24)[0]
+        meta["Declared UTF-16 units"] = units
+    end = start + units*2
+    meta["Path field bytes"] = min(end, len(data))-start
+    if len(data) > end:
+        meta["Trailing bytes"] = len(data)-end
+    if units > 32768:
+        return "", "Path exceeds review limit"
+    if end > len(data):
+        return "", "Truncated path field"
+    if not units:
+        return "", "Empty path field"
+    # Look for an aligned terminator. Never treat the prefix before an
+    # embedded NUL as a complete filename or export the discarded suffix.
+    stop = next((i for i in range(start, end, 2) if not data[i] and not data[i+1]), None)
+    if stop is None:
+        return "", "Missing path terminator"
+    meta["Terminator offset"] = stop
+    if stop == start:
+        return "", "Empty path field"
+    if version == 2 and stop+2 != end:
+        return "", "Early path terminator"
+    if data.count(b"\0", stop+2) != len(data)-stop-2:
+        return "", "Data after path terminator"
+    try:
+        path = data[start:stop].decode("utf-16-le")
+    except UnicodeDecodeError:
+        return "", "Invalid UTF-16LE"
+    if not path.isprintable() or not target_name(path):
+        return "", "Unusable path text"
+    return path, "Recorded"
+
+
 def recycle(f, emit, warn, partner=None):
     data = bounded(f)
+    if len(data) < 24:
+        raise ValueError("Truncated $I header")
     version, size, ticks = struct.unpack_from("<QQQ", data)
-    if version == 2:
-        n = struct.unpack_from("<I", data, 24)[0]
-        start, end = 28, 28 + n * 2
-    elif version == 1:
-        start, end = 24, 544
-    else:
+    if version not in (1, 2):
         raise ValueError(f"Unsupported $I version {version}")
-    if end > len(data):
-        raise ValueError("Truncated $I path")
-    path = data[start:end].decode("utf-16-le").split("\0")[0]
     locator = f"$I v{version} · offset 16"
     if partner is AMBIGUOUS_BIN_PAIR:
         warn(f"{locator}: multiple matching $I or $R entries in this folder. No unique pairing.")
         partner = "Ambiguous · no pairing assigned"
-    meta = {"Original size": size, "Paired $R in folder": partner or "Not collected"}
+    meta = {"$I version": version, "Original size": size, "Paired $R in folder": partner or "Not collected",
+            "Time basis": "Recycle Bin FILETIME · UTC", "Precision": "100 ns"}
     time = _filetime(ticks, meta, warn, locator)
+    meta["Time status"] = "Recorded UTC" if time else meta.get("FILETIME status", "Zero FILETIME")
+    if not ticks:
+        warn(f"{locator} · zero FILETIME. Record kept undated.")
+    path, status = _bin_path(data, version, meta)
+    meta["Original path status"] = status
+    if not path:
+        warn(f"$I v{version} · offset {meta['Path field offset']} · {status}. Original path unresolved.")
     emit(path, "Sent to Recycle Bin", locator, meta, time=time)
 
 
