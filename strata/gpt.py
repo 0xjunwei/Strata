@@ -4,6 +4,7 @@ UEFI 2.11 §5.3. Check the fixed header locations, never follow a claimed
 alternate LBA or use a backup to silently change the selected volume.
 """
 from hashlib import sha256
+import re
 import struct
 import zlib
 
@@ -211,6 +212,114 @@ def warning(report):
     if report["entry_arrays"] == "Different":
         problems.append("Entry arrays differ")
     return "GPT · " + ". ".join(problems) + ". Verify the partition layout independently."
+
+
+def _saved_layout(layout, length, label):
+    slots, stride, used = layout["slots"], layout["entry_bytes"], layout["used"]
+    issues = layout["issues"]
+    if (any(type(n) is not int for n in (slots, stride, used)) or not 1 <= slots <= 65536
+            or not 0 <= used <= slots or stride < 128 or stride & (stride-1) or slots*stride != length
+            or not isinstance(issues, list) or len(issues) > 5):
+        raise ValueError
+    if (not all(re.fullmatch("[1-9][0-9]{0,19}", layout[k]) for k in ("first_usable", "last_usable"))
+            or not 1 < int(layout["first_usable"]) <= int(layout["last_usable"]) < 2**64):
+        raise ValueError
+    notes = []
+    for issue in issues:
+        reason, affected = issue["reason"], issue["affected"]
+        if (reason not in ("Overlapping ranges", "Reversed range", "Outside usable range",
+                           "Missing partition GUID", "Repeated partition GUID")
+                or type(affected) is not int or not 1 <= affected <= used):
+            raise ValueError
+        notes.append(f"{label} · {reason} · {affected} {'slot' if affected == 1 else 'slots'} affected")
+    return notes
+
+
+def _saved_checks(report, size):
+    sector, checks, geometry = report["sector_bytes"], report["checks"], report["geometry"]
+    if (type(size) is not int or not 0 < size < 2**63 or report["disk_bytes"] != str(size)
+            or type(sector) is not int or sector not in (512, 4096)
+            or not isinstance(checks, list) or len(checks) != 4
+            or not isinstance(geometry, list) or len(geometry) != 2):
+        raise ValueError
+    notes, digests = [], []
+    missing_layout = False
+    for i, row in enumerate(checks):
+        copy = "Backup" if i >= 2 else "Primary"
+        region = "Entry array" if i % 2 else "Header"
+        if row["copy"] != copy or row["region"] != region:
+            raise ValueError
+        label = f"{copy} {region.lower()}"
+        status = row["status"]
+        if status not in ("Matched", "Mismatch"):
+            if status not in ("Unavailable", "Deferred until import", "Unaligned disk", "Read error",
+                              "Short read", "Signature missing", "Invalid header size", "Invalid entry dimensions",
+                              "Check limit exceeded", "Outside array bounds", "Invalid array location"):
+                raise ValueError
+            notes.append(f"{label} · {status}")
+            continue
+        if not all(re.fullmatch("[0-9a-f]{8}", row[k]) for k in ("stored", "computed")):
+            raise ValueError
+        if (row["stored"] == row["computed"]) != (status == "Matched"):
+            raise ValueError
+        if not all(re.fullmatch("[1-9][0-9]{0,18}", row[k]) for k in ("offset", "bytes")):
+            raise ValueError
+        offset, length = int(row["offset"]), int(row["bytes"])
+        if offset % sector or offset + length > size:
+            raise ValueError
+        label += f" at byte {offset}"
+        if status == "Mismatch":
+            notes.append(f"{label} · CRC-32 mismatch")
+        if i % 2:
+            if (not re.fullmatch("[0-9a-f]{64}", row["sha256"]) or length > MAX_ARRAY
+                    or offset < 2*sector or offset + length > size - sector):
+                raise ValueError
+            digests.append(row["sha256"])
+            if "layout" in row:
+                notes.extend(_saved_layout(row["layout"], length, label))
+            else:
+                missing_layout = True
+        elif offset != (sector if i == 0 else size - sector) or not HEADER.size <= length <= sector:
+            raise ValueError
+    for name, ok in zip(("Primary", "Backup"), geometry):
+        if ok is False:
+            notes.append(name+" header fields or layout inconsistent")
+        elif ok is not True and ok is not None:
+            raise ValueError
+    arrays = "Not compared" if len(digests) != 2 else "Matched" if digests[0] == digests[1] else "Different"
+    if report["entry_arrays"] != arrays or report["shared_fields"] not in ("Matched", "Different", "Not compared"):
+        raise ValueError
+    if report["shared_fields"] == "Different":
+        notes.append("Shared header fields differ")
+    if arrays == "Different":
+        notes.append("Entry arrays differ")
+    if report["status"] == "Review required":
+        return "Review required", notes
+    if report["status"] == "Backup deferred" and checks[2]["status"] == checks[3]["status"] == "Deferred until import":
+        return "Backup deferred", notes
+    if (report["status"] != "Checks passed" or notes or geometry != [True, True]
+            or arrays != "Matched" or report["shared_fields"] != "Matched" or size % sector):
+        raise ValueError
+    if missing_layout:
+        return "Partition checks unavailable", ["One or both saved entry arrays lack partition layout checks."]
+    primary, backup = checks[1]["layout"], checks[3]["layout"]
+    if any(primary[k] != backup[k] for k in ("first_usable", "last_usable", "slots", "used", "entry_bytes")):
+        raise ValueError
+    first, last = int(primary["first_usable"]), int(primary["last_usable"])
+    if (int(checks[1]["offset"]) + int(checks[1]["bytes"]) > first * sector
+            or int(checks[3]["offset"]) <= last * sector):
+        raise ValueError
+    return "Checks passed", []
+
+
+def saved_summary(image):
+    """Project bounded, known checks only. Do not copy free text from a saved inventory."""
+    if "gpt" not in image:
+        return "Not recorded", []
+    try:
+        return _saved_checks(image["gpt"], image["disk_size"])
+    except (KeyError, TypeError, ValueError):
+        return "Invalid GPT metadata", ["Saved GPT checks are incomplete or inconsistent."]
 
 
 def lines(report):

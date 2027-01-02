@@ -324,6 +324,12 @@
   background:white;padding:12px;border-top:1px solid var(--line);color:var(--ink)}
 #diskPairs article:last-of-type {border-bottom:1px solid var(--line)}
 #diskPairs article span {display:block;color:var(--muted);margin-top:3px;line-height:1.5}
+#diskPairs .diskGPT {grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;border-top:1px solid var(--line);padding-top:9px}
+#diskPairs .diskGPT button {min-height:36px;white-space:normal;text-align:left;background:#fff6e8;color:#79420b;border:1px solid #dab986}
+#diskPairs .diskGPT button::after {content:" ↓";font-weight:600}
+#diskPairs .diskGPT button:hover {background:#ffecd0}
+#diskPairs .diskGPTNotes {margin:6px 0 12px;padding:8px 12px 8px 28px;border-left:3px solid #c17a2a;background:#fff8ee;color:#704019;line-height:1.65;user-select:text}
+#diskPairs details>summary:focus {outline:2px solid #27628f;outline-offset:-2px}
 #diskPairs>p {margin:12px 0}
 #diskPairs details {border-top:1px solid var(--line)}
 #diskPairs details>div {margin:10px 0;background:white;padding:10px;border-radius:5px}

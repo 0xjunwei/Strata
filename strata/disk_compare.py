@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import re
 
-from . import __version__, combined, disk_check, readers
+from . import __version__, combined, disk_check, gpt, readers
 from .manager import readonly
 
 MAX_INPUTS = 1024
@@ -18,6 +18,7 @@ LIMITS = ("Saved metadata only. Each input occurrence counts. Disk hashes cover 
           "and extracted ZIP members. Range hashes cover base bytes including any partition tail, "
           "shared across APFS slots and before shadow replay. Volume numbers can change. "
           "A match cannot establish a common host or acquisition time. "
+          "Hash matches do not validate partition tables. GPT results come from saved checks at logical disk offsets. "
           "No files were rehashed and no records were removed.")
 
 
@@ -105,7 +106,7 @@ def _selection(disk, span, left, right, a, b):
 
 def _inventory(db, letter):
     entry = dict(case=letter, inputs=[], disk=None, volume=None, format=None,
-                 range_hash=None, range_status="Not recorded")
+                 range_hash=None, range_status="Not recorded", gpt_status="Unavailable", gpt_notes=[])
     try:
         image = disk_check.inventory(db)
         if image is None:
@@ -115,6 +116,7 @@ def _inventory(db, letter):
         parts = [dict(input_number=i, **disk_check.saved_hash(p)) for i, p in enumerate(image["parts"], 1)]
     except ValueError:
         return dict(entry, status="Invalid disk inventory"), None
+    entry["gpt_status"], entry["gpt_notes"] = gpt.saved_summary(image)
     fmt = image.get("format")
     entry.update(inputs=parts, volume=disk_check.volume_details(image), status="Physical inputs only",
                  format=fmt if fmt in (*disk_check.RAW, *disk_check.ZIP, "VMDK", "E01") else "Unknown")
@@ -185,7 +187,8 @@ def _pair(a, b, keys):
     span, reason = _ranges(a, b, disk)
     selection, basis = _selection(disk, span, a["volume"], b["volume"], keys[a["case"]], keys[b["case"]])
     return dict(left=a["case"], right=b["case"], physical=physical, shared_inputs=count, disk=disk,
-                selection=selection, selection_basis=basis, range_hash=span, range_basis=reason)
+                selection=selection, selection_basis=basis, range_hash=span, range_basis=reason,
+                left_gpt=a["gpt_status"], right_gpt=b["gpt_status"])
 
 
 def compare(paths):
@@ -227,13 +230,15 @@ def export(data, fmt):
     writer = csv.DictWriter(out, ("row", "case", "format", "status", "filesystem", "volume", "offset",
                                 "volume_bytes", "view", "input_number", "bytes", "sha256", "basis", "peer_cases",
                                 "left", "right", "physical", "shared_inputs", "disk", "limits",
-                                "selection", "selection_basis", "apfs_slot", "range_hash", "range_basis", "range_status"))
+                                "selection", "selection_basis", "apfs_slot", "range_hash", "range_basis", "range_status",
+                                "left_gpt", "right_gpt", "gpt_status", "gpt_notes"))
     writer.writeheader()
     for pair in data["comparisons"]:
         writer.writerow(dict(row="Comparison", **pair, limits=data["limits"]))
     for entry in data["cases"]:
         letter = entry["case"]
         writer.writerow(dict(row="Case", case=letter, format=entry["format"], status=entry["status"],
+                             gpt_status=entry["gpt_status"], gpt_notes=" | ".join(entry["gpt_notes"]),
                              range_status=entry["range_status"], **(entry["volume"] or {})))
         for part in entry["inputs"]:
             writer.writerow(dict(row="Physical input", case=letter, **part) |
