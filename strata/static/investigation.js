@@ -267,6 +267,19 @@ function packetClockExamples(d,packet){
   return result;
 }
 
+function namespaceExamples(d,packet){
+  if(d["Namespace review"]!=="Different NetNS values") return [];
+  const refs=[];
+  for(const field of packet?["First NetNS","Second NetNS"]:["Alternative NetNS"]){
+    const ref=d[field+" example"], value=d[field];
+    if(typeof ref!=="string" || !/^[A-H] · R[1-9][0-9]*$/.test(ref) ||
+       typeof value!=="string" || !/^[1-9][0-9]{0,9}$/.test(value) || Number(value)>4294967295) return [];
+    if(refs.some(r=>r.value===value || r.ref===ref || r.ref[0]!==ref[0]) || !packet && d.NetNS===value) return [];
+    refs.push({ref,value});
+  }
+  return refs;
+}
+
 function endpointExamples(d){
   const refs=[];
   for(const role of ["source","destination"]){
@@ -732,6 +745,7 @@ function investigationPanel(cases,openRecord){
       (c.clock_unresolved?'<p class="warning">'+tally(c.clock_unresolved,"row")+' without a comparable clock</p>':"")+
       (c.clock_excluded?'<p class="warning">'+tally(c.clock_excluded,"row")+' outside packet clock comparison</p>':"")+
       (c.endpoint_matches?'<p>'+tally(c.endpoint_matches,"row")+' with matching endpoints</p>':"")+
+      (c.namespace_conflicts?'<p class="warning">'+tally(c.namespace_conflicts,"row")+' with competing NetNS values</p>':"")+
       (c.endpoint_excluded?'<p class="warning">'+tally(c.endpoint_excluded,"row")+' outside endpoint comparison</p>':"")+
       (c.modified_unresolved?'<p>'+tally(c.modified_unresolved,"unresolved modification time")+'</p>':"")+
       (c.disk_names!=null?'<p>'+tally(c.disk_names,c.excluded_labels!=null?"APFS name":"ext4 name")+' · '+tally(c.descriptors,"descriptor")+'</p>':"")+
@@ -1136,11 +1150,26 @@ function investigationPanel(cases,openRecord){
     if(!verdict && !clocks) return "";
     const peer=packet?"socket":"packet", total=packet?d["Socket rows"]:d["Packet rows"];
     const summary=verdict?[verdict]:[];
-    if(total) summary.push(tally(total,peer));
+    if(verdict==="Multiple socket rows") summary[0]=tally(total,"matching socket row");
+    else if(total) summary.push(tally(total,peer));
     if(d["Capture flows"]) summary.push(tally(d["Capture flows"],"flow"));
-    const examples=endpointExamples(d).map(({role,ref,count})=>
+    const namespaces=namespaceExamples(d,packet);
+    const examples=endpointExamples(d).filter(e=>!namespaces.some(n=>n.ref===e.ref)).map(({role,ref,count})=>
       '<div><span>Local matches '+role+(count>1?" · "+num(count):"")+'</span>'+
       '<button type="button" class="endpointPeer" data-ref="'+esc(ref)+'">Open '+peer+' '+esc(ref)+'</button></div>').join("");
+    let notice="";
+    if(d["Namespace review"]){
+      const missing=d["Unresolved NetNS rows"], groups=d["NetNS groups with differences"];
+      const role=d["NetNS local matches"], local=d["Local matches packet "+role+" (rows)"];
+      const context=packet && groups?["Local matches "+role+(local!==total?" ("+tally(local,"row")+")":""),
+        num(d["NetNS values in example group"])+" values in one export",groups>1?tally(groups,"group")+" affected":""]:[];
+      if(missing) context.push(tally(missing,"row")+" without a verified NetNS");
+      notice='<div class="clockTitle"><strong>'+esc(d["Namespace review"])+'</strong></div>'+
+        (context.length?'<p class="clockBasis">'+esc(context.filter(Boolean).join(" · "))+'</p>':"")+
+        namespaces.map(({ref,value})=>'<div class="packetDelta"><span>'+(packet?"NetNS ":"Other NetNS ")+
+          '<bdi>'+esc(value)+'</bdi></span><button type="button" class="namespacePeer" data-ref="'+
+          esc(ref)+'" data-ns="'+esc(value)+'">Open socket '+esc(ref)+'</button></div>').join("");
+    }
     const label=packet?"Sysmon":"Packet", candidates=d[label+" candidates"];
     let readings="";
     if(clocks){
@@ -1158,11 +1187,11 @@ function investigationPanel(cases,openRecord){
           ' '+esc(ref)+'</button></div>').join("");
       }
     }
-    const warning=verdict && verdict!=="Endpoint match" || clocks && (!candidates || clocks==="Clock unresolved");
+    const warning=d["Namespace review"] || verdict && verdict!=="Endpoint match" || clocks && (!candidates || clocks==="Clock unresolved");
     return '<section class="endpointReview'+(warning?" checkEndpoints":"")+'">'+
       '<div><strong>'+esc(summary.join(" · "))+'</strong>'+
       '<button type="button" class="endpointRecord">Open record '+String.fromCharCode(65+r.case_index)+' · R'+esc(r.id)+'</button></div>'+
-      examples+readings+'</section>';
+      examples+notice+readings+'</section>';
   }
   function item(r){
     const d=r.details, fields=Object.keys(r.matches).map(k=>esc(k)).join(" · ");
@@ -1294,6 +1323,15 @@ function investigationPanel(cases,openRecord){
         if(!current) return;
         current.onclick=()=>openRecord(slice[i],current,status);
         const packet=slice[i].kind==="Packet capture";
+        el.querySelectorAll(".namespacePeer").forEach(button=>{
+          const d=slice[i].details, source=d[packet?"NetNS example source ID":"Endpoint source ID"];
+          const peer=result.records.find(row=>String.fromCharCode(65+row.case_index)+" · R"+row.id===button.dataset.ref &&
+            row.action==="Memory network endpoint" && row.details.Platform==="Linux" &&
+            row.details["Endpoint source ID"]===source && row.details.NetNS===button.dataset.ns &&
+            (packet || row.case_index===slice[i].case_index));
+          if(peer) button.onclick=()=>openRecord(peer,button,status);
+          else button.disabled=true;
+        });
         el.querySelectorAll(".endpointPeer,.clockPeer").forEach(button=>{
           const timing=button.classList.contains("clockPeer");
           const peer=result.records.find(row=>String.fromCharCode(65+row.case_index)+" · R"+row.id===button.dataset.ref &&

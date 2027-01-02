@@ -4404,6 +4404,54 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("EVTX record 17", dialog.inner_text())
                 self.assertIn(STAMP, dialog.inner_text())
 
+    def test_packet_namespace_review(self):
+        from tests.test_socket_packets import namespace_cases
+
+        sockets, packets = namespace_cases(self.case_file.parent)
+        url = self.base + self.app.register(sockets)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 960})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(packets))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "network")
+                page.fill("#traceValue", "2001:db8::1")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows article")
+                rows.nth(2).wait_for()
+                self.assertEqual(rows.count(), 3)
+                self.assertIn("2 rows with competing NetNS values", page.inner_text("#traceCoverage"))
+                packet = rows.first
+                for text in ("Different NetNS values", "4026531993", "4026531994", "2 values in one export"):
+                    self.assertIn(text, packet.inner_text())
+                self.assertIn("Other NetNS 4026531994", rows.nth(1).inner_text())
+                for node in [*rows.all(), *rows.locator(".endpointReview button").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for item, number in ((packet, 1), (packet, 2), (rows.nth(1), 2)):
+                    button = item.get_by_role("button", name=f"Open socket A · R{number}")
+                    button.press("Enter")
+                    dialog = page.locator("#record[open]")
+                    self.assertIn(f"CSV row {number+1}", dialog.inner_text())
+                    self.assertIn(str(4026531992+number), dialog.inner_text())
+                    self.assertIn("Undated", dialog.inner_text())
+                    page.keyboard.press("Escape")
+                    dialog.wait_for(state="hidden")
+                    self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for token in (b"Different NetNS values", b"CSV byte offset", b"Packet SHA-256", b"4026531994"):
+                        self.assertIn(token, data)
+                    self.assertNotIn(b"OMIT_", data)
+
     def test_socket_packet_review(self):
         from tests.test_socket_packets import pair
 
