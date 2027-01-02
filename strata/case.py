@@ -893,7 +893,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options.update(filename=label, provenance=provenance, csv_report={})
             if kind in (unix_artifacts.CRON, unix_artifacts.TRASH):
                 options["source"] = label
-            if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS):
+            if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS, unix_artifacts.mac_receipts.KIND):
                 options["filename"] = label.rsplit("/", 1)[-1]
             if kind == TASK_XML:
                 options["task_name"] = partner or _task_name(label.replace("/", "\\").split("\\"))

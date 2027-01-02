@@ -1259,8 +1259,9 @@ function investigationPanel(cases,openRecord){
       [d["Package state"] && "State "+d["Package state"],
        d["Installed version"] && (d["Package state"]?"Version ":"Installed ")+d["Installed version"],
        d["Available version"] && "Available "+d["Available version"]]:
+      r.kind==="macOS package receipts"?receiptLabels(d):
       r.kind==="macOS install history"?
-      [d["Display version"] && "Version "+d["Display version"],d["Installer label"],d["Time status"],
+      ["R"+r.id,d["Display version"] && "Version "+d["Display version"],d["Installer label"],d["Time status"],
        r.matches["Package identifier"]]:
       r.kind==="Linux Audit authentication"?auditLabels(d,r.path):
       r.kind==="Linux ext4 metadata" || apfsInodeClock(r)?
@@ -1298,6 +1299,10 @@ function investigationPanel(cases,openRecord){
       (r.kind==="Linux login accounting"?loginSummary(d):"")+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
       (release || accountListing(r.kind) || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
+      (r.kind==="macOS package receipts" && Number.isInteger(d["History rows in results"])?
+        '<div class="receiptLead">'+(d["History example"]?"Same-case history leads · "+num(d["History rows in results"])+
+          '<button type="button">Open history '+literal(d["History example"])+'</button>':
+          "No same-case history match in these results")+'</div>':"")+
       (r.kind==="Linux dpkg history"?'<p>'+[d["Recorded timestamp"],d["Time status"]].filter(Boolean).map(literal).join(" · ")+'</p>':"")+
       (files && d["Name spacing"]?'<p class="nameWarning">'+literal(d["Name spacing"])+'</p>':"")+
       (files && d["Object name basis"]==="Older index · spacing unverified"?
@@ -1317,6 +1322,18 @@ function investigationPanel(cases,openRecord){
       const rows=Array.from($("traceRows").querySelectorAll(".interfaceRow"));
       const jumps=rows.map((el,i)=>rangePaging(el,result.records[i].parts));
       spanReview(result,job,rows,jumps);
+    }
+    if(result.mode==="packages" || result.mode==="macos"){
+      $("traceRows").querySelectorAll("article").forEach((el,i)=>{
+        const button=el.querySelector(".receiptLead button");
+        if(!button) return;
+        const receipt=slice[i];
+        const peer=result.records.find(r=>r.case_index===receipt.case_index && r.kind==="macOS install history" &&
+          String.fromCharCode(65+r.case_index)+" · R"+r.id===receipt.details["History example"] &&
+          r.details["Package identifiers"]?.split(", ").includes(receipt.path));
+        if(peer) button.onclick=()=>openRecord(peer,button,status);
+        else button.disabled=true;
+      });
     }
     if(["network","ip","tcp"].includes(result.mode)){
       $("traceRows").querySelectorAll("article").forEach((el,i)=>{

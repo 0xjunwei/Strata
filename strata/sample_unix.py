@@ -34,6 +34,8 @@ INSTALL = {"displayName": "Example Tools", "displayVersion": "2.1", "processName
            "date": datetime(2025, 10, 26, 1, 15, 0, 125000),
            "packageIdentifiers": ["org.example.tools", "org.example.helper"], "Other": "OMIT_TOKEN"}
 HISTORY = plistlib.dumps([INSTALL], fmt=plistlib.FMT_BINARY)
+RECEIPT = plistlib.dumps({"PackageIdentifier": "org.example.tools", "PackageVersion": "2.1.104",
+                          "InstallDate": INSTALL["date"], "InstallPrefixPath": "OMIT_TOKEN"}, fmt=plistlib.FMT_BINARY)
 
 
 JOURNAL = (b"__REALTIME_TIMESTAMP=1735689600123456\n__MONOTONIC_TIMESTAMP=123456\n"
@@ -220,6 +222,7 @@ def fixtures(root):
     put(linux, "var/log/dpkg.log.1", DPKG)
     put(linux, "var/log/audit/audit.log", AUDIT)
     put(mac, "Library/Receipts/InstallHistory.plist", HISTORY)
+    put(mac, "private/var/db/receipts/org.example.tools.plist", RECEIPT)
     put(linux, "var/log/auth.log", (
         b"2025-01-02T00:15:01.1234567+05:45 lab sshd[11]: Accepted publickey for River from 192.0.2.9 port 2134 ssh2: OMIT_TOKEN\r\n"
         b"Feb  3 13:12:11 lab sshd[11]: pam_unix(sshd:session): session opened for user River(uid=1001) by (uid=0)\n"

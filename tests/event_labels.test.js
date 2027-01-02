@@ -26,6 +26,16 @@ test("Recycle Bin path, clock and paired size labels stay independent", ()=>{
       "Paired size matches":size})],["Truncated path field","Zero FILETIME","Paired size differs"]);
 });
 
+test("Receipt labels show version, clock and filename issues without inventing a match", ()=>{
+  assert.deepEqual([...page.receiptLabels({"Filename check":"Matches identifier"})],[]);
+  const d={"Receipt version":"<v>","Filename check":"Filename differs from identifier","Time status":"InstallDate absent"};
+  assert.deepEqual([...page.receiptLabels(d)],["Receipt version <v>",d["Filename check"],d["Time status"]]);
+  const rendered=page.eventLabel({kind:"macOS package receipts",action:"Package receipt recorded",
+    path:"org.example.tools",entity:"artifact:1:0",details:JSON.stringify(d)},false);
+  assert.match(rendered,/Receipt version &lt;v&gt;/);
+  assert.doesNotMatch(rendered,/<v>/);
+});
+
 test("macOS start clocks show recorded precision and never borrow a crash time", ()=>{
   const d={"Start UTC":"2025-01-01T00:00:01.1234000Z"};
   for(const [n,text] of [[4,"00:00:01.1234"],[7,"00:00:01.1234000"],[9,"00:00:01.123400000"]])

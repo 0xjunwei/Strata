@@ -137,6 +137,7 @@ const hints = {
   "macOS FSEvents":"Flags can combine changes. No individual timestamp, actor or move pairing is recorded. Compare event and node IDs within the same volume history only.",
   "macOS Safari downloads":"Match dates by source and entry index. A finish time or matching byte counts cannot confirm a complete file. Full URLs, directory paths and bookmarks are omitted.",
   "macOS Safari history":"Verify the History.db view and any adjacent log in Evidence coverage. Titles and full URLs are excluded. Check each visit’s load and synthesis flags. A host alone cannot establish a connection or user action.",
+  "macOS package receipts":"Compare PackageIdentifier with install history in Combined timeline → Packages. Confirm the volume independently. A receipt cannot establish current installation or execution.",
   "macOS install history":"Check the recorded date, installer label and package identifiers. Verify current installation and execution independently.",
   "macOS launchd":"Selected launch agent and daemon settings. A plist does not prove the job ran.",
   "Hosts file mappings":"Undated static names and addresses. Verify actual resolution and connections separately.",
@@ -601,6 +602,7 @@ function browserExportWarning(filters){
   if(filters.kind==="Linux cron") return " User fields, filenames and schedules may be sensitive.";
   if(filters.kind==="Linux systemd timers" || filters.activity==="systemd-timers") return " Unit names and schedules may be sensitive. Verify actual execution separately.";
   if(filters.kind==="Hosts file mappings" || filters.activity==="hosts-file") return " Static mappings can expose internal names and addresses. They do not establish network activity.";
+  if(filters.kind==="macOS package receipts" || filters.activity==="package-receipts") return " AI review masks receipt fields. Check notes and other sources for software details.";
   if(filters.kind==="macOS network interfaces" || filters.activity==="network-interfaces") return " MAC addresses can be sensitive. Interface settings alone cannot establish identity or use.";
   if(filters.kind==="macOS privacy settings" || filters.activity==="privacy") return " Bundle IDs can be sensitive. Settings do not prove use.";
   if(filters.kind==="macOS Safari history") return " Host names can be sensitive. Verify the selected database view.";
@@ -758,6 +760,10 @@ function timerLabels(d){
 }
 function mappingLabels(d){
   return ["Line "+d.Line+" · Name "+d["Name position"],"Undated configuration"];
+}
+function receiptLabels(d){
+  return [d["Receipt version"] && "Receipt version "+d["Receipt version"],d["Version status"],
+    d["Filename check"]==="Filename differs from identifier" && d["Filename check"],d["Time status"]].filter(Boolean);
 }
 function interfaceLabels(d){
   const type=d["Address type"];
@@ -920,6 +926,7 @@ function eventLabel(e, related) {
   if(e.kind==="Linux cron") context.push(...cronLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Linux systemd timers") context.push(...timerLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Hosts file mappings") context.push(...mappingLabels(JSON.parse(e.details)).map(esc));
+  if(e.kind==="macOS package receipts") context.push(...receiptLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS network interfaces") context.push(...interfaceLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="macOS privacy settings") context.push(...privacyLabels(JSON.parse(e.details)).map(esc));
   if(e.kind==="Windows DHCP settings") context.push(...dhcpLabels(JSON.parse(e.details)).map(esc));
@@ -1047,7 +1054,7 @@ function eventLabel(e, related) {
     }
     if(parent && e.action.includes("Rename")) context.push("Parent "+esc(parent));
   }
-  if (related && !login && e.kind!=="Windows Error Reporting" && e.kind!=="macOS crash reports" && e.kind!=="macOS Unified Log" && e.action!=="launchd schedule setting" && e.kind!=="Linux cron" && e.kind!=="Linux Trash metadata" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
+  if (related && !login && e.kind!=="Windows Error Reporting" && e.kind!=="macOS crash reports" && e.kind!=="macOS Unified Log" && e.action!=="launchd schedule setting" && e.kind!=="Linux cron" && e.kind!=="Linux Trash metadata" && e.kind!=="Linux systemd timers" && e.kind!=="Hosts file mappings" && e.kind!=="Windows DHCP settings" && e.kind!=="macOS package receipts" && e.kind!=="macOS network interfaces" && !accountListing(e.kind) && !isLogon && e.kind!=="Packet capture" && !e.entity?.startsWith("usn3:") && e.kind!=="Linux journal export" && e.kind!=="Linux native journal" && e.kind!=="PowerShell transcripts" && e.kind!=="Memory observations" && e.kind!=="Browser visits" && e.kind!=="macOS Safari downloads" && e.kind!=="macOS FSEvents" && !shortcutKind(e.kind))
     context.push(esc(ident(e.entity)));
   const logonText = logon ? '<span class="logon-kind">'+esc(logon)+'</span>' : "";
   return '<span class="event-title"><strong>'+esc(e.action)+'</strong>'+logonText+badge+'</span>'+
@@ -1260,6 +1267,10 @@ function evidenceDetails(container, row, data, caseLabel) {
   const transcript=row.kind==="PowerShell transcripts";
   const defender=row.kind==="Windows events" && data.Category==="Defender";
   const special=[];
+  if(row.kind==="macOS package receipts"){
+    special.push(["Installer receipt",["Package identifier","Receipt version","Version status","Filename check","Encoding","Version location"]],
+      ["InstallDate",["Recorded timestamp","Time status","Precision","Time basis","Date bits","Date location"]]);
+  }
   if(row.kind==="Recycle Bin"){
     if(!row.path) hint="Original path unresolved. The header and any same-folder $R pairing are independent of the path. Verify both before attributing a file.";
     special.push(["Recycle Bin header",["$I version","Original size","FILETIME","Time basis","Time status","Precision"]],
@@ -1730,7 +1741,7 @@ function show(e,fromTask=null,browserOrigin=null,originContext={}){
   const taskKey=taskName || (e.kind==="Registry TaskCache" && details["Task GUID"]?"guid:"+details["Task GUID"]:null);
   $("taskPivot").hidden=typeof taskKey!=="string" || !$("taskView").hidden || !window.openTasks;
   $("taskPivot").onclick=()=>window.openTasks(taskKey);
-  const nonFile=e.kind==="Recycle Bin" && !e.path || e.action==="Kernel module observed" || e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.kind==="macOS Unified Log" || e.action==="launchd schedule setting" || e.kind==="Linux cron" || e.kind==="Linux Trash metadata" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
+  const nonFile=e.kind==="Recycle Bin" && !e.path || e.action==="Kernel module observed" || e.kind==="Windows Error Reporting" || e.kind==="macOS crash reports" || e.kind==="macOS Unified Log" || e.action==="launchd schedule setting" || e.kind==="Linux cron" || e.kind==="Linux Trash metadata" || e.kind==="Linux systemd timers" || e.kind==="Hosts file mappings" || e.kind==="Windows DHCP settings" || e.kind==="macOS package receipts" || e.kind==="macOS network interfaces" || accountListing(e.kind) || timezoneKind(e.kind) || e.kind==="macOS privacy settings" || versionKind(e.kind) || e.kind==="Windows shutdown clock" || ["Windows computer names","Linux hostname","macOS computer names",
     "Linux lastlog2","Linux lastlog","Linux login accounting","Linux authentication","Linux Audit authentication"].includes(e.kind);
   let program=e.action==="Shortcut icon reference" || nonFile?null:e.path;
   if(e.kind==="Windows events" && e.action==="Process created")

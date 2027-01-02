@@ -426,8 +426,13 @@ Choose **New case → Artifact folder** for a collection or **Disk image** for a
 | --- | --- | --- |
 | [Debian dpkg log](https://manpages.debian.org/bookworm/dpkg/dpkg.1.en.html) · `dpkg.log` or numbered rotations such as `dpkg.log.1` and `dpkg.log.2.gz` | Install, upgrade, configure, trigger processing, disappear, remove, purge and package status records. The line and byte offset identify the record. Startup commands and configuration file decisions are excluded. | Local wall time to seconds. The log supplies no UTC offset. Clear UTC bounds to see these rows. Review the reported state separately from each action. An available version may never have been installed. |
 | macOS `Library/Receipts/InstallHistory.plist` | One observation per supported entry, with display name, version, installer label and package identifiers when present. The locator is the zero-based index in the root array. | UTF-8 XML dates ending in Z retain up to nine fractional digits. [Binary plist](https://github.com/apple-oss-distributions/CF/blob/main/CFBinaryPList.c) dates retain the original eight bytes in hex. Conversion uses the shortest round-trip decimal value in seconds since 2001-01-01 UTC. Missing, invalid, out-of-range and finer-than-nanosecond dates stay undated. |
+| macOS `var/db/receipts/*.plist` | One root dictionary per receipt, up to 1 MiB and 64 keys. Search the stored `PackageIdentifier` or `PackageVersion`. Identifiers support up to 255 ASCII letters, digits and `_.+-`. | `InstallDate` follows the same date rules as install history. Check the root keys and, for binary plists, the object numbers and zero-based marker offsets. Missing or unsupported dates keep the receipt undated. |
 
-Verify the collection path independently. An extracted file can be identified by basename alone. Package history cannot establish who initiated an installation, whether software is still present or whether it ran. Similar names across hosts are leads. The default AI preview masks software labels. Explicit details may disclose names, versions, identifiers and clocks.
+In **Case timeline** or **Combined timeline**, select **Activity → macOS package receipts**. Preserve the `var/db/receipts` directory structure under the selected root, including `private/var/db/receipts` when present. The [receipt store](https://www.mothersruin.com/software/SuspiciousPackage/faq.html) is separate from install history. STRATA reads only the identifier, optional version and date. It skips installation paths, installer process names, package filenames, BOM contents and unrelated fields. A filename mismatch triggers a warning. A missing or unsupported identifier prevents attribution.
+
+In **Packages**, select **Open history** to inspect one matching history row. Counts include only the current results with the exact identifier in the same case. Clearing filters can reveal other matches. A case can contain multiple volumes. Compare both source citations, volume information and clocks independently. A display version can differ from a receipt version. Receipt fields stay masked in AI preview. Review notes and other sources separately.
+
+Verify the collection path independently. An extracted install history file can be identified by basename alone. Package history cannot establish who initiated an installation, whether software is still present or whether it ran. Similar names across hosts are leads. The default AI preview masks software labels. Explicit details may disclose names, versions, identifiers and clocks.
 
 The dpkg reader checks up to 250,000 lines of at most 64 KiB each. The install history reader accepts up to 8 MiB, 250,000 objects, 20,000 entries, 64 fields per entry, 128 identifiers per entry and 255 characters per selected string. XML depth is limited to 32 and entity declarations are rejected. Binary reference expansion is bounded. Check **Evidence coverage** for omissions and unresolved dates.
 
@@ -435,7 +440,7 @@ The dpkg reader checks up to 250,000 lines of at most 64 KiB each. The install h
 python -m strata trace ./linux.sqlite ./mac.sqlite --mode packages
 python -m strata trace ./linux.sqlite --mode packages --value example-tool --format csv
 python -m strata trace ./mac.sqlite --mode packages --value org.example.helper
-python -m unittest tests.test_package_history
+python -m unittest tests.test_package_history tests.test_mac_receipts
 ```
 
 ### Inspect Linux journal boot coverage

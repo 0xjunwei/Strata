@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, apfs_links, case, combined, core_report, defender, directory, disk_links, download_review, evtx, ext4_links, indicator_fields, indicators, jobs, ntfs_links, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, linux_trash, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, socket_packets, sysmon_packets, systemd_timers, trash_entries, unified_log, unix_accounts, wer, where_froms, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, linux_trash, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_receipts, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, socket_packets, sysmon_packets, systemd_timers, trash_entries, unified_log, unix_accounts, wer, where_froms, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -232,6 +232,12 @@ def _match(mode, key, row, data):
         if not case.clock_settings.verified(kind, action, row[5], row[6], path, data):
             return {}
         return {data["Setting"]: path} if not key or key == path else {}
+    if kind == mac_receipts.KIND:
+        if mode not in ("packages", "macos"):
+            return {}
+        if not key:
+            return {"Observation": action}
+        return {label: key for label in ("Package identifier", "Receipt version") if data.get(label) == key}
     if mode == "packages" and kind not in case.unix_artifacts.PACKAGES:
         return {}
     host_search = kind in (case.unix_artifacts.SESSIONS, case.unix_artifacts.SAFARI, case.unix_artifacts.DOWNLOADS, case.unix_artifacts.LASTLOG2, quarantine.KIND) and mode in ("ip", "domain")
@@ -454,6 +460,8 @@ def _record(index, row, data, roles, mode):
         details = {k: data[k] for k in unified_log.FIELDS if k in data}
     elif kind == mac_crashes.KIND:
         details = {k: data[k] for k in mac_crashes.FIELDS if k in data}
+    elif kind == mac_receipts.KIND:
+        details = {k: data[k] for k in mac_receipts.FIELDS if isinstance(data.get(k), str)}
     elif kind == mac_interfaces.KIND:
         details = {k: data[k] for k in mac_interfaces.FIELDS if k in data}
     elif kind == linux_trash.KIND:
@@ -470,7 +478,7 @@ def _record(index, row, data, roles, mode):
     if schedule:
         details = {k: data[k] for k in launchd.FIELDS if k in data}
         details["Directory"] = launchd.directory(source, path)
-    if schedule or kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND,
+    if schedule or kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND, mac_receipts.KIND,
                              hosts_file.KIND, mac_crashes.KIND, unified_log.KIND, systemd_timers.KIND, linux_cron.KIND, linux_trash.KIND):
         for key in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
             if type(data.get(key)) in (int, str):
@@ -913,6 +921,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                             stats["ambiguous"] += 1
                             continue
                         validator = launchd.verified
+                    elif row[1] == mac_receipts.KIND and mode in ("macos", "packages"):
+                        validator = partial(mac_receipts.verified, source=row[10])
                     elif row[1] == mac_interfaces.KIND and mode in ("macos", mac_interfaces.MODE):
                         validator = mac_interfaces.verified
                     elif row[1] == linux_trash.KIND and mode in ("linux", linux_trash.MODE):
@@ -1278,6 +1288,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == "packages":
         limits = ("Compare each source and host. An action alone cannot confirm completion, current installation "
                   "or execution. dpkg clocks have no offset. Clear UTC bounds to include undated rows.")
+    if mode in ("packages", "macos") and any(r["kind"] == mac_receipts.KIND for r in results):
+        mac_receipts.annotate(results, case.unix_artifacts.INSTALL)
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Filter by package identifier or date.")
+        limits += (" Receipt leads count only install history rows in these results with the same case and exact "
+                   "package identifier. Check the volume and clocks separately. Display and receipt versions can differ.")
     if any(r.get("action") == where_froms.ACTION for r in results):
         limits += " " + where_froms.CAUTION
     if any(r["kind"] == quarantine.KIND for r in results):

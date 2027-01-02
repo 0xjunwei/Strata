@@ -549,7 +549,7 @@
       catch{return "";}
     }
     const browser=browserKind(r.kind) || r.kind==="macOS Safari history" || r.kind==="macOS Safari downloads";
-    if(browser || r.kind==="Recycle Bin" || r.kind==="Windows Error Reporting" || r.kind==="macOS crash reports" || r.kind==="macOS Unified Log" || r.kind==="Prefetch" || r.action==="launchd schedule setting" || r.kind==="Linux cron" || r.kind==="Linux Trash metadata" || r.kind==="Linux systemd timers" || r.kind==="Hosts file mappings" || r.kind==="macOS network interfaces" || r.kind==="macOS privacy settings" || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
+    if(browser || r.kind==="Recycle Bin" || r.kind==="Windows Error Reporting" || r.kind==="macOS crash reports" || r.kind==="macOS Unified Log" || r.kind==="Prefetch" || r.action==="launchd schedule setting" || r.kind==="Linux cron" || r.kind==="Linux Trash metadata" || r.kind==="Linux systemd timers" || r.kind==="Hosts file mappings" || r.kind==="macOS package receipts" || r.kind==="macOS network interfaces" || r.kind==="macOS privacy settings" || versionKind(r.kind) || r.kind==="PowerShell transcripts" || r.kind==="SRUM network usage"){
       try{
         const context=versionKind(r.kind)?versionLabels(r.kind,JSON.parse(r.details)).map(esc):
           r.kind==="Windows Error Reporting"?werLabels(JSON.parse(r.details)).map(esc):
@@ -561,6 +561,7 @@
           r.kind==="Linux cron"?cronLabels(JSON.parse(r.details)).map(esc):
           r.kind==="Linux systemd timers"?timerLabels(JSON.parse(r.details)).map(esc):
           r.kind==="Hosts file mappings"?mappingLabels(JSON.parse(r.details)).map(esc):
+          r.kind==="macOS package receipts"?receiptLabels(JSON.parse(r.details)).map(esc):
           r.kind==="macOS network interfaces"?interfaceLabels(JSON.parse(r.details)).map(esc):
           r.kind==="macOS privacy settings"?privacyLabels(JSON.parse(r.details)).map(esc):
           r.kind==="Prefetch"?prefetchLabels(JSON.parse(r.details)):
