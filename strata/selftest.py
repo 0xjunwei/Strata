@@ -612,6 +612,18 @@ def _packet_clocks(root):
     check([r["time"] for r in records] == ["2023-11-14T22:13:20.0000001Z", "2023-11-14T22:13:20.000000101Z",
                                           "2023-11-14T22:13:20.000000102Z", None]
           and records[-1]["details"]["Capture block"] == "pcapng simple", "packet clock ordering")
+    sockets = root / "socket-exports"
+    sockets.mkdir()
+    (sockets/"mac.netstat.csv").write_bytes(
+        b"Offset,Proto,Local IP,Local Port,Remote IP,Remote Port,State,Process\r\n"
+        b"0x1000,UDP,192.0.2.1,40000,192.0.2.2,40001,,worker/73\r\n")
+    capture = sockets.with_suffix(".sqlite")
+    case.build(sockets, capture)
+    rows = investigation.scan([path, capture], "network", "192.0.2.2")["records"]
+    socket = rows[-1]
+    check(socket["time"] is None and socket["details"]["Packet rows"] == 4
+          and socket["details"]["Capture flows"] == 3 and rows[0]["details"]["Socket rows"] == 1,
+          "Packet and socket endpoints across isolated undated packets")
 
 
 def _csv_boundaries(root):

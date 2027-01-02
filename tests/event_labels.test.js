@@ -139,6 +139,18 @@ test("Linux modification examples keep mixed outcomes distinct and bound case re
   assert.deepEqual(Array.from(refs, pair=>Array.from(pair)),[["Different UTC","H · R73"],["Same UTC","B · R2"]]);
 });
 
+test("Socket examples require a positive count and a plain record citation for each orientation", () => {
+  const d={"Local matches packet source example":"A · R3","Local matches packet source (rows)":2,
+    "Local matches packet destination example":"H · R8","Local matches packet destination (rows)":1};
+  assert.deepEqual(Array.from(page.endpointExamples(d), x=>[x.role,x.ref,x.count]),
+    [["source","A · R3",2],["destination","H · R8",1]]);
+  for(const ref of ["A · R0","Z · R3","<B> · R2",["A · R1"]]){
+    d["Local matches packet source example"]=ref;
+    d["Local matches packet destination (rows)"]=0;
+    assert.equal(page.endpointExamples(d).length,0);
+  }
+});
+
 test("macOS link citations require exact names or complete prefixes and an opposite source", () => {
   const link={path:"/Tools/current",details:{"Entry type":"Symbolic link"}};
   const child={path:"/Tools/current/tool",details:{PID:0}};

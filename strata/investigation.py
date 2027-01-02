@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, apfs_links, case, combined, core_report, defender, directory, disk_links, download_review, evtx, ext4_links, indicator_fields, indicators, jobs, ntfs_links, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, socket_packets, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -746,6 +746,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     stamps = combined._stamps(paths)
     cases, results = [], []
     size = 0
+    endpoints = socket_packets.Comparison() if mode in socket_packets.MODES else None
     for index, path in enumerate(paths):
         seen, matched, refs = 0, set(), set()
         tree = {}
@@ -802,6 +803,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         continue
                     if row[0] in matched:
                         continue
+                    if endpoints and not related:
+                        source_id, source_size = row[13:]
+                        row = row[:13]
                     if first or last:
                         when = row[5]
                         if not when or (first and when < first) or (last and when > last):
@@ -950,6 +954,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         owner_paths.add(row[3])
                     if mode == linux_task_ids.MODE:
                         linux_task_ids.count(stats, data)
+                    if endpoints and not related and row[1] in (case.packets.KIND, case.MEMORY):
+                        endpoints.collect(record, data, source_id, source_size)
                     matched.add(row[0])
                     results.append(record)
                     stats["related" if related else "direct"] += 1
@@ -1063,7 +1069,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     consume(inode_owners.rows(db, mode))
                     stats.update(inode_count=len(owner_inodes), path_count=len(owner_paths))
                 else:
-                    for _, sql, params in indicators._queries(db, {(mode, key)}):
+                    for _, sql, params in indicators._queries(db, {(mode, key)}, source_span=endpoints is not None):
                         consume(db.execute(sql, params))
                     consume(_related(db, refs), True)
             except sqlite3.OperationalError:
@@ -1090,6 +1096,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode in ("memory", "network", "tcp", "ip"):
         limits += (" Socket endpoints alone cannot establish traffic, direction or ownership. "
                    "Clear UTC bounds to include undated observations.")
+    if endpoints and endpoints.annotate(cases):
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
+        limits += socket_packets.CONTEXT
     if mode in ("memory", "memory-banner"):
         limits += (" Kernel banners are undated strings. File offsets are byte positions in the input. "
                    "Cached copies can differ from the active kernel. Clear UTC bounds to see them.")
@@ -1255,6 +1265,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     for r in results:
         d = r["details"]
         if r["kind"] != case.packets.KIND or "Flow" not in d:
+            continue
+        if (not all(k in d for k in ("SourceIp", "SourcePort", "DestinationIp", "DestinationPort", "Protocol"))
+                or d.get("Direction") not in ("A to B", "B to A")
+                or not re.fullmatch("[0-9]{1,10}", d.get("Transport payload bytes", ""))):
             continue
         key = r["case_index"], r["source"], r["sha256"], d["Flow"]
         a = f'{d["SourceIp"]} · {d["SourcePort"]}'

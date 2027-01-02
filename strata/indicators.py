@@ -97,7 +97,7 @@ def _record(bucket, kind, row, observed, field, details):
     samples.append(sample)
 
 
-def _queries(db, wanted):
+def _queries(db, wanted, *, source_span=False):
     # STRATA stores folded NTFS basenames at import. A resolved historical
     # path uses that same leaf, so a basename lookup can skip millions of USNs.
     # The persisted index uses full Unicode folding. Only use it to find
@@ -107,7 +107,7 @@ def _queries(db, wanted):
     hashes = any(k == "sha256" for k, _ in wanted)
     history = case._has_paths(db)
     columns = """e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,e.details,"""
-    suffix = ",s.path,s.sha256,e.entity "
+    suffix = ",s.path,s.sha256,e.entity" + (",s.id,s.bytes " if source_span else " ")
     yield ("Reading artifacts", "SELECT " + columns + "NULL,NULL" + suffix +
            """FROM sources s CROSS JOIN events e ON e.source_id=s.id
               WHERE s.kind NOT IN ('MFT','USN Journal') ORDER BY s.id,e.id""", ())

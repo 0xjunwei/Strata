@@ -179,6 +179,16 @@ function handleCitations(d){
   return refs;
 }
 
+function endpointExamples(d){
+  const refs=[];
+  for(const role of ["source","destination"]){
+    const field="Local matches packet "+role,ref=d[field+" example"],count=d[field+" (rows)"];
+    if(typeof ref==="string" && /^[A-H] · R[1-9][0-9]*$/.test(ref) && Number.isSafeInteger(count) && count>0)
+      refs.push({role,ref,count});
+  }
+  return refs;
+}
+
 function descriptorCitations(d){
   const refs=[];
   for(const [field,label] of [["Exact symlink example","link name"],["Symlink prefix example","link prefix"],
@@ -243,7 +253,7 @@ function investigationReviews(){
       ["ip","IP address","IPv4 or IPv6"],
       ["domain","Host or domain","Recorded host or domain"],
       ["tcp","TCP endpoint","Address and port","port"],
-      ["network","Network · connections and DNS","IP or process name (optional)","sockets"],
+      ["network","Network · connections and DNS","IP or process name (optional)","sockets packets flows pcap endpoints"],
       ["network-profiles","Windows · network profiles","Exact profile name or GUID (optional)","guid"],
       ["dhcp","Windows · DHCP settings","IPv4 address or interface GUID (optional)","lease"],
       ["hosts-file","Hosts file mappings","Name or IP address (optional)"],
@@ -626,6 +636,8 @@ function investigationPanel(cases,openRecord){
       (c.missing_mft_paths?'<p class="warning">No MFT path index. Reimport into a new case to compare.</p>':"")+
       (c.outside_paths?'<p class="warning">'+tally(c.outside_paths,"handle")+' outside path comparison</p>':"")+
       (c.symlink_prefixes?'<p>'+tally(c.symlink_prefixes,"APFS symlink prefix","APFS symlink prefixes")+'</p>':"")+
+      (c.endpoint_matches?'<p>'+tally(c.endpoint_matches,"row")+' with matching endpoints</p>':"")+
+      (c.endpoint_excluded?'<p class="warning">'+tally(c.endpoint_excluded,"row")+' outside endpoint comparison</p>':"")+
       (c.modified_unresolved?'<p>'+tally(c.modified_unresolved,"unresolved modification time")+'</p>':"")+
       (c.disk_names!=null?'<p>'+tally(c.disk_names,c.excluded_labels!=null?"APFS name":"ext4 name")+' · '+tally(c.descriptors,"descriptor")+'</p>':"")+
       (c.excluded_labels?'<p class="warning">'+tally(c.excluded_labels,"descriptor label")+' outside path comparison</p>':"")+
@@ -1016,12 +1028,31 @@ function investigationPanel(cases,openRecord){
         '</summary>'+open+citations+compare+eventClocks+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
     }).join("");
   }
+  function endpointReview(r,packet){
+    const d=r.details, verdict=d["Endpoint comparison"];
+    if(!verdict) return "";
+    const peer=packet?"socket":"packet", total=packet?d["Socket rows"]:d["Packet rows"];
+    const summary=[verdict];
+    if(total) summary.push(tally(total,peer));
+    if(d["Capture flows"]) summary.push(tally(d["Capture flows"],"flow"));
+    const examples=endpointExamples(d).map(({role,ref,count})=>
+      '<div><span>Local matches '+role+(count>1?" · "+num(count):"")+'</span>'+
+      '<button type="button" class="endpointPeer" data-ref="'+esc(ref)+'">Open '+peer+' '+esc(ref)+'</button></div>').join("");
+    return '<section class="endpointReview'+(total===1 || verdict==="Endpoint match"?"":" checkEndpoints")+'">'+
+      '<div><strong>'+esc(summary.join(" · "))+'</strong>'+
+      '<button type="button" class="endpointRecord">Open record '+String.fromCharCode(65+r.case_index)+' · R'+esc(r.id)+'</button></div>'+
+      examples+'</section>';
+  }
   function item(r){
     const d=r.details, fields=Object.keys(r.matches).map(k=>esc(k)).join(" · ");
     const task=["Linux memory task observed","macOS memory process observed"].includes(r.action);
     const process=r.action==="Memory process observed";
-    const endpoints=d.SourceIp && d.DestinationIp?d.SourceIp+" → "+d.DestinationIp:null;
     const packet=r.kind==="Packet capture";
+    const address=(ip,port)=>packet && d["Endpoint comparison"] && port!=null && typeof ip==="string"?
+      (ip.includes(":")?"["+ip+"]":ip)+":"+port:ip;
+    const endpoints=d.SourceIp && d.DestinationIp?
+      address(d.SourceIp,d.SourcePort)+" → "+address(d.DestinationIp,d.DestinationPort):null;
+    const showPair=packet && d["Endpoint comparison"] && endpoints;
     const release=versionKind(r.kind);
     const info=r.action==="Kernel banner observed"?
       [d["XNU build"],d["Build target"],"File offset "+d["File offset"],d["Banner bytes"]+" bytes",
@@ -1091,18 +1122,21 @@ function investigationPanel(cases,openRecord){
         d.User && d.User!==r.path && "User · "+d.User,d.Method,d.SourceIp && "From "+d.SourceIp,
         d.Terminal,d["Remote host"],d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
       [r.stages.join(" · "),fields,...(packet?packetLabels(d):[]),packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
-        packet && d["Transport payload bytes"]+" payload bytes",endpoints && endpoints!==r.path && endpoints,
+        packet && d["Transport payload bytes"]+" payload bytes",!showPair && endpoints && endpoints!==r.path && endpoints,
         d.ServiceName,d["Transfer state"],d["Decode warning"]];
     const files=result.mode==="memory-file" || result.mode==="memory-file-name";
     const pivot=files && memoryFilePivot(r,result.mode);
     const event={"Case record":r.id,"Time (UTC)":r.time,"File grouping":r.reference,
       "Historical path":r.historical_path,"Path status":r.path_status,...r.matches,...d};
-    return (files?'<article class="fileMatch">':'<article>')+'<div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
+    const comparison=endpointReview(r,packet);
+    return (files?'<article class="fileMatch">':comparison?'<article class="endpointMatch"><div>':'<article>')+
+      '<div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
       '<time>'+reviewTime(r.time)+'</time></div>'+
       (files?'<p>'+literal(r.source)+'</p>':'<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":(d["Name role"] || timezoneKind(r.kind))?"Configuration only":
         r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>')+
       '<div class="traceTarget">'+literal(files && r.action==="Memory handle observed"?
-        d["Object name"] || "Object name unavailable":r.historical_path || r.path)+'</div>'+
+        d["Object name"] || "Object name unavailable":showPair?endpoints:r.historical_path || r.path)+'</div>'+
+      (showPair && (d.QueryName || d.ShareName)?'<p>'+literal(r.path)+'</p>':"")+
       (r.kind==="Linux login accounting"?loginSummary(d):"")+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
       (release || accountListing(r.kind) || d["Name role"]?'<p><bdi>'+esc(r.source).replaceAll("/","/<wbr>")+'</bdi></p>':"")+
@@ -1111,6 +1145,7 @@ function investigationPanel(cases,openRecord){
       (files && d["Object name basis"]==="Older index · spacing unverified"?
         '<p class="nameWarning">Older index · name spacing unverified</p>':"")+
       (pivot?'<button type="button" class="filePivot">'+pivot.label+'</button>':"")+
+      (comparison?"</div>"+comparison:"")+
       reviewSource({...r,observed:["Linux login accounting","Linux lastlog2"].includes(r.kind)?null:r.path,event})+'</article>';
   }
   function renderPage(n,focus=false){
@@ -1122,6 +1157,20 @@ function investigationPanel(cases,openRecord){
       result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
     if(result.mode==="memory-ranges"){
       $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>rangePaging(el,result.records[i].parts));
+    }
+    if(["network","ip","tcp"].includes(result.mode)){
+      $("traceRows").querySelectorAll("article").forEach((el,i)=>{
+        const current=el.querySelector(".endpointRecord");
+        if(!current) return;
+        current.onclick=()=>openRecord(slice[i],current,status);
+        const packet=slice[i].kind==="Packet capture";
+        el.querySelectorAll(".endpointPeer").forEach(button=>{
+          const peer=result.records.find(row=>String.fromCharCode(65+row.case_index)+" · R"+row.id===button.dataset.ref &&
+            (packet?row.action==="Memory network endpoint":row.kind==="Packet capture"));
+          if(peer) button.onclick=()=>openRecord(peer,button,status);
+          else button.disabled=true;
+        });
+      });
     }
     if(result.mode==="memory-file" || result.mode==="memory-file-name"){
       $("traceRows").querySelectorAll("article").forEach((el,i)=>{

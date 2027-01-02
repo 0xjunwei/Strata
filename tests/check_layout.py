@@ -4089,6 +4089,56 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 page.keyboard.press("Escape")
 
+    def test_socket_packet_review(self):
+        from tests.test_socket_packets import pair
+
+        sockets, packets = pair(self.case_file.parent)
+        url = self.base + self.app.register(packets)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 960})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(sockets))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "network")
+                page.fill("#traceValue", "192.0.2.2")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows article")
+                rows.nth(2).wait_for()
+                self.assertEqual(rows.count(), 3)
+                self.assertIn("2 rows with matching endpoints", page.inner_text("#traceCoverage"))
+                self.assertIn("192.0.2.1:1234", rows.first.inner_text())
+                self.assertIn("Local matches source", rows.first.inner_text())
+                self.assertIn("Local matches destination", rows.nth(1).inner_text())
+                self.assertIn("2 packets · 1 flow", rows.last.inner_text())
+                self.assertIn("Undated", rows.last.inner_text())
+                for node in [*rows.all(), *rows.locator(".endpointReview button").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for label, token in (("Open record A · R1", "Packet offset 24"),
+                                     ("Open packet A · R2", "Packet offset 101")):
+                    button = rows.get_by_role("button", name=label)
+                    button.press("Enter")
+                    dialog = page.locator("#record[open]")
+                    self.assertIn(token, dialog.inner_text())
+                    page.keyboard.press("Escape")
+                    dialog.wait_for(state="hidden")
+                    self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for token in (b"Endpoint match", b"Packet SHA-256", b"CSV byte offset", b"Local matches packet source"):
+                        self.assertIn(token, data)
+                    self.assertNotIn(b"OMIT_", data)
+                rows.first.get_by_role("button", name="Open socket B").press("Enter")
+                self.assertIn("CSV row 2", dialog.inner_text())
+                self.assertIn("Undated", dialog.inner_text())
+
     def test_memory_socket_reviewer(self):
         from strata import sample_tasks
 
