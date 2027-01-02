@@ -125,8 +125,8 @@ def _descriptor(row, data):
 def project(row, data, key, stats):
     disk = row[1] == ext4.KIND
     if disk:
-        mode = data.get("Mode")
-        if not isinstance(mode, str) or not re.fullmatch("0o[0-7]{5,6}", mode) or not stat.S_ISREG(int(mode, 8)):
+        mode = inode_owners.inode_mode(data.get("Mode"))
+        if mode is None or not stat.S_ISREG(mode):
             return
     elif data.get("Platform") != "Linux" or data.get("Inode type") != "REG":
         return

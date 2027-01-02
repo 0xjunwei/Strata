@@ -13,6 +13,12 @@ DETAILS_SQL = """CASE WHEN typeof(e.details)='text' AND length(CAST(e.details AS
                  THEN CAST(e.details AS BLOB) END"""
 
 
+def inode_mode(value):
+    """Bound saved APFS and ext4 modes to their 16-bit field before host stat calls."""
+    if isinstance(value, str) and re.fullmatch("0o1?[0-7]{5}", value):
+        return int(value, 8)
+
+
 def owner_query(value):
     m = re.fullmatch(r"(UID|GID) +([0-9]{1,10})", value, re.ASCII | re.I) if isinstance(value, str) else None
     if not m or int(m[2]) >= 0xffffffff:

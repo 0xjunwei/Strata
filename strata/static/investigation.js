@@ -179,6 +179,22 @@ function handleCitations(d){
   return refs;
 }
 
+function descriptorCitations(d){
+  const refs=[];
+  for(const [field,label] of [["Exact symlink example","link name"],["Symlink prefix example","link prefix"],
+                            ["Descriptor example below prefix","descriptor"]]){
+    const ref=d[field];
+    if(typeof ref==="string" && /^[A-H] · R[1-9][0-9]*$/.test(ref)) refs.push([label,ref]);
+  }
+  return refs;
+}
+
+function descriptorPeer(row,peer){
+  if(row.details.PID!=null && peer.details["Entry type"]==="Symbolic link")
+    return row.path===peer.path || row.path.startsWith(peer.path+"/");
+  return row.details["Entry type"]==="Symbolic link" && peer.details.PID!=null && peer.path.startsWith(row.path+"/");
+}
+
 function modificationCitations(d){
   const refs=[];
   for(const outcome of ["Different UTC","Shared digits","Same UTC","Unresolved"]){
@@ -579,7 +595,7 @@ function investigationPanel(cases,openRecord){
         (c.skipped_clocks || c.unverified_listings?'<p class="warning">Excluded from inventory · '+
           tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
         '<p>'+num(c.direct)+countLabel+
-        (c.related?' · '+num(c.related)+(c.reparse_prefixes!=null?' by directory prefix':' by file reference'):'')+' · '+num(c.undated)+' undated</p>')+
+        (c.related?' · '+num(c.related)+(c.reparse_prefixes!=null?' by directory prefix':c.symlink_prefixes!=null?' by symlink prefix':' by file reference'):'')+' · '+num(c.undated)+' undated</p>')+
       (c.no_pid?'<p>'+tally(c.no_pid,"IPS report")+' without an indexed PID</p>':"")+
       (c.ips_rows!=null?'<p>'+tally(c.ips_rows,"IPS report")+' · '+tally(c.task_rows,"pslist row")+
         ' · '+tally(c.unresolved_starts,"unresolved start")+'</p>':"")+
@@ -609,6 +625,7 @@ function investigationPanel(cases,openRecord){
         tally(c.reparse_prefixes,"reparse directory prefix","reparse directory prefixes")+'</p>':"")+
       (c.missing_mft_paths?'<p class="warning">No MFT path index. Reimport into a new case to compare.</p>':"")+
       (c.outside_paths?'<p class="warning">'+tally(c.outside_paths,"handle")+' outside path comparison</p>':"")+
+      (c.symlink_prefixes?'<p>'+tally(c.symlink_prefixes,"APFS symlink prefix","APFS symlink prefixes")+'</p>':"")+
       (c.modified_unresolved?'<p>'+tally(c.modified_unresolved,"unresolved modification time")+'</p>':"")+
       (c.disk_names!=null?'<p>'+tally(c.disk_names,c.excluded_labels!=null?"APFS name":"ext4 name")+' · '+tally(c.descriptors,"descriptor")+'</p>':"")+
       (c.excluded_labels?'<p class="warning">'+tally(c.excluded_labels,"descriptor label")+' outside path comparison</p>':"")+
@@ -771,7 +788,12 @@ function investigationPanel(cases,openRecord){
         notes[0]=[d.Spacing,count>1 && count+" labels for this PID and FD in one CSV"].filter(Boolean).join(" · ");
         notes[1]=d.PID!=null?"lsof · FD "+d.FD:d.Inode?"Inode "+d.Inode:"Reference "+d["Referenced file ID"];
         notes[2]=r.time?r.time.slice(11,-1):d["Time status"];
-        if(d["Descriptor rows"]!=null) notes[3]=tally(d["Descriptor rows"],"descriptor")+" · "+tally(d["APFS rows"],"APFS row");
+        const links=[];
+        if(d["Exact symlink rows"]) links.push(tally(d["Exact symlink rows"],"exact symlink name"));
+        if(d["Symlink prefix rows"]) links.push(tally(d["Symlink prefix rows"],"symlink prefix","symlink prefixes"));
+        if(d["Distinct descriptor paths below prefix"]) links.push(tally(d["Distinct descriptor paths below prefix"],"path below","paths below"));
+        if(links.length) notes[3]=links.join(" · ");
+        else if(d["Descriptor rows"]!=null) notes[3]=tally(d["Descriptor rows"],"descriptor")+" · "+tally(d["APFS rows"],"APFS row");
       }
       const inodes=result.mode==="linux-inodes";
       if(inodes){
@@ -904,6 +926,7 @@ function investigationPanel(cases,openRecord){
         guids?(r.time?"":" needsReview")+
         (d["Ticket status"] && d["Ticket status"]!=="Zero status"?" ticketWarning":""):
         handles && (d["Reparse status"] || d["Exact reparse rows"] || d["Reparse prefix rows"])?" byteWarning":
+        descriptors && (d["Link basis"] || d["Exact symlink rows"] || d["Symlink prefix rows"])?" byteWarning":
         (handles || descriptors) && d.Comparison!=="Path only"?" byteWarning":
         nodes && (d["Same ID with conflicting type (rows)"] || d.Comparison!=="ID and path agree")?" byteWarning":
         inodes && (d["Devices for inode in selected export rows"]>1 ||
@@ -940,12 +963,12 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(inodes || handles || symbolic || clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(descriptors || inodes || handles || symbolic || clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
       const eventClocks=processes && d.PID>0?
         '<button type="button" class="clockCompare">Compare event clocks for PID '+esc(d.PID)+'</button>':"";
-      const refs=handles?handleCitations(d):inodes?modificationCitations(d):[];
+      const refs=handles?handleCitations(d):descriptors?descriptorCitations(d):inodes?modificationCitations(d):[];
       const citations=refs.map(([label,ref])=>
         '<button type="button" class="peerSource" data-ref="'+esc(ref)+'">Open '+
           (inodes?esc(ref)+" — "+label:label+" "+esc(ref))+'</button>').join("");
@@ -1120,6 +1143,7 @@ function investigationPanel(cases,openRecord){
       el.querySelectorAll(".peerSource").forEach(button=>{
         const peer=result.records.find(r=>String.fromCharCode(65+r.case_index)+" · R"+r.id===button.dataset.ref &&
           (result.mode==="windows-handles"?r.kind==="MFT" && r.details["Reparse status"]:
+           result.mode==="macos-descriptors"?descriptorPeer(slice[i],r):
            result.mode==="linux-inodes" && r.kind!==slice[i].kind && r.path===slice[i].path));
         if(peer) button.onclick=()=>openRecord(peer,button,status);
         else button.disabled=true;
@@ -1277,7 +1301,7 @@ function investigationPanel(cases,openRecord){
         const warnings=hostWarning || result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names || c.unresolved_starts || c.unresolved_clocks || c.incomplete_exports ||
           c.process_pair && c.process_pair!=="Paired exports" || c.module_pair && c.module_pair!=="Paired exports");
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
-          ' · '+num(c.direct)+(c.reparse_prefixes && c.related?' + '+tally(c.related,"prefix","prefixes"):"")+'</span>').join(" ");
+          ' · '+num(c.direct)+((c.reparse_prefixes || c.symlink_prefixes) && c.related?' + '+tally(c.related,"prefix","prefixes"):"")+'</span>').join(" ");
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+
           '<summary><span>Matches by case '+scope+(warnings?" · Check warnings":"")+'</span></summary>'+
           hostWarning+'<div class="caseScope">'+casesHTML+'</div></details>';

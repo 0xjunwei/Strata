@@ -4429,6 +4429,72 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(text.encode(), data)
                     self.assertNotIn(b"OMIT_CMD", data)
 
+    def test_mac_descriptor_links(self):
+        from tests.test_mac_descriptor_links import CHILD, build
+
+        disk, capture = build(self.case_file.parent)
+        url = self.base + self.app.register(disk)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 930})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(capture))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("lsof apfs")
+                picker.press("Enter")
+                page.fill("#traceValue", "73")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                self.assertEqual(rows.count(), 3)
+                self.assertIn("1 exact symlink name", rows.first.inner_text())
+                self.assertIn("1 path below", rows.nth(1).inner_text())
+                self.assertIn("1 symlink prefix", rows.last.inner_text())
+                rows.first.locator("summary").press("Enter")
+                exact = rows.first.get_by_role("button", name="Open link name A")
+                exact.press("Enter")
+                dialog = page.locator("#record[open]")
+                self.assertIn("date_added +8", dialog.inner_text())
+                page.keyboard.press("Escape")
+                dialog.wait_for(state="hidden")
+                self.assertTrue(exact.evaluate("e=>document.activeElement===e"))
+                rows.last.locator("summary").press("Enter")
+                rows.last.locator(".inodeCompare").press("Enter")
+                page.locator("#traceRows summary").filter(has_text="Symlink prefix only").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), CHILD)
+                self.assertIn("0 + 1 prefix", page.inner_text("#traceCoverage"))
+                self.assertIn("No exact APFS entry", rows.last.inner_text())
+                rows.last.locator("summary").press("Enter")
+                rows.last.get_by_role("button", name="Open link prefix A").press("Enter")
+                self.assertIn("date_added +8", dialog.inner_text())
+                page.keyboard.press("Escape")
+                dialog.wait_for(state="hidden")
+                rows.first.locator("summary").press("Enter")
+                self.assertIn("APFS inode mode only", rows.first.inner_text())
+                if width == 320:
+                    for row in rows.all():
+                        cell = row.locator("summary > span:nth-child(4)")
+                        self.assertGreater(cell.bounding_box()["width"], 220)
+                for node in [rows.first, rows.last, *rows.locator("summary").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for token in (b"Symlink prefix only", b"date_added +8", b"CSV byte offset", CHILD.encode()):
+                        self.assertIn(token, data)
+                    self.assertNotIn(b"OMIT_TARGET", data)
+                rows.first.get_by_role("button", name="Open descriptor B").press("Enter")
+                self.assertIn("CSV row 2", dialog.inner_text())
+                self.assertIn("Undated", dialog.inner_text())
+
     def test_mac_descriptor_review(self):
         from tests.test_mac_descriptors import NAME, pair, sample_apfs
 

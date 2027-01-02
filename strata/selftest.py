@@ -419,13 +419,18 @@ def _apfs(root):
     exports = root / "mac-descriptors"
     exports.mkdir()
     (exports / "mac.lsof.csv").write_bytes(
-        b"PID,File Descriptor,File Path\r\n73,0,/LaunchAgents/review.plist\r\n")
+        b"PID,File Descriptor,File Path\r\n73,0,/LaunchAgents/review.plist\r\n"
+        b"74,3,/LaunchAgents/review.plist/config\r\n")
     capture = root / "mac-descriptors.sqlite"
     case.build(exports, capture)
     descriptor, entry = investigation.scan([output, capture], "macos-descriptors", "73")["records"]
     check(descriptor["time"] is None and descriptor["details"]["FD"] == 0
           and entry["details"]["Comparison"] == "Path only" and entry["details"]["Inode"] == "17",
           "macOS descriptor label and APFS path")
+    prefix, child = investigation.scan([link_case, capture], "macos-descriptors", "74")["records"]
+    check(prefix["details"]["Comparison"] == "Symlink prefix only" and child["time"] is None
+          and child["details"]["APFS rows"] == 0 and child["details"]["Symlink prefix rows"] == 1,
+          "macOS descriptor below an APFS symbolic link name")
     row, related = investigation.scan([output], "macos-quarantine", event_id.upper())["records"]
     check(related["time"] is None and related["action"] == where_froms.ACTION
           and related["details"]["Item 1 host"] == "source.example" and "OMIT_QUERY" not in str(related)
