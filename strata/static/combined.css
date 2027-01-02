@@ -477,6 +477,21 @@
 #traceRows .interfaceRow dl.rangeFacts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 20px;padding:12px}
 #traceRows .interfaceRow dl.rangeFacts .captureHash {grid-column:1/-1}
 #traceRows .interfaceRow dl.rangeFacts dd {margin:2px 0 0;font:13px/1.55 var(--mono);user-select:text}
+.spanReview {margin:8px 0;border-block:1px solid var(--line)}
+.spanReview p {margin:4px 0 10px}
+.spanTools,.spanPages,.spanRefs {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.spanTools {justify-content:space-between}
+.spanTools label {display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:300px}
+.spanTools .ftChoice {max-width:172px}
+.spanTools a {color:#214f79;text-decoration:underline;padding:8px 0}
+.spanPages {margin:8px 0}
+.spanPages [role=status] {font-variant-numeric:tabular-nums}
+.spanReview ol {margin:0;padding:0;list-style:none}
+.spanReview li {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,2.5fr);align-items:center;gap:6px 14px;border-top:1px solid var(--line);padding:9px 6px;overflow-wrap:anywhere}
+.spanReview bdi {font:13px/1.6 var(--mono);user-select:text}
+.spanRefs button {color:#214f79;background:#edf4fa;border:1px solid #c1d2e2;padding:6px 10px;min-height:34px}
+.spanRefs button:hover {background:#dcebf7}
+.addressParts li:focus {outline:2px solid #27628f;outline-offset:-2px;background:#edf4fa}
 .addressParts {padding:12px}
 .addressParts h4 {margin:0 0 8px}
 .addressParts div {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
@@ -489,6 +504,9 @@
 .addressParts .rangeCitation .warning {flex-basis:100%;margin:0}
 @container (max-width:790px){
   #traceRows .interfaceRow dl.rangeFacts,.addressParts li {grid-template-columns:minmax(0,1fr)}
+  .spanTools label,.spanTools .ftChoice {max-width:100%}
+  .spanReview li {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .spanReview bdi,.spanRefs {grid-column:1/-1}
   .addressParts {padding:10px 6px}
   .addressParts .rangeCitation {flex-direction:column;gap:2px}
 }

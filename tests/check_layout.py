@@ -3884,6 +3884,72 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(bitmap.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_memory_coverage_spans(self):
+        from strata import sample_tasks
+
+        paths = []
+        for title, runs in (("Alpha", [(1, b"xy"), (3, b"xy")] + [(i, b"x") for i in range(9, 26, 2)]),
+                            ("Beta", [(1, b"abcde")]), ("Gamma", [(1, b"abcdef")])):
+            source = self.case_file.parent / f"OMIT_{title}.raw"
+            source.write_bytes(sample_tasks.lime(runs))
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, fmt="memory", memory_os="linux", title=title)
+            source.rename(source.with_suffix(".moved"))
+            paths.append(path)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 950})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                for index, path in enumerate(paths[1:], 1):
+                    page.fill("#combinedPath", str(path))
+                    page.press("#combinedPath", "Enter")
+                    page.locator("#combinedCases [role=listitem]").nth(index).wait_for()
+                    page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "memory-ranges")
+                page.press('#rangeAxis [value="virtual"]', "ArrowRight")
+                page.fill("#traceValue", "0")
+                page.fill("#traceBytes", "27")
+                page.press("#traceRun", "Enter")
+                box = page.locator(".spanReview")
+                box.locator("summary").press("Enter")
+                spans = box.locator("li")
+                self.assertEqual(spans.count(), 8)
+                self.assertIn("A · intervals 2–3", spans.nth(1).inner_text())
+                self.assertIn("Several maps", spans.nth(2).inner_text())
+                self.assertIn("No map", spans.first.inner_text())
+                self.assertTrue(box.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                select = box.get_by_role("combobox", name="File-backed in")
+                for key in ("Enter", "ArrowDown", "Enter"):
+                    select.press(key)
+                self.assertEqual(spans.count(), 1)
+                self.assertIn("0x1 – 0x4", spans.first.inner_text())
+                with page.expect_download() as download:
+                    box.locator("a").press("Enter")
+                data = download.value.path().read_bytes()
+                self.assertNotIn(b"OMIT_", data)
+                entries = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+                self.assertEqual(len(entries), 23)
+                self.assertEqual(entries[1]["A_last_part"], "3")
+                self.assertEqual(entries[-1]["backed_case_indexes"], "[]")
+                for key in ("Enter", "ArrowDown", "Enter"):
+                    select.press(key)
+                self.assertEqual(spans.first.locator("button").count(), 2)
+                for key in ("Enter", "ArrowDown", "Enter"):
+                    select.press(key)
+                box.get_by_role("button", name="Next").press("Enter")
+                self.assertIn("9–10 of 10", box.inner_text())
+                self.assertTrue(box.get_by_role("button", name="Previous").evaluate("e=>e===document.activeElement"))
+                spans.last.locator("button").press("Enter")
+                self.assertIn("0x19", page.locator(".addressParts li:focus").inner_text())
+                self.assertIn("17–22 of 22", page.locator(".addressParts").first.inner_text())
+                page.fill("#traceBytes", "1")
+                self.assertEqual(box.count(), 0)
+
     def test_memory_range_comparison(self):
         from strata import sample_tasks
 

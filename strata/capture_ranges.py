@@ -64,38 +64,48 @@ def _exclude(source, query):
     return None
 
 
-def _overlap(rows, stopped):
-    """Sweep half-open backing intervals, including adjacent segments of a single map."""
+def _overlap(rows, query, stopped):
+    """Partition at changes of backing cases. Keep adjacent parts of one case together."""
     if len(rows) < 2:
-        return None
+        return None, []
+    start, stop = int(query["start"], 16), int(query["end"], 16) + 1
     edges = defaultdict(list)
+    edges[stop] = []  # Include trailing gaps, even when no map backs any byte.
     unique = {}
     for row in rows:
         index = row["case_index"]
         unique[index] = 0
-        for part in row["parts"]:
+        for number, part in enumerate(row["parts"], 1):
             if part["status"] == "File-backed":
-                edges[int(part["address_start"], 16)].append((index, True))
-                edges[int(part["address_end"], 16)+1].append((index, False))
-    previous = common = 0
-    active = set()
+                edges[int(part["address_start"], 16)].append((index, number))
+                edges[int(part["address_end"], 16) + 1].append((index, 0))
+    spans, active, first = [], {}, {}
+    common = 0
     for address in sorted(edges):
         if stopped():
             raise jobs.Cancelled
-        if len(active) == len(rows):
-            common += address - previous
-        elif len(active) == 1:
-            unique[next(iter(active))] += address - previous
-        # At the same address close the earlier range before opening the next.
-        for index, entering in sorted(edges[address]):
-            if entering:
-                active.add(index)
+        before = active.copy()
+        # Close a part (zero) before opening the next part at the same address.
+        for index, number in sorted(edges[address]):
+            if number:
+                active[index] = number
             else:
-                active.remove(index)
-        previous = address
+                del active[index]
+        if address != stop and before.keys() == active.keys():
+            continue
+        if address > start:
+            count = address - start
+            if len(before) == len(rows):
+                common += count
+            elif len(before) == 1:
+                unique[next(iter(before))] += count
+            backing = [dict(case_index=i, first_part=first[i], last_part=before[i]) for i in sorted(before)]
+            spans.append(dict(address_start=hex(start), address_end=hex(address - 1),
+                              bytes=str(count), backing=backing))
+        start, first = address, active.copy()
     for row in rows:
         row["only_here_bytes"] = str(unique[row["case_index"]])
-    return str(common)
+    return str(common), spans
 
 
 def scan(paths, value, start, end, progress, stopped):
@@ -126,9 +136,9 @@ def scan(paths, value, start, end, progress, stopped):
         row["parts"] = result["parts"]
         case.update(coverage="Included", direct=1)
         included.append(row)
-    common = _overlap(included, stopped)
+    common, spans = _overlap(included, query, stopped)
     return dict(version=__version__, generated=datetime.now(timezone.utc).isoformat(), mode=MODE,
-                value=value, query=query, included=len(included), common_bytes=common, cases=cases,
+                value=value, query=query, included=len(included), common_bytes=common, spans=spans, cases=cases,
                 records=records, limits=LIMITS, start=None, end=None, stages=[], flows=[])
 
 
@@ -154,4 +164,31 @@ def export_csv(report):
             line.extend(row.get(k) for k in references)
             line.extend(part.get(k) for k in extra)
             writer.writerow(timeline._spreadsheet(str(v).lower() if isinstance(v, bool) else v) for v in line)
+    return output.getvalue().encode("utf-8-sig")
+
+
+def export_spans(report):
+    """One row per address span. Part numbers refer to the original case intervals."""
+    if report["mode"] != MODE or not report["spans"]:
+        raise ValueError("Span CSV requires at least two compatible maps in memory-ranges.")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    query = report["query"]
+    fields = ("coverage", "source_id", "sha256", "map_sha256", "first_part", "last_part")
+    columns, sources = [], []
+    for row in report["records"]:
+        i = row["case_index"]
+        columns.extend(f"{chr(65+i)}_{key}" for key in fields)
+        sources.append((report["cases"][i]["coverage"], row["source_id"], row["sha256"], row["map_sha256"]))
+    writer.writerow([*query, "span", "address_start", "address_end", "bytes", "backed_case_indexes",
+                     *columns, "limits"])
+    for number, span in enumerate(report["spans"], 1):
+        refs = {r["case_index"]: r for r in span["backing"]}
+        line = [*query.values(), number, span["address_start"], span["address_end"], span["bytes"],
+                json.dumps(list(refs))]
+        for i, source in enumerate(sources):
+            ref = refs.get(i, {})
+            line.extend((*source, ref.get("first_part"), ref.get("last_part")))
+        line.append(report["limits"])
+        writer.writerow(timeline._spreadsheet(v) for v in line)
     return output.getvalue().encode("utf-8-sig")

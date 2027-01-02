@@ -128,6 +128,71 @@ function rangeInventory(report){
   }).join("");
 }
 
+function spanGroup(span,included){
+  const n=span.backing.length;
+  return !n?"No map":n===included?"Every map":n===1?"One map":"Several maps";
+}
+
+function spanRows(spans,included){
+  return spans.map(s=>{
+    const range=esc(s.address_start)+(s.address_start===s.address_end?"":" – "+esc(s.address_end));
+    const refs=s.backing.map(r=>{
+      const label=String.fromCharCode(65+r.case_index);
+      const parts=r.first_part===r.last_part?"interval "+r.first_part:"intervals "+r.first_part+"–"+r.last_part;
+      return '<button type="button" data-case="'+esc(String(r.case_index))+'" data-part="'+esc(String(r.first_part))+
+        '">'+esc(label+" · "+parts)+'</button>';
+    }).join("");
+    return '<li><bdi>'+range+'</bdi><span>'+esc(s.bytes)+(s.bytes==="1"?" byte":" bytes")+'</span>'+
+      '<strong>'+spanGroup(s,included)+'</strong><span class="spanRefs">'+(refs || "No stored bytes")+'</span></li>';
+  }).join("");
+}
+
+function spanReview(report,job,rows,jumps){
+  if(!report.spans.length) return;
+  const host=$("traceCoverage"), spans=report.spans, total=report.included;
+  const groups=["Every map",...(total>2?["Several maps"]:[]),"One map","No map"];
+  host.insertAdjacentHTML("beforeend",'<details class="inventoryScope spanReview">'+
+    '<summary>Compare by address · '+spans.length+(spans.length===1?" span":" spans")+'</summary>'+
+    '<p>A span ends when the set of file-backed cases changes. Select a reference to open its first interval. File offsets can jump within a span.</p>'+
+    '<div class="spanTools"><label>File-backed in <select><option value="">All spans</option>'+
+    groups.map(g=>'<option>'+g+'</option>').join("")+'</select></label>'+
+    '<a download href="investigation.spans.csv?job='+esc(encodeURIComponent(job))+'">Export all spans (CSV)</a></div>'+
+    '<div class="spanPages"><button type="button">Previous</button><span role="status"></span>'+
+    '<button type="button">Next</button></div><ol></ol></details>');
+  const box=host.querySelector(".spanReview"), list=box.querySelector("ol"), filter=box.querySelector("select");
+  const [prev,next]=box.querySelectorAll(".spanPages button");
+  let matches=spans, start=0;
+  function show(n,control){
+    start=n;
+    const end=Math.min(n+8,matches.length);
+    list.innerHTML=spanRows(matches.slice(n,end),total);
+    box.querySelector('[role="status"]').textContent=matches.length?(n+1)+"–"+end+" of "+matches.length:"No matching spans";
+    prev.hidden=next.hidden=matches.length<=8;
+    prev.disabled=!n;
+    next.disabled=end===matches.length;
+    if(control?.disabled) (control===prev?next:prev).focus();
+  }
+  filter.onchange=()=>{
+    matches=filter.value?spans.filter(s=>spanGroup(s,total)===filter.value):spans;
+    show(0);
+  };
+  prev.onclick=()=>show(start-8,prev);
+  next.onclick=()=>show(start+8,next);
+  list.onclick=event=>{
+    const button=event.target.closest("button");
+    if(!button) return;
+    const index=Number(button.dataset.case), part=Number(button.dataset.part)-1;
+    const row=rows[index];
+    row.open=true;
+    if(jumps[index]) jumps[index](part-part%8);
+    const target=row.querySelectorAll(".addressParts li")[part%8];
+    target.tabIndex=-1;
+    target.focus();
+    target.scrollIntoView({block:"center"});
+  };
+  show(0);
+}
+
 function rangePaging(el,parts){
   const buttons=el.querySelectorAll(".addressParts button");
   if(!buttons.length) return;
@@ -139,10 +204,11 @@ function rangePaging(el,parts){
     el.querySelector('[role="status"]').textContent=(n+1)+"–"+Math.min(n+8,parts.length)+" of "+parts.length;
     prev.disabled=n===0;
     next.disabled=n+8>=parts.length;
-    if(control.disabled) (control===prev?next:prev).focus();
+    if(control?.disabled) (control===prev?next:prev).focus();
   }
   prev.onclick=()=>show(start-8,prev);
   next.onclick=()=>show(start+8,next);
+  return show;
 }
 
 function nodeSearch(row,filter){
@@ -1205,7 +1271,9 @@ function investigationPanel(cases,openRecord){
       result.mode==="memory-ranges"?rangeInventory(result):
       result.mode==="memory-captures"?captureInventory(result):inventories[result.mode]?inventoryTable(slice):slice.map(item).join("");
     if(result.mode==="memory-ranges"){
-      $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>rangePaging(el,result.records[i].parts));
+      const rows=Array.from($("traceRows").querySelectorAll(".interfaceRow"));
+      const jumps=rows.map((el,i)=>rangePaging(el,result.records[i].parts));
+      spanReview(result,job,rows,jumps);
     }
     if(["network","ip","tcp"].includes(result.mode)){
       $("traceRows").querySelectorAll("article").forEach((el,i)=>{
