@@ -121,9 +121,13 @@ function choiceFilter(query) {
         trigger.autocomplete = "off";
         trigger.spellcheck = false;
         trigger.setAttribute("aria-autocomplete", "list");
-        trigger.addEventListener("input", () => {
+        // Browsing a catalog must not invalidate a reviewed timeline or its
+        // exports. Only commit() dispatches form events from the named select.
+        trigger.addEventListener("input", event => {
+          event.stopPropagation();
           if (current === select) populate();
         });
+        trigger.addEventListener("change", event => event.stopPropagation());
       } else trigger.append(document.createElement("span"));
       controls.set(select, trigger);
       sources.set(trigger, select);

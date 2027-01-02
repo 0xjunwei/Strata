@@ -953,6 +953,10 @@ File history, Case timeline and Combined timeline show the full fractional secon
 
 ### Check the case timeline before exporting
 
+In **Case timeline** or **Combined timeline**, open **Activity** and type a few words such as `macos package`, `linux pam` or `ntfs junction`. Use the arrow keys and Enter to choose a category, then **Apply filters** or **Build timeline**. Escape or Tab cancels the menu search and keeps your reviewed results and exports.
+
+The search runs locally over category names, groups and related terms. For example, `Prefetch` finds **Program activity**, which also includes other program records. Use **Artifact** to narrow the source. Only the selected category becomes an activity filter. The words you typed stay out of case searches and exports.
+
 Use **Time & advanced filters** for UTC bounds, dated or undated records, file references, account and host fields, and Windows event IDs. Both bounds include the whole second. Setting either bound excludes undated records. **Apply filters and close** returns to the results.
 
 **Applied filters** shows the conditions behind the displayed rows. Select one condition to remove it and refresh the timeline. Removing the last Zone.Identifier selector also clears its Zone ID. Source and file restrictions have their own controls. **Reset** clears those restrictions too. Editing a field hides the prior results and download links until you apply the new filters. CSV and JSON include matches across all pages. Check the source scope and UTC bounds before sharing either export.

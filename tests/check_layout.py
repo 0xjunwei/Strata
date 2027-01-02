@@ -8670,18 +8670,119 @@ class WorkbenchLayout(unittest.TestCase):
                 page.keyboard.press("Escape")
                 self.assertTrue(row.evaluate("e=>e===document.activeElement"))
 
+    def test_find_activity_in_both_timelines(self):
+        from strata import timeline
+
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 880})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(7000)
+                page.goto(self.url)
+                menu = page.locator("#ftChoiceList")
+                requests = []
+                page.on("request", lambda r: requests.append(r.url))
+                for combined in (False, True):
+                    self.navigate(page, "combined" if combined else "timeline")
+                    form = page.locator("#combinedForm" if combined else "#filters")
+                    select = form.locator("select[name=activity]")
+                    picker = form.get_by_role("combobox", name="Activity", exact=True)
+                    rows = page.locator("#combinedRows [data-result]" if combined else "#results button.event")
+                    export = page.locator("#combinedJson" if combined else "#json")
+                    if combined:
+                        page.fill("#combinedPath", str(self.other))
+                        page.press("#combinedAdd", "Enter")
+                        page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                    else:
+                        rows.first.wait_for()
+                    self.assertEqual(select.input_value(), "")
+                    values = select.locator("option").evaluate_all("os=>os.map(o=>o.value)")
+                    self.assertCountEqual(values, ["", *timeline.ACTIONS])
+                    self.assertEqual(picker.input_value(), "All activity")
+                    picker.press("Enter")
+                    menu.get_by_role("group", name="File systems").wait_for()
+                    self.assertEqual(menu.get_by_role("option").count(), len(values))
+                    page.keyboard.type("macos package")
+                    self.assertEqual(menu.get_by_role("option").all_text_contents(), ["macOS package receipts"])
+                    self.assertEqual(select.input_value(), "")
+                    for term, label in (("linux pam", "Linux PAM sessions"),
+                                        ("Volatility lsmod", "Kernel modules"),
+                                        ("prefetch", "Program activity"),
+                                        ("TCC", "macOS privacy settings")):
+                        picker.fill(term)
+                        self.assertEqual(menu.get_by_role("option").all_text_contents(), [label])
+                    picker.fill("MOTW")
+                    self.assertEqual(menu.locator(".ftActive").inner_text(), "Zone identifiers")
+                    picker.press("Enter")
+                    self.assertEqual(select.input_value(), "zone")
+                    self.assertEqual(picker.input_value(), "Zone identifiers")
+                    if combined:
+                        page.press("#combinedRun", "Enter")
+                        page.wait_for_selector("#combinedControls:not([open])")
+                        self.assertIn("Activity · Zone identifiers", page.inner_text("#combinedSummary"))
+                        page.press("#combinedControls > summary", "Enter")
+                    else:
+                        self.assertTrue(page.is_hidden("#exports"))
+                        page.press("#filters [type=submit]", "Enter")
+                        page.wait_for_selector('#json[href*="activity=zone"]')
+                        self.assertIn("Zone identifiers", page.inner_text("#selectedFilters"))
+                    rows.first.wait_for()
+                    self.assertEqual(rows.count(), 4 if combined else 2)
+                    href = export.get_attribute("href")
+                    self.assertIn("activity=zone", href)
+                    requests.clear()
+                    picker.press("Enter")
+                    picker.fill("precision.txt")
+                    picker.press("Enter")
+                    self.assertEqual(menu.inner_text(), "No matching activities")
+                    self.assertEqual(picker.get_attribute("aria-expanded"), "true")
+                    picker.fill("apfs")
+                    self.assertIn("APFS WhereFroms attributes", menu.inner_text())
+                    self.assertEqual(menu.locator(".ftActive").inner_text(), "APFS directory entries")
+                    for el in (menu, picker, *menu.get_by_role("option").all()):
+                        self.assertTrue(el.evaluate("""e=>{
+                            const r=e.getBoundingClientRect();
+                            return r.left>=0 && r.right<=innerWidth+1 && e.scrollWidth<=e.clientWidth+1;
+                        }"""))
+                    picker.press("ArrowDown")
+                    picker.press("Escape")
+                    self.assertEqual(picker.input_value(), "Zone identifiers")
+                    self.assertTrue(picker.evaluate("e=>e===document.activeElement"))
+                    picker.click()
+                    picker.fill("task scheduler")
+                    picker.press("Tab")
+                    self.assertEqual(picker.input_value(), "Zone identifiers")
+                    self.assertEqual(rows.count(), 4 if combined else 2)
+                    self.assertEqual(export.get_attribute("href"), href)
+                    self.assertEqual(requests, [])
+                    for fmt in ("json", "csv"):
+                        with page.expect_download() as download:
+                            page.press("#combined"+fmt.title() if combined else "#"+fmt, "Enter")
+                        raw = download.value.path().read_bytes()
+                        self.assertNotIn(b"MOTW", raw)
+                        records = (json.loads(raw)["records"] if fmt == "json" else
+                                   list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))))
+                        self.assertEqual(len(records), 4 if combined else 2)
+                        self.assertTrue(all(r["sha256"] and r["locator"] for r in records))
+                    picker.press("Enter")
+                    picker.fill("ntfs junction")
+                    menu.get_by_role("option", name="NTFS reparse points").click()
+                    self.assertEqual(select.input_value(), "ntfs-links")
+                    self.assertEqual(rows.count(), 0)
+                    self.assertTrue(export.is_hidden())
+
     def test_dropdown_distinguishes_repeated_prefix_from_cycling(self):
         with closing(self.browser.new_page(viewport={"width": 390, "height": 760})) as page:
             page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
             page.set_default_timeout(4000)
             page.goto(self.url)
             self.navigate(page, "timeline")
-            select = page.locator("#filters [name=activity]")
+            select = page.locator("#kind")
             select.evaluate("""e=>{
                 const label=e.options[1].text;
                 e.options[2].text=label[0]+label;
             }""")
-            control = page.locator("#filters [name=activity] + .ftChoice")
+            control = page.locator("#kind + .ftChoice")
             control.evaluate('e=>e.scrollIntoView({block:"center"})')
             control.press("Enter")
             page.keyboard.type(select.evaluate("e=>e.options[2].text.slice(0,4)"))
@@ -8715,7 +8816,7 @@ class WorkbenchLayout(unittest.TestCase):
                 return row.top>=box.top && row.bottom<=box.bottom && box.bottom<=innerHeight;
             }"""))
             page.keyboard.press("Enter")
-            self.assertEqual(control.text_content(), option)
+            self.assertEqual(control.input_value(), option)
             self.assertTrue(control.evaluate("e=>e===document.activeElement"))
 
     def test_zoomed_dialogs_keep_close_button_reachable(self):

@@ -30,6 +30,14 @@ select.ftChoiceSource,.ftChoice[hidden],.ftChoiceMenu[hidden]{display:none!impor
   box-shadow:0 10px 28px #182b3921,0 2px 6px #182b3912;
   white-space:normal;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#bfd0d0 transparent
 }
+.activityPicker{position:relative}
+.activityPicker:has(input.ftChoice:read-only:not([hidden]))::after{
+  content:"";position:absolute;right:13px;bottom:16px;pointer-events:none;
+  width:6px;height:6px;border:solid #51636f;border-width:0 1.6px 1.6px 0;transform:rotate(45deg)
+}
+:is(#filters,#combinedView) .activityPicker input.ftChoice:read-only{padding-right:29px;text-overflow:ellipsis}
+.activityPicker input.ftChoice:read-write{cursor:text;user-select:text;-webkit-user-select:text}
+:is(#filters,#combinedView) .activityPicker input.ftChoice:focus-visible{outline:2px solid #326a9e;outline-offset:1px}
 .ftChoiceEmpty{padding:10px;color:#526672}
 .ftChoiceGroup{
   font-size:11px;line-height:1.35;letter-spacing:.04em;font-weight:600;

@@ -159,51 +159,76 @@
     <form id="filters" autocomplete="off">
       <label class="timelineSearch">File, account, site or page title<input type="search" id="match" name="q" spellcheck="false" placeholder="Search these records…"></label>
       <label>Artifact<select name="kind" id="kind"><option value="">All sources</option></select></label>
-      <label>Activity<select name="activity">
+      <label class="activityPicker">Activity<select name="activity" data-search="Find activity" data-empty="No matching activities" aria-describedby="activityHelp">
         <option value="">All activity</option>
-        <option value="create">Created</option><option value="modify">Data changed</option>
-        <option value="rename">Renamed or moved</option><option value="bin">Sent to Recycle Bin</option>
-        <option value="bin-unresolved">Recycle Bin · unresolved path</option>
-        <option value="delete">Deleted</option><option value="references">References</option>
-        <option value="download">Browser downloads</option>
-        <option value="visit">Browser visits</option>
-        <option value="privacy">macOS privacy settings</option>
-        <option value="network-interfaces">macOS network interfaces</option>
-        <option value="launchd-schedules">macOS launchd schedules</option>
-        <option value="macos-crashes">macOS crash reports</option>
-        <option value="macos-unified">macOS Unified Log</option>
-        <option value="package-receipts">macOS package receipts</option>
-        <option value="os-version">OS versions</option>
-        <option value="timezone-setting">Timezone declarations</option>
-        <option value="configured-name">Configured computer names</option>
-        <option value="systemd-timers">Linux systemd timers</option>
-        <option value="linux-coredumps">Linux core dump reports</option>
-        <option value="windows-processes">Memory processes (Windows)</option>
-        <option value="kernel-modules">Kernel modules</option>
-        <option value="linux-pam">Linux PAM sessions</option>
-        <option value="linux-login-conflicts">Linux login IP discrepancies</option>
-        <option value="hosts-file">Hosts file mappings</option>
-        <option value="disk-links">Symbolic links (APFS and ext4)</option>
-        <option value="ext4-links">ext4 symbolic links (Linux)</option>
-        <option value="apfs-entry">APFS directory entries</option>
-        <option value="apfs-quarantine">APFS quarantine attributes</option>
-        <option value="apfs-wherefroms">APFS WhereFroms attributes</option>
-        <option value="zone">Zone identifiers</option>
-        <option value="transcript">PowerShell transcript markers</option>
-        <option value="firewall">Firewall records</option>
-        <option value="transfer">Cloud transfers</option><option value="uploaded">Completed uploads</option>
-        <option value="shortcut">Shortcuts &amp; Jump Lists</option>
-        <option value="launch">Program activity</option>
-        <option value="network">Network activity</option>
-        <option value="network-profiles">Windows network profiles</option>
-        <option value="profile-events">Profile connection events</option>
-        <option value="dhcp">Windows DHCP settings</option>
-        <option value="wer">Windows error reports</option>
-        <option value="snapshot">MFT snapshots</option>
-        <option value="ntfs-links">NTFS reparse points</option>
-        <option value="tasks">Scheduled tasks</option>
-        <option value="registry">Registry configuration</option>
+        <optgroup label="Files and references">
+          <option value="create" data-keywords="USN journal">Created</option>
+          <option value="modify" data-keywords="USN journal overwritten extended truncated">Data changed</option>
+          <option value="rename" data-keywords="USN journal old new name">Renamed or moved</option>
+          <option value="bin" data-keywords="Windows $I deletion">Sent to Recycle Bin</option>
+          <option value="bin-unresolved" data-keywords="Windows $I deletion damaged">Recycle Bin · unresolved path</option>
+          <option value="delete" data-keywords="USN journal deletion">Deleted</option>
+          <option value="references" data-keywords="LNK Jump Lists DestList RecentDocs">References</option>
+          <option value="shortcut" data-keywords="Windows LNK DestList">Shortcuts &amp; Jump Lists</option>
+          <option value="zone" data-keywords="Windows Zone.Identifier MOTW mark of the web">Zone identifiers</option>
+        </optgroup>
+        <optgroup label="Browsers and transfers">
+          <option value="download" data-keywords="Safari Chromium">Browser downloads</option>
+          <option value="visit" data-keywords="Safari Firefox Chromium history">Browser visits</option>
+          <option value="transfer" data-keywords="upload download">Cloud transfers</option>
+          <option value="uploaded" data-keywords="Cloud transfers">Completed uploads</option>
+        </optgroup>
+        <optgroup label="macOS">
+          <option value="privacy" data-keywords="TCC permissions">macOS privacy settings</option>
+          <option value="network-interfaces" data-keywords="NetworkInterfaces.plist MAC address">macOS network interfaces</option>
+          <option value="launchd-schedules" data-keywords="LaunchAgents LaunchDaemons timers">macOS launchd schedules</option>
+          <option value="macos-crashes" data-keywords="IPS diagnostic reports">macOS crash reports</option>
+          <option value="macos-unified" data-keywords="NDJSON">macOS Unified Log</option>
+          <option value="package-receipts" data-keywords="plist install date">macOS package receipts</option>
+        </optgroup>
+        <optgroup label="System settings">
+          <option value="os-version" data-keywords="Linux os-release macOS SystemVersion.plist Windows build">OS versions</option>
+          <option value="timezone-setting" data-keywords="time zone Linux Windows">Timezone declarations</option>
+          <option value="configured-name" data-keywords="hostname Linux Windows macOS">Configured computer names</option>
+        </optgroup>
+        <optgroup label="Linux">
+          <option value="systemd-timers" data-keywords="schedules">Linux systemd timers</option>
+          <option value="linux-coredumps" data-keywords="systemd coredump journal">Linux core dump reports</option>
+          <option value="linux-pam" data-keywords="authentication">Linux PAM sessions</option>
+          <option value="linux-login-conflicts" data-keywords="wtmp btmp login accounting">Linux login IP discrepancies</option>
+        </optgroup>
+        <optgroup label="Memory">
+          <option value="windows-processes" data-keywords="process list PID Volatility">Memory processes (Windows)</option>
+          <option value="kernel-modules" data-keywords="Windows drivers Linux macOS lsmod modscan Volatility">Kernel modules</option>
+        </optgroup>
+        <optgroup label="File systems">
+          <option value="disk-links" data-keywords="symlink symbolic Linux macOS">Symbolic links (APFS and ext4)</option>
+          <option value="ext4-links" data-keywords="symlink">ext4 symbolic links (Linux)</option>
+          <option value="apfs-entry" data-keywords="macOS date added">APFS directory entries</option>
+          <option value="apfs-quarantine" data-keywords="macOS xattr">APFS quarantine attributes</option>
+          <option value="apfs-wherefroms" data-keywords="macOS xattr">APFS WhereFroms attributes</option>
+          <option value="snapshot" data-keywords="NTFS Windows file record">MFT snapshots</option>
+          <option value="ntfs-links" data-keywords="MFT junction Windows symlink">NTFS reparse points</option>
+        </optgroup>
+        <optgroup label="Programs and tasks">
+          <option value="transcript" data-keywords="Windows command time">PowerShell transcript markers</option>
+          <option value="launch" data-keywords="Windows Prefetch PCA UserAssist BAM DAM process creation">Program activity</option>
+          <option value="tasks" data-keywords="Windows Task Scheduler TaskCache">Scheduled tasks</option>
+        </optgroup>
+        <optgroup label="Network">
+          <option value="hosts-file" data-keywords="Linux Windows macOS name resolution">Hosts file mappings</option>
+          <option value="firewall" data-keywords="Windows allow drop">Firewall records</option>
+          <option value="network" data-keywords="SRUM Sysmon">Network activity</option>
+          <option value="network-profiles" data-keywords="Windows NetworkList">Windows network profiles</option>
+          <option value="profile-events" data-keywords="Windows NetworkProfile">Profile connection events</option>
+          <option value="dhcp" data-keywords="Windows lease">Windows DHCP settings</option>
+        </optgroup>
+        <optgroup label="Windows reports and settings">
+          <option value="wer" data-keywords="WER crash">Windows error reports</option>
+          <option value="registry" data-keywords="Run RunOnce services profile mapping hive">Registry configuration</option>
+        </optgroup>
       </select></label>
+      <span id="activityHelp" hidden>Type to filter activities. Use arrow keys to move, Enter to select or Escape to cancel.</span>
       <div class="apply"><button type="submit">Apply filters</button><button id="resetFilters" type="button">Reset</button></div>
       <div id="zoneFilter" hidden>
         <label>Zone ID<select id="zoneId" name="zone_id" disabled>
