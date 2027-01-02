@@ -300,13 +300,15 @@ def _unix_folders(root):
 
 
 def _gpt(root):
-    from . import sample_ext4, sample_gpt
+    from . import disk_compare, sample_ext4, sample_gpt
     from .images import open_image
     path = root / "gpt.raw"
     data = sample_gpt.disk(sample_ext4.image(), 4096)
     path.write_bytes(data)
     with open_image(path) as disk:
         check(disk.gpt["status"] == "Checks passed" and disk.select(1).offset == 24576, "GPT checks")
+    clean = root / "gpt-clean.sqlite"
+    case.build(path, clean, hash_disk_range=True)
     data[-4096-1] ^= 1
     path.write_bytes(data)
     with open_image(path) as disk:
@@ -319,6 +321,13 @@ def _gpt(root):
         check(primary["status"] == "Matched" and disk.gpt["status"] == "Review required"
               and issue["reason"] == "Overlapping ranges" and issue["example"][1]["offset"] == "8448"
               and disk.select(1).offset == 24576, "GPT overlap with matching checksums")
+    overlap = root / "gpt-overlap.sqlite"
+    case.build(path, overlap, hash_disk_range=True)
+    result = disk_compare.compare([clean, overlap])
+    pair, = result["comparisons"]
+    check(pair["range_hash"] == "Matched" and pair["left_gpt"] == "Checks passed"
+          and pair["right_gpt"] == "Review required" and b"Overlapping ranges" in disk_compare.export(result, "csv"),
+          "Matching selected ranges retain GPT partition warnings")
 
 
 def _ext4(root):

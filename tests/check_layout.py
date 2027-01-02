@@ -1229,6 +1229,62 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(digest.encode(), data)
                     self.assertNotIn(b"OMIT_", data)
 
+    def test_compare_gpt_warnings(self):
+        from strata import sample_ext4, sample_gpt
+
+        paths = []
+        for label in ("clean", "overlap", "checksum"):
+            source = self.case_file.parent / f"OMIT_{label}.raw"
+            data = sample_gpt.disk(sample_ext4.image(), overlap=label == "overlap")
+            if label == "checksum":
+                data[1024+56] ^= 1
+            source.write_bytes(data)
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, title="OMIT_"+label, hash_disk_range=True)
+            source.rename(source.with_suffix(".moved"))
+            paths.append(path)
+        url = self.base+self.app.register(paths[0])
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 950})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                for peer in paths[1:]:
+                    page.fill("#combinedPath", str(peer))
+                    page.press("#combinedAdd", "Enter")
+                    page.wait_for_selector("#combinedRun:enabled")
+                page.press("#diskComparison>summary:visible", "Enter")
+                page.press("#diskCompare", "Enter")
+                panel = page.locator("#diskPairs")
+                rows = panel.locator("article")
+                rows.nth(2).wait_for()
+                self.assertIn("Review GPT checks in B, C", page.inner_text("#diskCompareStatus"))
+                self.assertEqual(rows.filter(has_text="Range hash · Matched").count(), 3)
+                self.assertIn("Case A · Checks passed", rows.first.inner_text())
+                self.assertEqual(rows.last.locator("button").count(), 2)
+                rows.first.get_by_role("button", name="Case B · Review required").press("Enter")
+                b = panel.locator("details").nth(1)
+                self.assertTrue(b.locator("summary").evaluate("e=>e===document.activeElement"))
+                self.assertIn("Overlapping ranges · 2 slots affected", b.inner_text())
+                rows.last.get_by_role("button", name="Case C · Review required").press("Enter")
+                c = panel.locator("details").last
+                self.assertIn("Primary entry array at byte 1024 · CRC-32 mismatch", c.inner_text())
+                for el in [panel, b, c, *rows.all()]:
+                    self.assertTrue(el.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                self.assertNotIn("OMIT_", panel.inner_text())
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#diskCompare"+fmt, "Enter")
+                    raw = saved.value.path().read_bytes()
+                    for token in (b"Overlapping ranges", b"CRC-32 mismatch", b"right_gpt", b"Review required"):
+                        self.assertIn(token, raw)
+                    self.assertNotIn(b"OMIT_", raw)
+                page.locator("#combinedCases button").last.press("Enter")
+                self.assertEqual(rows.count(), 0)
+                self.assertIsNone(page.get_attribute("#diskCompareCSV", "href"))
+
     def test_compare_apfs_selections(self):
         from strata import sample_apfs
 

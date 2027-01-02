@@ -14,7 +14,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 import zipfile
 
-from strata import case, combined, disk_compare, manager, sample_apfs, sample_ext4, web
+from strata import case, combined, disk_compare, gpt, manager, sample_apfs, sample_ext4, sample_gpt, web
 from tests.test_images import mbr, ntfs
 from tests.test_vmdk import descriptor
 
@@ -37,6 +37,84 @@ class DiskComparison(unittest.TestCase):
                 db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(data),))
             db.commit()
         return path
+
+    def test_matching_range_keeps_gpt_warnings_and_case_letters(self):
+        for fs, data in (("ntfs", ntfs()), ("ext4", sample_ext4.image()), ("apfs", sample_apfs.image())):
+            with self.subTest(fs=fs):
+                paths = []
+                for label in ("clean", "checksum", "overlap"):
+                    raw = sample_gpt.disk(data, overlap=label == "overlap")
+                    if label == "checksum":
+                        raw[1024+56:1024+68] = b"OMIT_CONTENT"
+                    src = self.root/f"OMIT_{fs}_{label}.raw"
+                    src.write_bytes(raw)
+                    dest = src.with_suffix(".sqlite")
+                    case.build(src, dest, hash_disk_range=True, title="OMIT_TITLE")
+                    self.assertEqual(src.read_bytes(), raw)
+                    src.rename(src.with_suffix(".moved"))
+                    paths.append(dest)
+                before = [p.read_bytes() for p in paths]
+                result = disk_compare.compare(paths)
+                self.assertEqual([e["gpt_status"] for e in result["cases"]],
+                                 ["Checks passed", "Review required", "Review required"])
+                self.assertEqual(result["cases"][1]["gpt_notes"],
+                                 ["Primary entry array at byte 1024 · CRC-32 mismatch", "Entry arrays differ"])
+                self.assertIn("Overlapping ranges · 2 slots affected", result["cases"][2]["gpt_notes"][0])
+                for pair in result["comparisons"]:
+                    self.assertEqual((pair["disk"], pair["range_hash"]), ("Different", "Matched"))
+                    self.assertEqual(pair["selection"], "Matching volume metadata")
+                    self.assertEqual(pair["right_gpt"], "Review required")
+                for fmt in ("json", "csv"):
+                    exported = disk_compare.export(result, fmt)
+                    for marker in (b"OMIT_", str(self.root).encode(), sample_ext4.UUID_TEXT.encode(),
+                                   sample_apfs.UUID_TEXT.encode()):
+                        self.assertNotIn(marker, exported)
+                    self.assertIn(b"Overlapping ranges", exported)
+                    self.assertIn(b"CRC-32 mismatch", exported)
+                rows = list(csv.DictReader(io.StringIO(exported.decode("utf-8-sig"))))
+                self.assertEqual((rows[0]["left_gpt"], rows[0]["right_gpt"]), ("Checks passed", "Review required"))
+                self.assertEqual(rows[0]["range_hash"], "Matched")
+                b, = [row for row in rows if row["row"] == "Case" and row["case"] == "B"]
+                self.assertEqual(b["gpt_notes"], " | ".join(result["cases"][1]["gpt_notes"]))
+                self.assertEqual(before, [p.read_bytes() for p in paths])
+
+    def test_gpt_summary_keeps_missing_and_untrusted_checks_separate_from_hashes(self):
+        from copy import deepcopy
+
+        raw = sample_gpt.disk(sample_ext4.image(), 4096)
+        saved = gpt.inspect(io.BytesIO(raw), len(raw), 4096, lambda: None)
+        old = deepcopy(saved)
+        for n in (1, 3):
+            del old["checks"][n]["layout"]
+        delayed = gpt.inspect(io.BytesIO(raw), len(raw), 4096, lambda: None, defer_backup=True)
+        for report in (old, saved, delayed):
+            report["limits"] = "OMIT_LIMITS"
+            report["checks"][0]["path"] = "OMIT_PATH"
+        paths = [self.manifest("plain", [part("a")], disk_size=len(raw))]
+        paths.extend(self.manifest(str(i), [part("a")], disk_size=len(raw), gpt=report)
+                     for i, report in enumerate((old, saved, delayed)))
+        result = disk_compare.compare(paths)
+        self.assertEqual([e["gpt_status"] for e in result["cases"]],
+                         ["Not recorded", "Partition checks unavailable", "Checks passed", "Backup deferred"])
+        self.assertNotIn("OMIT_", json.dumps(result))
+        for change in ({"status": "=OMIT_STATUS"}, {"checks": [None]*4}, {"disk_bytes": 0},
+                       {"geometry": [True, 1]}, {"entry_arrays": "Different"}, {"shared_fields": []}):
+            self.assertEqual(gpt.saved_summary({"disk_size": len(raw), "gpt": saved | change})[0],
+                             "Invalid GPT metadata")
+        for index, change in enumerate(({"stored": "OMIT_CRC"}, {"offset": "0"}, {"status": "Mismatch"},
+                                        {"sha256": "f"*64}, {"layout": None}, {"copy": "=OMIT_COPY"},
+                                        {"layout": saved["checks"][1]["layout"] | {"issues": [None]*6}},
+                                        {"layout": saved["checks"][1]["layout"] |
+                                         {"issues": [{"reason": "OMIT_REASON", "affected": 1}]}})):
+            bad = deepcopy(saved)
+            bad["checks"][1].update(change)
+            invalid = self.manifest("bad"+str(index), [part("a")], disk_size=len(raw), gpt=bad)
+            comparison = disk_compare.compare([paths[2], invalid])
+            pair, = comparison["comparisons"]
+            self.assertEqual(pair["right_gpt"], "Invalid GPT metadata")
+            self.assertEqual(pair["physical"], "All inputs match in order")
+            for fmt in ("json", "csv"):
+                self.assertNotIn(b"OMIT_", disk_compare.export(comparison, fmt))
 
     def test_raw_and_zipped_disk_different_volumes_and_filtered_rows(self):
         raw = mbr(ntfs(), ntfs(99))

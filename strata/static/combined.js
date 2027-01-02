@@ -137,6 +137,24 @@
     for(const id of ["diskCompareCSV","diskCompareJSON"]) $(id).removeAttribute("href");
     diskRun.disabled=false;
   }
+  const gptWarning=status=>!["Checks passed","Not recorded","Unavailable"].includes(status);
+  function gptPair(pair){
+    const sides=[[pair.left,pair.left_gpt],[pair.right,pair.right_gpt]];
+    if(!sides.some(([,s])=>gptWarning(s))) return "";
+    return '<div class="diskGPT"><strong>GPT checks</strong>'+sides.map(([letter,status])=>{
+      const text="Case "+esc(letter)+" · "+esc(status);
+      return gptWarning(status)?'<button type="button" data-gpt="'+esc(letter)+'">'+text+'</button>':text;
+    }).join("")+'</div>';
+  }
+  $("diskPairs").onclick=event=>{
+    const letter=event.target.closest("[data-gpt]")?.dataset.gpt;
+    if(!letter) return;
+    const details=$("diskPairs").querySelectorAll("details")[letter.charCodeAt(0)-65];
+    details.open=true;
+    const title=details.querySelector("summary");
+    title.focus();
+    title.scrollIntoView({block:"center"});
+  };
   function diskInventory(entry){
     const v=entry.volume;
     const slot=v?.apfs_slot!=null?" · APFS slot "+esc(v.apfs_slot):"";
@@ -149,9 +167,13 @@
       '<p>Range hash · '+esc(entry.range_status)+'</p>';
     const inputs=entry.inputs.map(p=>digest(p,"Input "+p.input_number+
       (p.peer_cases.length?" · Also in "+p.peer_cases.join(", "):""))).join("");
+    const notes=entry.gpt_notes.length?'<ul class="diskGPTNotes">'+
+      entry.gpt_notes.map(note=>'<li>'+esc(note)+'</li>').join("")+'</ul>':"";
+    const flag=gptWarning(entry.gpt_status)?" · GPT · "+esc(entry.gpt_status):"";
     return '<details><summary>Case '+esc(entry.case)+' · '+esc(entry.format || entry.status)+
       (inputs?' · '+num(entry.inputs.length)+(entry.inputs.length===1?' input':' inputs'):'')+
-      '</summary><p>'+volume+'</p><p>'+esc(entry.status)+'</p>'+range+disk+inputs+'</details>';
+      flag+'</summary>'+notes+'<p>'+volume+'</p><p>'+esc(entry.status)+
+      (flag?"":" · GPT · "+esc(entry.gpt_status))+'</p>'+range+disk+inputs+'</details>';
   }
   diskRun.onclick=async()=>{
     if(picking || cases.length<2) return;
@@ -165,14 +187,16 @@
       const data=await response.json();
       if(request!==diskRevision) return;
       if(!response.ok) throw new Error(data.error || "Comparison unavailable.");
+      const flagged=data.cases.filter(c=>gptWarning(c.gpt_status)).map(c=>c.case);
       diskStatus.textContent=data.cases.length+" cases · "+data.comparisons.length+
-        (data.comparisons.length===1?" pair":" pairs")+" · Exports use case letters and omit paths.";
+        (data.comparisons.length===1?" pair":" pairs")+(flagged.length?" · Review GPT checks in "+flagged.join(", "):"")+
+        " · Exports use case letters and omit paths.";
       $("diskPairs").innerHTML=data.comparisons.map(p=>
         '<article><strong>'+esc(p.left)+' and '+esc(p.right)+'</strong>'+
         '<div>Disk hash · '+esc(p.disk)+'<span>Physical inputs · '+esc(p.physical)+
         (!p.shared_inputs?"":" ("+num(p.shared_inputs)+" shared)")+'</span></div>'+
         '<div>Range hash · '+esc(p.range_hash)+'<span>'+esc(p.range_basis)+'</span></div>'+
-        '<div>Volume · <strong>'+esc(p.selection)+'</strong><span>'+esc(p.selection_basis)+'</span></div></article>'
+        '<div>Volume · <strong>'+esc(p.selection)+'</strong><span>'+esc(p.selection_basis)+'</span></div>'+gptPair(p)+'</article>'
       ).join("")+'<p>'+esc(data.limits)+'</p>'+data.cases.map(diskInventory).join("");
       query.set("reviewed",data.fingerprint);
       for(const fmt of ["csv","json"]) $("diskCompare"+fmt.toUpperCase()).href="disk-comparison."+fmt+"?"+query;
