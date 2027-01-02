@@ -171,6 +171,14 @@ function sequenceSearch(d,filter){
   return filter.includes(":")?d["Sequence ID"]:d["Sequence ID"]+":"+d["Sequence number"];
 }
 
+function handleCitations(d){
+  const refs=[];
+  for(const [field,label] of [["Exact reparse example","name"],["Reparse prefix example","prefix"]]){
+    if(/^[A-H] · R[1-9][0-9]*$/.test(d[field])) refs.push([label,d[field]]);
+  }
+  return refs;
+}
+
 function handleSearch(row,filter){
   const d=row.details;
   if(filter.startsWith("\\")) return d.PID==null?null:String(d.PID);
@@ -562,7 +570,7 @@ function investigationPanel(cases,openRecord){
         (c.skipped_clocks || c.unverified_listings?'<p class="warning">Excluded from inventory · '+
           tally(c.skipped_clocks,"unverified clock")+' · '+tally(c.unverified_listings,"unverified listing")+'</p>':''):
         '<p>'+num(c.direct)+countLabel+
-        (c.related?' · '+num(c.related)+' by file reference':'')+' · '+num(c.undated)+' undated</p>')+
+        (c.related?' · '+num(c.related)+(c.reparse_prefixes!=null?' by directory prefix':' by file reference'):'')+' · '+num(c.undated)+' undated</p>')+
       (c.no_pid?'<p>'+tally(c.no_pid,"IPS report")+' without an indexed PID</p>':"")+
       (c.ips_rows!=null?'<p>'+tally(c.ips_rows,"IPS report")+' · '+tally(c.task_rows,"pslist row")+
         ' · '+tally(c.unresolved_starts,"unresolved start")+'</p>':"")+
@@ -588,6 +596,8 @@ function investigationPanel(cases,openRecord){
       (c.entries!=null?'<p>'+tally(c.entries,"APFS name")+' · '+tally(c.events,"event")+
         (c.unresolved?' · '+num(c.unresolved)+' outside comparison':"")+'</p>':"")+
       (c.file_handles!=null?'<p>'+tally(c.file_handles,"File handle")+' · '+tally(c.mft_names,"allocated MFT path")+'</p>':"")+
+      (c.reparse_names || c.reparse_prefixes?'<p>'+tally(c.reparse_names,"exact reparse name")+' · '+
+        tally(c.reparse_prefixes,"reparse directory prefix","reparse directory prefixes")+'</p>':"")+
       (c.missing_mft_paths?'<p class="warning">No MFT path index. Reimport into a new case to compare.</p>':"")+
       (c.outside_paths?'<p class="warning">'+tally(c.outside_paths,"handle")+' outside path comparison</p>':"")+
       (c.disk_names!=null?'<p>'+tally(c.disk_names,c.excluded_labels!=null?"APFS name":"ext4 name")+' · '+tally(c.descriptors,"descriptor")+'</p>':"")+
@@ -737,7 +747,13 @@ function investigationPanel(cases,openRecord){
         notes[1]=d.Process || "Snapshot";
         notes[2]=r.kind==="MFT"?"Parent "+d["Parent reference"]:
           d["Prefix removed"]==="None"?"No prefix":d["Prefix removed"] || d.Exclusion;
-        if(d["MFT rows"]!=null) notes[3]=tally(d["File handle rows"],"handle")+" · "+tally(d["MFT rows"],"MFT row");
+        if(d["Reparse status"]) notes[1]=d["Reparse status"]==="Stored"?d["Reparse tag"]:d["Reparse status"];
+        const counts=[];
+        if(d["Exact reparse rows"]) counts.push(tally(d["Exact reparse rows"],"exact reparse name"));
+        if(d["Reparse prefix rows"]) counts.push(tally(d["Reparse prefix rows"],"reparse prefix","reparse prefixes"));
+        if(d["Distinct handle paths below prefix"]) counts.push(tally(d["Distinct handle paths below prefix"],"handle path below","handle paths below"));
+        if(counts.length) notes[3]=counts.join(" · ");
+        else if(d["MFT rows"]!=null) notes[3]=tally(d["File handle rows"],"handle")+" · "+tally(d["MFT rows"],"MFT row");
       }
       const descriptors=result.mode==="macos-descriptors";
       if(descriptors){
@@ -874,6 +890,7 @@ function investigationPanel(cases,openRecord){
         (d["Operation warning"] || d["Audit result"]==="failed"?" byteWarning":""):
         guids?(r.time?"":" needsReview")+
         (d["Ticket status"] && d["Ticket status"]!=="Zero status"?" ticketWarning":""):
+        handles && (d["Reparse status"] || d["Exact reparse rows"] || d["Reparse prefix rows"])?" byteWarning":
         (handles || descriptors) && d.Comparison!=="Path only"?" byteWarning":
         nodes && (d["Same ID with conflicting type (rows)"] || d.Comparison!=="ID and path agree")?" byteWarning":
         inodes && (d["Devices for inode in selected export rows"]>1 ||
@@ -910,11 +927,13 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(symbolic || clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(handles || symbolic || clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
       const eventClocks=processes && d.PID>0?
         '<button type="button" class="clockCompare">Compare event clocks for PID '+esc(d.PID)+'</button>':"";
+      const citations=handles?handleCitations(d).map(([label,ref])=>
+        '<button type="button" class="reparseSource" data-ref="'+esc(ref)+'">Open '+label+' '+esc(ref)+'</button>').join(""):"";
       const compare=symbolic && d["Target SHA-256"] && result.value.toLowerCase()!==d["Target SHA-256"]?
         '<button type="button" class="hashCompare">Filter by target SHA-256</button>':
         crash && Number.isInteger(d.PID)?
@@ -956,7 +975,7 @@ function investigationPanel(cases,openRecord){
         '<button type="button" class="bootCompare">Compare this boot ID</button>':"";
       return '<details class="reviewSource interfaceRow"><summary class="'+style+review+'">'+
         '<span>'+letter(r.case_index)+((stopCode || starts) && !r.id?' S'+r.source_id:' R'+r.id)+'</span>'+cells+warning+
-        '</summary>'+open+compare+eventClocks+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
+        '</summary>'+open+citations+compare+eventClocks+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
     }).join("");
   }
   function item(r){
@@ -1083,6 +1102,12 @@ function investigationPanel(cases,openRecord){
     if(["ntfs-links","disk-links","ext4-links","macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
+      if(result.mode==="windows-handles") el.querySelectorAll(".reparseSource").forEach(button=>{
+        const peer=result.records.find(r=>r.kind==="MFT" && r.details["Reparse status"] &&
+          String.fromCharCode(65+r.case_index)+" · R"+r.id===button.dataset.ref);
+        if(peer) button.onclick=()=>openRecord(peer,button,status);
+        else button.disabled=true;
+      });
       const compareClocks=el.querySelector(".clockCompare");
       if(compareClocks) compareClocks.onclick=()=>{
         mode.value="windows-process-clocks";
@@ -1236,7 +1261,7 @@ function investigationPanel(cases,openRecord){
         const warnings=hostWarning || result.cases.some(c=>c.warnings || c.ambiguous || c.sequence_conflicts || c.guid_legacy || c.excluded_labels || c.missing_mft_paths || c.outside_paths || c.legacy_names || c.unresolved_starts || c.unresolved_clocks || c.incomplete_exports ||
           c.process_pair && c.process_pair!=="Paired exports" || c.module_pair && c.module_pair!=="Paired exports");
         const scope=result.cases.map((c,i)=>'<span class="interfaceCase">'+letter(i)+literal(c.title)+
-          ' · '+num(c.direct)+'</span>').join(" ");
+          ' · '+num(c.direct)+(c.reparse_prefixes && c.related?' + '+tally(c.related,"prefix","prefixes"):"")+'</span>').join(" ");
         $("traceCoverage").innerHTML='<details class="inventoryScope"'+(warnings || !count?' open':'')+'>'+
           '<summary><span>Matches by case '+scope+(warnings?" · Check warnings":"")+'</span></summary>'+
           hostWarning+'<div class="caseScope">'+casesHTML+'</div></details>';

@@ -1,17 +1,20 @@
 """Compare Windows File handle labels with allocated NTFS snapshot paths offline."""
+from bisect import bisect_left
 from collections import defaultdict
 from contextlib import closing
 import json
 import re
 import sqlite3
 
-from . import case, download_review, inode_owners, instants, jobs, memory, paths
+from . import case, download_review, inode_owners, instants, jobs, memory, ntfs_links, paths
 from .manager import readonly
 
 MODE = "windows-handles"
 CONTEXT = ("Exact volume-relative spelling only. Check the recorded prefix, host, volume and acquisition "
            "independently. Drive and device names can change. A shared path cannot establish file identity, "
-           "a read or a write. Snapshots are undated. PIDs can recur. Counts include copies.")
+           "a read or a write. Snapshots are undated. PIDs can recur. Counts include copies. "
+           "Reparse directory prefixes are separate spelling leads across selected cases. No target was followed. "
+           "Older imports may lack reparse details.")
 _PREFIX = re.compile(r"(?:\\Device\\HarddiskVolume[0-9]{1,10}|(?:\\\?\?\\)?[A-Za-z]:)(?=\\)", re.I | re.ASCII)
 _RESERVED = {"device", "globalroot", "global??", "dosdevices", "systemroot", "registry", "knowndlls",
              "basenamedobjects", "sessions", "pipe", "mailslot"}
@@ -134,6 +137,19 @@ def _snapshot(row, data, shadow):
     fields = {"Volume-relative path": path, "NTFS reference": ref, "Parent reference": parent,
               "Entry type": "Directory" if data["Directory"] else "File", "In use": data["In use"],
               "Path basis": "MFT snapshot parent chain", "MFT source ID": str(row[13])}
+    if any(k in data for k in ("Reparse status", "Reparse tag", "Target bytes (hex)", "Reparse SHA-256")):
+        if not ntfs_links.verified(row, data):
+            return
+        if "FILE bytes" in data and pos + data["FILE bytes"] > row[14]:
+            return
+        # Cite the snapshot. Neither name from the reparse buffer participates in matching.
+        fields["Entry type"] = data.get("Reparse type", "Reparse point")
+        fields["Directory"] = data["Directory"]
+        for key in ("Reparse status", "Reparse type", "Reparse tag", "Target form", "Name attribute offset",
+                    "Name instance", "Attribute offset", "Attribute instance", "Reparse value offset",
+                    "Reparse bytes", "Reparse SHA-256", "Target SHA-256"):
+            if key in data:
+                fields[key] = data[key]
     for prefix in ("$SI ", "$FN "):
         for suffix in ("CreationTime", "LastModificationTime", "LastChangeTime", "LastAccessTime"):
             key = prefix + suffix
@@ -144,7 +160,24 @@ def _snapshot(row, data, shadow):
     return fields
 
 
-def _rows(db, disk, names):
+def _lookup(exact, handles):
+    """Filter on snapshot paths before reading large MFT details."""
+    parents = set()
+    remaining = 1 << 20
+    for label in handles:
+        parent = label.rpartition("\\")[0]
+        while parent and parent not in parents:
+            # Deep or numerous labels can have far more ancestor text than the
+            # handles themselves. Fall back to scanning only reparse candidates.
+            remaining -= len(parent) + 64
+            if remaining < 0:
+                return exact, True
+            parents.add(parent)
+            parent = parent.rpartition("\\")[0]
+    return exact | parents, False
+
+
+def _rows(db, disk, names, scan_points):
     columns = f"""e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,{inode_owners.DETAILS_SQL},"""
     source = "s.path,s.sha256,e.entity,s.id,s.bytes"
     if not disk:
@@ -155,22 +188,38 @@ def _rows(db, disk, names):
     if not names:
         return ()
     # Bind all selected names in one array so the request stays below SQLite's parameter limit.
+    extra = f"OR ({ntfs_links.SELECT})" if scan_points else ""
     return db.execute(f"""SELECT {columns}h.path,h.status,{source}
         FROM events e JOIN sources s ON s.id=e.source_id JOIN historical h ON h.event_id=e.id
         WHERE s.kind='MFT' AND e.action='File record snapshot' AND h.status='snapshot'
-        AND h.path COLLATE BINARY IN (SELECT value FROM json_each(?)) ORDER BY e.id""",
+        AND (h.path COLLATE BINARY IN (SELECT value FROM json_each(?)) {extra}) ORDER BY e.id""",
                       (inode_owners.MAX_DETAILS, json.dumps(sorted(names), ensure_ascii=False)))
+
+
+def _children(names, path):
+    """Locate literal component prefixes without expanding every ancestor of long labels."""
+    if not isinstance(path, str) or len(path) >= 4096:
+        return range(0)
+    # In Unicode code point order ] immediately follows the separator.
+    return range(bisect_left(names, path+"\\"), bisect_left(names, path+"]"))
+
+
+def _cite(row):
+    return f"{chr(65+row['case_index'])} · R{row['id']}"
 
 
 def _annotate(group):
     disk = [r for r in group if r["kind"] == "MFT"]
     refs = {(r["sha256"].lower(), r["reference"]) for r in disk}
+    points = [r for r in disk if "Reparse status" in r["details"]]
     handles = len(group) - len(disk)
     prefixes = {r["details"]["Prefix removed"] for r in group if r["kind"] != "MFT"}
+    if not group:
+        return
     if len(refs) > 1:
         status = "Multiple MFT candidates"
     elif not disk:
-        status = "No MFT candidate"
+        status = "No exact MFT candidate" if group[0]["details"].get("Reparse prefix rows") else "No MFT candidate"
     elif not handles:
         status = "No File handle"
     elif len(prefixes) > 1:
@@ -178,6 +227,8 @@ def _annotate(group):
     else:
         status = "Path only"
     for row in group:
+        if points and row["kind"] != "MFT":
+            row["details"].update({"Exact reparse rows": len(points), "Exact reparse example": _cite(points[0])})
         row["details"].update({"Comparison": status, "File handle rows": handles, "MFT rows": len(disk),
                                "Distinct MFT hash and reference pairs": len(refs), "Distinct prefixes": len(prefixes)})
 
@@ -189,11 +240,18 @@ def compare(files, cases, key, progress, stopped, make_record, limit, budget):
     count = 0
     if isinstance(key, str):
         groups[key] = []
+    prefixes = []
     for disk in (False, True):
+        # Freeze the search set before looking at any disk. A prefix lead must never
+        # become a new search path in this case or another selected case.
+        exact = set(groups)
+        handles = sorted(name for name, group in groups.items() if group)
+        lookup, scan_points = _lookup(exact, handles)
         for index, path in enumerate(files):
             stats = cases[index]
             if not disk:
-                stats.update(legacy_names=0, unnamed_handles=0, outside_paths=0, file_handles=0, mft_names=0)
+                stats.update(legacy_names=0, unnamed_handles=0, outside_paths=0, file_handles=0, mft_names=0,
+                             reparse_names=0, reparse_prefixes=0)
                 if stats.get("shadow") is not None:
                     stats["shadow"] = download_review._shadow(stats["shadow"])
             if stopped():
@@ -204,11 +262,15 @@ def compare(files, cases, key, progress, stopped, make_record, limit, budget):
                     continue
                 db.set_progress_handler(lambda: int(stopped()), 5000)
                 try:
-                    for n, row in enumerate(_rows(db, disk, groups)):
+                    for n, row in enumerate(_rows(db, disk, lookup, scan_points)):
                         if n % 256 == 0:
                             if stopped():
                                 raise jobs.Cancelled
                             progress(index+1, "Comparing MFT paths" if disk else "Checking File handles", n)
+                        children = _children(handles, row[8]) if disk else range(0)
+                        prefix_only = disk and row[8] not in exact
+                        if prefix_only and not children:
+                            continue
                         data = inode_owners.owner_metadata(row[7])
                         if (not data or not isinstance(row[6], str) or not isinstance(row[10], str)
                                 or not row[10] or not row[10].isprintable() or not isinstance(row[11], str)
@@ -217,11 +279,17 @@ def compare(files, cases, key, progress, stopped, make_record, limit, budget):
                             stats["ambiguous"] += 1
                             continue
                         if disk:
+                            if prefix_only and "Reparse status" not in data:
+                                continue
                             fields = _snapshot(row, data, stats.get("shadow"))
                             if not fields:
                                 stats["ambiguous"] += 1
                                 continue
                             if not fields["In use"]:
+                                continue
+                            if "Reparse status" not in fields or not fields["Directory"]:
+                                children = range(0)
+                            if prefix_only and not children:
                                 continue
                         else:
                             fields = _handle(row, data, key, stats)
@@ -231,21 +299,46 @@ def compare(files, cases, key, progress, stopped, make_record, limit, budget):
                         if name and any(p != p.strip() for p in name.split("\\")):
                             fields["Spacing"] = "Leading or trailing space in name"
                         roles = {"PID": str(key)} if not disk and isinstance(key, int) else {"Volume-relative path": name}
+                        if children:
+                            roles["Reparse directory prefix"] = name
+                            fields["Distinct handle paths below prefix"] = len(children)
+                            fields["Handle example below prefix"] = _cite(groups[handles[children.start]][0])
+                            stats["reparse_prefixes"] += 1
+                        if prefix_only:
+                            roles.pop("Volume-relative path")
+                            fields["Comparison"] = "Directory prefix only"
                         record = make_record(index, row[:13], {}, roles, MODE)
                         record["details"] = fields
                         budget -= len(json.dumps(record))
                         if count >= limit or budget < 0:
                             raise ValueError("Over 2,000 rows or 12 MiB. Select fewer cases or one exact path.")
-                        (groups[name] if name else outside).append(record)
+                        if children:
+                            prefixes.append((record, children))
+                        if not prefix_only:
+                            (groups[name] if name else outside).append(record)
+                            stats["mft_names" if disk else "file_handles"] += 1
+                            if "Reparse status" in fields:
+                                stats["reparse_names"] += 1
                         count += 1
-                        stats["mft_names" if disk else "file_handles"] += 1
-                        stats["direct"] += 1
+                        stats["related" if prefix_only else "direct"] += 1
                         stats["undated"] += 1
                 except sqlite3.OperationalError:
                     if stopped():
                         raise jobs.Cancelled from None
                     raise
     results = []
+    for record, children in prefixes:
+        if stopped():
+            raise jobs.Cancelled
+        if record["details"].get("Comparison") == "Directory prefix only":
+            results.append(record)
+        for i in children:
+            for row in groups[handles[i]]:
+                if row["kind"] == "MFT":
+                    continue
+                fields = row["details"]
+                fields["Reparse prefix rows"] = fields.get("Reparse prefix rows", 0) + 1
+                fields.setdefault("Reparse prefix example", _cite(record))
     for name in sorted(groups):
         _annotate(groups[name])
         results.extend(groups[name])

@@ -4291,6 +4291,77 @@ class WorkbenchLayout(unittest.TestCase):
                         self.assertIn(text.encode(), data)
                     self.assertNotIn(b"OMIT_", data)
 
+    def test_windows_handle_reparse_citations(self):
+        from tests.test_handle_links import pair, CHILD, DIGEST
+
+        disk, capture = pair(self.case_file.parent)
+        url = self.base + self.app.register(disk)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 930})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(capture))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("handles ntfs")
+                picker.press("Enter")
+                page.fill("#traceValue", "73")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(3).wait_for()
+                self.assertEqual(rows.count(), 4)
+                self.assertIn("Directory prefix only", rows.first.inner_text())
+                self.assertIn("Mount point / junction", rows.first.inner_text())
+                self.assertIn("1 exact reparse name", rows.nth(1).inner_text())
+                self.assertIn("Symbolic link", rows.nth(2).inner_text())
+                self.assertIn("No exact MFT candidate", rows.last.inner_text())
+                self.assertIn("1 reparse prefix", rows.last.inner_text())
+                self.assertEqual(page.locator("#traceRows").get_by_text("Displayed", exact=False).count(), 0)
+                for node in rows.locator("summary").all():
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                coverage = page.locator("#traceCoverage")
+                coverage.locator(".inventoryScope > summary").press("Enter")
+                self.assertIn("1 by directory prefix", coverage.inner_text())
+                self.assertNotIn("by file reference", coverage.inner_text())
+                coverage.locator(".inventoryScope > summary").press("Enter")
+                dialog = page.locator("#record[open]")
+                for index, title, text in ((1, "Open name A", "Symbolic link"), (3, "Open prefix A", "Mount point / junction")):
+                    row = rows.nth(index)
+                    row.locator("summary").press("Enter")
+                    button = row.get_by_role("button", name=title)
+                    self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    button.press("Enter")
+                    dialog.wait_for()
+                    self.assertIn(text, dialog.inner_text())
+                    self.assertIn(DIGEST, dialog.inner_text())
+                    self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    page.keyboard.press("Escape")
+                    dialog.wait_for(state="hidden")
+                    self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                rows.last.locator(".inodeCompare").press("Enter")
+                page.locator("#inventoryTitle").filter(has_text="2 records").wait_for()
+                self.assertEqual(page.input_value("#traceValue"), CHILD)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    raw = saved.value.path().read_bytes()
+                    for term in ("Directory prefix only", "Reparse prefix example", "CSV byte offset", DIGEST):
+                        self.assertIn(term.encode(), raw)
+                    for term in ("OMIT_CMD", "Displayed", "Archive"):
+                        self.assertNotIn(term.encode(), raw)
+                rows.last.locator("summary").press("Enter")
+                rows.last.get_by_role("button", name="Open record in case B").press("Enter")
+                dialog.wait_for()
+                self.assertIn("reader.exe", dialog.inner_text())
+                self.assertIn("CSV byte offset", dialog.inner_text())
+
     def test_windows_handle_mft(self):
         import csv
         import io
