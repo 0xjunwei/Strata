@@ -83,7 +83,7 @@ def _fields(row, data, disk):
         if "Inode" in entry:
             # j_inode_val_t.mode is a two-byte field at +80. An in-range
             # start offset alone does not cover the type used for a link lead.
-            if (entry["Inode byte offset"]+82 > row[14] or int(entry["Mode"], 8) > 0xffff
+            if (entry["Inode byte offset"]+82 > row[14]
                     or row[12] != f"apfs:{row[13]}:{entry['Inode']}"):
                 return
             if entry["Entry type"] == "Symbolic link":

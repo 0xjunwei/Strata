@@ -45,6 +45,18 @@ class LinuxInodes(unittest.TestCase):
     def scan(self, value="11", **kwargs):
         return investigation.scan(self.paths, "linux-inodes", value, **kwargs)
 
+    def test_high_mode_bits_cannot_masquerade_as_regular_files(self):
+        from strata import inode_owners, owner_inventory
+
+        self.assertEqual(inode_owners.inode_mode("0o177777"), 65535)
+        self.assertIsNone(inode_owners.inode_mode("0o200000"))
+        self.build(FIRST)
+        with closing(sqlite3.connect(self.disk)) as db, db:
+            db.execute("UPDATE events SET details=json_set(details, '$.Mode', '0o300600') WHERE path='/auth.log'")
+        descriptor, = self.scan("/auth.log")["records"]
+        self.assertEqual(descriptor["details"]["Comparison"], "No ext4 names")
+        self.assertIsNone(owner_inventory._account_file("/etc/passwd", {"Directory": False, "Mode": "0o300600"}))
+
     def test_exact_path_keeps_conflicting_descriptors_and_original_clocks(self):
         self.build()
         before = [p.read_bytes() for p in self.paths]

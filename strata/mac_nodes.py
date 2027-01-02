@@ -85,16 +85,15 @@ def directory_entry(row, d):
         if not any(k in d for k in ("Inode", "Inode byte offset", "Directory", "Mode")):
             return {**fields, "Referenced file ID": d["Referenced file ID"], "Comparison": "Inode unavailable"}
         return
-    inode, mode = d.get("Inode"), d.get("Mode")
+    inode, mode = d.get("Inode"), inode_owners.inode_mode(d.get("Mode"))
     if (not _decimal(inode, 60) or not _position(d.get("Inode byte offset"))
             or "Target status" in d or "Referenced file ID" in d
             or not isinstance(row[12], str) or not re.fullmatch(r"apfs:[1-9][0-9]*:"+inode, row[12])
-            or not isinstance(mode, str) or not re.fullmatch("0o[0-7]{5,6}", mode)
-            or d.get("Directory") is not stat.S_ISDIR(int(mode, 8))):
+            or mode is None or d.get("Directory") is not stat.S_ISDIR(mode)):
         return
     kind = {stat.S_IFDIR: "Folder", stat.S_IFREG: "File", stat.S_IFLNK: "Symbolic link"}
-    return {**fields, "Inode": inode, "Inode byte offset": d["Inode byte offset"], "Mode": mode,
-            "Entry type": kind.get(stat.S_IFMT(int(mode, 8)), "Other")}
+    return {**fields, "Inode": inode, "Inode byte offset": d["Inode byte offset"], "Mode": d["Mode"],
+            "Entry type": kind.get(stat.S_IFMT(mode), "Other")}
 
 
 def _identity(fields):

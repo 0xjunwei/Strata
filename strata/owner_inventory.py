@@ -46,9 +46,8 @@ def _disk_path(kind, path, data):
 
 def _account_file(path, data):
     # Exclude nested copies such as /backups/etc/passwd, even on the same volume.
-    mode = data.get("Mode")
-    if (data.get("Directory") is not False or not isinstance(mode, str)
-            or not re.fullmatch("0o[0-7]{5,6}", mode) or not stat.S_ISREG(int(mode, 8))):
+    mode = inode_owners.inode_mode(data.get("Mode"))
+    if data.get("Directory") is not False or mode is None or not stat.S_ISREG(mode):
         return
     parts = path.split("/")[1:]
     if parts and parts[0] == "private":
