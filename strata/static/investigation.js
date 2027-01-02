@@ -239,7 +239,8 @@ function investigationReviews(){
     ["Disk metadata",[
       ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)","ownership"],
       ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42","linux macos gid"],
-      ["disk-links","Disk · symbolic links","Exact link path or target SHA-256 (optional)","symlink apfs ext4 macos linux bytes"]
+      ["disk-links","Disk · symbolic links","Exact link path or target SHA-256 (optional)","symlink apfs ext4 macos linux bytes"],
+      ["ntfs-links","NTFS · reparse points","FILE reference (6:3) or target SHA-256 (optional)","windows mft junction symlink mount substitute"]
     ]],
     ["macOS",[
       ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501","uid gid"],
@@ -407,6 +408,11 @@ function investigationPanel(cases,openRecord){
       values:(d,r)=>[r.path,d.Layout?"FSEvents":"APFS",d["Node ID"] || d.Inode || d["Referenced file ID"] || "—",d.Comparison]},
     "ext4-links":{...linkView,title:"ext4 symbolic links"},
     "disk-links":{...linkView,title:"APFS and ext4 symbolic links"},
+    "ntfs-links":{...linkView,style:"crashLine symbolicLine reparseLine",title:"NTFS reparse points",
+      empty:"No matching reparse points. Check the FILE sequence, target hash and MFT coverage. Older cases require a new import.",
+      labels:["MFT path","Substitute name","Print name","Reparse type"],
+      values:(d,r)=>[r.historical_path || r.path,d["Substitute name"]?linkTargetLabel(d["Substitute name"]):"Omitted",
+        d["Print name"]?linkTargetLabel(d["Print name"]):"—",d["Reparse type"] || "Unresolved"]},
     "windows-process-clocks":{action:"Compare clocks",title:"Event and memory clocks",style:"crashLine processClockLine",
       labels:["Process · PID","Clock source","Compared UTC","Event − creation (s)"],
       empty:"No readings for this PID. Check process creation events and Windows memory exports.",
@@ -793,8 +799,15 @@ function investigationPanel(cases,openRecord){
         notes[2]=macStartTime(d);
         notes[3]=d["Label comparison"] && d["Label comparison"]+" · "+tally(d["Other rows at PID"],"peer");
       }
-      const symbolic=["ext4-links","disk-links"].includes(result.mode);
-      if(symbolic){
+      const reparse=result.mode==="ntfs-links";
+      const symbolic=reparse || ["ext4-links","disk-links"].includes(result.mode);
+      if(reparse){
+        notes[0]=r.reference.replace(/^ntfs:/,"FILE ")+" · "+(r.path_status || "Name only");
+        notes[1]=d["Target display"] || d["Reparse status"];
+        notes[2]=d["Print display"];
+        notes[3]=d["Target form"]==="Mount point"?d["Reparse tag"]:d["Target form"];
+        if(d["Matching link rows"]>1) notes[1]+=" · "+tally(d["Matching link rows"],"row")+" with same bytes";
+      }else if(symbolic){
         const apfs=r.kind==="macOS APFS metadata";
         notes[0]=(apfs?"APFS":"ext4")+" · Inode "+d.Inode;
         notes[1]=d["Target display"] || d["Link status"];
@@ -846,7 +859,7 @@ function investigationPanel(cases,openRecord){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=symbolic?(d["Link status"]==="Stored"?"":" needsReview"):
+      const review=symbolic?(d[reparse?"Reparse status":"Link status"]==="Stored"?"":" needsReview"):
         clocks?(d["Clock issue"]?" needsReview":"")+
         (d.Comparison==="Mixed readings" || d.Comparison==="Unresolved" || !d["Compared rows"]?" byteWarning":""):
         macStarts?(d["Start UTC"]?"":" needsReview")+
@@ -877,6 +890,7 @@ function investigationPanel(cases,openRecord){
         Object.assign(extra,{"Source ID":r.source_id,"Recorded decimal":r.recorded,"Code status":r.status,
           "Computer":r.computer,"Same code in":stopCodePeers(r),"Citation copies":r.citation_copies});
       }
+      if(reparse) Object.assign(extra,{"Recorded name":r.path,"Path status":r.path_status});
       if(inodes || nodes || descriptors){
         extra["Recorded path"]=r.path;
         extra["Record type"]=r.action;
@@ -1066,7 +1080,7 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["disk-links","ext4-links","macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["ntfs-links","disk-links","ext4-links","macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const compareClocks=el.querySelector(".clockCompare");
@@ -1090,7 +1104,7 @@ function investigationPanel(cases,openRecord){
           return;
         }
         if(["windows-modules","windows-processes"].includes(result.mode)) moduleReview.checked=value.disabled=false;
-        value.value=["disk-links","ext4-links"].includes(result.mode)?details["Target SHA-256"]:
+        value.value=["ntfs-links","disk-links","ext4-links"].includes(result.mode)?details["Target SHA-256"]:
           result.mode==="windows-processes"?String(details.PID):
           result.mode==="windows-modules"?"base:"+details["Module base"]:
           result.mode==="macos-unified"?unifiedSearch(details,result.value):

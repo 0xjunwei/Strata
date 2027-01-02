@@ -356,6 +356,9 @@
 .crashLine>span,.crashLine bdi {min-width:0}
 #traceRows .symbolicLine {grid-template-columns:90px minmax(0,1fr) minmax(0,1.3fr) 148px 108px 14px}
 .symbolicLine>span:nth-child(2) bdi,.symbolicLine>span:nth-child(3) bdi {white-space:break-spaces}
+#traceRows .reparseLine {grid-template-columns:90px minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr) minmax(0,.85fr) 14px}
+.reparseLine>span:nth-child(4) bdi {white-space:break-spaces}
+#traceRows .reparseLine>span:nth-child(5) bdi {font:600 13px/1.6 var(--sans,system-ui)}
 #traceRows .processClockLine {grid-template-columns:90px minmax(0,1fr) minmax(152px,1fr) 158px minmax(0,1fr) 14px}
 #traceRows .moduleLine {grid-template-columns:92px minmax(0,1.1fr) 100px 172px minmax(0,1fr) 14px}
 .moduleLine>span:nth-child(2) bdi {white-space:break-spaces}

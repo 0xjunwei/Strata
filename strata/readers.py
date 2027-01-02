@@ -11,7 +11,7 @@ from dissect.ntfs.util import segment_reference
 from dissect.regf.exceptions import Error as RegfError
 from dissect.regf.regf import RegistryHive, RegistryKeyNotFoundError
 
-from . import zone_ntfs
+from . import ntfs_links, zone_ntfs
 
 EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
 LINK = bytes.fromhex("4c0000000114020000000000c000000000000046")
@@ -65,6 +65,7 @@ def mft(f, emit, warn, *, check=lambda: None, zone_sink=None, list_sink=None):
     if header[:4] != b"FILE" or size not in (1024, 2048, 4096):
         raise ValueError("Expected a raw $MFT starting at record zero (1, 2 or 4 KiB records)")
     f.seek(0)
+    budget = ntfs_links.BUDGET
     while block := f.read(size):
         check()
         index = f.tell() // size - 1
@@ -80,6 +81,7 @@ def mft(f, emit, warn, *, check=lambda: None, zone_sink=None, list_sink=None):
             identity = (f"{segment_reference(base)}:{base.SequenceNumber}"
                         if base.SequenceNumber else f"{index}:{seq}")
             info = r.attributes.STANDARD_INFORMATION
+            point = ntfs_links.snapshot(r, index, identity, warn)
             for fn in r.attributes.FILE_NAME:
                 if fn.flags == 2:  # DOS 8.3 alias
                     continue
@@ -92,13 +94,22 @@ def mft(f, emit, warn, *, check=lambda: None, zone_sink=None, list_sink=None):
                         for key in ("CreationTime", "LastModificationTime", "LastChangeTime", "LastAccessTime"):
                             field = f"{prefix} {key}"
                             meta[field] = _filetime(getattr(attr.attr, key), meta, warn, locator, field)
+                if point:
+                    # Charge each copy, including hard links.
+                    if point.get("Reparse bytes", 0) > budget:
+                        point = {"Reparse status": "Reparse read limit reached"}
+                        warn(f"{locator} · Reparse read limit reached · target omitted")
+                    budget -= point.get("Reparse bytes", 0)
+                    meta.update(point)
+                    meta["Name attribute offset"] = fn.header.offset
+                    meta["Name instance"] = fn.header.header.Instance
                 emit(fn.file_name, "File record snapshot", locator, meta, identity=identity)
             if list_sink is not None:
                 related = bool(r.header.Flags & 1 and (base.SequenceNumber or r.attributes.ATTRIBUTE_LIST))
             if zone_sink is not None:
                 stream = zone_ntfs.find(r, index, identity)
         except (ValueError, EOFError, OverflowError, IndexError, AttributeError, struct.error, NtfsError) as exc:
-            warn(f"FILE {index}: {exc}")
+            warn(f"FILE {index}: {str(exc) or 'Incomplete or invalid FILE record or attribute'}")
         else:
             if list_sink is not None and related:
                 list_sink(identity, f"{index}:{seq}", block)

@@ -93,6 +93,25 @@ def file_record(index, name, clock, seq=3, parent=5, directory=False, zone=None,
     return _block(index, seq, directory, data)
 
 
+def reparse_record(index, target, label, *, name="Alias", mount=False, relative=False, reverse=False,
+                   directory=None, alias=None, point=None, flags=0x400, extra=b""):
+    """Synthetic FILE with a resident reparse value, independent of the host filesystem."""
+    directory = mount if directory is None else directory
+    tag = 0xA0000003 if mount else 0xA000000C
+    times = pack("<4Q", *[stamp("10:00:01")]*4)
+    attrs = _resident(16, times + pack("<I", flags) + bytes(36), 0)
+    for i, item in enumerate((name, alias) if alias else (name,), 1):
+        fn = pack("<Q", 5 | 1 << 48) + times + bytes(16) + pack("<II", flags, tag)
+        attrs += _resident(48, fn + bytes([len(wide(item))//2, 1]) + wide(item), i)
+    if point is None:
+        sub, text = wide(target), wide(label)
+        strings = (text + bytes(2) + sub if reverse else sub + bytes(2) + text) + bytes(2)
+        data = pack("<4H", len(text)+2 if reverse else 0, len(sub), 0 if reverse else len(sub)+2, len(text))
+        data += (b"" if mount else pack("<I", int(relative))) + strings
+        point = pack("<IHH", tag, len(data), 0) + data
+    return _block(index, 3, directory, attrs + _resident(192, point, 3) + extra)
+
+
 def _receipt(index, extension, name, content):
     # Two FILE segments, one logical file. The stream is in the extension.
     base = index | 3 << 48

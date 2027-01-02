@@ -454,6 +454,12 @@ function linkTargetLabel(value){
   const chars=Array.from(value);
   return chars.length>100?chars.slice(0,96).join("")+"… (expand for full target)":value;
 }
+function reparseContext(data){
+  if(!data?.["Reparse status"]) return [];
+  if(data["Reparse status"]!=="Stored") return ["NTFS reparse point",esc(data["Reparse status"])];
+  return [esc(data["Reparse type"]),esc(data["Target form"]==="Mount point"?"Directory":data["Target form"]),
+          "Substitute · "+esc(linkTargetLabel(data["Substitute name"]))];
+}
 function symbolicLinkContext(data){
   const labels=[];
   if(data["Link status"]){
@@ -582,7 +588,7 @@ function browserExportWarning(filters){
   if(filters.kind==="Windows DHCP settings" || filters.activity==="dhcp") return " Addresses and interface identifiers can be sensitive. Verify network use separately.";
   if(filters.activity==="linux-coredumps") return " Process labels and boot IDs may be sensitive. UTC filters use reception time.";
   if(filters.kind==="Windows Error Reporting" || filters.activity==="wer") return " Application names and report identifiers can be sensitive.";
-  if(["ext4-links","disk-links"].includes(filters.activity)) return " Stored link targets and paths may be sensitive.";
+  if(["ext4-links","disk-links","ntfs-links"].includes(filters.activity)) return " Stored link targets and paths may be sensitive.";
   if(filters.activity==="apfs-quarantine") return " File paths and event UUIDs may be sensitive.";
   if(filters.kind==="macOS Unified Log" || filters.activity==="macos-unified") return " Process labels and boot UUIDs may be sensitive.";
   if(filters.kind==="macOS crash reports" || filters.activity==="macos-crashes") return " Process names and incident IDs may be sensitive.";
@@ -905,6 +911,10 @@ function eventLabel(e, related) {
     catch{context.push("Ownership unavailable");}
   }
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
+  if(e.kind==="MFT"){
+    try{context.push(...reparseContext(JSON.parse(e.details)));}
+    catch{context.push("MFT details unavailable");}
+  }
   if(e.kind==="macOS APFS metadata" && e.action==="APFS symbolic link"){
     const data=JSON.parse(e.details);
     context.push(...symbolicLinkContext(data),...apfsOwnerContext(data));
@@ -1255,6 +1265,17 @@ function evidenceDetails(container, row, data, caseLabel) {
                  ["Record clock",["Recorded timestamp","Recorded precision","Time basis","Time status","Audit serial"]],
                  ["Reported identifiers",["Log PID","Audit UID","Login UID","Audit session","Context"]],
                  ["Compressed source",["Compression","Hash scope","Decoded bytes","Decoded SHA-256"]]);
+  }
+  if(row.kind==="MFT" && data["Reparse status"]){
+    hint="Undated MFT snapshot. STRATA never opens the target. The print name can differ from the substitute name. Verify the parent and volume.";
+    if(data["Reparse status"]==="Stored")
+      hint+=" Value and path buffer offsets use MFT stream bytes after FILE sector fixups. Name offsets start at the path buffer.";
+    else hint+=" Target withheld. Check the reparse status and source coverage.";
+    special.push(["NTFS reparse point",["Reparse status","Reparse type","Reparse tag","Target form","Symlink flags"]],
+                 ["Substitute name",["Substitute name","Target display","Target SHA-256","Substitute offset","Target length (bytes)","Target bytes (hex)"]],
+                 ["Display text",["Print name","Print display","Print offset","Print length (bytes)","Print bytes (hex)"]],
+                 ["Resident attribute",["FILE reference","FILE bytes","Name instance","Name attribute offset","Attribute instance","Attribute offset","Reparse value offset",
+                                         "Reparse bytes","Reparse SHA-256","Path buffer offset"]]);
   }
   if(row.kind==="macOS APFS metadata" && row.action==="APFS symbolic link"){
     hint="Undated symbolic link. STRATA never follows the target. Verify the volume and checkpoint. The attribute hash includes any final NUL. The target hash excludes it.";

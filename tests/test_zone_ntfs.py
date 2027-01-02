@@ -73,16 +73,18 @@ def changed(data, offset, fmt, value):
 
 
 class ZoneNtfsTests(unittest.TestCase):
-    def collect(self, block, index=6):
+    def collect(self, block, index=6, expected=()):
+        warnings = []
         candidates, rows = [], []
         raw = sample.file_record(0, "$MFT", "09:00") + bytes((index-1) * 1024) + block
-        readers.mft(BytesIO(raw), lambda *a, **kw: rows.append((a, kw)), self.fail,
+        readers.mft(BytesIO(raw), lambda *a, **kw: rows.append((a, kw)), warnings.append,
                     zone_sink=candidates.append)
+        self.assertEqual(warnings, list(expected))
         self.assertEqual(rows[0][0][0], "$MFT")
         return rows[1:], candidates
 
-    def candidate(self, *attrs, record=None):
-        rows, candidates = self.collect(record if record is not None else zone_record(*attrs))
+    def candidate(self, *attrs, record=None, expected=()):
+        rows, candidates = self.collect(record if record is not None else zone_record(*attrs), expected=expected)
         self.assertEqual(len(rows), 1)
         self.assertEqual(len(candidates), 1)
         return candidates[0]
@@ -129,7 +131,8 @@ class ZoneNtfsTests(unittest.TestCase):
             ("instance", zone_record(resident(b"body", "", 4), resident(VALUE))),
         ]:
             with self.subTest(reason=reason):
-                candidate = self.candidate(record=record)
+                expected = ("FILE 6 · Missing reparse flag · target omitted",) if reparse_attr in record else ()
+                candidate = self.candidate(record=record, expected=expected)
                 self.assertIn(reason, candidate.error)
                 with self.assertRaisesRegex(ValueError, reason):
                     zone_ntfs.read_bytes(candidate)
