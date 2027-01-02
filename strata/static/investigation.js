@@ -400,7 +400,7 @@ function investigationReviews(){
       ["macos-nodes","macOS · FSEvents and APFS","Node ID or exact path starting with /","file id directory flags"]
     ]],
     ["System configuration",[
-      ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)"],
+      ["packages","Packages · Linux and macOS","Exact name, identifier or version (optional)","dpkg InstallHistory.plist package receipts"],
       ["releases","OS versions · Windows, Linux and macOS","Exact name, version, ID or build (optional)","build"],
       ["host-label","Recorded host label · logs and settings","Full host name, including any suffix"],
       ["timezones","Timezone declarations · Windows and Linux","Exact key or zone name (optional)","time zone"],

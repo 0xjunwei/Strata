@@ -39,7 +39,7 @@
           <label>Scope<select name="scope"><option value="events">All records</option><option value="findings">Saved findings</option></select></label>
           <label>File, site or title<input type="search" name="q" spellcheck="false" placeholder="Search paths and names"></label>
           <label>Artifact<select name="kind"><option value="">All sources</option></select></label>
-          <label>Activity<select name="activity"></select></label>
+          <label class="activityPicker">Activity<select name="activity"></select></label>
           <label>From (UTC)<input name="start" type="datetime-local" step="1"></label>
           <label>To (UTC)<input name="end" type="datetime-local" step="1"></label>
         </div>
@@ -111,7 +111,13 @@
   const cases=[], titles=new Map(), limit=8;
   const comparison=timeComparisonPanel($("combinedTimes"),$("combinedRows"));
   let reviewed=null, revision=0, picking=false, loaded=false, discardPreview;
-  for(const key of ["activity","family","time_scope","memory_clock"]){
+  // Share the static activity catalog, including search terms and group headings.
+  // A case filter can be selected or scope-locked when this view first opens.
+  const activity=$("filters").elements.activity.cloneNode(true);
+  activity.disabled=false;
+  activity.value="";
+  form.elements.activity.replaceWith(activity);
+  for(const key of ["family","time_scope","memory_clock"]){
     const options=$("filters").elements[key].options;
     form.elements[key].replaceChildren(...Array.from(options,o=>new Option(o.text,o.value)));
   }

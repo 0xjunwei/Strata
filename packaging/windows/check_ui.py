@@ -184,7 +184,8 @@ def check(exe, root, manager, url):
     target = base + "#record="
     render(exe, root / "process-inspector", target + str(child["id"]),
            (b'id="sessionQuery"', b'id="pidForm"', f"{expected_records} records".encode(), b'<strong dir="auto">Northwind</strong>',
-            b'<input name="pid"', b'<option value="transcript">',
+            b'<input name="pid"', b'data-search="Find activity"',
+            b'<option value="transcript"', b'>PowerShell transcript markers</option>',
             b'<dialog id="record" open', b'<button id="pidPivot">', b'NewProcessId', b'0xcd0'))
     render(exe, root / "shortcut-inspector", target + str(anchor),
            (b'<dialog id="record" open', b'Budget Q1.xlsx', b'data-link-compare',

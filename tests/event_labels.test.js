@@ -288,6 +288,9 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
   assert.equal(entries.length, 70);
+  assert.deepEqual(find("macos receipt"), ["packages"]);
+  assert.deepEqual(find("InstallHistory.plist"), ["packages"]);
+  assert.deepEqual(find("linux dpkg"), ["packages"]);
   assert.deepEqual(find("trashinfo"), ["linux-trash"]);
   assert.deepEqual(find("junction"), ["ntfs-links"]);
   assert.deepEqual(find("mft symlink"), ["ntfs-links"]);
