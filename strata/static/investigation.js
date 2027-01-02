@@ -232,6 +232,7 @@ function investigationReviews(){
       ["linux-coredumps","Linux · core dump reports","Process, boot ID, PID 42, SIGSEGV or Signal 11 (optional)","coredump crash pid signal"],
       ["linux-cron","Linux · cron schedules","Exact schedule, user, filename, source, System or Per-user (optional)","crontab spool jobs"],
       ["systemd-timers","Linux · systemd timers","Timer, target unit or directive (optional)"],
+      ["ext4-links","Linux · ext4 symbolic links","Exact link path or target SHA-256 (optional)","symlink target bytes relative absolute"],
       ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
       ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42","uid gid"]
     ]],
@@ -399,6 +400,10 @@ function investigationPanel(cases,openRecord){
       empty:"No matching node or path. Check the selected volumes and log coverage.",
       labels:["Recorded path","Record","Node or file ID","Comparison"],
       values:(d,r)=>[r.path,d.Layout?"FSEvents":"APFS",d["Node ID"] || d.Inode || d["Referenced file ID"] || "—",d.Comparison]},
+    "ext4-links":{action:"Review links",title:"ext4 symbolic links",style:"crashLine symbolicLine",
+      labels:["Link path","Stored target","Storage","Target form"],
+      empty:"No matching links. Check the volume, exact path and coverage. Older cases need a separate import.",
+      values:(d,r)=>[r.path,d["Stored target"]?ext4TargetLabel(d["Stored target"]):"Omitted",d["Link storage"] || "—",d["Target form"] || "Unresolved"]},
     "windows-process-clocks":{action:"Compare clocks",title:"Event and memory clocks",style:"crashLine processClockLine",
       labels:["Process · PID","Clock source","Compared UTC","Event − creation (s)"],
       empty:"No readings for this PID. Check process creation events and Windows memory exports.",
@@ -785,6 +790,13 @@ function investigationPanel(cases,openRecord){
         notes[2]=macStartTime(d);
         notes[3]=d["Label comparison"] && d["Label comparison"]+" · "+tally(d["Other rows at PID"],"peer");
       }
+      const symbolic=result.mode==="ext4-links";
+      if(symbolic){
+        notes[0]="Inode "+d.Inode;
+        notes[1]=d["Target display"] || d["Link status"];
+        notes[2]=d["Target volume byte"] && "Byte "+d["Target volume byte"];
+        notes[3]=d["Target length (bytes)"]?tally(d["Target length (bytes)"],"byte"):"Check source";
+      }
       const clocks=result.mode==="windows-process-clocks";
       if(clocks){
         notes[0]="PID "+d.PID;
@@ -828,7 +840,8 @@ function investigationPanel(cases,openRecord){
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
       const warning=result.mode==="dhcp" && d.Review?'<small>'+literal(d.Review)+'</small>':"";
-      const review=clocks?(d["Clock issue"]?" needsReview":"")+
+      const review=symbolic?(d["Link status"]==="Stored"?"":" needsReview"):
+        clocks?(d["Clock issue"]?" needsReview":"")+
         (d.Comparison==="Mixed readings" || d.Comparison==="Unresolved" || !d["Compared rows"]?" byteWarning":""):
         macStarts?(d["Start UTC"]?"":" needsReview")+
         (d.Comparison==="Same UTC" && d["Label comparison"]==="Same label"?"":" byteWarning"):
@@ -877,12 +890,14 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(symbolic || clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
       const eventClocks=processes && d.PID>0?
         '<button type="button" class="clockCompare">Compare event clocks for PID '+esc(d.PID)+'</button>':"";
-      const compare=crash && Number.isInteger(d.PID)?
+      const compare=symbolic && d["Target SHA-256"] && result.value.toLowerCase()!==d["Target SHA-256"]?
+        '<button type="button" class="hashCompare">Filter by target SHA-256</button>':
+        crash && Number.isInteger(d.PID)?
         '<button type="button" class="uuidCompare">Compare starts for PID '+esc(d.PID)+'</button>':
         processes && (!result.value || result.value===":review")?
         '<button type="button" class="uuidCompare">Review PID '+esc(d.PID)+'</button>':
@@ -1045,7 +1060,7 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["ext4-links","macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const compareClocks=el.querySelector(".clockCompare");
@@ -1069,7 +1084,8 @@ function investigationPanel(cases,openRecord){
           return;
         }
         if(["windows-modules","windows-processes"].includes(result.mode)) moduleReview.checked=value.disabled=false;
-        value.value=result.mode==="windows-processes"?String(details.PID):
+        value.value=result.mode==="ext4-links"?details["Target SHA-256"]:
+          result.mode==="windows-processes"?String(details.PID):
           result.mode==="windows-modules"?"base:"+details["Module base"]:
           result.mode==="macos-unified"?unifiedSearch(details,result.value):
           result.mode==="windows-dump-process"?String(slice[i].pid):

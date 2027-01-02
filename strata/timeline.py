@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, core_report, evtx, indicator_fields, inode_owners, instants, linux_login, linux_pam, linux_task_ids, review, srum, unix_accounts, zone
+from . import __version__, case, core_report, evtx, ext4_links, indicator_fields, inode_owners, instants, linux_login, linux_pam, linux_task_ids, review, srum, unix_accounts, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
@@ -41,6 +41,7 @@ ACTIONS = {
     "os-version": ("Linux release declared", "macOS version declared", case.registry_version.ACTION),
     "timezone-setting": (case.clock_settings.ACTION,),
     "configured-name": (case.configured_names.ACTION,),
+    ext4_links.MODE: (ext4_links.ACTION,),
     "apfs-entry": (case.apfs.ENTRY,),
     "apfs-quarantine": (case.apfs.quarantine_attr.ACTION,),
     "apfs-wherefroms": (case.apfs.where_froms.ACTION,),
@@ -65,6 +66,7 @@ ACTIONS = {
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
 _ACTIVITY_SOURCES = {"apfs-quarantine": case.apfs.KIND, "apfs-wherefroms": case.apfs.KIND,
+                     ext4_links.MODE: case.ext4.KIND,
                      "apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
                      case.wer.MODE: case.wer.KIND,
                      linux_pam.MODE: linux_pam.KIND,

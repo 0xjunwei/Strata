@@ -118,6 +118,83 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(results.filter(has_text="Entry +40").count(), 4)
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_ext4_symbolic_links(self):
+        from hashlib import sha256
+        from tests.test_ext4_links import build, sample, LONG, LINK
+
+        root = self.case_file.parent
+        first = build(root, "short-link", sample.symlink(b"../<local>\xff%"))
+        second = build(root, "block-link", sample.symlink(LONG))
+        digest = sha256(LONG).hexdigest()
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+
+                def select(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    page.keyboard.type("ext4")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "ext4-links")
+
+                self.navigate(page, "timeline")
+                select("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=ext4-links"]')
+                button = page.locator("#results button.event")
+                self.assertIn("Escaped target", button.inner_text())
+                self.assertIn("../%3Clocal%3E%FF%25", button.inner_text())
+                button.press("Enter")
+                record = page.locator("#record[open]")
+                for label in ("Symbolic link", "Relative", "Target volume byte", "18984", "Percent-escaped bytes"):
+                    self.assertIn(label, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                select("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                items = page.locator("#combinedRows details[data-result]")
+                items.nth(1).wait_for()
+                self.assertEqual(items.count(), 2)
+                self.assertIn("Absolute target", page.inner_text("#combinedRows"))
+                if not page.locator("#combinedControls").evaluate("e=>e.open"):
+                    page.press("#combinedControls > summary", "Enter")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "ext4-links")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(1).wait_for()
+                self.assertIn("Inode i_block", rows.first.inner_text())
+                self.assertIn(LONG.decode(), rows.last.inner_text())
+                for item in rows.locator("summary").all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.last.locator("summary").press("Enter")
+                for term in (digest, LINK, LONG.hex(), "24576"):
+                    self.assertIn(term, rows.last.inner_text())
+                rows.last.get_by_role("button", name="Filter by target SHA-256").press("Enter")
+                page.wait_for_selector("#inventoryTitle:has-text('1 record')")
+                self.assertEqual(page.input_value("#traceValue"), digest)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for value in (LONG, digest.encode(), b"Target volume byte", b"Single extent"):
+                        self.assertIn(value, data)
+                    self.assertNotIn(b"local%3E", data)
+                rows.first.locator("summary").press("Enter")
+                rows.first.get_by_role("button", name="Open record in case B").press("Enter")
+                record.wait_for()
+                self.assertIn(digest, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_ext4_byte_names(self):
         from strata import sample_ext4
 

@@ -449,8 +449,21 @@ function firewallContext(data){
   if(data["Local time status"]==="Outside UTC range") items.push("Outside UTC range");
   return items;
 }
+function ext4TargetLabel(value){
+  if(typeof value!=="string") return "Unavailable";
+  const chars=Array.from(value);
+  return chars.length>100?chars.slice(0,96).join("")+"… (expand for full target)":value;
+}
 function ext4ClockContext(data){
   const labels=[];
+  if(data["Link status"]){
+    if(data["Link status"]!=="Stored") labels.push("Target omitted");
+    else {
+      labels.push(data["Target form"]==="Absolute"?"Absolute target":"Relative target");
+      if(data["Target display"]==="Percent-escaped bytes") labels.push("Escaped target");
+      labels.push(esc(ext4TargetLabel(data["Stored target"])));
+    }
+  }
   if(["Duplicate name","Incomplete directory"].includes(data["Directory status"])){
     labels.push(data["Directory status"]);
     const offset=data["Directory entry offset"];
@@ -1245,7 +1258,13 @@ function evidenceDetails(container, row, data, caseLabel) {
       special.push(["Directory name",["Directory status","Observed name entries","Parent inode","Directory entry offset",
                                       "Path display","Name encoding","Name bytes (hex)","Name length (bytes)","Name offset in directory"]]);
     }
-    special.push(["Inode clock",["Time status","Recorded timestamp","Precision","Time basis","Unix seconds","Nanoseconds"]],
+    if(row.action==="ext4 symbolic link"){
+      hint="Undated symbolic link. STRATA did not follow it. Relative targets start at the containing directory. Verify the mount and source separately.";
+      if(data["Target display"]==="Percent-escaped bytes") hint+=" Each %HH represents one byte.";
+      special.push(["Symbolic link",["Link status","Stored target","Target display","Target form","Target SHA-256"]],
+                   ["Target bytes",["Link storage","Target volume byte","Target length (bytes)","Target bytes (hex)",
+                                    "Filesystem block size","Inode byte offset"]]);
+    }else special.push(["Inode clock",["Time status","Recorded timestamp","Precision","Time basis","Unix seconds","Nanoseconds"]],
                  ["On-disk clock words",["Inode byte offset","i_extra_isize","Seconds offset in inode","Seconds word",
                                          "Extra offset in inode","Extra word","Epoch bits"]]);
   }

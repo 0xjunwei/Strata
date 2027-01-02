@@ -12,7 +12,7 @@ from uuid import UUID
 import re
 import stat
 
-from . import unix_artifacts
+from . import ext4_links, unix_artifacts
 
 KIND = unix_artifacts.EXT4
 MAX_NODES = 100_000
@@ -72,15 +72,21 @@ def owner_match(action, locator, fields, role, number):
     if not isinstance(action, str) or not isinstance(locator, str):
         return False
     clock = re.fullmatch(r"ext4 (modification|metadata change|access|creation) (?:time|field)", action)
-    if not clock:
+    if fields.get("Ownership basis") != OWNER_BASIS:
         return False
-    inode, pos = fields.get("Inode"), fields.get("Inode byte offset")
-    if type(inode) is not int or type(pos) is not int or inode < 1 or pos < 0:
-        return False
-    base, extra = {"modification": (16, 136), "metadata change": (12, 132),
-                   "access": (8, 140), "creation": (144, 148)}[clock[1]]
-    prefix = f"Inode {inode} · volume byte {pos} · field +{base}"
-    if locator not in (prefix, prefix + f" · extra +{extra}") or fields.get("Ownership basis") != OWNER_BASIS:
+    if action == ext4_links.ACTION:
+        if not ext4_links.valid_locator(locator, fields):
+            return False
+    elif clock:
+        inode, pos = fields.get("Inode"), fields.get("Inode byte offset")
+        if type(inode) is not int or type(pos) is not int or inode < 1 or pos < 0:
+            return False
+        base, extra = {"modification": (16, 136), "metadata change": (12, 132),
+                       "access": (8, 140), "creation": (144, 148)}[clock[1]]
+        prefix = f"Inode {inode} · volume byte {pos} · field +{base}"
+        if locator not in (prefix, prefix + f" · extra +{extra}"):
+            return False
+    else:
         return False
     name, low, high = _OWNER_WORDS[role]
     for key, expected in ((name, number), (f"{role} low (+{low})", number & 0xffff),
@@ -157,6 +163,8 @@ class _Reader:
         self.size = self.blocks*self.bs
         self.group = lru_cache(maxsize=64)(self._group)
         self.budget = MAX_TOTAL
+        self.link_budget = ext4_links.BUDGET
+        self.first_data, self.bpg = _u32(s, 20), _u32(s, 32)
 
     def read(self, pos, size):
         if pos < 0 or size < 0 or pos+size > self.size:
@@ -189,6 +197,59 @@ class _Reader:
         if _u32(raw, 20) or not _u16(raw, 26):
             raise ValueError("Deleted or unlinked inode")
         return raw, pos
+
+    def _link_block(self, inode):
+        """One initialized block at logical zero, allocated in its own block group."""
+        if unpack_from("<4H", inode, 40) != (0xf30a, 1, 4, 0) or unpack_from("<IH", inode, 52) != (0, 1):
+            return
+        block = _u32(inode, 60) | (_u16(inode, 58) << 32)
+        if (self.first_data != int(self.bs == 1024) or not self.first_data < block < self.blocks
+                or not 1 <= self.bpg <= self.bs*8):
+            return
+        groups = (self.blocks-self.first_data+self.bpg-1)//self.bpg
+        if block < self.table + (groups*self.desc_size+self.bs-1)//self.bs:
+            return
+        group, bit = divmod(block-self.first_data, self.bpg)
+        desc = self.read(self.table*self.bs + group*self.desc_size, self.desc_size)
+        bitmap, imap, table = unpack_from("<III", desc)
+        if self.desc_size == 64:
+            bitmap |= _u32(desc, 32) << 32
+            imap |= _u32(desc, 36) << 32
+            table |= _u32(desc, 40) << 32
+        table_blocks = (self.ipg*self.inode_size+self.bs-1)//self.bs
+        if (not 0 < bitmap < self.blocks or block in (bitmap, imap)
+                or table <= block < table+table_blocks or _u16(desc, 18) & 2):
+            return
+        if self.read(bitmap*self.bs + bit//8, 1)[0] & (1 << (bit % 8)):
+            return block*self.bs
+
+    def symlink(self, inode, meta):
+        size, flags = meta["Size"], _u32(inode, 32)
+        if "Directory status" in meta or "Path display" in meta:
+            raise ValueError("Uncertain directory entry")
+        # i_blocks is in 512-byte sectors. Avoid huge-file units, EA blocks,
+        # compressed, inline, encrypted and non-Linux inode layouts.
+        if (self.creator or flags & (ENCRYPTED | INLINE | 0x40000 | 0x200000 | 0x4)
+                or _u32(inode, 104) or _u16(inode, 118) or _u16(inode, 116)):
+            raise ValueError("Unsupported inode flags or layout")
+        short = size < 60
+        if (not 0 < size < self.bs or bool(flags & EXTENTS) == short
+                or _u32(inode, 28) != (0 if short else self.bs//512)):
+            raise ValueError("Invalid size or block count")
+        if size > self.link_budget:
+            raise ValueError("Link read limit reached")
+        self.link_budget -= size
+        if short:
+            offset = meta["Inode byte offset"] + 40
+            raw = inode[40:40+size]
+        else:
+            offset = self._link_block(inode)
+            if offset is None:
+                raise ValueError("Invalid extent or allocation")
+            raw = self.read(offset, size)
+        if b"\0" in raw:
+            raise ValueError("Target contains NUL")
+        return ext4_links.target(raw, ext4_links.INODE if short else ext4_links.BLOCK, offset, self.bs)
 
     def content(self, inode, size, limit):
         if size > limit or size > self.budget:
@@ -430,6 +491,16 @@ def read(stream, emit, warn, *, check, artifact):
                     warn(f"{locator}{link} · invalid nanoseconds · {field} time kept undated")
                 action = f"ext4 {field} time" if when else f"ext4 {field} field"
                 emit(path, action, locator, {**meta, **details}, identity=str(number), time=when)
+            if stat.S_ISLNK(mode):
+                citation = ext4_links.locator(meta)
+                try:
+                    link_fields = fs.symlink(inode, meta)
+                except (ValueError, EOFError, OSError) as exc:
+                    reason = str(exc) if str(exc) in ext4_links.ISSUES else "Target read failed"
+                    warn(f"{citation} · {reason} · symlink target omitted")
+                    link_fields = {"Link status": reason}
+                emit(path, ext4_links.ACTION, citation, {**meta, **link_fields}, identity=str(number))
+                continue
             if status:
                 continue
             if directory:

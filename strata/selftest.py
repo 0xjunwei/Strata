@@ -345,6 +345,13 @@ def _ext4(root):
         check(unresolved["total"] == 3, "ext4 invalid fraction on two links and unset root creation")
         check(timeline.page(db, {"ext4_owner": "UID 0", "q": "/linked.log"})["total"] == 4,
               "ext4 inode ownership by path")
+    raw = root / "ext4-link.raw"
+    raw.write_bytes(sample_ext4.symlink())
+    dest = raw.with_suffix(".sqlite")
+    case.build(raw, dest)
+    link, = investigation.scan([dest], "ext4-links")["records"]
+    check(link["time"] is None and link["details"]["Stored target"] == "../example.service"
+          and link["details"]["Target volume byte"] == "18984", "ext4 symbolic link snapshot")
     raw = root / "byte-name.raw"
     raw.write_bytes(sample_ext4.byte_name_image())
     dest = root / "byte-name.sqlite"
