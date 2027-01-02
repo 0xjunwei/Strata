@@ -255,6 +255,94 @@ class CaptureComparison(unittest.TestCase):
         self.assertTrue(all("Conflicting maps" in c["coverage"] for c in report["cases"]))
         self.assertTrue(all(r["parts"] == [] for r in report["records"]))
 
+    def test_range_citations_match_individual_validated_maps_without_captures(self):
+        paths = [self.build("flat", WINDOWS),
+                 self.build("mac", sample_tasks.core(), "macos"),
+                 self.build("linux", sample_tasks.elf(), "linux"),
+                 self.build("elf32", sample_tasks.elf32(), "linux"),
+                 self.build("mini", sample_tasks.minidump()),
+                 self.build("dump", sample_tasks.complete_dump()),
+                 self.build("bitmap", sample_tasks.bitmap_dump()),
+                 self.build("lime", sample_tasks.lime(), "linux")]
+        before = [path.read_bytes() for path in paths]
+        for axis, included in (("virtual", [1, 2, 3, 4]), ("physical", [5, 6, 7])):
+            with patch.object(memory_layout, "inspect", side_effect=AssertionError), \
+                    patch.object(case.raw_memory, "read", side_effect=AssertionError):
+                result = investigation.scan(paths, "memory-ranges", axis+" 0 0x100000000")
+            self.assertEqual(result["included"], len(included))
+            raw = investigation.export_csv(result)
+            rows = list(csv.DictReader(StringIO(raw.decode("utf-8-sig"))))
+            for token in ("OMIT_", "SystemInfoStream", "ExceptionStream", "MiscInfoStream", "PT_NOTE", "Thread state"):
+                self.assertNotIn(token, str(result))
+                self.assertNotIn(token.encode(), raw)
+            for i, entry in enumerate(result["records"]):
+                lines = [r for r in rows if int(r["case_index"]) == i]
+                if i not in included:
+                    self.assertEqual(entry["parts"], [])
+                    self.assertEqual(len(lines), 1)
+                    self.assertFalse(any(lines[0].get(k) for k in ("segment", "program_header_index",
+                                                                  "command_index_sha256", "base_page", "directory_sha256")))
+                    continue
+                with closing(readonly(paths[i])) as db:
+                    single = memory_layout.lookup(db, address="0", length="0x100000000")
+                self.assertEqual(entry["parts"], single["parts"])
+                self.assertEqual(len(lines), len(entry["parts"]))
+                for line, part in zip(lines, entry["parts"]):
+                    for key, value in part.items():
+                        if isinstance(value, bool):
+                            value = str(value).lower()
+                        self.assertEqual(line[key], "" if value is None else str(timeline._spreadsheet(value)))
+                    if part["status"] != "File-backed":
+                        self.assertEqual(line["file_offset"], "")
+                    if part["segment"] is None:
+                        self.assertFalse(any(line.get(k) for k in ("bitmap_bit", "program_header_index", "command_index")))
+                for key, saved in (("command_index_sha256", "Mach-O command index SHA-256"),
+                                   ("directory_sha256", "Minidump directory SHA-256"),
+                                   ("directory_entry_offset", "Directory entry offset"), ("list_offset", "List offset"),
+                                   ("elf_table_offset", "ELF table offset"), ("elf_entry_bytes", "ELF entry bytes")):
+                    expected = single["coverage"].get(saved)
+                    self.assertEqual(entry.get(key), expected)
+                    if expected is not None:
+                        self.assertTrue(all(line[key] == str(expected) for line in lines))
+        self.assertEqual(before, [path.read_bytes() for path in paths])
+
+    def test_range_keeps_declarations_distinct_from_translated_offsets(self):
+        mac = self.build("core", sample_tasks.core(), "macos")
+        elf = self.build("elf", sample_tasks.elf(), "linux")
+        span = investigation.scan([mac, elf], "memory-ranges", "virtual 0xffff80000000003f 2")
+        first, second = span["records"][0]["parts"]
+        for item in (first, second):
+            self.assertEqual((item["command_index"], item["high_vm"], item["declared_file_offset"]), (1, True, "512"))
+            self.assertEqual((item["initial_rwx"], item["maximum_rwx"]), ("rw-", "rwx"))
+        self.assertEqual((first["file_offset"], second["file_offset"]), (None, "512"))
+        omitted = investigation.scan([mac, elf], "memory-ranges", "virtual 0x400001 2")["records"][1]
+        part, = omitted["parts"]
+        self.assertIsNone(part["file_offset"])
+        self.assertEqual((part["program_header_index"], part["p_offset"], part["permissions"]), (1, "4096", "rw-"))
+        self.assertEqual(int(omitted["elf_table_offset"])+omitted["elf_entry_bytes"], int(part["header_offset"]))
+        bitmap = self.build("bitmap", sample_tasks.bitmap_dump())
+        row, = investigation.scan([bitmap], "memory-ranges", "physical 0x2fff 16386")["records"]
+        left, gap, right = row["parts"]
+        self.assertEqual((left["base_page"], left["page_count"], left["bitmap_bit"]), ("1", "2", "1"))
+        self.assertEqual((gap["bitmap_bit"], gap["file_offset"]), ("3", None))
+        self.assertEqual((right["bitmap_bit"], right["header_offset"]), ("7", "8248"))
+
+    def test_legacy_command_citations_and_invalid_indexes(self):
+        raw = sample_tasks.core()
+        old, bad = [self.build(k, raw, "macos") for k in ("old", "bad")]
+        with closing(sqlite3.connect(old)) as db, db:
+            legacy(db)
+        with closing(sqlite3.connect(bad)) as db, db:
+            db.execute("DROP TABLE memory_mach_commands")
+        result = investigation.scan([old, bad], "memory-ranges", "virtual 0x1000 1")
+        first, excluded = result["records"]
+        self.assertNotIn("command_index_sha256", first)
+        self.assertNotIn("command_index", first["parts"][0])
+        self.assertEqual(first["map_check"], "Structure only")
+        self.assertEqual(excluded["parts"], [])
+        self.assertNotIn("command_index_sha256", excluded)
+        self.assertNotIn(b"command_index", investigation.export_csv(result))
+
     def test_range_exports_all_intervals_and_exclusions(self):
         path = self.build("A", sample_tasks.lime([(2*i, b"x") for i in range(140)]), "linux", "=unsafe")
         flat = self.build("B", WINDOWS)

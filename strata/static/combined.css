@@ -483,9 +483,14 @@
 .addressParts ol {list-style:none;margin:0;padding:0}
 .addressParts li {display:grid;align-items:baseline;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,.6fr) minmax(0,1.3fr);gap:4px 12px;border-top:1px solid var(--line);padding:9px 0;overflow-wrap:anywhere}
 .addressParts bdi {font:13px/1.6 var(--mono);user-select:text}
+.addressParts .rangeCitation {grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 18px;background:#f3f7fb;border-left:2px solid #91abc4;padding:7px 10px}
+.addressParts .rangeCitation code {min-width:0;background:none;padding:0;color:#294e70;font:13px/1.6 var(--mono);user-select:text}
+.addressParts .rangeCitation .machCommand {display:contents}
+.addressParts .rangeCitation .warning {flex-basis:100%;margin:0}
 @container (max-width:790px){
   #traceRows .interfaceRow dl.rangeFacts,.addressParts li {grid-template-columns:minmax(0,1fr)}
   .addressParts {padding:10px 6px}
+  .addressParts .rangeCitation {flex-direction:column;gap:2px}
 }
 
 /* Positions refer to the entire reviewed merge, including rows beyond the visible page. */

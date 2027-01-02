@@ -9,7 +9,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
-from strata import case, memory_layout as layout, raw_memory, sample_tasks
+from strata import case, investigation, memory_layout as layout, raw_memory, sample_tasks
 from strata.manager import readonly
 from tests.test_memory_layout import changed
 
@@ -145,4 +145,11 @@ class ELFLoads(unittest.TestCase):
             self.assertNotIn("program_header_index", result["parts"][0])
             self.assertNotIn(b"p_align", layout.export(db, "json"))
             self.assertNotIn(b"p_offset", layout.export_range(result, "csv"))
+        comparison = investigation.scan([path], "memory-ranges", "virtual 0x400000 1")
+        row, = comparison["records"]
+        self.assertNotIn("elf_table_offset", row)
+        part, = row["parts"]
+        self.assertNotIn("program_header_index", part)
+        self.assertEqual(part["permissions"], "rw-")
+        self.assertNotIn(b"p_offset", investigation.export_csv(comparison))
         self.assertEqual(before, path.read_bytes())

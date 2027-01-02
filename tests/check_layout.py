@@ -3816,6 +3816,74 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(page.is_hidden("#traceStart"))
                 self.assertEqual(page.inner_text("#traceLabel"), "Full capture SHA-256 (optional)")
 
+    def test_memory_range_citations(self):
+        from strata import sample_tasks
+
+        paths = []
+        for label, system, data in (("Core", "macos", sample_tasks.core()),
+                                    ("ELF", "linux", sample_tasks.elf()),
+                                    ("Bitmap", "windows", sample_tasks.bitmap_dump())):
+            source = self.case_file.parent / f"OMIT_{label}.raw"
+            source.write_bytes(data)
+            path = source.with_suffix(".sqlite")
+            case.build(source, path, fmt="memory", memory_os=system, title=label)
+            source.rename(source.with_suffix(".moved"))
+            paths.append(path)
+        url = self.base + self.app.register(paths[0])
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 950})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                for index, path in enumerate(paths[1:], 1):
+                    page.fill("#combinedPath", str(path))
+                    page.press("#combinedPath", "Enter")
+                    page.locator("#combinedCases [role=listitem]").nth(index).wait_for()
+                    page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "memory-ranges")
+                page.fill("#traceValue", "0x1000")
+                page.fill("#traceBytes", "0x400000")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(2).wait_for()
+                mac, elf, bitmap = rows.all()
+                for row in (mac, elf):
+                    row.locator("summary").press("Enter")
+                self.assertIn("Command index 0", mac.inner_text())
+                self.assertIn("Mach-O command index SHA-256", mac.inner_text())
+                self.assertIn("Declared file offset 0", mac.inner_text())
+                self.assertIn("Initial · ---", mac.inner_text())
+                self.assertIn("Header index 1", elf.inner_text())
+                self.assertIn("Recorded p_offset 4096", elf.inner_text())
+                self.assertIn("No file offset", elf.inner_text())
+                self.assertIn("ELF table offset", elf.inner_text())
+                self.assertNotIn("OMIT_", page.inner_text("#traceReport"))
+                for node in [mac, elf, *rows.locator(".rangeCitation").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    raw = download.value.path().read_bytes()
+                    for key in (b"program_header_index", b"command_index_sha256", b"declared_file_offset"):
+                        self.assertIn(key, raw)
+                    self.assertNotIn(b"OMIT_", raw)
+                page.press('#rangeAxis [value="virtual"]', "ArrowRight")
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.fill("#traceValue", "0xfff")
+                page.fill("#traceBytes", "2")
+                page.press("#traceRun", "Enter")
+                bitmap.locator("summary").press("Enter")
+                self.assertIn("Bitmap byte 8248", bitmap.inner_text())
+                first, second = bitmap.locator(".addressParts li").all()
+                self.assertIn("Start bit 0", first.inner_text())
+                self.assertIn("No file offset", first.inner_text())
+                self.assertIn("Run base page 1", second.inner_text())
+                self.assertIn("Start bit 1", second.inner_text())
+                self.assertTrue(bitmap.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+
     def test_memory_range_comparison(self):
         from strata import sample_tasks
 
@@ -3859,7 +3927,8 @@ class WorkbenchLayout(unittest.TestCase):
                 for summary in rows.locator("summary").all():
                     self.assertTrue(summary.evaluate("e=>e.scrollHeight<=e.clientHeight+1"))
                 rows.first.locator("summary").press("Enter")
-                for marker in ("0x4000", "0x4005", "File 269", "Header byte 128", "Map SHA-256", "Outside declared ranges"):
+                for marker in ("0x4000", "0x4005", "File 269", "Header byte 128", "Map SHA-256",
+                               "Minidump directory SHA-256", "Memory list offset", "Outside declared ranges"):
                     self.assertIn(marker, rows.first.inner_text())
                 self.assertNotIn("OMIT_", page.inner_text("#traceReport"))
                 for el in [rows.first, *rows.locator("summary").all(), page.locator("#investigation form")]:

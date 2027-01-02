@@ -1849,6 +1849,29 @@ test("Range diagrams keep integer proportions and interval labels remain escaped
   assert.doesNotMatch(list,/<gap>|undefined|null/);
 });
 
+test("Combined intervals preserve zero-based references and escape declared offsets", () => {
+  const part={segment:1,header_offset:"8248",address_start:"0x0",address_end:"0x0",
+    bytes:"1",status:"Unbacked",file_offset:null};
+  const bitmap=page.rangeParts([{...part,bitmap_bit:"0",base_page:"0",page_count:"2"}],0);
+  assert.match(bitmap,/Bitmap byte 8248/);
+  assert.match(bitmap,/Start bit 0/);
+  const mac=page.rangeParts([{...part,command_index:0,segment_flags:"0x00000001",
+    declared_file_offset:"<img>",declared_file_bytes:"0",initprot:"0x80000007",maxprot:"0x00000007",
+    maximum_rwx:"rwx",protection_warning:"<warning>"}],0);
+  assert.match(mac,/Command index 0/);
+  assert.match(mac,/Unresolved/);
+  assert.match(mac,/SG_HIGHVM/);
+  assert.match(mac,/Declared file offset &lt;img&gt;/);
+  assert.match(mac,/&lt;warning&gt;/);
+  assert.doesNotMatch(mac,/<img>|<warning>|undefined|null/);
+  const elf=page.rangeParts([{...part,program_header_index:0,p_offset:"4096",p_align:"0",permissions:"rw-",p_paddr:"0x0"}],0);
+  assert.match(elf,/Header index 0/);
+  assert.match(elf,/No file offset/);
+  assert.match(elf,/Recorded p_offset 4096/);
+  assert.match(elf,/p_paddr 0x0/);
+  assert.doesNotMatch(page.rangeParts([{...part,segment:null}],0),/rangeCitation/);
+});
+
 test("Capture inventory cites source IDs and exact hashes independently of event rows", () => {
   const record={case_index:0,source_id:4,reader:"Windows",layout:"<input>",file_bytes:"9007199254740993",
     sha256:"a".repeat(64),import_issues:1,address_role:"Virtual address",segments:2,backed_bytes:"101",

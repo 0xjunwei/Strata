@@ -867,6 +867,14 @@ def _task_exports(root):
           and end["segment"]["program_header_index"] == 2 and end["lookup"]["file_offset"] is None
           and byte["segment"]["p_paddr"] == "0x13570000" and end["lookup"]["status"] == "Unbacked",
           "ELF32 ARM address provenance and final virtual byte")
+    mac, elf = investigation.scan([root / "mach-arm64.sqlite", dest], "memory-ranges",
+                                  "virtual 0x1000 0x8000")["records"]
+    mac_part = next(p for p in mac["parts"] if p["segment"] == 1)
+    elf_part = next(p for p in elf["parts"] if p["segment"] == 1)
+    check(mac_part["command_index"] == 0 and mac_part["declared_file_bytes"] == "0"
+          and len(mac["command_index_sha256"]) == 64 and elf_part["program_header_index"] == 1
+          and elf_part["file_offset"] is None and elf_part["p_offset"] == "4096",
+          "Combined ranges retain Mach-O commands and ELF load citations without inferring backing")
     source = root / "linux.core"
     source.write_bytes(sample_tasks.elf(notes=sample_tasks.signal_note() + sample_tasks.thread_note()
                                         + sample_tasks.mapping_note() + sample_tasks.entry_note()
@@ -1014,6 +1022,10 @@ def _task_exports(root):
         check([r["file_offset"] for r in span["parts"]] == ["20479", None, "20480"]
               and span["parts"][-1]["bitmap_bit"] == "7"
               and span["coverage"]["Omitted pages"] == "11", "Windows bitmap clear pages and file offsets")
+    complete, bitmap = investigation.scan([root / "complete.sqlite", dest], "memory-ranges",
+                                          "physical 0x1000 4096")["records"]
+    check(complete["parts"][0]["base_page"] == "1" and bitmap["parts"][0]["bitmap_bit"] == "1"
+          and bitmap["parts"][0]["page_count"] == "2", "Combined ranges retain Windows run citations")
 
 
 def _report_clocks(root):
