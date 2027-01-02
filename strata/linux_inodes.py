@@ -1,5 +1,7 @@
 """Compare Linux lsof and ext4 fields without mapping devices to filesystems."""
+from bisect import bisect_left
 from collections import Counter, defaultdict
+from datetime import datetime
 import ntpath
 import re
 import stat
@@ -11,7 +13,8 @@ MODE = "linux-inodes"
 CONTEXT = ("Regular files only. Each descriptor is compared with the selected ext4 names and vice versa. "
            "Verify host, mount namespace, device and filesystem independently. Inodes can be reused. "
            "Matching fields cannot prove identity or access. Each ext4 name cites its modification field. "
-           "Descriptor snapshots stay undated.")
+           "Compare size and modification separately for the same path and inode. Shared digits means UTC agrees "
+           "through the shorter reading. No time zone is assumed. Descriptor snapshots stay undated.")
 MODIFIED = ("ext4 modification time", "ext4 modification field")
 
 
@@ -140,8 +143,81 @@ def project(row, data, key, stats):
     if not fields:
         stats["ambiguous"] += 1
         return
+    if not fields.get("Recorded timestamp" if disk else "Inode modified (UTC)"):
+        stats["modified_unresolved"] = stats.get("modified_unresolved", 0) + 1
     stats["disk_names" if disk else "descriptors"] += 1
     return fields
+
+
+def _modified(row):
+    """Return UTC at the source's own precision, without the Z, or an empty key."""
+    data = row["details"]
+    if row["kind"] == ext4.KIND:
+        # Reconstructed from the validated inode words, including zero nanoseconds.
+        return data.get("Recorded timestamp", "").removesuffix("Z")
+    stamp = data.get("Inode modified (UTC)")
+    if not stamp:
+        return ""
+    fraction = re.search(r"\.([0-9]+)", data["Recorded inode modified"])
+    if not fraction:
+        return stamp[:19]
+    # Canonical UTC may trim trailing zeroes or pad a short fraction to seven digits.
+    return stamp[:-1].ljust(29, "0")[:20+len(fraction[1])]
+
+
+def _difference(lsof, disk):
+    """Signed lsof minus ext4 in seconds. Both values have the same recorded width."""
+    delta = datetime.fromisoformat(lsof[:19]) - datetime.fromisoformat(disk[:19])
+    digits = len(lsof[20:])
+    units = 10**digits
+    ticks = (delta.days*86400 + delta.seconds)*units + int(lsof[20:] or 0) - int(disk[20:] or 0)
+    seconds, fraction = divmod(abs(ticks), units)
+    return ("-" if ticks < 0 else "") + str(seconds) + (f".{fraction:0{digits}d}" if digits else "")
+
+
+def _compare_modified(row, peers):
+    """Count opposite-source rows by precision without creating all pairs."""
+    data = row["details"]
+    stamp = _modified(row)
+    if stamp:
+        data["Modified UTC"] = stamp+"Z"
+        data["Modified fraction digits"] = len(stamp[20:])
+    else:
+        data["Modification issue"] = data.get("Time status") or data.get("Inode modified time status", "Missing")
+
+    counts, examples = Counter(), {}
+
+    def include(outcome, count, citation):
+        counts[outcome] += count
+        examples.setdefault(outcome, citation)
+
+    for width, readings in peers.items():
+        if not width or not stamp:
+            include("Unresolved", len(readings), readings[0][1])
+            continue
+        # ISO UTC fields consist of digits and punctuation. Search the interval
+        # with the same leading digits, ignoring every unrecorded fractional place.
+        prefix = stamp[:width]
+        start = bisect_left(readings, (prefix,))
+        end = bisect_left(readings, (prefix+"Z",))
+        if end > start:
+            label = "Same UTC" if width == len(stamp) else "Shared digits"
+            include(label, end-start, readings[start][1])
+        if end-start < len(readings):
+            include("Different UTC", len(readings)-(end-start), readings[0 if start else end][1])
+
+    total = sum(counts.values())
+    data["Modification peers"] = total
+    data["Modification comparison"] = ("No shared path and inode" if not total else
+                                       next(iter(counts)) if len(counts) == 1 else "Mixed readings")
+    for label in ("Same UTC", "Shared digits", "Different UTC", "Unresolved"):
+        if counts[label]:
+            data[label+" (rows)"] = counts[label]
+            data[label+" example"] = examples[label]
+    if total == 1 and stamp and len(stamp) in peers:
+        other = peers[len(stamp)][0][0]
+        lsof, disk = (other, stamp) if row["kind"] == ext4.KIND else (stamp, other)
+        data["lsof minus ext4 (seconds)"] = _difference(lsof, disk)
 
 
 def annotate(records, key):
@@ -149,6 +225,7 @@ def annotate(records, key):
     mismatch = "Inode differs" if isinstance(key, str) else "Path differs"
     sides = [Counter(), Counter()]
     devices = defaultdict(set)
+    clocks = [defaultdict(lambda: defaultdict(list)) for _ in sides]
 
     def source(row):
         return row["case_index"], row["source"], row["sha256"], int(row["details"]["Inode"])
@@ -163,10 +240,17 @@ def annotate(records, key):
     for row in records:
         disk, pair, triple = keys(row)
         sides[disk].update(["total", pair, triple])
+        stamp = _modified(row)
+        clocks[disk][pair][len(stamp)].append((stamp, f"{chr(65+row['case_index'])} · R{row['id']}"))
         if not disk and "Device" in row["details"]:
             devices[source(row)].add(tuple(map(int, row["details"]["Device"].split(":"))))
+    for side in clocks:
+        for group in side.values():
+            for readings in group.values():
+                readings.sort()
     for row in records:
         disk, pair, triple = keys(row)
+        _compare_modified(row, clocks[not disk].get(pair, {}))
         if not disk:
             row["details"]["Devices for inode in selected export rows"] = len(devices[source(row)])
         other = sides[not disk]
@@ -175,7 +259,7 @@ def annotate(records, key):
         equal = 0 if triple[-1] is None else other[triple]
         different = same - unknown - equal
         unmatched = other["total"] - same
-        counts = {"Fields agree": equal, "Size differs": different,
+        counts = {"Size agrees": equal, "Size differs": different,
                   "Size unknown": unknown, mismatch: unmatched}
         labels = [label for label, count in counts.items() if count]
         comparison = "No descriptors" if disk else "No ext4 names"

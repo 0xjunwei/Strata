@@ -66,7 +66,7 @@ class LinuxInodes(unittest.TestCase):
         self.assertEqual(first["details"]["CSV row bytes"], str(len(FIRST)))
         self.assertEqual(first["details"]["Inode changed (UTC)"], "2025-04-01T19:17:03.123456789Z")
         self.assertEqual(first["details"]["Inode modified time status"], "Zone unspecified")
-        self.assertEqual(first["details"]["Comparison"], "Fields agree")
+        self.assertEqual(first["details"]["Comparison"], "Size agrees")
         self.assertEqual(second["details"]["Comparison"], "Inode differs")
         self.assertEqual(second["details"]["Device"], "8:2")
         self.assertIsNone(first["time"])
@@ -83,7 +83,7 @@ class LinuxInodes(unittest.TestCase):
         self.assertEqual([r["case_index"] for r in (disk, link, fd)], [1, 1, 0])
         self.assertEqual(link["details"]["Comparison"], "Path differs")
         self.assertEqual(fd["details"]["Rows compared"], 2)
-        self.assertEqual(fd["details"]["Fields agree (rows)"], 1)
+        self.assertEqual(fd["details"]["Size agrees (rows)"], 1)
         self.assertEqual(fd["details"]["Path differs (rows)"], 1)
         self.assertEqual(fd["matches"], {"Inode": "11"})
         self.assertFalse(self.scan("3")["records"])  # PID is not an inode.
@@ -93,7 +93,7 @@ class LinuxInodes(unittest.TestCase):
         rows += FIRST.replace(b",4,", b",7,").replace(b","+SIZE+b"\r\n", b",9007199254740993\r\n")
         self.build(rows)
         disk, one, two, three = self.scan("/auth.log")["records"]
-        for label in ("Fields agree", "Size unknown", "Size differs"):
+        for label in ("Size agrees", "Size unknown", "Size differs"):
             self.assertEqual(disk["details"][label+" (rows)"], 1)
         for fd in (one, two, three):
             self.assertEqual(fd["details"]["Devices for inode in selected export rows"], 2)
