@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.parsers.expat import ExpatError
 
 from . import fsevents, journal_export, native_journal
-from . import hosts_file, launchd, mac_crashes, mac_interfaces, systemd_timers, tcc, unified_log, unix_accounts
+from . import hosts_file, launchd, mac_crashes, mac_interfaces, mac_receipts, systemd_timers, tcc, unified_log, unix_accounts
 from . import quarantine as quarantine_events
 from . import linux_audit, linux_cron, linux_login, linux_pam, linux_trash
 from . import safari_downloads
@@ -43,10 +43,10 @@ EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
 LINUX = (unix_accounts.PASSWD, AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, systemd_timers.KIND, CRON, TRASH, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
-MACOS = (unix_accounts.DSLOCAL, mac_interfaces.KIND, mac_crashes.KIND, unified_log.KIND, LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
+MACOS = (unix_accounts.DSLOCAL, mac_interfaces.KIND, mac_crashes.KIND, unified_log.KIND, LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, mac_receipts.KIND, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
-PACKAGES = (DPKG, INSTALL)
+PACKAGES = (DPKG, INSTALL, mac_receipts.KIND)
 PLATFORMS = {"linux": LINUX, "macos": MACOS, "ext4": (EXT4,), "apfs": (APFS,),
              "releases": RELEASES, "hostnames": configured_names.KINDS, "timezones": clock_settings.KINDS}
 CONFIGS = (SERVICE, systemd_timers.KIND, LAUNCH)
@@ -130,6 +130,8 @@ def identify(parts):
             return SERVICE
     if name.endswith(".plist") and len(parts) > 1 and parts[-2] in ("LaunchAgents", "LaunchDaemons"):
         return LAUNCH
+    if mac_receipts.identify(parts):
+        return mac_receipts.KIND
     if name == "InstallHistory.plist":
         return INSTALL
     if tuple(parts[-4:]) == ("Library", "Application Support", "com.apple.TCC", "TCC.db"):
@@ -650,4 +652,5 @@ READERS = {unix_accounts.PASSWD: unix_accounts.passwd, unix_accounts.DSLOCAL: un
            hosts_file.KIND: hosts_file.read, systemd_timers.KIND: systemd_timers.read,
            mac_crashes.KIND: mac_crashes.read, unified_log.KIND: unified_log.read,
            mac_interfaces.KIND: mac_interfaces.read, PRIVACY: tcc.read, FSEVENTS: fsevents.read, NATIVE_JOURNAL: native_journal.read,
-           LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read}
+           LAUNCH: launch, QUARANTINE: quarantine, DPKG: dpkg, INSTALL: install_history.read,
+           mac_receipts.KIND: mac_receipts.read}

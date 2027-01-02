@@ -117,6 +117,9 @@ def _record(row, args):
     if row["kind"] == case.hosts_file.KIND:
         result.update(path="[hosts file mapping]", entity="source observation")
         return result
+    if row["kind"] == case.unix_artifacts.mac_receipts.KIND:
+        result.update(path="[package receipt]", entity="source observation")
+        return result
     if row["kind"] == case.unix_artifacts.mac_interfaces.KIND:
         # Interface names and link-layer addresses stay local even with paths or details enabled.
         result.update(path="[network interface]", entity="source observation")

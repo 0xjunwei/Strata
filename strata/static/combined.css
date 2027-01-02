@@ -162,6 +162,9 @@
 #traceRows {display:grid;gap:10px;margin:14px 0;grid-template-columns:minmax(0,1fr)}
 #traceRows article {border-inline-start:3px solid #5c80a5}
 #traceRows p {margin:6px 0}
+#traceRows .receiptLead {display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;color:#34536e;
+  border-top:1px solid var(--line);padding:9px 0 4px;margin-top:10px}
+#traceRows .receiptLead button {min-height:36px;max-width:100%;white-space:normal;color:#174f80}
 #traceRows time {width:auto;max-width:100%;margin-inline-start:auto;font:12.5px/1.5 var(--mono);color:#34536e}
 #traceRows bdi,#traceCoverage bdi {white-space:pre-wrap;overflow-wrap:anywhere}
 #traceRows .endpointMatch .reviewSource {margin:4px 0 0;grid-column:1/-1}

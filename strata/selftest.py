@@ -317,8 +317,11 @@ def _unix_folders(root):
           and "OMIT_TOKEN" not in json.dumps(visit), "Safari host, timestamp and URL exclusions")
     check(len(releases) == 2 and all(r["time"] is None for r in releases), "OS version declarations")
     packages = investigation.scan(paths, "packages")["records"]
-    check(len(packages) == 3 and packages[0]["time"] == "2025-10-26T01:15:00.1250000Z"
-          and all(r["time"] is None for r in packages[1:]), "Package history clocks")
+    check(len(packages) == 4 and all(r["time"] == "2025-10-26T01:15:00.1250000Z" for r in packages[:2])
+          and all(r["time"] is None for r in packages[2:]), "Package history clocks")
+    match, = (r for r in packages if r["kind"] == unix_artifacts.mac_receipts.KIND)
+    check(match["details"]["History rows in results"] == 1 and "OMIT_TOKEN" not in json.dumps(packages)
+          and match["sha256"] == sha256(sample_unix.RECEIPT).hexdigest(), "Package receipt and history citations")
 
 
 def _gpt(root):

@@ -7353,6 +7353,63 @@ class WorkbenchLayout(unittest.TestCase):
                 rows.locator("article").filter(has_text="Build 23X001").wait_for()
                 self.assertEqual(rows.locator("article").count(), 1)
 
+    def test_package_receipts(self):
+        from hashlib import sha256
+        from tests.test_mac_receipts import fixture, ID, RAW
+
+        path = fixture(self.case_file.parent, "receipt-review")
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 930})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="macOS package receipts").press("Enter")
+                self.assertIn("filename differs", page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.type("macos")
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "package-receipts")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=package-receipts"]')
+                button = page.locator("#results button.event")
+                self.assertEqual(button.count(), 1)
+                self.assertIn("Receipt version 2.1.104", button.inner_text())
+                self.assertIn("Filename differs", button.inner_text())
+                button.press("Enter")
+                dialog = page.locator("#record[open]")
+                for token in ("Installer receipt", "InstallDate", "PackageIdentifier", "Date bits", sha256(RAW).hexdigest()):
+                    self.assertIn(token, dialog.inner_text())
+                self.assertTrue(page.is_hidden("#pivot"))
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                page.locator("#investigation .ftChoice").first.press("Enter")
+                page.keyboard.type("packages")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "packages")
+                page.fill("#traceValue", ID)
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows")
+                open_history = rows.get_by_role("button", name="Open history A")
+                open_history.wait_for()
+                self.assertEqual(rows.locator("article").count(), 2)
+                self.assertIn("Same-case history leads · 1", rows.inner_text())
+                self.assertIn("Receipt version 2.1.104", rows.inner_text())
+                self.assertNotIn("OMIT_", rows.inner_text())
+                self.assertTrue(rows.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                open_history.press("Enter")
+                dialog.filter(has_text="Install history entry recorded").wait_for()
+                self.assertIn("Root array · index 0", dialog.inner_text())
+                page.keyboard.press("Escape")
+                self.assertTrue(open_history.evaluate("e=>document.activeElement===e"))
+
     def test_package_history_trace(self):
         from strata.sample_unix import fixtures
 
