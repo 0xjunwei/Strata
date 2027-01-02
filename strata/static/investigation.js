@@ -1012,6 +1012,7 @@ function investigationPanel(cases,openRecord){
         notes[3]=r.citation_copies>1?tally(r.citation_copies,"copy","copies")+" of citation":"";
       }
       if(result.mode==="linux-trash"){
+        notes[3]=d["Item inode"]?d["Item review"]+" · inode "+d["Item inode"]:d["Item review"];
         if(d["Path occurrences"]>1) notes[0]="First Path used";
         if(d["DeletionDate occurrences"]>1) notes[1]="First DeletionDate used";
       }
@@ -1074,11 +1075,14 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(descriptors || inodes || handles || symbolic || clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(result.mode==="linux-trash" || descriptors || inodes || handles || symbolic || clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
       const eventClocks=processes && d.PID>0?
         '<button type="button" class="clockCompare">Compare event clocks for PID '+esc(d.PID)+'</button>':"";
+      const trash=result.mode==="linux-trash" && d["Item record"]?["Item","Info"].map(key=>
+        '<button type="button" class="peerSource" data-entry="'+key+'">Open '+key.toLowerCase()+
+        ' inode · '+String.fromCharCode(65+r.case_index)+' R'+esc(d[key+" record"])+'</button>').join(""):"";
       const refs=handles?handleCitations(d):descriptors?descriptorCitations(d):inodes?modificationCitations(d):[];
       const citations=refs.map(([label,ref])=>
         '<button type="button" class="peerSource" data-ref="'+esc(ref)+'">Open '+
@@ -1124,7 +1128,7 @@ function investigationPanel(cases,openRecord){
         '<button type="button" class="bootCompare">Compare this boot ID</button>':"";
       return '<details class="reviewSource interfaceRow"><summary class="'+style+review+'">'+
         '<span>'+letter(r.case_index)+((stopCode || starts) && !r.id?' S'+r.source_id:' R'+r.id)+'</span>'+cells+warning+
-        '</summary>'+open+citations+compare+eventClocks+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
+        '</summary>'+open+trash+citations+compare+eventClocks+reviewFields({...r,event:{"Case record":r.id,...extra,...d}})+'</details>';
     }).join("");
   }
   function endpointReview(r,packet){
@@ -1314,10 +1318,15 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["ntfs-links","disk-links","ext4-links","macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["linux-trash","ntfs-links","disk-links","ext4-links","macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       el.querySelectorAll(".peerSource").forEach(button=>{
+        if(result.mode==="linux-trash"){
+          const row=slice[i], id=Number(row.details[button.dataset.entry+" record"]);
+          button.onclick=()=>openRecord({case_index:row.case_index,id},button,status);
+          return;
+        }
         const peer=result.records.find(r=>String.fromCharCode(65+r.case_index)+" · R"+r.id===button.dataset.ref &&
           (result.mode==="windows-handles"?r.kind==="MFT" && r.details["Reparse status"]:
            result.mode==="macos-descriptors"?descriptorPeer(slice[i],r):

@@ -437,6 +437,7 @@
 #traceRows .trashLine {grid-template-columns:92px minmax(0,1.6fr) minmax(154px,1fr) minmax(0,.9fr) minmax(0,.9fr) 14px;overflow-wrap:anywhere}
 .trashLine>span,.trashLine bdi {min-width:0}
 .trashLine>span:nth-child(2) bdi {white-space:pre-wrap}
+.trashLine>span:last-child small {color:#315977}
 .trashLine small {display:block;font:500 12px/1.6 var(--sans,system-ui);color:#834208}
 #traceRows .cronLine {grid-template-columns:92px minmax(0,1.2fr) minmax(0,1fr) minmax(110px,.8fr) minmax(0,1.2fr) 14px;
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

@@ -6386,7 +6386,10 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(rows.count(), 2)
                 rows.last.press("Enter")
                 details = page.locator("#traceRows .interfaceRow[open]")
-                for text in (digest, "Inode", f"Line 3 · byte offset {len(PREFIX)}", "/.Trash-42/info/renamed.trashinfo"):
+                self.assertIn("Folder metadata only", rows.first.inner_text())
+                self.assertIn("File lead · inode 14", rows.last.inner_text())
+                for text in (digest, "Inode", f"Line 3 · byte offset {len(PREFIX)}", "/.Trash-42/info/renamed.trashinfo",
+                             "/.Trash-42/files/renamed", "Inode 14 · volume byte 19712"):
                     self.assertIn(text, details.inner_text())
                 self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
@@ -6398,6 +6401,19 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertIn(b"2024-11-03T01:15:00", data)
                     self.assertNotIn(b"OMIT_", data)
                     self.assertNotIn(b"unsafe.trashinfo", data)
+                    self.assertIn(b"/.Trash-42/files/renamed", data)
+                    self.assertIn(b"Volume SHA-256", data)
+                self.assertEqual(rows.first.locator("..").locator(".peerSource").count(), 0)
+                button = details.get_by_role("button", name="Open item inode")
+                rows.last.focus()
+                page.keyboard.press("Tab")
+                page.keyboard.press("Tab")
+                self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                page.keyboard.press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("/.Trash-42/files/renamed", page.inner_text("#record"))
+                self.assertIn("Inode 14 · volume byte 19712", page.inner_text("#record"))
+                self.assertNotIn("OMIT_ITEM", page.inner_text("#record"))
 
     def test_cron_scope_and_exports(self):
         from hashlib import sha256

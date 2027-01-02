@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, apfs_links, case, combined, core_report, defender, directory, disk_links, download_review, evtx, ext4_links, indicator_fields, indicators, jobs, ntfs_links, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, linux_trash, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, socket_packets, sysmon_packets, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, linux_trash, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, socket_packets, sysmon_packets, systemd_timers, trash_entries, unified_log, unix_accounts, wer, where_froms, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -789,6 +789,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     "SELECT path,sha256,bytes FROM sources WHERE kind=? GROUP BY path,sha256 HAVING count(*)=1",
                     (unified_log.KIND,))}
             owner_inodes, owner_paths = set(), set()
+            trash_sources = {}
             quarantine_links = {}
             has_views = mode == quarantine_attr.MODE and db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_recovery'").fetchone()
@@ -951,6 +952,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                             quarantine_links[citation] = (None if citation in quarantine_links else
                                                           (data["Event identifier"], row[0]))
                     record = _record(index, row, data, roles, mode)
+                    if mode == linux_trash.MODE:
+                        trash_sources[row[0]] = row[12], owner_inventory._identity(data)
                     if sysmon:
                         details = record["details"]
                         if "event_time_raw" not in details:
@@ -1084,6 +1087,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                                        (65536 if source in (case.registry_dhcp.KIND, linux_trash.KIND) else 8192, source)))
                     if mode == systemd_timers.MODE:
                         systemd_timers.service_leads(db, results[first_record:], case.unix_artifacts.SERVICE)
+                    elif mode == linux_trash.MODE:
+                        trash_entries.annotate(db, results[first_record:], trash_sources, stopped)
+                    if mode in (systemd_timers.MODE, linux_trash.MODE):
                         size = sum(len(json.dumps(r)) for r in results)
                         if size > MAX_BYTES:
                             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
@@ -1228,7 +1234,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         limits = ("Missing calendar fields are wildcards. Weekday 0 and 7 both mean Sunday. "
                   "Verify job state and execution separately. Older imports may record trigger presence only.")
     if mode == linux_trash.MODE:
-        limits = linux_trash.CONTEXT
+        limits = linux_trash.CONTEXT + " " + trash_entries.CONTEXT
     if mode == linux_cron.MODE:
         limits = linux_cron.CONTEXT
     if mode == systemd_timers.MODE:
