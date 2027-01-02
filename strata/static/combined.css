@@ -376,6 +376,10 @@
 #traceRows .inodeLine>span:nth-child(5) bdi {font:600 13px/1.6 var(--sans,system-ui)}
 #traceRows .inodeLine>span:nth-child(5) small {font:12px/1.6 var(--mono)}
 .inodeLine .checkPair small {color:#85400c;font-weight:600}
+@container (min-width:791px) {
+  #traceRows .descriptorLine:not(.handleLine) {grid-template-columns:90px minmax(0,1.25fr) 158px 155px minmax(0,1fr) 14px}
+}
+#traceRows .descriptorLine:not(.handleLine)>span:nth-child(5) bdi {font-family:var(--sans,system-ui)}
 #traceRows .handleLine {grid-template-columns:90px minmax(0,1.25fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 14px}
 #traceRows .handleLine>span:nth-child(3) bdi {font:600 13px/1.6 var(--sans,system-ui)}
 #traceRows .handleLine>span:nth-child(3) small {font-weight:400}

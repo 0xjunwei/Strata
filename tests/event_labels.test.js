@@ -139,6 +139,20 @@ test("Linux modification examples keep mixed outcomes distinct and bound case re
   assert.deepEqual(Array.from(refs, pair=>Array.from(pair)),[["Different UTC","H · R73"],["Same UTC","B · R2"]]);
 });
 
+test("macOS link citations require exact names or complete prefixes and an opposite source", () => {
+  const link={path:"/Tools/current",details:{"Entry type":"Symbolic link"}};
+  const child={path:"/Tools/current/tool",details:{PID:0}};
+  const other={path:"/Tools/current2/tool",details:{PID:0}};
+  assert.ok(page.descriptorPeer(child,link));
+  assert.ok(page.descriptorPeer(link,child));
+  assert.ok(page.descriptorPeer({...child,path:link.path},link));
+  assert.equal(page.descriptorPeer(other,link),false);
+  assert.equal(page.descriptorPeer(child,{...link,details:{"Entry type":"Folder"}}),false);
+  const refs=page.descriptorCitations({"Exact symlink example":"B · R3","Symlink prefix example":"A · R2",
+    "Descriptor example below prefix":"B · R0"});
+  assert.deepEqual(Array.from(refs, pair=>Array.from(pair)),[["link name","B · R3"],["link prefix","A · R2"]]);
+});
+
 test("Handle reparse pivots accept only case and record citations", () => {
   const refs = page.handleCitations({"Exact reparse example":"A · R12","Reparse prefix example":"H · R3"});
   assert.deepEqual(Array.from(refs, pair=>Array.from(pair)), [["name","A · R12"],["prefix","H · R3"]]);
