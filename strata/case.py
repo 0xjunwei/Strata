@@ -694,7 +694,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             name = path  # A display label can contain slashes. It is not a path.
         else:
             name = (path.rsplit("/", 1)[-1] or "/") if kind in (*unix_artifacts.DISKS, unix_artifacts.FSEVENTS, unix_artifacts.TRASH) else readers.target_name(path)
-        if not name or "\0" in path:
+        unresolved_bin = kind == "Recycle Bin" and path == "" and meta.get("Original path status") != "Recorded"
+        if (not name and not unresolved_bin) or "\0" in path:
             raise ValueError("Missing or invalid target name")
         if kind == EVENTS:
             for label in ("Logon", "RDP", "Network", "Task", "Defender", "Directory"):
@@ -703,6 +704,9 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             # Repeated profile names cannot group connections across sources.
             entity = (f"artifact:{sid}:{count}" if meta["Category"] == network_profiles.FAMILY else
                       "event:" + meta["Category"] + ":" + observables.windows_key(path))
+        elif unresolved_bin:
+            # Missing paths cannot group unrelated metadata by a shared display label.
+            entity = f"bin:{sid}:{count}"
         elif kind == apfs.KIND and action == apfs.ENTRY and identity is None:
             # Even repeated unavailable file IDs are separate source observations.
             entity = f"artifact:{sid}:{count}"
@@ -1545,7 +1549,7 @@ def history(db, file_id, related=False, offset=0):
         return []
     entity = row[0]
     if related:
-        if entity.startswith("visit:"):
+        if entity.startswith(("visit:", "bin:")):
             return []
         # The persisted index folds some distinct spellings together. Recheck
         # every current or former name before applying the page boundary.

@@ -118,6 +118,70 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(results.filter(has_text="Entry +40").count(), 4)
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_recycle_path_review(self):
+        from hashlib import sha256
+        from tests.test_recycle_paths import fixtures, item, BAD, SIZE, TICKS
+
+        first, second = fixtures(self.case_file.parent/"bin-review")
+        url = self.base + self.app.register(first)
+        digest = sha256(item(BAD)).hexdigest()
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 950})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+
+                page.locator("#files button.file").filter(has_text="Unresolved Recycle Bin path").press("Enter")
+                page.locator("#detail .event").filter(has_text="Early path terminator").wait_for()
+                self.assertIn("Recycle Bin metadata · source", page.inner_text("#files"))
+                self.assertNotIn("Possible matches", page.inner_text("#detail"))
+
+                def select(form):
+                    page.press(form+" [name=activity]+.ftChoice", "Enter")
+                    page.keyboard.type("recycle")
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.input_value(form+" [name=activity]"), "bin-unresolved")
+
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Recycle Bin").press("Enter")
+                self.assertIn("Early path terminator", page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                select("#filters")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=bin-unresolved"]')
+                button = page.locator("#results button.event")
+                self.assertEqual(button.count(), 1)
+                for value in ("Original path unresolved", "Early path terminator", "Paired size differs"):
+                    self.assertIn(value, button.inner_text())
+                button.press("Enter")
+                dialog = page.locator("#record[open]")
+                for text in ("Recycle Bin header", "Path field offset", "Early path terminator", "$I v2 · offset 16",
+                             str(SIZE), str(TICKS), digest, "$R000001.txt"):
+                    self.assertIn(text, dialog.inner_text())
+                self.assertNotIn("OMIT_", dialog.inner_text())
+                self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                for key in ("#pivot", "#programPivot"):
+                    self.assertTrue(page.is_hidden(key))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                select("#combinedForm")
+                page.press("#combinedRun:enabled", "Enter")
+                rows = page.locator("#combinedRows details[data-result]")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                self.assertIn("Early path terminator", rows.first.inner_text())
+                self.assertIn("Invalid UTF-16LE", rows.last.inner_text())
+                self.assertIn("Zero FILETIME", rows.last.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.locator("summary").press("Enter")
+                rows.first.locator(".mergeEvidence").wait_for()
+                self.assertIn(digest, rows.first.inner_text())
+                self.assertTrue(rows.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+
     def test_ntfs_reparse_points(self):
         from tests.test_ntfs_links import build, link, TARGET, LABEL, DIGEST as digest
         from strata.sample import wide

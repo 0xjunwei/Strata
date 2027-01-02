@@ -408,6 +408,8 @@ def _record(index, row, data, roles, mode):
         details["Hash scope"] = "MFT stream"
     if mode == "network-profiles" and kind == case.EVENTS:
         details = {k: str(v) for k, v in report.event_citation(kind, data).items()}
+    if kind == "Recycle Bin":
+        details.update({k: str(data[k]) for k in case.readers.BIN_FIELDS if type(data.get(k)) in (str, int)})
     if kind == case.registry_dhcp.KIND:
         details = case.registry_dhcp.citation(data)
         details.update(report.hive_fields(data, "SYSTEM"))

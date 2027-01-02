@@ -22,6 +22,7 @@ ACTIONS = {
     "rename": ("Rename · old name", "Rename · new name"),
     "delete": ("File deleted",),
     "bin": ("Sent to Recycle Bin",),
+    "bin-unresolved": ("Sent to Recycle Bin",),
     "download": ("Browser download", *case.unix_artifacts.safari_downloads.ACTIONS.values()),
     "visit": ("Browser visit", "Firefox visit recorded", case.unix_artifacts.SAFARI_VISIT),
     core_report.MODE: (core_report.ACTION,),
@@ -73,6 +74,7 @@ _ACTIVITY_SOURCES = {"apfs-quarantine": case.apfs.KIND, "apfs-wherefroms": case.
                      case.wer.MODE: case.wer.KIND,
                      linux_pam.MODE: linux_pam.KIND,
                      linux_login.MODE: case.unix_artifacts.SESSIONS,
+                     "bin-unresolved": "Recycle Bin",
                      "windows-processes": case.MEMORY,
                      "kernel-modules": case.MEMORY,
                      case.unix_artifacts.unified_log.MODE: case.unix_artifacts.unified_log.KIND,
@@ -333,6 +335,8 @@ def _filter(db, args, *, times_only=False, coordinates_only=False):
     if network:
         clauses.append("((s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?) OR s.kind=?)")
         params.extend((case.SRUM, srum.ACTION, case.EVENTS, evtx.SYSMON[3][1], case.packets.KIND))
+    if args.get("activity") == "bin-unresolved":
+        clauses.append("e.entity GLOB 'bin:*' AND e.path='' AND e.name=''")
     if args.get("activity") == ntfs_links.MODE:
         clauses.append(ntfs_links.SELECT)
     if args.get("activity") == disk_links.MODE:

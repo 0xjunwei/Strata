@@ -18,6 +18,14 @@ runInNewContext(readFileSync(join(__dirname, "../strata/static/time-comparison.j
 
 runInNewContext(readFileSync(join(__dirname, "../strata/static/investigation.js"), "utf8"), page);
 
+test("Recycle Bin path, clock and paired size labels stay independent", ()=>{
+  assert.equal(page.binLabels({}).length,0);
+  assert.equal(page.binLabels({"Original path status":"Recorded","Time status":"Recorded UTC"}).length,0);
+  for(const size of [false,"False"])
+    assert.deepEqual([...page.binLabels({"Original path status":"Truncated path field","Time status":"Zero FILETIME",
+      "Paired size matches":size})],["Truncated path field","Zero FILETIME","Paired size differs"]);
+});
+
 test("macOS start clocks show recorded precision and never borrow a crash time", ()=>{
   const d={"Start UTC":"2025-01-01T00:00:01.1234000Z"};
   for(const [n,text] of [[4,"00:00:01.1234"],[7,"00:00:01.1234000"],[9,"00:00:01.123400000"]])

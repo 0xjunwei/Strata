@@ -55,6 +55,23 @@ def _monthly_task(root):
               and row["time"] is None and row["sha256"] == sha256(raw).hexdigest(), "Monthly task configuration")
 
 
+def _bin_headers(root):
+    from struct import pack
+
+    folder = root/"damaged-bin"/"$Recycle.Bin"
+    folder.mkdir(parents=True)
+    raw = pack("<QQQI", 2, 17, 133500000000000001, 4)+b"a\0\0\0b\0\0\0"
+    (folder/"$I000001.txt").write_bytes(raw)
+    dest = root/"damaged-bin.sqlite"
+    case.build(folder.parent, dest)
+    with closing(readonly(dest)) as db:
+        record, = timeline.page(db, {"activity": "bin-unresolved"})["records"]
+        check(record["time"] == "2024-01-17T21:20:00.0000001Z" and record["path"] == ""
+              and record["sha256"] == sha256(raw).hexdigest()
+              and json.loads(record["details"])["Original path status"] == "Early path terminator",
+              "Recycle Bin header with unresolved path")
+
+
 def _error_reports(root):
     folder = root / "reports"
     folder.mkdir()
@@ -1095,6 +1112,7 @@ def run():
         check((STATIC / filename).stat().st_size, "missing " + filename)
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
+        _bin_headers(root)
         _error_reports(root)
         _monthly_task(root)
         _report_clocks(root)

@@ -1241,6 +1241,7 @@ function investigationPanel(cases,openRecord){
       r.kind==="macOS Unified Log"?unifiedLabels(d):
       r.kind==="macOS crash reports"?crashLabels(d):
       r.action==="launchd schedule setting"?launchdLabels(d):
+      r.kind==="Recycle Bin"?[...binLabels(d),r.stages.join(" · ")]:
       r.kind==="Linux Trash metadata"?trashLabels(d):
       r.kind==="Linux cron"?cronLabels(d):
       r.kind==="Linux systemd timers"?timerLabels(d):
@@ -1288,7 +1289,7 @@ function investigationPanel(cases,openRecord){
       (files?'<p>'+literal(r.source)+'</p>':'<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":(d["Name role"] || timezoneKind(r.kind))?"Configuration only":
         r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>')+
       '<div class="traceTarget">'+literal(files && r.action==="Memory handle observed"?
-        d["Object name"] || "Object name unavailable":showPair?endpoints:r.historical_path || r.path)+'</div>'+
+        d["Object name"] || "Object name unavailable":showPair?endpoints:r.historical_path || r.path || (r.kind==="Recycle Bin"?"Original path unresolved":""))+'</div>'+
       (packet && d["DNS addresses"]?'<p class="traceTarget">Direct answers · '+literal(d["DNS addresses"])+'</p>':"")+
       (packet && d["Decode warning"]?'<p class="nameWarning">'+literal(d["Decode warning"])+'</p>':"")+
       (sysmon?'<p class="traceTarget">UtcTime · '+literal(d["Sysmon UTC"] || "Unresolved")+'</p>':"")+
