@@ -677,6 +677,18 @@ def _packet_clocks(root):
     check(socket["time"] is None and socket["details"]["Packet rows"] == 4
           and socket["details"]["Capture flows"] == 3 and rows[0]["details"]["Socket rows"] == 1,
           "Packet and socket endpoints across isolated undated packets")
+    linux = root / "namespace-exports"
+    linux.mkdir()
+    (linux/"linux.sockstat.csv").write_bytes(
+        b"NetNS,Process Name,PID,TID,FD,Sock Offset,Family,Type,Proto,Source Addr,Source Port,"
+        b"Destination Addr,Destination Port,State,Filter\r\n"
+        b"17,a,7,8,4,0x101,AF_INET,DGRAM,UDP,192.0.2.1,40000,192.0.2.2,40001,,\r\n"
+        b"18,b,9,9,5,0x102,AF_INET,DGRAM,UDP,192.0.2.1,40000,192.0.2.2,40001,,\r\n")
+    dest = linux.with_suffix(".sqlite")
+    case.build(linux, dest)
+    packet = investigation.scan([path, dest], "network", "192.0.2.2")["records"][0]["details"]
+    check(packet["First NetNS"] == "17" and packet["Second NetNS"] == "18"
+          and packet["Second NetNS example"] == "B · R2", "Packet endpoints with competing Linux namespaces")
     from . import sample_evtx
 
     logs = root / "packet-events"

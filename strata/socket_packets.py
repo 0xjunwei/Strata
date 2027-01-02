@@ -1,6 +1,7 @@
 """Compare filtered memory sockets with packet headers. No lookup, clock join or PID join."""
 from collections import defaultdict
 import ipaddress
+import ntpath
 import re
 
 from . import memory, packets
@@ -9,7 +10,8 @@ MODES = ("network", "ip", "tcp")
 CONTEXT = (" Compare the protocol and both address/port pairs across the selected rows only. "
            "Local and foreign refer to the socket export. A match does not establish a shared host, "
            "session, process or time. Check namespace, address translation and endpoint reuse. "
-           "Flow counts include copies and isolated undated packets.")
+           "Flow counts include copies and isolated undated packets. Compare NetNS only within one Linux "
+           "export and local endpoint. A packet cannot identify the namespace.")
 _OVERHEAD = {"pcap": 16, "pcapng simple": 16, "pcapng enhanced": 32}
 _HASH = re.compile("[0-9a-fA-F]{64}")
 _PROTO = re.compile(r"(TCP|UDP)(?:v([46]))?", re.I | re.ASCII)
@@ -98,12 +100,106 @@ def _describe(groups, peers, cases, label, flows=None):
                 cases[row["case_index"]]["endpoint_matches"] += 1
 
 
+def _netns(row, data):
+    """Only compare positive, typed namespace IDs from undated Linux sockstat observations."""
+    plugin = memory._SOCKET_FILE.search(ntpath.basename(row["source"]).casefold())
+    number = data.get("NetNS")
+    if (plugin and plugin[1] and data.get("Platform") == "Linux" and data.get("CSV method") == "sockstat"
+            and row["time"] is None and type(number) is int and 0 < number < 2**32
+            and type(row["id"]) is int and 0 < row["id"] < 2**53
+            and data.get("Family") in ("AF_INET", "AF_INET6")
+            and (data["Protocol"], data.get("Socket type")) in (("TCP", "STREAM"), ("UDP", "DGRAM"))):
+        return str(number)
+
+
+def _references(rows):
+    """A repeated or overlapping CSV citation cannot independently support a second value."""
+    examples = {}
+    missing = end = last = 0
+    for row, number in sorted(rows, key=lambda item: int(item[0]["details"]["CSV byte offset"])):
+        fields = row["details"]
+        start = int(fields["CSV byte offset"])
+        if start < end or fields["CSV first line"] <= last:
+            return {}, len(rows)
+        end = start + fields["CSV row bytes"]
+        last = fields["CSV last line"]
+        if number:
+            examples.setdefault(number, f"{chr(65+row['case_index'])} · R{row['id']}")
+        else:
+            missing += 1
+    return examples, missing
+
+
+def _namespace_fields(multiple, missing):
+    fields = {}
+    if multiple:
+        fields["Namespace review"] = "Different NetNS values"
+        fields["NetNS groups with differences"] = multiple
+    if missing:
+        fields.setdefault("Namespace review", "NetNS unresolved")
+        fields["Unresolved NetNS rows"] = missing
+    return fields
+
+
+def _namespaces(sockets, frames, namespaces, cases):
+    if not namespaces or not any(frames):
+        return
+    # The same numbers can occur on different hosts. A server and client
+    # can also inhabit different namespaces without competing for a packet end.
+    groups = defaultdict(list)
+    for order, side in enumerate(sockets):
+        for row, source in side:
+            key = row["case_index"], row["id"]
+            if key in namespaces:
+                groups[row["case_index"], source, order].append((row, namespaces[key]))
+    if not groups:
+        return
+    conflicts = unresolved = 0
+    sample = {}
+    sample_order = None
+    for (index, source, order), rows in groups.items():
+        examples, missing = _references(rows)
+        multiple = len(examples) > 1
+        conflicts += multiple
+        unresolved += missing
+        fields = _namespace_fields(int(multiple), missing)
+        fields["Distinct NetNS values"] = len(examples)
+        if multiple:
+            # Keep at most two contrasting examples per packet, and one alternative
+            # per socket. All observations retain their own independent citations.
+            choices = iter(examples.items())
+            first, second = next(choices), next(choices)
+            if not sample:
+                sample = {"NetNS example source ID": str(source), "NetNS values in example group": len(examples),
+                          "First NetNS": first[0], "First NetNS example": first[1],
+                          "Second NetNS": second[0], "Second NetNS example": second[1]}
+                sample_order = order
+        for row, number in rows:
+            details = row["details"]
+            details.update(fields)
+            if multiple and number:
+                different, ref = second if number == first[0] else first
+                details.update({"Alternative NetNS": different, "Alternative NetNS example": ref})
+            if multiple:
+                cases[index]["namespace_conflicts"] += 1
+    fields = _namespace_fields(conflicts, unresolved)
+    fields["NetNS comparison groups"] = len(groups)
+    for order, side in enumerate(frames):
+        for row, _ in side:
+            row["details"].update(fields)
+            if sample:
+                row["details"].update(sample)
+                row["details"]["NetNS local matches"] = "source" if order == sample_order else "destination"
+                cases[row["case_index"]]["namespace_conflicts"] += 1
+
+
 class Comparison:
     """Store two orientations on each side of a tuple, never the cartesian product."""
 
     def __init__(self):
         self.groups = defaultdict(lambda: ([[], []], [[], []]))
         self.excluded = []
+        self.namespaces = {}
         self.has_socket = False
         self.has_packet = False
 
@@ -121,12 +217,14 @@ class Comparison:
         else:
             key, order = pair
             self.groups[key][packet][order].append((row, source_id))
+            if not packet and data.get("CSV method") == "sockstat":
+                self.namespaces[row["case_index"], row["id"]] = _netns(row, data)
 
     def annotate(self, cases):
         if not (self.has_socket and self.has_packet):
             return False
         for case in cases:
-            case.update(endpoint_matches=0, endpoint_excluded=0)
+            case.update(endpoint_matches=0, endpoint_excluded=0, namespace_conflicts=0)
         for row, issue in self.excluded:
             row["details"]["Endpoint comparison"] = issue
             cases[row["case_index"]]["endpoint_excluded"] += 1
@@ -134,4 +232,5 @@ class Comparison:
             flows = {(r["case_index"], source, r["details"]["Flow"]) for side in frames for r, source in side}
             _describe(sockets, frames, cases, "Packet", len(flows))
             _describe(frames, sockets, cases, "Socket")
+            _namespaces(sockets, frames, self.namespaces, cases)
         return True

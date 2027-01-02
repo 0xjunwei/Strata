@@ -176,6 +176,20 @@ test("Packet clock examples keep exact signed text, tied counts and bounded reco
   assert.equal(page.packetClockExamples({"Sysmon example":"B · R22"},true)[0].ref,"B · R22");
 });
 
+test("Namespace comparisons cite different unsigned values within one case", () => {
+  const d={"Namespace review":"Different NetNS values","First NetNS":"4026531993","First NetNS example":"A · R1",
+    "Second NetNS":"4294967295","Second NetNS example":"A · R2"};
+  assert.deepEqual(Array.from(page.namespaceExamples(d,true), x=>[x.ref,x.value]),
+    [["A · R1","4026531993"],["A · R2","4294967295"]]);
+  for(const ref of ["B · R2","A · R1","A · R0","<script>",["A · R2"]])
+    assert.equal(page.namespaceExamples({...d,"Second NetNS example":ref},true).length,0);
+  for(const value of [0,true,"0","01","4294967296","4026531993","<tag>"])
+    assert.equal(page.namespaceExamples({...d,"Second NetNS":value},true).length,0);
+  const socket={...d,NetNS:"42","Alternative NetNS":"7","Alternative NetNS example":"H · R3"};
+  assert.equal(page.namespaceExamples(socket,false)[0].ref,"H · R3");
+  assert.equal(page.namespaceExamples({...socket,NetNS:"7"},false).length,0);
+});
+
 test("Socket examples require a positive count and a plain record citation for each orientation", () => {
   const d={"Local matches packet source example":"A · R3","Local matches packet source (rows)":2,
     "Local matches packet destination example":"H · R8","Local matches packet destination (rows)":1};
