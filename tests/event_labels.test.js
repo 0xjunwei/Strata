@@ -133,6 +133,13 @@ test("Journal sequence pivots keep integer text exact and omit incomplete addres
   assert.equal(page.sequenceSearch(d,""),null);
 });
 
+test("Handle reparse pivots accept only case and record citations", () => {
+  const refs = page.handleCitations({"Exact reparse example":"A · R12","Reparse prefix example":"H · R3"});
+  assert.deepEqual(Array.from(refs, pair=>Array.from(pair)), [["name","A · R12"],["prefix","H · R3"]]);
+  for(const ref of ["A · R0","I · R1","B · R01","<x>","A · R1 · B","A · R1\n"])
+    assert.equal(page.handleCitations({"Reparse prefix example":ref}).length, 0);
+});
+
 test("File handle pivots use the comparison path, never the process or object offset", () => {
   const path="\\Reports\\Café.txt ";
   const row={path:"reader.exe",details:{PID:0,"Volume-relative path":path,Offset:"0x10"}};

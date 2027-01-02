@@ -636,7 +636,8 @@ def _descriptor_exports(root):
     for filename, data in sample_tasks.DESCRIPTORS.items():
         if filename == "windows.handles.csv":
             data += (b"0,reader.exe,0xffff800000000003,0x18,File,0x120089,73 \r\n"
-                     b"42,viewer.exe,0xffff800000000004,0x24,File,0x80,\\Device\\HarddiskVolume7\\Review.txt\r\n")
+                     b"42,viewer.exe,0xffff800000000004,0x24,File,0x80,\\Device\\HarddiskVolume7\\Review.txt\r\n"
+                     b"43,viewer.exe,0xffff800000000005,0x28,File,0x80,C:\\Alias\\Review.txt\r\n")
         (folder / filename).write_bytes(data)
     dest = root / "descriptors.sqlite"
     case.build(folder, dest)
@@ -656,12 +657,15 @@ def _descriptor_exports(root):
     (disk / "$MFT").write_bytes(sample.file_record(0, "$MFT", "10:00:00") + bytes(4096)
                                 + sample.file_record(5, ".", "10:00:00", seq=1, directory=True)
                                 + sample.file_record(6, "Review.txt", "10:00:01")
-                                + sample.reparse_record(7, r"..\Archive", "Display", reverse=True, relative=True))
+                                + sample.reparse_record(7, r"..\Archive", "Display", reverse=True, relative=True, directory=True))
     path = root / "handle-disk.sqlite"
     case.build(disk, path)
     link, = investigation.scan([path], "ntfs-links", "7:3")["records"]
     check(link["details"]["Substitute name"] == r"..\Archive" and link["details"]["Print name"] == "Display"
           and link["details"]["Target form"] == "Relative", "NTFS reparse names")
+    prefix, child = investigation.scan([path, dest], "windows-handles", "43")["records"]
+    check(prefix["details"]["Comparison"] == "Directory prefix only" and child["details"]["MFT rows"] == 0
+          and child["details"]["Reparse prefix rows"] == 1, "MFT link prefix stays outside exact handle matches")
     handle, entry = investigation.scan([path, dest], "windows-handles", "42")["records"]
     check(handle["details"]["Prefix removed"] == r"\Device\HarddiskVolume7"
           and entry["reference"] == "ntfs:6:3" and entry["details"]["Comparison"] == "Path only",
