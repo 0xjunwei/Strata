@@ -82,10 +82,14 @@ function addressStrip(parts,total){
 function rangeParts(parts,start){
   return parts.slice(start,start+8).map((p,i)=>{
     const span=(a,b)=>esc(a)+(a===b?"":" – "+esc(b));
+    const position=p.bitmap_bit!=null?"Bitmap byte ":"Header byte ";
+    const evidence=p.segment==null?"":dumpRunLines(p)+elfLoadLines(p)+machCommandHTML(p)+segmentProtection(p);
     return '<li><strong>'+esc(String(start+i+1))+' · '+esc(p.status)+'</strong>'+
       '<bdi>'+span(p.address_start,p.address_end)+'</bdi><span>'+esc(p.bytes)+(p.bytes==="1"?" byte":" bytes")+'</span>'+
       '<span>'+(p.file_offset!=null?"File "+span(p.file_offset,p.file_end):"No file offset")+
-      (p.segment!=null?" · Segment "+esc(String(p.segment))+" · Header byte "+esc(p.header_offset):"")+'</span></li>';
+      (p.segment!=null?" · Segment "+esc(String(p.segment))+" · "+position+esc(p.header_offset)+
+        (p.high_vm && p.command_index==null?" · SG_HIGHVM":""):"")+'</span>'+
+      (evidence?'<section class="rangeCitation" aria-label="Segment details">'+evidence+'</section>':"")+'</li>';
   }).join("");
 }
 
@@ -100,6 +104,8 @@ function rangeInventory(report){
     const repeated=r.same_capture_indexes.map(i=>String.fromCharCode(65+i)).join(", ");
     const caution=[!r.mapping && "Excluded · "+c.coverage,repeated && "Same capture hash and size as "+repeated,
       r.map_check==="Structure only" && "No saved map checksum",
+      r.mapping && r.layout?.startsWith("ELF") && r.elf_table_offset==null && "Program header indexes unavailable",
+      r.mapping && r.layout?.startsWith("Mach-O") && !r.command_index_sha256 && "Command indexes unavailable",
       r.import_issues && "Check import warnings",parts.length>256 && "Diagram omitted above 256 intervals"].filter(Boolean);
     const summary='<summary class="'+line+'"><span><span class="mergeKey">'+String.fromCharCode(65+r.case_index)+
       '</span><bdi>'+esc(c.title)+'</bdi></span>'+cell(1,r.layout)+cell(2,r.file_backed_bytes)+cell(3,r.only_here_bytes)+
@@ -110,7 +116,10 @@ function rangeInventory(report){
       field("Backed runs",r.mapped_runs)+field("Longest run (bytes)",r.longest_run_bytes)+
       field("First gap · interval",r.first_unmapped_part)+field("First file jump · interval",r.first_jump_part)+
       field("Capture bytes",r.file_bytes)+field("Import issues",r.import_issues)+field("Map check",r.map_check)+
-      field("Capture SHA-256",r.sha256)+field("Map SHA-256",r.map_sha256);
+      field("ELF table offset",r.elf_table_offset)+field("ELF entry bytes",r.elf_entry_bytes)+
+      field("Directory entry offset",r.directory_entry_offset)+field("Memory list offset",r.list_offset)+
+      field("Capture SHA-256",r.sha256)+field("Map SHA-256",r.map_sha256)+
+      field("Mach-O command index SHA-256",r.command_index_sha256)+field("Minidump directory SHA-256",r.directory_sha256);
     const list=parts.length?'<section class="addressParts"><h4>Intervals · '+parts.length+'</h4>'+
       (parts.length>8?'<div><button type="button" disabled>Previous</button><span role="status">1–8 of '+parts.length+
         '</span><button type="button">Next</button></div>':"")+
