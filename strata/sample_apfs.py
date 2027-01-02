@@ -28,7 +28,8 @@ def mixed_disk():
 
 
 def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.plist", payload=PLIST,
-          added=1720000000000000000, other_link=None, target=17, attributes=(), sidecar=None):
+          added=1720000000000000000, other_link=None, target=17, attributes=(), sidecar=None,
+          symbolic=False, entry_type=None):
     if len(payload) > BLOCK or (sidecar and len(sidecar[1]) > BLOCK):
         raise ValueError("Fixture exceeds its data block")
     data = bytearray(BLOCK*24)
@@ -69,7 +70,7 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
         t = 1720000000123456700
         pack_into("<6Q", buf, 0, parent, num, t, t+100, t+200, t+301)
         pack_into("<H", buf, 80, mode)
-        if num == 17 or (num == 27 and sidecar):
+        if (num == 17 and not symbolic) or (num == 27 and sidecar):
             content = payload if num == 17 else sidecar[1]
             buf.extend(pack("<HHBBH5Q", 1, 40, 8, 0, 40, len(content), BLOCK, 0, 0, 0))
         return pack("<Q", (3 << 60) | num), buf
@@ -77,8 +78,11 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
     def link(parent, num, name, stamp=1720000000000000000):
         text = name.encode()+b"\0"
         size = pack("<I", 0xabcdef00 & ~0x3ff | len(text)) if hashed else pack("<H", len(text))
+        dtype = 8 if num in (17, 27) else 4
+        if num == 17:
+            dtype = entry_type if entry_type is not None else 10 if symbolic else 8
         return (pack("<Q", (9 << 60) | parent)+size+text,
-                pack("<QQH", target if num == 17 else num, stamp, 8 if num in (17, 27) else 4))
+                pack("<QQH", target if num == 17 else num, stamp, dtype))
 
     buf = obj(0, 1, 0x80000001)
     pack_into("<4sIQ", buf, 32, b"NXSB", BLOCK, 24)
@@ -109,8 +113,9 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
                 rows.extend([link(parent, num, component), inode(num, parent, 0o40755)])
                 parent = num
             rows.extend([link(parent, 16, directory.split("/")[-1]), inode(16, parent, 0o40755),
-                         link(16, 17, name, added), inode(17, 16, 0o100600),
-                         (pack("<QQ", (8 << 60) | 17, 0), pack("<QQQ", BLOCK, 8, 0))])
+                         link(16, 17, name, added), inode(17, 16, 0o120777 if symbolic else 0o100600)])
+            if not symbolic:
+                rows.append((pack("<QQ", (8 << 60) | 17, 0), pack("<QQQ", BLOCK, 8, 0)))
             if sidecar:
                 rows.extend([link(16, 27, sidecar[0]), inode(27, 16, 0o100600),
                              (pack("<QQ", (8 << 60) | 27, 0), pack("<QQQ", BLOCK, 22, 0))])
@@ -122,3 +127,9 @@ def image(second=False, *, hashed=False, directory="LaunchAgents", name="review.
         tree(i+3, 2000+slot, rows)
     data[8*BLOCK:8*BLOCK+len(payload)] = payload
     return data
+
+
+def symlink(raw=b"../example.service\0", **options):
+    """An embedded APFS symbolic link attribute with no external data stream."""
+    attribute = (17, b"com.apple.fs.symlink\0", pack("<HH", 6, len(raw)) + raw)
+    return image(symbolic=True, payload=b"", attributes=[attribute], **options)

@@ -447,6 +447,10 @@
     }
     if(r.kind==="USN Journal" && r.entity?.startsWith("usn3:"))
       return '<span class="mergeContext">'+esc(ident(r.entity))+'</span>';
+    if(r.kind==="macOS APFS metadata" && r.action==="APFS symbolic link"){
+      const d=JSON.parse(r.details);
+      return '<span class="mergeContext">'+[...symbolicLinkContext(d),...apfsOwnerContext(d)].join(" · ")+'</span>';
+    }
     if(apfsInodeClock(r)){
       try{
         return '<span class="mergeContext">'+apfsOwnerContext(JSON.parse(r.details)).join(" · ")+'</span>';

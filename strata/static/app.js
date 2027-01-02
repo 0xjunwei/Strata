@@ -449,21 +449,25 @@ function firewallContext(data){
   if(data["Local time status"]==="Outside UTC range") items.push("Outside UTC range");
   return items;
 }
-function ext4TargetLabel(value){
+function linkTargetLabel(value){
   if(typeof value!=="string") return "Unavailable";
   const chars=Array.from(value);
   return chars.length>100?chars.slice(0,96).join("")+"… (expand for full target)":value;
 }
-function ext4ClockContext(data){
+function symbolicLinkContext(data){
   const labels=[];
   if(data["Link status"]){
     if(data["Link status"]!=="Stored") labels.push("Target omitted");
     else {
       labels.push(data["Target form"]==="Absolute"?"Absolute target":"Relative target");
       if(data["Target display"]==="Percent-escaped bytes") labels.push("Escaped target");
-      labels.push(esc(ext4TargetLabel(data["Stored target"])));
+      labels.push(esc(linkTargetLabel(data["Stored target"])));
     }
   }
+  return labels;
+}
+function ext4ClockContext(data){
+  const labels=symbolicLinkContext(data);
   if(["Duplicate name","Incomplete directory"].includes(data["Directory status"])){
     labels.push(data["Directory status"]);
     const offset=data["Directory entry offset"];
@@ -578,6 +582,7 @@ function browserExportWarning(filters){
   if(filters.kind==="Windows DHCP settings" || filters.activity==="dhcp") return " Addresses and interface identifiers can be sensitive. Verify network use separately.";
   if(filters.activity==="linux-coredumps") return " Process labels and boot IDs may be sensitive. UTC filters use reception time.";
   if(filters.kind==="Windows Error Reporting" || filters.activity==="wer") return " Application names and report identifiers can be sensitive.";
+  if(["ext4-links","disk-links"].includes(filters.activity)) return " Stored link targets and paths may be sensitive.";
   if(filters.activity==="apfs-quarantine") return " File paths and event UUIDs may be sensitive.";
   if(filters.kind==="macOS Unified Log" || filters.activity==="macos-unified") return " Process labels and boot UUIDs may be sensitive.";
   if(filters.kind==="macOS crash reports" || filters.activity==="macos-crashes") return " Process names and incident IDs may be sensitive.";
@@ -900,6 +905,10 @@ function eventLabel(e, related) {
     catch{context.push("Ownership unavailable");}
   }
   if(e.kind==="Cloud transfers") context.push(...transferClockContext(JSON.parse(e.details)));
+  if(e.kind==="macOS APFS metadata" && e.action==="APFS symbolic link"){
+    const data=JSON.parse(e.details);
+    context.push(...symbolicLinkContext(data),...apfsOwnerContext(data));
+  }
   if(e.kind==="macOS APFS metadata" && e.action==="APFS WhereFroms attribute")
     context.push(...whereFromsLabels(JSON.parse(e.details)));
   if(e.kind==="macOS APFS metadata" && e.action==="APFS quarantine attribute")
@@ -1246,6 +1255,15 @@ function evidenceDetails(container, row, data, caseLabel) {
                  ["Record clock",["Recorded timestamp","Recorded precision","Time basis","Time status","Audit serial"]],
                  ["Reported identifiers",["Log PID","Audit UID","Login UID","Audit session","Context"]],
                  ["Compressed source",["Compression","Hash scope","Decoded bytes","Decoded SHA-256"]]);
+  }
+  if(row.kind==="macOS APFS metadata" && row.action==="APFS symbolic link"){
+    hint="Undated symbolic link. STRATA never follows the target. Verify the volume and checkpoint. The attribute hash includes any final NUL. The target hash excludes it.";
+    if(data["Target display"]==="Percent-escaped bytes") hint+=" Each %HH represents one byte.";
+    special.push(["Symbolic link",["Link status","Stored target","Target display","Target form","Target SHA-256"]],
+                 ["Target bytes",["Target container byte","Target length (bytes)","Target bytes (hex)","Target terminator"]],
+                 ["APFS attribute",["Link storage","Attribute flags","Attribute value offset","Attribute bytes","Attribute SHA-256"]],
+                 ["Volume and entry",["Container UUID","Filesystem UUID","Checkpoint XID","Volume XID","Inode",
+                                      "Inode byte offset","Parent inode","Directory entry offset","Directory type"]]);
   }
   if(row.kind==="Linux ext4 metadata"){
     hint="Inode clocks can be shared by hard links. Verify the generation and volume. Field offsets start at the inode byte offset. Precision cannot establish clock accuracy.";
