@@ -647,6 +647,19 @@ To review sockets, import original Volatility 3 CSVs in an **Artifact folder**. 
 
 Open **Combined timeline → Investigation → Network · connections and DNS**. Clear both UTC bounds and leave the search empty or enter an IP address. **TCP endpoint** matches an address and port, for example `[2001:db8::2]:443`. Use **Memory · all observations** for a PID. Check **Source and verification** for the CSV row, hash and socket offset. These TCP and UDP rows stay undated. Check Evidence coverage for skipped rows. A socket and a task label alone cannot establish traffic, initiation, ownership or process identity. The default AI preview masks endpoint labels. Enabling details may expose addresses, names and numeric IDs.
 
+#### Compare sockets with captured packets
+
+Select the packet and memory cases under **Combined timeline → Investigation → Network · connections and DNS**. Leave the UTC bounds clear to include undated sockets. Filter by IP if needed. The **IP address** and **TCP endpoint** reviews use the same comparison when both kinds of record remain after filtering.
+
+```sh
+python -m strata trace memory.sqlite traffic.sqlite --mode network --value 192.0.2.2 --format json
+```
+
+- **Endpoint match** requires the same TCP or UDP protocol, IP family, addresses and nonzero ports. IPv6 spellings compare numerically. STRATA retains the recorded labels. **Local matches source** means the socket's local address and port equal the packet's source. The reverse orientation is **Local matches destination**.
+- Use **Open packet** and **Open socket** to inspect one example for each orientation. Check all alternatives in the results or CSV/JSON exports. Repeated rows and copies count separately. Flow numbers belong to one capture source in one case. An undated packet has its own flow.
+- Incomplete or ambiguous pairs, including wildcard, multicast and identical endpoints, stay visible outside the comparison. A missing source digest, invalid packet span or missing CSV citation can also exclude a row. Compare the capture interface, namespace, hashes, raw clocks and byte offsets under **Source and verification**.
+- Verify acquisition times, hosts, network address translation and endpoint reuse independently. The comparison applies only to selected rows and imposes no time proximity. Windows endpoint creation and packet capture clocks have different meanings. A shared pair cannot establish which process sent a packet, who initiated a connection or whether data arrived.
+
 ### Review descriptors and Windows File handles
 
 Import CSVs in a separate **Artifact folder** for each host and capture. For Linux and macOS, use these Volatility 3 exports with the listed columns. TreeDepth and the class suffix `.Lsof` before `.csv` are optional. A host prefix is allowed. Each lsof export is limited to 128 MiB and 250,000 rows. See **Evidence coverage → Memory observations** for skipped rows and import limits.

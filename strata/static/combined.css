@@ -164,6 +164,22 @@
 #traceRows p {margin:6px 0}
 #traceRows time {width:auto;max-width:100%;margin-inline-start:auto;font:12.5px/1.5 var(--mono);color:#34536e}
 #traceRows bdi,#traceCoverage bdi {white-space:pre-wrap;overflow-wrap:anywhere}
+#traceRows .endpointMatch .reviewSource {margin:4px 0 0;grid-column:1/-1}
+#traceRows .endpointMatch .reviewSource summary {padding:6px 0;min-height:36px}
+#traceRows .endpointReview {margin:10px 0 4px;border-top:1px solid var(--line);padding-top:6px;color:#34536e}
+#traceRows .endpointReview>div {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 14px;margin-top:4px}
+#traceRows .endpointReview button {min-height:36px;color:#174f80;max-width:100%;white-space:normal}
+#traceRows .endpointReview strong {color:#193956}
+#traceRows .checkEndpoints strong {color:#85400c}
+@container (min-width:840px) {
+  #traceRows .endpointMatch {display:grid;grid-template-columns:minmax(0,1fr) minmax(386px,40%);column-gap:18px}
+  #traceRows .endpointMatch>div {min-width:0}
+  #traceRows .endpointReview {margin:0;padding:0 0 0 16px;border-top:0;border-left:1px solid var(--line)}
+  #traceRows .endpointReview>div:first-child {margin:0}
+}
+@container (max-width:480px) {
+  #traceRows .endpointReview>div+div {margin-top:10px}
+}
 #traceRows .fileMatch .reviewSource {margin:4px 0 0}
 #traceRows .fileMatch summary {min-height:38px;padding:7px 2px}
 #traceRows .filePivot {margin:4px 0;color:#174f80}
