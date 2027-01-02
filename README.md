@@ -1490,6 +1490,15 @@ Open **Evidence coverage → Packet capture** to check dated and undated counts 
 
 The parser keeps selected single-question DNS headers, direct compressed A or AAAA answers and individual SMB2 headers including supported tree-connect share requests. It discards packet bodies. There is no TCP reassembly, checksum validation, encrypted traffic decoding or inferred process ownership.
 
+#### Review DNS answer coverage
+
+After importing a capture, open **Evidence coverage → Packet capture**. Each source counts recognized DNS responses independently of the sampled warnings. Open **Review source** to inspect the packets. In **Combined timeline → Investigation → Network · connections and DNS**, filter by an answer IP and expand **Source and verification**.
+
+- **Direct addresses** means every declared answer was a supported IN A or AAAA record matching the question type or an ANY question. **No answers** means a zero answer count with no truncation flag or header error. Check the recorded flags and four-bit response code. A truncated or error response supplies no addresses for search.
+- **Limited** marks an incomplete or unsupported answer, a type difference or the 32-answer limit. The inspected count includes complete records skipped for type or class. The parser only accepts an owner pointer to the start of the question name. It stops at other owner encodings, broken boundaries or invalid address lengths. Complete direct addresses remain searchable, including duplicates and unexpected types. Check the question and answer types before drawing conclusions.
+- Each retained address cites its one-based answer number, type, raw TTL and zero-based byte offset to the owner pointer from the first DNS ID byte. This excludes the TCP length prefix. Use the packet offset, interface and hashes to verify the source. A TTL cannot establish a cache expiry or a connection. STRATA performs no lookups and follows no aliases.
+- Older cases show unavailable answer coverage. Import the capture into a new case for these details. Existing case files stay unchanged.
+
 **Packet flows** groups matching packets within a capture interface, VLAN and endpoint pair. An initial TCP SYN, an unresolved or reversed clock, over 60 seconds of inactivity or eviction from the 65,536-entry working set starts a new group. The first observed side is A. Compare transport payload totals in both directions. Retransmissions and duplicate evidence count again. Compare Sysmon direction and process GUID separately before associating a flow with an application.
 
 ## Review a historical NTFS volume

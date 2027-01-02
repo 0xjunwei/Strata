@@ -655,6 +655,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
     comparison = None
     browser_report = None
     database = HISTORY_INPUTS.get(kind)
+    dns_responses = {}
     clock_counts = {}
     clock_basis = {}
 
@@ -771,6 +772,8 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                         clock_basis["UTC offset"] = fixed
             if kind == packets.KIND:
                 status = "Exact UTC" if time else meta["Time status"]
+                if review := meta.get("DNS answer review"):
+                    dns_responses[review] = dns_responses.get(review, 0) + 1
             else:
                 status = meta["Time status" if kind in (transfers.KIND, unix_artifacts.JOURNAL, unix_artifacts.NATIVE_JOURNAL,
                                                          unix_artifacts.unified_log.KIND) else "Local time status"]
@@ -935,6 +938,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                     db.execute("DELETE FROM events WHERE source_id=?", (sid,))
                     clock_counts.clear()
+                    dns_responses.clear()
                     warn("Input changed while reading. Records discarded")
                     options.pop("coverage", None)
                     options.pop("csv_report", None)
@@ -953,8 +957,10 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
             raise
         warn(f"{type(exc).__name__}: {exc}")
     if clock_counts:
-        db.execute("INSERT INTO source_clocks VALUES (?,?)",
-                   (sid, json.dumps(dict(basis=clock_basis, counts=clock_counts))))
+        summary = dict(basis=clock_basis, counts=clock_counts)
+        if dns_responses:
+            summary["dns_responses"] = dns_responses
+        db.execute("INSERT INTO source_clocks VALUES (?,?)", (sid, json.dumps(summary)))
     if browser_report:
         db.execute("INSERT INTO history_recovery VALUES (?,?)", (sid, json.dumps(browser_report)))
     if hive:
