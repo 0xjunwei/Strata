@@ -629,11 +629,14 @@ def _csv_boundaries(root):
 
 
 def _descriptor_exports(root):
-    from . import sample_tasks
+    from . import sample_ext4, sample_tasks
 
     folder = root / "descriptors"
     folder.mkdir()
     for filename, data in sample_tasks.DESCRIPTORS.items():
+        if filename == "linux.lsof.Lsof.csv":
+            data += (b"0,74,82,reader,3,/auth.log,8:1,11,REG,-rw-r-----,-,"
+                     b"2024-07-03 09:46:42.123456701Z,-," + str(len(sample_ext4.AUTH)).encode("ascii") + b"\r\n")
         if filename == "windows.handles.csv":
             data += (b"0,reader.exe,0xffff800000000003,0x18,File,0x120089,73 \r\n"
                      b"42,viewer.exe,0xffff800000000004,0x24,File,0x80,\\Device\\HarddiskVolume7\\Review.txt\r\n"
@@ -641,6 +644,14 @@ def _descriptor_exports(root):
         (folder / filename).write_bytes(data)
     dest = root / "descriptors.sqlite"
     case.build(folder, dest)
+    ext = root / "descriptor-disk.raw"
+    ext.write_bytes(sample_ext4.image())
+    volume = ext.with_suffix(".sqlite")
+    case.build(ext, volume)
+    inode, fd = investigation.scan([volume, dest], "linux-inodes", "/auth.log")["records"]
+    check(fd["time"] is None and fd["details"]["Comparison"] == "Size agrees"
+          and inode["details"]["Modification comparison"] == "Different UTC"
+          and fd["details"]["lsof minus ext4 (seconds)"] == "0.000000001", "Linux inode nanosecond comparison")
     descriptor, = investigation.scan([dest], "linux-inodes", str(2**64-1))["records"]
     check(descriptor["details"]["Device"] == "8:1" and descriptor["details"]["Comparison"] == "No ext4 names",
           "Linux descriptor comparison preserves large inodes")

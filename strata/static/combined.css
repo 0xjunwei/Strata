@@ -372,6 +372,10 @@
 #traceRows .taskIdsLine>span:nth-child(4) small {font-family:var(--sans,system-ui)}
 #traceRows .taskIdsLine .checkPair small {color:#85400c;font-weight:600}
 #traceRows .sequenceLine {grid-template-columns:90px minmax(0,1.5fr) 164px 152px minmax(0,1fr) 14px}
+#traceRows .inodeLine {grid-template-columns:84px minmax(0,1.2fr) minmax(0,.8fr) minmax(0,.75fr) minmax(232px,1fr) 14px}
+#traceRows .inodeLine>span:nth-child(5) bdi {font:600 13px/1.6 var(--sans,system-ui)}
+#traceRows .inodeLine>span:nth-child(5) small {font:12px/1.6 var(--mono)}
+.inodeLine .checkPair small {color:#85400c;font-weight:600}
 #traceRows .handleLine {grid-template-columns:90px minmax(0,1.25fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 14px}
 #traceRows .handleLine>span:nth-child(3) bdi {font:600 13px/1.6 var(--sans,system-ui)}
 #traceRows .handleLine>span:nth-child(3) small {font-weight:400}
@@ -379,8 +383,8 @@
 @container (min-width:481px) {
   #traceRows :is(.werLine,.guidLine,.auditLine,.taskIdsLine,.processClockLine,.symbolicLine,.sequenceLine,.descriptorLine,.coreLine,.quarantineLine,.hashLine,.inodeLine,.nodeLine)~dl {grid-template-columns:minmax(140px,200px) minmax(0,1fr)}
 }
-#traceRows :is(.werCompare,.bootCompare,.uuidCompare,.clockCompare,.hashCompare,.inodeCompare,.reparseSource) {margin:10px 6px;max-width:calc(100% - 12px);color:#174f80;white-space:normal}
-#traceRows :is(.werCompare,.bootCompare,.uuidCompare,.clockCompare,.hashCompare,.inodeCompare,.reparseSource):hover {background:#eaf2fa}
+#traceRows :is(.werCompare,.bootCompare,.uuidCompare,.clockCompare,.hashCompare,.inodeCompare,.peerSource) {margin:10px 6px;max-width:calc(100% - 12px);color:#174f80;white-space:normal}
+#traceRows :is(.werCompare,.bootCompare,.uuidCompare,.clockCompare,.hashCompare,.inodeCompare,.peerSource):hover {background:#eaf2fa}
 .descriptorLine>span:nth-child(2) bdi {white-space:break-spaces}
 .descriptorLine>span:nth-child(2) small {color:#85400c;font-weight:600}
 :is(.hashLine,.inodeLine,.nodeLine,.descriptorLine,.auditLine,.sequenceLine,.unifiedLine,.processClockLine,.moduleLine).byteWarning>span:nth-child(5) :is(bdi,small) {color:#85400c;font-weight:600}

@@ -179,6 +179,15 @@ function handleCitations(d){
   return refs;
 }
 
+function modificationCitations(d){
+  const refs=[];
+  for(const outcome of ["Different UTC","Shared digits","Same UTC","Unresolved"]){
+    const ref=d[outcome+" example"];
+    if(typeof ref==="string" && /^[A-H] · R[1-9][0-9]*$/.test(ref)) refs.push([outcome,ref]);
+  }
+  return refs;
+}
+
 function handleSearch(row,filter){
   const d=row.details;
   if(filter.startsWith("\\")) return d.PID==null?null:String(d.PID);
@@ -444,8 +453,8 @@ function investigationPanel(cases,openRecord){
         d.PID!=null?"Undated":r.time?r.time.slice(0,10):"Unresolved",d.Comparison]},
     "linux-inodes":{action:"Compare fields",title:"Linux file comparison",style:"crashLine inodeLine",
       empty:"No matching regular files. Check the case inputs, exact path or inode, and coverage.",
-      labels:["Recorded path","Inode","Bytes","Comparison"],
-      values:(d,r)=>[r.path,d.Inode,d.Size ?? d["Size (bytes)"] ?? "Unknown",d.Comparison]},
+      labels:["Recorded path","Inode","Bytes","Modified (UTC)"],
+      values:(d,r)=>[r.path,d.Inode,d.Size ?? d["Size (bytes)"] ?? "Unknown",d["Modification peers"]?d["Modification comparison"]:"No matching peer"]},
     "download-hashes":{action:"Compare hashes",title:"Download hashes",dated:true,style:"crashLine hashLine",
       labels:["Recorded path","State or source","Bytes","Comparison"],values:downloadHashValues},
     "macos-quarantine":{action:"Compare UUIDs",title:"Quarantine UUIDs",dated:true,style:"crashLine quarantineLine",
@@ -600,6 +609,7 @@ function investigationPanel(cases,openRecord){
         tally(c.reparse_prefixes,"reparse directory prefix","reparse directory prefixes")+'</p>':"")+
       (c.missing_mft_paths?'<p class="warning">No MFT path index. Reimport into a new case to compare.</p>':"")+
       (c.outside_paths?'<p class="warning">'+tally(c.outside_paths,"handle")+' outside path comparison</p>':"")+
+      (c.modified_unresolved?'<p>'+tally(c.modified_unresolved,"unresolved modification time")+'</p>':"")+
       (c.disk_names!=null?'<p>'+tally(c.disk_names,c.excluded_labels!=null?"APFS name":"ext4 name")+' · '+tally(c.descriptors,"descriptor")+'</p>':"")+
       (c.excluded_labels?'<p class="warning">'+tally(c.excluded_labels,"descriptor label")+' outside path comparison</p>':"")+
       (c.download_rows!=null?'<p>Before filters · '+num(c.download_hashes)+' of '+num(c.download_rows)+
@@ -770,8 +780,10 @@ function investigationPanel(cases,openRecord){
         notes[1]=disk?"Generation "+d["Inode generation"]:d.Device?"Device "+d.Device:"Device unknown";
         const devices=d["Devices for inode in selected export rows"];
         if(devices>1) notes[1]+=" · Inode on "+devices+" devices";
-        notes[2]=disk?"Inode size":"Reported";
-        if(d["Rows compared"]) notes[3]="Agree · "+d["Fields agree (rows)"]+" of "+d["Rows compared"];
+        notes[2]=d.Comparison;
+        notes[3]=d["Modified UTC"]?.replace("T"," ").replace(/Z$/,"") || d["Modification issue"];
+        if(d["Modification comparison"]==="Mixed readings" && d["Different UTC (rows)"])
+          values[3]+=" · "+tally(d["Different UTC (rows)"],"difference");
       }
       const hashes=result.mode==="download-hashes";
       if(hashes){
@@ -870,7 +882,8 @@ function investigationPanel(cases,openRecord){
         notes[2]=r.utc?r.utc.slice(11):d["Clock status"] || "Undated";
         notes[3]=r.citation_copies>1?tally(r.citation_copies,"copy","copies")+" of citation":"";
       }
-      const cells=values.map((v,i)=>'<span'+(tasks && i>=2 && notes[i]!=="Same"?' class="checkPair"':'')+
+      const cells=values.map((v,i)=>'<span'+(tasks && i>=2 && notes[i]!=="Same" ||
+        inodes && i===2 && d["Rows compared"] && d.Comparison!=="Size agrees"?' class="checkPair"':'')+
         '><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+
         (notes[i]?'<small>'+esc(notes[i])+'</small>':"")+
         (core && i===3 && d["Clock review"]?'<small class="coreOrder">Crash after reception</small>':"")+'</bdi></span>').join("");
@@ -894,7 +907,7 @@ function investigationPanel(cases,openRecord){
         (handles || descriptors) && d.Comparison!=="Path only"?" byteWarning":
         nodes && (d["Same ID with conflicting type (rows)"] || d.Comparison!=="ID and path agree")?" byteWarning":
         inodes && (d["Devices for inode in selected export rows"]>1 ||
-        d["Rows compared"] && d.Comparison!=="Fields agree")?" byteWarning":
+        d["Modification peers"] && d["Modification comparison"]!=="Same UTC")?" byteWarning":
         hashes && (["Above","Below"].includes(d["Received versus total"]) || d["Download time status"] || d["Size comparison"]==="Received size differs" ||
         d["Size comparison"]==="Conflicting NTFS sizes" || r.kind==="MFT" && d["Rows with size conflicts"])?" byteWarning":
         core?(!r.time?" needsReview":"")+(!d["Crash UTC"] || d["Clock review"]?" coreReview":""):
@@ -927,13 +940,15 @@ function investigationPanel(cases,openRecord){
         for(const key of ["ReportIdentifier","Same SHA-256 example","Same ID, different hash example"])
           if(d[key]) extra[key]=d[key];
       }
-      const open=(handles || symbolic || clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
+      const open=(inodes || handles || symbolic || clocks || macStarts || processes || modules || unified || quarantine || tasks || pam || starts) && r.id?'<button type="button" class="openStopEvent">Open record in case '+
         String.fromCharCode(65+r.case_index)+'</button>':stopCode && r.id?'<button type="button" class="openStopEvent">Open Event 41 in case '+
         String.fromCharCode(65+r.case_index)+'</button>':"";
       const eventClocks=processes && d.PID>0?
         '<button type="button" class="clockCompare">Compare event clocks for PID '+esc(d.PID)+'</button>':"";
-      const citations=handles?handleCitations(d).map(([label,ref])=>
-        '<button type="button" class="reparseSource" data-ref="'+esc(ref)+'">Open '+label+' '+esc(ref)+'</button>').join(""):"";
+      const refs=handles?handleCitations(d):inodes?modificationCitations(d):[];
+      const citations=refs.map(([label,ref])=>
+        '<button type="button" class="peerSource" data-ref="'+esc(ref)+'">Open '+
+          (inodes?esc(ref)+" — "+label:label+" "+esc(ref))+'</button>').join("");
       const compare=symbolic && d["Target SHA-256"] && result.value.toLowerCase()!==d["Target SHA-256"]?
         '<button type="button" class="hashCompare">Filter by target SHA-256</button>':
         crash && Number.isInteger(d.PID)?
@@ -1102,9 +1117,10 @@ function investigationPanel(cases,openRecord){
     if(["ntfs-links","disk-links","ext4-links","macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
-      if(result.mode==="windows-handles") el.querySelectorAll(".reparseSource").forEach(button=>{
-        const peer=result.records.find(r=>r.kind==="MFT" && r.details["Reparse status"] &&
-          String.fromCharCode(65+r.case_index)+" · R"+r.id===button.dataset.ref);
+      el.querySelectorAll(".peerSource").forEach(button=>{
+        const peer=result.records.find(r=>String.fromCharCode(65+r.case_index)+" · R"+r.id===button.dataset.ref &&
+          (result.mode==="windows-handles"?r.kind==="MFT" && r.details["Reparse status"]:
+           result.mode==="linux-inodes" && r.kind!==slice[i].kind && r.path===slice[i].path));
         if(peer) button.onclick=()=>openRecord(peer,button,status);
         else button.disabled=true;
       });

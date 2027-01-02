@@ -4546,6 +4546,61 @@ class WorkbenchLayout(unittest.TestCase):
                     for text in ("Earlier", "Path differs", "Log inode", "Volume unverified", "0xffffffff"):
                         self.assertIn(text.encode(), data)
 
+    def test_linux_modification_comparison(self):
+        from tests.test_inode_modifications import descriptor, LATER, OFFSET, SHORT, DIFFERENCE, pair
+
+        disk, memory = pair(self.case_file.parent, descriptor(LATER)+descriptor(OFFSET)+descriptor(SHORT))
+        url = self.base + self.app.register(disk)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 940})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(memory))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("lsof ext4")
+                picker.press("Enter")
+                page.fill("#traceValue", "/auth.log")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(3).wait_for()
+                self.assertEqual(rows.count(), 4)
+                for i, label in enumerate(("Mixed readings", "Different UTC", "Same UTC", "Shared digits")):
+                    head = rows.nth(i).locator("summary")
+                    self.assertIn(label, head.inner_text())
+                    self.assertIn("Size agrees", head.inner_text())
+                    self.assertTrue(head.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertIn("09:46:42.123456701", rows.nth(1).inner_text())
+                rows.nth(1).locator("summary").press("Enter")
+                self.assertIn(DIFFERENCE, rows.nth(1).inner_text())
+                self.assertIn("0.000000001", rows.nth(1).inner_text())
+                peer = rows.nth(1).get_by_role("button", name="Open A · R5 — Different UTC")
+                peer.press("Enter")
+                dialog = page.locator("#record[open]")
+                self.assertIn("2024-07-03T09:46:42.123456700Z", dialog.inner_text())
+                page.keyboard.press("Escape")
+                dialog.wait_for(state="hidden")
+                self.assertTrue(peer.evaluate("e=>document.activeElement===e"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for token in (LATER, OFFSET, b"0.000000001", b"Different UTC example", b"CSV byte offset", b"Extra word"):
+                        self.assertIn(token, data)
+                rows.first.locator("summary").press("Enter")
+                self.assertEqual(rows.first.locator(".peerSource").count(), 3)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.get_by_role("button", name="Open B · R1 — Different UTC").press("Enter")
+                dialog.wait_for()
+                self.assertIn(LATER.decode(), dialog.inner_text())
+                self.assertIn("Undated", dialog.inner_text())
+
     def test_linux_inode_review(self):
         from tests.test_linux_inodes import pair, HEADER, FIRST, sample
 
@@ -4575,7 +4630,9 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(rows.count(), 3)
                 self.assertIn("Mixed results", rows.first.inner_text())
                 self.assertIn("Device 8:1", rows.nth(1).inner_text())
-                self.assertIn("Fields agree", rows.nth(1).inner_text())
+                self.assertIn("Size agrees", rows.nth(1).inner_text())
+                self.assertIn("Unresolved", rows.nth(1).inner_text())
+                self.assertIn("Zone unspecified", rows.nth(1).inner_text())
                 self.assertIn("Device 8:2", rows.last.inner_text())
                 self.assertIn("Inode differs", rows.last.inner_text())
                 rows.nth(1).locator("summary").press("Enter")

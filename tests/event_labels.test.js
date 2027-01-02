@@ -133,6 +133,12 @@ test("Journal sequence pivots keep integer text exact and omit incomplete addres
   assert.equal(page.sequenceSearch(d,""),null);
 });
 
+test("Linux modification examples keep mixed outcomes distinct and bound case references", () => {
+  const refs=page.modificationCitations({"Same UTC example":"B · R2","Different UTC example":"H · R73",
+    "Unresolved example":"A · R0","Shared digits example":"<C> · R2"});
+  assert.deepEqual(Array.from(refs, pair=>Array.from(pair)),[["Different UTC","H · R73"],["Same UTC","B · R2"]]);
+});
+
 test("Handle reparse pivots accept only case and record citations", () => {
   const refs = page.handleCitations({"Exact reparse example":"A · R12","Reparse prefix example":"H · R3"});
   assert.deepEqual(Array.from(refs, pair=>Array.from(pair)), [["name","A · R12"],["prefix","H · R3"]]);
