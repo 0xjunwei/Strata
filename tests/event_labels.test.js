@@ -75,6 +75,20 @@ test("GPT inspection preserves exact byte offsets and leaves deferred checks unr
   assert.equal(values.filter(s=>s==="Deferred until import").length,2);
   assert.equal(values.filter(s=>s==="Computed ").length,2);
   assert.ok(!values.includes("Byte null"));
+  assert.ok(values.includes("Partition checks unavailable"));
+  assert.ok(values.includes("Partition checks deferred"));
+  const item={slot:3,offset:"9223372036854776321",first:"18446744073709551614",last:"18446744073709551615"};
+  const layout={slots:128,used:1,entry_bytes:128,first_usable:"34",last_usable:"515",
+    issues:[{reason:"Outside usable range",affected:1,example:[item]}]};
+  const check=()=>context.gptDetails({status:"Backup deferred",sector_bytes:512,
+    checks:[header,{...header,region:"Entry array",layout},backup,backup]});
+  check();
+  assert.ok(values.includes("Slot 3 at byte 9223372036854776321"));
+  assert.ok(values.includes("LBAs 18446744073709551614–18446744073709551615"));
+  item.offset="<img>";
+  check();
+  assert.ok(values.includes("Unreadable partition checks"));
+  assert.ok(!values.includes("Slot 3 at byte <img>"));
   context.gptDetails({checks:[header]});
   assert.ok(values.includes("Unreadable metadata"));
 });
