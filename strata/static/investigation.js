@@ -179,6 +179,19 @@ function handleCitations(d){
   return refs;
 }
 
+function packetClockExamples(d,packet){
+  const result=[], label=packet?"Sysmon":"Packet";
+  for(const role of ["Earlier","Equal","Later",""]){
+    const prefix=role?role+" "+(packet?"Sysmon":"packet"):label;
+    const ref=d[prefix+" example"],delta=d[prefix+" delta (s)"],count=d[prefix+" (rows)"];
+    if(typeof ref!=="string" || !/^[A-H] · R[1-9][0-9]*$/.test(ref)) continue;
+    if(role && (typeof delta!=="string" || !/^[+-]?[0-9]{1,12}\.[0-9]{9}$/.test(delta) ||
+       !Number.isSafeInteger(count) || count<1)) continue;
+    result.push({role,ref,delta,count});
+  }
+  return result;
+}
+
 function endpointExamples(d){
   const refs=[];
   for(const role of ["source","destination"]){
@@ -253,7 +266,7 @@ function investigationReviews(){
       ["ip","IP address","IPv4 or IPv6"],
       ["domain","Host or domain","Recorded host or domain"],
       ["tcp","TCP endpoint","Address and port","port"],
-      ["network","Network · connections and DNS","IP or process name (optional)","sockets packets flows pcap endpoints"],
+      ["network","Network · connections and DNS","IP or process name (optional)","sockets packets flows pcap endpoints sysmon clocks"],
       ["network-profiles","Windows · network profiles","Exact profile name or GUID (optional)","guid"],
       ["dhcp","Windows · DHCP settings","IPv4 address or interface GUID (optional)","lease"],
       ["hosts-file","Hosts file mappings","Name or IP address (optional)"],
@@ -636,6 +649,9 @@ function investigationPanel(cases,openRecord){
       (c.missing_mft_paths?'<p class="warning">No MFT path index. Reimport into a new case to compare.</p>':"")+
       (c.outside_paths?'<p class="warning">'+tally(c.outside_paths,"handle")+' outside path comparison</p>':"")+
       (c.symlink_prefixes?'<p>'+tally(c.symlink_prefixes,"APFS symlink prefix","APFS symlink prefixes")+'</p>':"")+
+      (c.clock_candidates?'<p>'+tally(c.clock_candidates,"row")+' with Sysmon or packet candidates</p>':"")+
+      (c.clock_unresolved?'<p class="warning">'+tally(c.clock_unresolved,"row")+' without a comparable clock</p>':"")+
+      (c.clock_excluded?'<p class="warning">'+tally(c.clock_excluded,"row")+' outside packet clock comparison</p>':"")+
       (c.endpoint_matches?'<p>'+tally(c.endpoint_matches,"row")+' with matching endpoints</p>':"")+
       (c.endpoint_excluded?'<p class="warning">'+tally(c.endpoint_excluded,"row")+' outside endpoint comparison</p>':"")+
       (c.modified_unresolved?'<p>'+tally(c.modified_unresolved,"unresolved modification time")+'</p>':"")+
@@ -1029,32 +1045,52 @@ function investigationPanel(cases,openRecord){
     }).join("");
   }
   function endpointReview(r,packet){
-    const d=r.details, verdict=d["Endpoint comparison"];
-    if(!verdict) return "";
+    const d=r.details, verdict=d["Endpoint comparison"], clocks=d["Packet clock review"];
+    if(!verdict && !clocks) return "";
     const peer=packet?"socket":"packet", total=packet?d["Socket rows"]:d["Packet rows"];
-    const summary=[verdict];
+    const summary=verdict?[verdict]:[];
     if(total) summary.push(tally(total,peer));
     if(d["Capture flows"]) summary.push(tally(d["Capture flows"],"flow"));
     const examples=endpointExamples(d).map(({role,ref,count})=>
       '<div><span>Local matches '+role+(count>1?" · "+num(count):"")+'</span>'+
       '<button type="button" class="endpointPeer" data-ref="'+esc(ref)+'">Open '+peer+' '+esc(ref)+'</button></div>').join("");
-    return '<section class="endpointReview'+(total===1 || verdict==="Endpoint match"?"":" checkEndpoints")+'">'+
+    const label=packet?"Sysmon":"Packet", candidates=d[label+" candidates"];
+    let readings="";
+    if(clocks){
+      const title=candidates?tally(candidates,packet?"Sysmon event":"packet")+
+        (d["Packet flows"]?" · "+tally(d["Packet flows"],"flow"):""):clocks;
+      if(verdict) readings='<div class="clockTitle"><strong>'+esc(title)+'</strong></div>';
+      else summary.push(title);
+      if(candidates){
+        const missing=d[label+" clocks unresolved"];
+        readings+='<p class="clockBasis">'+esc(clocks)+(missing?" · "+num(missing)+" unresolved":"")+'</p>';
+        readings+=packetClockExamples(d,packet).map(({role,ref,delta,count})=>
+          '<div class="packetDelta"><span>'+(role?role+' <bdi>'+esc(delta)+'</bdi>':"Example")+
+          (count>1?" · "+tally(count,"row"):"")+'</span>'+
+          '<button type="button" class="clockPeer" data-ref="'+esc(ref)+'">Open '+(packet?"Sysmon":"packet")+
+          ' '+esc(ref)+'</button></div>').join("");
+      }
+    }
+    const warning=verdict && verdict!=="Endpoint match" || clocks && (!candidates || clocks==="Clock unresolved");
+    return '<section class="endpointReview'+(warning?" checkEndpoints":"")+'">'+
       '<div><strong>'+esc(summary.join(" · "))+'</strong>'+
       '<button type="button" class="endpointRecord">Open record '+String.fromCharCode(65+r.case_index)+' · R'+esc(r.id)+'</button></div>'+
-      examples+'</section>';
+      examples+readings+'</section>';
   }
   function item(r){
     const d=r.details, fields=Object.keys(r.matches).map(k=>esc(k)).join(" · ");
     const task=["Linux memory task observed","macOS memory process observed"].includes(r.action);
     const process=r.action==="Memory process observed";
     const packet=r.kind==="Packet capture";
-    const address=(ip,port)=>packet && d["Endpoint comparison"] && port!=null && typeof ip==="string"?
+    const clocks=d["Packet clock review"], sysmon=clocks && !packet;
+    const address=(ip,port)=>(clocks || packet && d["Endpoint comparison"]) && port!=null && typeof ip==="string"?
       (ip.includes(":")?"["+ip+"]":ip)+":"+port:ip;
     const endpoints=d.SourceIp && d.DestinationIp?
       address(d.SourceIp,d.SourcePort)+" → "+address(d.DestinationIp,d.DestinationPort):null;
-    const showPair=packet && d["Endpoint comparison"] && endpoints;
+    const showPair=(clocks || packet && d["Endpoint comparison"]) && endpoints;
     const release=versionKind(r.kind);
-    const info=r.action==="Kernel banner observed"?
+    const info=sysmon?["Sysmon 3",d.Protocol,d.ProcessId && "PID "+d.ProcessId,d.Image]:
+      r.action==="Kernel banner observed"?
       [d["XNU build"],d["Build target"],"File offset "+d["File offset"],d["Banner bytes"]+" bytes",
        d.Segment && "Segment "+d.Segment,d["Recorded address"] && d["Address role"]+" "+d["Recorded address"]]:
       r.action==="Kernel module observed"?
@@ -1131,11 +1167,13 @@ function investigationPanel(cases,openRecord){
     const comparison=endpointReview(r,packet);
     return (files?'<article class="fileMatch">':comparison?'<article class="endpointMatch"><div>':'<article>')+
       '<div class="traceTop">'+letter(r.case_index)+'<strong>'+esc(r.action)+'</strong>'+
-      '<time>'+reviewTime(r.time)+'</time></div>'+
+      '<time>'+(sysmon?"Logged · ":"")+reviewTime(r.time)+'</time></div>'+
       (files?'<p>'+literal(r.source)+'</p>':'<p>'+esc(r.kind)+' · '+literal(release?"Version declaration":(d["Name role"] || timezoneKind(r.kind))?"Configuration only":
         r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>')+
       '<div class="traceTarget">'+literal(files && r.action==="Memory handle observed"?
         d["Object name"] || "Object name unavailable":showPair?endpoints:r.historical_path || r.path)+'</div>'+
+      (sysmon?'<p class="traceTarget">UtcTime · '+literal(d["Sysmon UTC"] || "Unresolved")+'</p>':"")+
+      (clocks && d["Clock comparison issue"]?'<p class="nameWarning">'+literal(d["Clock comparison issue"])+'</p>':"")+
       (showPair && (d.QueryName || d.ShareName)?'<p>'+literal(r.path)+'</p>':"")+
       (r.kind==="Linux login accounting"?loginSummary(d):"")+
       (info.some(Boolean)?'<p>'+info.filter(Boolean).map(literal).join(r.kind==="Windows network profiles"?"<br>":" · ")+'</p>':"")+
@@ -1164,9 +1202,11 @@ function investigationPanel(cases,openRecord){
         if(!current) return;
         current.onclick=()=>openRecord(slice[i],current,status);
         const packet=slice[i].kind==="Packet capture";
-        el.querySelectorAll(".endpointPeer").forEach(button=>{
+        el.querySelectorAll(".endpointPeer,.clockPeer").forEach(button=>{
+          const timing=button.classList.contains("clockPeer");
           const peer=result.records.find(row=>String.fromCharCode(65+row.case_index)+" · R"+row.id===button.dataset.ref &&
-            (packet?row.action==="Memory network endpoint":row.kind==="Packet capture"));
+            (!packet?row.kind==="Packet capture":timing?row.kind==="Windows events" && row.details["Event ID"]==="3" &&
+              row.details["Packet clock review"]:row.action==="Memory network endpoint"));
           if(peer) button.onclick=()=>openRecord(peer,button,status);
           else button.disabled=true;
         });

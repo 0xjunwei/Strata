@@ -4089,6 +4089,57 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 page.keyboard.press("Escape")
 
+    def test_sysmon_packet_review(self):
+        from tests.test_sysmon_packets import LOGGED, STAMP, log, pair
+
+        logs, packets = pair(self.case_file.parent, events=log((STAMP, None)))
+        url = self.base + self.app.register(packets)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 950})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(10000)
+                page.goto(url)
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(logs))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "network")
+                page.fill("#traceValue", "192.0.2.2")
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows article")
+                event = rows.nth(6)
+                rows.nth(7).wait_for()
+                self.assertEqual(rows.count(), 8)
+                self.assertIn("1 row without a comparable clock", page.inner_text("#traceCoverage"))
+                for label in (LOGGED, "UtcTime", "-0.000000001", "+0.000000001", "Equal", "2 rows"):
+                    self.assertIn(label, event.inner_text())
+                self.assertIn("1 unresolved", rows.first.inner_text())
+                self.assertIn("Missing Sysmon UtcTime", rows.last.inner_text())
+                self.assertNotIn("delta (s)", rows.last.inner_text())
+                self.assertNotIn("OMIT_", page.inner_text("#traceRows"))
+                for node in [*rows.all(), *event.locator("button").all()]:
+                    self.assertTrue(node.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                button = event.get_by_role("button", name="Open packet A · R3")
+                button.press("Enter")
+                dialog = page.locator("#record[open]")
+                self.assertIn("Packet offset", dialog.inner_text())
+                self.assertIn("1700000000000000100", dialog.inner_text())
+                page.keyboard.press("Escape")
+                dialog.wait_for(state="hidden")
+                self.assertTrue(button.evaluate("e=>document.activeElement===e"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for token in (b"EVTX record 17", b"Packet SHA-256", STAMP.encode(), b"+0.000000001", b"Clock unresolved"):
+                        self.assertIn(token, data)
+                    self.assertNotIn(b"OMIT_", data)
+                rows.first.get_by_role("button", name="Open Sysmon B").press("Enter")
+                self.assertIn("EVTX record 17", dialog.inner_text())
+                self.assertIn(STAMP, dialog.inner_text())
+
     def test_socket_packet_review(self):
         from tests.test_socket_packets import pair
 

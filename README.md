@@ -660,6 +660,19 @@ python -m strata trace memory.sqlite traffic.sqlite --mode network --value 192.0
 - Incomplete or ambiguous pairs, including wildcard, multicast and identical endpoints, stay visible outside the comparison. A missing source digest, invalid packet span or missing CSV citation can also exclude a row. Compare the capture interface, namespace, hashes, raw clocks and byte offsets under **Source and verification**.
 - Verify acquisition times, hosts, network address translation and endpoint reuse independently. The comparison applies only to selected rows and imposes no time proximity. Windows endpoint creation and packet capture clocks have different meanings. A shared pair cannot establish which process sent a packet, who initiated a connection or whether data arrived.
 
+#### Compare Sysmon network clocks with captured packets
+
+Select cases containing Sysmon Event 3 and packet captures in **Combined timeline → Investigation → Network · connections and DNS**. You can also use **IP address** or **TCP endpoint**. The comparison uses the selected rows with the same protocol and both address and port pairs in either order.
+
+```sh
+python -m strata trace events.sqlite traffic.sqlite --mode network --value 192.0.2.2 --format json
+```
+
+- **Logged** is the event creation time used for sorting and UTC bounds. Packet bounds use capture time. Clear the bounds to include undated rows. Only the event's **UtcTime** field supplies the Sysmon reading for comparison.
+- **Earlier**, **Equal** and **Later** identify the nearest readings on the other side. The difference always uses **packet minus Sysmon UtcTime** in seconds. A positive value means the packet clock reads later, even when you open the comparison from a packet. Nine decimal places retain the arithmetic. The clocks may have much coarser precision or be unsynchronized.
+- Use **Open packet** or **Open Sysmon** to inspect an example. Ties show a count and one example in case and record order. Check all rows in the review or its CSV/JSON export. Unresolved clocks can still have matching endpoints but supply no difference.
+- Check the original timestamps, host, interface, flow, endpoint order and source citations. There is no time cutoff. A distant reading, reused address, translated endpoint or duplicate capture can match. These leads cannot establish a common session, process identity or network latency.
+
 ### Review descriptors and Windows File handles
 
 Import CSVs in a separate **Artifact folder** for each host and capture. For Linux and macOS, use these Volatility 3 exports with the listed columns. TreeDepth and the class suffix `.Lsof` before `.csv` are optional. A host prefix is allowed. Each lsof export is limited to 128 MiB and 250,000 rows. See **Evidence coverage → Memory observations** for skipped rows and import limits.

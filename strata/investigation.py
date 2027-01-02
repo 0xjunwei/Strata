@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, apfs_links, case, combined, core_report, defender, directory, disk_links, download_review, evtx, ext4_links, indicator_fields, indicators, jobs, ntfs_links, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, socket_packets, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, socket_packets, sysmon_packets, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -747,6 +747,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     cases, results = [], []
     size = 0
     endpoints = socket_packets.Comparison() if mode in socket_packets.MODES else None
+    network_events = []
     for index, path in enumerate(paths):
         seen, matched, refs = 0, set(), set()
         tree = {}
@@ -917,6 +918,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                                 or not isinstance(row[11], str) or not re.fullmatch("[0-9a-fA-F]{64}", row[11])):
                             stats["ambiguous"] += 1
                             continue
+                    sysmon = endpoints and not related and row[1] == case.EVENTS and sysmon_packets.candidate(data)
+                    if sysmon:
+                        data = evtx.network_observation(data)
                     if related:
                         role = "Same journal USN v3 file ID" if row[-1].startswith("usn3:") else "Same case NTFS reference"
                         roles = {role: row[-1]}
@@ -930,6 +934,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                             quarantine_links[citation] = (None if citation in quarantine_links else
                                                           (data["Event identifier"], row[0]))
                     record = _record(index, row, data, roles, mode)
+                    if sysmon:
+                        details = record["details"]
+                        if "event_time_raw" not in details:
+                            details.pop("UtcTime", None)
+                        if "Network fields omitted" in data:
+                            details["Network fields omitted"] = data["Network fields omitted"]
                     if mode == logon_guids.MODE:
                         record.update(details=data, path=data.get("TargetUserName", row[4]))
                     if mode in (linux_inodes.MODE, mac_nodes.MODE, linux_audit.MODE, *ROLE_REVIEWS, journal_sequences.MODE):
@@ -956,6 +966,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         linux_task_ids.count(stats, data)
                     if endpoints and not related and row[1] in (case.packets.KIND, case.MEMORY):
                         endpoints.collect(record, data, source_id, source_size)
+                    if sysmon:
+                        network_events.append((record, sysmon_packets.event_pair(record, data)))
                     matched.add(row[0])
                     results.append(record)
                     stats["related" if related else "direct"] += 1
@@ -1096,10 +1108,15 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode in ("memory", "network", "tcp", "ip"):
         limits += (" Socket endpoints alone cannot establish traffic, direction or ownership. "
                    "Clear UTC bounds to include undated observations.")
-    if endpoints and endpoints.annotate(cases):
-        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+    if endpoints:
+        sockets = endpoints.annotate(cases)
+        clocks = sysmon_packets.annotate(network_events, endpoints, cases)
+        if (sockets or clocks) and sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Narrow the selection or use the timeline.")
-        limits += socket_packets.CONTEXT
+        if sockets:
+            limits += socket_packets.CONTEXT
+        if clocks:
+            limits += sysmon_packets.CONTEXT
     if mode in ("memory", "memory-banner"):
         limits += (" Kernel banners are undated strings. File offsets are byte positions in the input. "
                    "Cached copies can differ from the active kernel. Clear UTC bounds to see them.")
