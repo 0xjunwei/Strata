@@ -1849,6 +1849,24 @@ test("Range diagrams keep integer proportions and interval labels remain escaped
   assert.doesNotMatch(list,/<gap>|undefined|null/);
 });
 
+test("Address spans keep exact bounds, escaped values and selected case letters", () => {
+  const span={address_start:"0xffffffffffffffff",address_end:"0xffffffffffffffff",bytes:"1",backing:[]};
+  const render=()=>page.spanRows([span],3);
+  assert.match(render(),/No map/);
+  assert.match(render(),/0xffffffffffffffff<\/bdi>/);
+  span.backing.push({case_index:1,first_part:2,last_part:4});
+  assert.match(render(),/One map/);
+  assert.match(render(),/B · intervals 2–4/);
+  span.backing.push({case_index:3,first_part:1,last_part:1});
+  assert.match(render(),/Several maps/);
+  assert.match(render(),/D · interval 1/);
+  span.backing.push({case_index:4,first_part:1,last_part:1});
+  span.address_end="<img>";
+  assert.match(render(),/Every map/);
+  assert.match(render(),/&lt;img&gt;/);
+  assert.doesNotMatch(render(),/<img>|undefined|null/);
+});
+
 test("Combined intervals preserve zero-based references and escape declared offsets", () => {
   const part={segment:1,header_offset:"8248",address_start:"0x0",address_end:"0x0",
     bytes:"1",status:"Unbacked",file_offset:null};

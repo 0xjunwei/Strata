@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from strata import case, combined, investigation, jobs, memory_layout, notebook, sample_tasks, timeline, volatility
+from strata import capture_ranges, case, combined, investigation, jobs, memory_layout, notebook, sample_tasks, timeline, volatility
 from strata.manager import readonly
 from tests.test_flat_verification import WINDOWS
 from tests.test_map_validation import legacy
@@ -201,6 +201,80 @@ class CaptureComparison(unittest.TestCase):
         self.assertIsNone(single["records"][0]["only_here_bytes"])
         self.assertEqual(single["records"][0]["mapping"], "Split")
 
+    def test_spans_cite_all_backed_parts_and_preserve_original_case_indexes(self):
+        paths = [self.build("flat", WINDOWS),
+                 self.build("split", sample_tasks.lime([(1, b"xy"), (3, b"zw")]), "linux"),
+                 self.build("wide", sample_tasks.lime([(1, b"abcde")]), "linux"),
+                 self.build("peer", sample_tasks.lime([(1, b"abcdef")]), "linux")]
+        before = [p.read_bytes() for p in paths]
+        query = "physical 0 8"
+        result = investigation.scan(paths, "memory-ranges", query)
+        spans = result["spans"]
+        self.assertEqual([(s["address_start"], s["address_end"], s["bytes"],
+                           [r["case_index"] for r in s["backing"]]) for s in spans],
+                         [("0x0", "0x0", "1", []), ("0x1", "0x4", "4", [1, 2, 3]),
+                          ("0x5", "0x5", "1", [2, 3]), ("0x6", "0x6", "1", [3]), ("0x7", "0x7", "1", [])])
+        self.assertEqual(spans[1]["backing"][0], dict(case_index=1, first_part=2, last_part=3))
+        self.assertEqual(spans[3]["backing"][0], dict(case_index=3, first_part=2, last_part=2))
+        raw = subprocess.check_output([sys.executable, "-m", "strata", "trace", *paths, "--mode",
+                                       "memory-ranges", "--value", query, "--format", "spans-csv"],
+                                      timeout=60, stderr=subprocess.DEVNULL)
+        self.assertEqual(raw, capture_ranges.export_spans(result))
+        self.assertNotIn(b"OMIT_", raw)
+        rows = list(csv.DictReader(StringIO(raw.decode("utf-8-sig"))))
+        self.assertEqual(len(rows), len(spans))
+        for row, span in zip(rows, spans):
+            self.assertEqual(row["A_coverage"], "No address map")
+            self.assertEqual(row["A_first_part"], "")
+            self.assertEqual(row["B_sha256"], result["records"][1]["sha256"])
+            self.assertEqual(row["D_map_sha256"], result["records"][3]["map_sha256"])
+            self.assertEqual(json.loads(row["backed_case_indexes"]), [r["case_index"] for r in span["backing"]])
+            for key in ("address_start", "address_end", "bytes"):
+                self.assertEqual(row[key], span[key])
+        self.assertEqual((rows[1]["B_first_part"], rows[1]["B_last_part"]), ("2", "3"))
+        self.assertEqual(rows[2]["B_first_part"], "")
+        single = investigation.scan(paths[:2], "memory-ranges", query)
+        self.assertEqual(single["spans"], [])
+        for bad in (single, investigation.scan(paths, MODE)):
+            with self.assertRaisesRegex(ValueError, "compatible maps"):
+                capture_ranges.export_spans(bad)
+        self.assertEqual(before, [p.read_bytes() for p in paths])
+
+    def test_span_sweep_matches_byte_coverage_at_both_address_limits(self):
+        import random
+        rng = random.Random(23)
+        for start in (0, 2**64-32):
+            query = dict(start=hex(start), end=hex(start+31))
+            for n in range(2, 9):
+                indexes = sorted(rng.sample(range(8), n))
+                rows = [dict(case_index=i, parts=[]) for i in indexes]
+                expected = []
+                for address in range(start, start+32):
+                    backed = [i for i in indexes if rng.getrandbits(1)]
+                    expected.append(backed)
+                    for row in rows:
+                        status = "File-backed" if row["case_index"] in backed else "Unbacked"
+                        row["parts"].append(dict(status=status, address_start=hex(address), address_end=hex(address)))
+                common, spans = capture_ranges._overlap(rows, query, lambda: False)
+                self.assertEqual(int(common), expected.count(indexes))
+                actual, previous = [], None
+                for span in spans:
+                    first = int(span["address_start"], 16) - start + 1
+                    last = int(span["address_end"], 16) - start + 1
+                    self.assertEqual(first, len(actual)+1)
+                    self.assertEqual(last-first+1, int(span["bytes"]))
+                    current = [r["case_index"] for r in span["backing"]]
+                    self.assertNotEqual(current, previous)
+                    previous = current
+                    actual.extend([current] * int(span["bytes"]))
+                    for ref in span["backing"]:
+                        self.assertEqual((ref["first_part"], ref["last_part"]), (first, last))
+                self.assertEqual(actual, expected)
+                for row in rows:
+                    self.assertEqual(int(row["only_here_bytes"]), expected.count([row["case_index"]]))
+                with self.assertRaises(jobs.Cancelled):
+                    capture_ranges._overlap(rows, query, lambda: True)
+
     def test_range_windows_physical_and_lime_different_layouts(self):
         paths = [self.build("A", sample_tasks.complete_dump()),
                  self.build("B", sample_tasks.lime([(4094, b"abcdef")]), "linux"),
@@ -228,6 +302,9 @@ class CaptureComparison(unittest.TestCase):
             self.assertEqual(row["unbacked_bytes"], expected)
         huge = investigation.scan(paths, "memory-ranges", "virtual 1 18446744073709551615")
         self.assertEqual(huge["query"]["end"], "0xffffffffffffffff")
+        self.assertEqual(sum(int(s["bytes"]) for s in huge["spans"]), 2**64-1)
+        empty = investigation.scan(paths, "memory-ranges", "virtual 0 1")
+        self.assertEqual(empty["spans"], [dict(address_start="0x0", address_end="0x0", bytes="1", backing=[])])
         for row in huge["records"][:2]:
             self.assertEqual(sum(int(p["bytes"]) for p in row["parts"]), 2**64-1)
 

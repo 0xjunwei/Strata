@@ -108,7 +108,8 @@ def main():
     trace.add_argument("--value", default="")
     trace.add_argument("--start", default="", help="First UTC second, YYYY-MM-DDTHH:MM:SS")
     trace.add_argument("--end", default="", help="Last UTC second, YYYY-MM-DDTHH:MM:SS")
-    trace.add_argument("--format", choices=("csv", "json"), default="json")
+    trace.add_argument("--format", choices=("csv", "json", "spans-csv"), default="json",
+                       help="Use spans-csv for changes in file backing across memory-ranges cases.")
     compare = commands.add_parser("compare-disks", help="Compare saved disk inventories across two to eight cases")
     compare.add_argument("cases", nargs="+", type=Path, help="Closed STRATA cases in A to H order")
     compare.add_argument("--format", choices=("json", "csv"), default="json")
@@ -264,9 +265,13 @@ def main():
             launch.error(f"--recent-limit must be between 0 and {MAX_RECENT_LIMIT}.")
         return gui(args.port, args.no_browser, args.library, args.recent_limit)
     if args.command == "trace":
-        from . import investigation
+        from . import capture_ranges, investigation
+        if args.format == "spans-csv" and args.mode != capture_ranges.MODE:
+            trace.error("Use spans-csv only with --mode memory-ranges.")
         data = investigation.scan(args.case, args.mode, args.value, args.start, args.end)
-        if args.format == "csv":
+        if args.format == "spans-csv":
+            sys.stdout.buffer.write(capture_ranges.export_spans(data))
+        elif args.format == "csv":
             sys.stdout.buffer.write(investigation.export_csv(data))
         else:
             print(json.dumps(data, indent=2))

@@ -976,6 +976,9 @@ def _task_exports(root):
     span = investigation.scan([root / "list.sqlite", dest], "memory-ranges", "virtual 0x3fff 8")
     check(span["common_bytes"] == "6" and [r["parts"][1]["file_offset"] for r in span["records"]] == ["208", "269"]
           and "OMIT_" not in json.dumps(span), "Cross-case address coverage and separate file offsets")
+    check([s["bytes"] for s in span["spans"]] == ["1", "6", "1"]
+          and [r["first_part"] for r in span["spans"][1]["backing"]] == [2, 2],
+          "Shared address spans retain both minidump interval references and edge gaps")
     from . import memory
     process_dump, process_db = root / "process.dmp", root / "process-dump.sqlite"
     process_dump.write_bytes(sample_tasks.process_dump())

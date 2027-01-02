@@ -344,7 +344,7 @@ def server(path=None, port=0, *, manager=None):
                         body = json.dumps(data, indent=2).encode("utf-8")
                     return self.download((body,), route)
                 if manager and source and route in ("indicators.json", "indicators.html", "leads.json", "leads.html",
-                                                       "investigation.json", "investigation.csv",
+                                                       "investigation.json", "investigation.csv", "investigation.spans.csv",
                                                        "capture-check.json", "capture-check.csv",
                                                        "disk-check.json", "disk-check.csv"):
 
@@ -360,6 +360,9 @@ def server(path=None, port=0, *, manager=None):
                     if kind == "disk-check":
                         from . import disk_check
                         return self.download((disk_check.export(data, route.split(".")[1]),), route)
+                    if route == "investigation.spans.csv":
+                        from .capture_ranges import export_spans
+                        return self.download((export_spans(data),), route)
                     if route == "investigation.csv":
                         from .investigation import export_csv
                         return self.download((export_csv(data),), route)
