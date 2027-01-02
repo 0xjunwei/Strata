@@ -281,7 +281,8 @@ def _unix_folders(root):
     releases = investigation.scan(paths, "releases")["records"]
     settings = investigation.scan(paths, "hostnames", "lab-node.example")["records"]
     check({r["kind"] for r in settings} == set(unix_artifacts.HOSTNAMES)
-          and all(not r["host"] and r["time"] is None for r in settings), "Separate name declarations")
+          and all(not r["host"] and r["time"] is None and r["details"]["Source layout"] == "Collection root"
+                  for r in settings), "Separate name declarations and source layouts")
     setting, = investigation.scan(paths, "macos", "org.example.viewer")["records"]
     check(setting["details"]["Stored decision"] == "Allowed" and setting["locator"] == "access · rowid 1"
           and setting["time"] == "2025-01-01T00:00:00.0000000Z" and "OMIT_TOKEN" not in json.dumps(setting),

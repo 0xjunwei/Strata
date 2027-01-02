@@ -723,10 +723,14 @@ def review_rows(rows):
     """Keep streamed results in FIELDS order, with the same checks as case.event_rows."""
     kind = FIELDS.index("kind")
     details = FIELDS.index("details")
+    source = FIELDS.index("source")
     for row in rows:
         if row[kind] == case.SRUM:
             row = list(row)
             row[details] = srum.review_text(row[details])
+        elif row[kind] in case.configured_names.KINDS:
+            row = list(row)
+            row[details] = case.configured_names.review_text(row[kind], row[source], row[details])
         yield row
 
 

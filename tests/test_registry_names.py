@@ -128,6 +128,22 @@ class ReviewWindowsNames(unittest.TestCase):
         self.log = sha256(self.files["SYSTEM.LOG2"]).hexdigest()
         self.args = {"scope": "configured", "q": "fTe"}
 
+    def test_registry_backups_keep_distinct_source_layouts(self):
+        for part in ("Windows/System32/config", "Windows/System32/config/RegBack", "archive"):
+            sample_unix.put(self.folder, part+"/SYSTEM", self.files["SYSTEM"])
+        case.build(self.folder, self.dest)
+        with closing(readonly(self.dest)) as db:
+            page = hosts.page(db, {"scope": "configured", "layout": "RegBack path"})
+            row, = page["records"]
+            self.assertEqual(row["source"], "Windows/System32/config/RegBack/SYSTEM")
+            self.assertEqual(row["sha256"], self.main)
+            self.assertEqual(row["name"], "BEFORE")
+            for key in ("Collection root", "RegBack path", "Nested path", "Hive filename only"):
+                self.assertEqual(page["layouts"][key], 1)
+        review = investigation.scan([self.dest], "host-label", "BEFORE")
+        self.assertCountEqual([r["details"]["Source layout"] for r in review["records"]],
+                              ["Collection root", "RegBack path", "Nested path"])
+
     def test_folder_and_image_replay_preserve_citations(self):
         image = self.root / "disk.raw"
         raw = recovery_disk({**self.files, "SOFTWARE": reg.software(), "NTUSER.DAT": reg.ntuser()})
@@ -141,6 +157,7 @@ class ReviewWindowsNames(unittest.TestCase):
                 self.assertEqual(report["comparison"]["changed"], 1)
                 row, = hosts.page(db, self.args)["records"]
                 self.assertEqual((row["name"], row["sha256"]), ("AFTER", self.main))
+                self.assertEqual(row["source_layout"], "Hive filename only" if source == self.folder else "Volume root")
                 meta = row["system_hive"]
                 self.assertEqual(meta["Registry view"], "Replayed")
                 self.assertEqual(meta["Hive comparison"], "Fields differ")

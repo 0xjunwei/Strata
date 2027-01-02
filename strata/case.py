@@ -1429,6 +1429,8 @@ def event_rows(db, sql, params=()):
     for row in result:
         if row["kind"] == SRUM:
             row["details"] = srum.review_text(row["details"])
+        elif row["kind"] in configured_names.KINDS:
+            row["details"] = configured_names.review_text(row["kind"], row.get("source"), row["details"])
     return result
 
 

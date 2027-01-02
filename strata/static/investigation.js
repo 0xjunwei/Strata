@@ -1197,7 +1197,7 @@ function investigationPanel(cases,openRecord){
       d["Tree depth"]!=null && "Tree depth "+d["Tree depth"],d["Exit evidence"],d["Matching observations"],
       d["Tree parent image"] && "Parent · "+d["Tree parent image"]+" · row "+d["Tree parent case row"],d["Tree caution"]]:
       timezoneKind(r.kind)?timezoneLabels(d).slice(1):
-      d["Name role"]?[d["Name role"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
+      d["Name role"]?[d["Name role"],d["Source layout"],d["Control set"] || d.Setting,d["Registry view"],d["Hive comparison"]]:
       result.mode==="network-profiles" && r.kind==="Windows events"?
       [...profileEventLabels(d),d["Registry lead"],d["Label comparison"]]:
       r.kind==="Windows DHCP settings"?dhcpLabels(d):

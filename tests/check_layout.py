@@ -5756,6 +5756,54 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_hostname_layout_filter_and_exports(self):
+        from strata.sample_unix import put
+
+        root = self.case_file.parent / "host-layout"
+        for label in ("etc/hostname", "copy/etc/hostname", ".Trash-42/files/saved/etc/hostname"):
+            put(root, label, b"unit-test.invalid\r\n")
+        path = root.with_suffix(".sqlite")
+        case.build(root, path)
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 930})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "hosts")
+                rows = page.locator(".hostSetting")
+                rows.nth(2).wait_for()
+                for mark in ("Collection root", "Nested path", "Trash layout"):
+                    self.assertIn(mark, page.inner_text("#hostRows"))
+                pick = page.get_by_role("combobox", name="Source layout")
+                pick.press("Enter")
+                page.keyboard.press("End")
+                page.keyboard.press("Enter")
+                page.wait_for_selector('#hostJSON[href*="layout=Trash"]')
+                self.assertEqual(rows.count(), 1)
+                self.assertIn("Trash layout", rows.inner_text())
+                self.assertTrue(pick.evaluate("e=>document.activeElement===e"))
+                rows.locator("summary").press("Enter")
+                self.assertIn(".Trash-42/files/saved/etc/hostname", rows.inner_text())
+                self.assertTrue(page.locator("#hostView").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as event:
+                        page.press("#host"+fmt, "Enter")
+                    data = event.value.path().read_bytes()
+                    self.assertIn(b".Trash-42/files/saved/etc/hostname", data)
+                    self.assertNotIn(b"copy/etc/hostname", data)
+                rows.locator("button").press("Enter")
+                page.wait_for_selector("#record[open]")
+                self.assertIn("Trash layout", page.inner_text("#record"))
+                page.keyboard.press("Escape")
+                page.press("#hostReset", "Enter")
+                rows.nth(2).wait_for()
+                self.assertEqual(page.input_value("#hostLayout"), "")
+                page.press("#hostNames", "Enter")
+                self.assertTrue(page.is_hidden("#hostLayoutFilter"))
+
     def test_configured_names_keyboard_and_cross_case(self):
         from strata.sample_unix import fixtures
 
@@ -5813,7 +5861,7 @@ class WorkbenchLayout(unittest.TestCase):
                 hits = page.locator("#traceRows")
                 hits.locator("article").nth(1).wait_for()
                 self.assertEqual(hits.locator("article").count(), 2)
-                for marker in ("Static host name", "Host name", "Configuration only", "etc/hostname"):
+                for marker in ("Static host name", "Host name", "Configuration only", "Collection root", "etc/hostname"):
                     self.assertIn(marker, hits.inner_text())
                 self.assertTrue(hits.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
