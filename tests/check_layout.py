@@ -118,6 +118,72 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(results.filter(has_text="Entry +40").count(), 4)
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_ntfs_reparse_points(self):
+        from tests.test_ntfs_links import build, link, TARGET, LABEL, DIGEST as digest
+        from strata.sample import wide
+
+        root = self.case_file.parent
+        first = build(root, "reparse", link(reverse=True))
+        second = build(root, "mount", link(mount=True, label="Other"))
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.type("ntfs")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "ntfs-links")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=ntfs-links"]')
+                button = page.locator("#results button.event")
+                self.assertIn(TARGET, button.inner_text())
+                button.press("Enter")
+                record = page.locator("#record[open]")
+                for label in ("NTFS reparse point", "Path buffer offset", LABEL, "Print name", digest):
+                    self.assertIn(label, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("junction")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "ntfs-links")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(1).wait_for()
+                self.assertIn(LABEL, rows.first.inner_text())
+                self.assertIn("Mount point / junction", rows.last.inner_text())
+                self.assertIn("2 rows with same bytes", rows.last.inner_text())
+                for item in rows.locator("summary").all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.first.locator("summary").press("Enter")
+                for term in (digest, "A × 1 · B × 1", "Reparse SHA-256", "MFT stream"):
+                    self.assertIn(term, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.get_by_role("button", name="Filter by target SHA-256").press("Enter")
+                self.assertEqual(page.input_value("#traceValue"), digest)
+                page.wait_for_selector("#inventoryTitle:has-text('2 records')")
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for value in (wide(TARGET).hex().encode(), digest.encode(), b"Path buffer offset", b"Reparse SHA-256"):
+                        self.assertIn(value, data)
+                rows.first.locator("summary").press("Enter")
+                rows.first.get_by_role("button", name="Open record in case A").press("Enter")
+                record.wait_for()
+                self.assertIn("Reparse SHA-256", record.inner_text())
+
     def test_apfs_symbolic_links(self):
         from hashlib import sha256
         from tests.test_apfs_links import build, sample, sample_ext4, TARGET

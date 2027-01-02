@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, apfs_links, case, core_report, disk_links, evtx, ext4_links, indicator_fields, inode_owners, instants, linux_login, linux_pam, linux_task_ids, review, srum, unix_accounts, zone
+from . import __version__, apfs_links, case, core_report, disk_links, evtx, ext4_links, indicator_fields, inode_owners, instants, linux_login, linux_pam, linux_task_ids, ntfs_links, review, srum, unix_accounts, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
@@ -58,6 +58,7 @@ ACTIONS = {
     "shortcut": ("Shortcut reference", "Jump List reference", "DestList reference", "Shortcut icon reference"),
     "references": ("Shortcut reference", "Jump List reference", "DestList reference",
                    "Shortcut icon reference", "RecentDocs reference"),
+    ntfs_links.MODE: (ntfs_links.ACTION,),
     "snapshot": ("File record snapshot",),
     "dhcp": (case.registry_dhcp.ACTION,),
     "network-profiles": (case.network_profiles.ACTION,),
@@ -67,7 +68,7 @@ ACTIONS = {
               *(a for codes in evtx.PROVIDERS.values() for family, a in codes.values() if family == "Task")),
 }
 _ACTIVITY_SOURCES = {"apfs-quarantine": case.apfs.KIND, "apfs-wherefroms": case.apfs.KIND,
-                     ext4_links.MODE: case.ext4.KIND,
+                     ext4_links.MODE: case.ext4.KIND, ntfs_links.MODE: "MFT",
                      "apfs-entry": case.apfs.KIND, "firewall": case.firewall.KIND, "transfer": case.transfers.KIND,
                      case.wer.MODE: case.wer.KIND,
                      linux_pam.MODE: linux_pam.KIND,
@@ -330,6 +331,8 @@ def _filter(db, args, *, times_only=False, coordinates_only=False):
     if network:
         clauses.append("((s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?) OR s.kind=?)")
         params.extend((case.SRUM, srum.ACTION, case.EVENTS, evtx.SYSMON[3][1], case.packets.KIND))
+    if args.get("activity") == ntfs_links.MODE:
+        clauses.append(ntfs_links.SELECT)
     if args.get("activity") == disk_links.MODE:
         clauses.append("((s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?))")
         params.extend((case.ext4.KIND, ext4_links.ACTION, case.apfs.KIND, apfs_links.ACTION))

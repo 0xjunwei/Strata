@@ -667,6 +667,20 @@ python -m strata trace capture.sqlite --mode memory-file-name --value 73 --forma
 
 Check **Source and verification** for the CSV locator and hash. A descriptor can refer to a socket, pipe or device. A shared number or name across snapshots cannot establish identity. Compare the host, capture and filesystem independently. Linux changed, modified and accessed clocks describe the inode. Only explicit clock offsets permit UTC conversion. The descriptor stays undated, even when all inode times resolve. Neither those times nor granted rights can prove an open, read, write or deletion by that process. CSV and JSON exports can include sensitive names. AI previews omit descriptor paths, task names and handle labels.
 
+### Inspect NTFS symbolic links and junctions
+
+Import a raw `$MFT` or supported NTFS disk into a new case. Choose **Activity → NTFS reparse points** on either timeline. In **Combined timeline → Investigation → NTFS · reparse points**, enter a full FILE reference such as `6:3`, or expand a row and choose **Filter by target SHA-256**. Leave the value empty to include unresolved rows. The snapshots are undated. Existing cases stay unchanged.
+
+```sh
+python -m strata trace disk.sqlite --mode ntfs-links --value 6:3 --format json
+python -m strata trace first.sqlite second.sqlite --mode ntfs-links --format csv
+```
+
+- Compare the **Substitute name** with the **Print name**. The latter is display text and can be absent or different. STRATA reads both ranges independently using Microsoft's [REPARSE_DATA_BUFFER](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_reparse_data_buffer) layout. Relative and absolute labels come from the stored symbolic link flags. The mount point tag alone cannot distinguish a junction from a volume mount.
+- The source SHA-256 covers the MFT stream. **Reparse SHA-256** covers the resident value after FILE sector fixups. Name and reparse attribute offsets are relative to the FILE record. Value and path buffer offsets are relative to the MFT stream. Substitute and print offsets are bytes from the path buffer. **Target SHA-256** covers just the declared substitute name bytes in UTF-16LE. Unsafe display text appears as hex.
+- The review counts matching names, including hard links, within the filtered rows. Compare parents, volumes and sequence numbers separately. Matching bytes cannot establish the same destination, access or execution. STRATA never follows a link. CSV, JSON and findings can contain sensitive paths and bytes. AI previews withhold reparse metadata.
+- Only allocated base records with a single supported resident attribute and the reparse flag qualify. Attribute lists, unsupported tags, conflicting layouts and invalid names yield no target. Check coverage for unreadable FILE records. The reader limits copied reparse values to 8 MiB per MFT across all names.
+
 ### Compare Windows File handles with NTFS names
 
 Add a case containing a Volatility 3 `windows.handles.csv` and a case containing the relevant `$MFT` in **Combined timeline**. A single case containing both sources works too. In **Investigation → Windows · File handles and MFT**, enter a decimal PID or a volume-relative path such as `\Reports\Review.txt`. Choose **Compare paths**. Expand a result to compare that path across PIDs or return to the selected PID.
@@ -2350,7 +2364,7 @@ The same commands accept raw images, VMDKs and supported ZIP disks. The importer
 
 A detached VMware *-flat.vmdk is treated as a single raw extent starting at sector zero. Confirm the layout and that the acquisition was complete. For a snapshot chain obtain a verified consolidated image.
 
-STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the selected MFT, the named USN stream when available and supported secondary artifacts found in allocated file records. It skips reparse points and does not attempt BitLocker decryption. Retain all original components. The disk is never mounted and the viewer does not send it anywhere.
+STRATA checks for standalone NTFS and MBR or GPT partitions. It reads the selected MFT, the named USN stream when available and supported secondary artifacts found in allocated file records. It [reviews resident reparse metadata](#inspect-ntfs-symbolic-links-and-junctions) but never follows targets or attempts BitLocker decryption. Retain all original components. The disk is never mounted and the viewer does not send it anywhere.
 
 **Evidence coverage** records the image format, partition offset, volume size, NTFS serial and SHA-256 of each physical input, including descriptors and segments. Artifact hashes cover their logical streams. These hashes identify the files read. Use independent acquisition verification for original media hashes, EWF checksums and acquisition errors. Hashing an entire disk or a logically large sparse journal can take time. Allow working space for the SQLite indexes and temporary files.
 

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from . import __version__, apfs_links, case, combined, core_report, defender, directory, disk_links, download_review, evtx, ext4_links, indicator_fields, indicators, jobs, observables, report, review, timeline
+from . import __version__, apfs_links, case, combined, core_report, defender, directory, disk_links, download_review, evtx, ext4_links, indicator_fields, indicators, jobs, ntfs_links, observables, report, review, timeline
 from .manager import readonly
 from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
 
@@ -123,6 +123,10 @@ CASE_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles, module_rev
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
+    if mode == ntfs_links.MODE:
+        if not key:
+            return {"Reparse status": data["Reparse status"]}
+        return {k: v for k, v in (("FILE reference", entity), ("Target SHA-256", data.get("Target SHA-256"))) if key == v}
     if mode in LINK_REVIEWS:
         if not key:
             return {"Link status": data["Link status"]}
@@ -396,6 +400,9 @@ def _record(index, row, data, roles, mode):
     if time is not None and not instants.canonical(time):
         raise ValueError("Noncanonical case time. Check the original record before combining cases.")
     details = {k: str(v) for k, v in data.items() if k in DETAILS and type(v) in (str, int, bool)}
+    if mode == ntfs_links.MODE:
+        details = {k: data[k] for k in ("Parent reference", "Directory", "In use", *ntfs_links.FIELDS) if k in data}
+        details["Hash scope"] = "MFT stream"
     if mode == "network-profiles" and kind == case.EVENTS:
         details = {k: str(v) for k, v in report.event_citation(kind, data).items()}
     if kind == case.registry_dhcp.KIND:
@@ -693,6 +700,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if start or end:
             raise ValueError("Interface settings are undated. Clear the UTC range.")
         key = mac_interfaces.query(value)
+    elif mode == ntfs_links.MODE:
+        if start or end:
+            raise ValueError("MFT snapshots are undated. Clear the UTC range.")
+        key = ntfs_links.query(value)
     elif mode in LINK_REVIEWS:
         if start or end:
             raise ValueError("Symbolic links are undated. Clear the UTC range.")
@@ -807,6 +818,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                             if not data:
                                 continue
                         row = row[:13]
+                    if mode == ntfs_links.MODE and not ntfs_links.verified(row, data):
+                        stats["ambiguous"] += 1
+                        continue
                     if mode in LINK_REVIEWS:
                         links = apfs_links if row[1] == case.apfs.KIND else ext4_links
                         if not links.verified(row, data):
@@ -925,7 +939,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     size += len(json.dumps(record))
                     if len(results) >= LIMIT or size > MAX_BYTES:
                         raise ValueError("Over 2,000 rows or 12 MiB. Narrow the selection or use the timeline.")
-                    if record["reference"] and re.fullmatch(
+                    if mode != ntfs_links.MODE and record["reference"] and re.fullmatch(
                             r"ntfs:[0-9]+:[1-9][0-9]*|usn3:[1-9][0-9]*:[a-f0-9]{32}", row[-1]):
                         refs.add(row[-1])
                         if len(refs) > 256:
@@ -998,6 +1012,15 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     if quarantine_links and not (first or last):
                         consume(db.execute(fields + "WHERE s.kind=? AND e.action=? ORDER BY s.id,e.id",
                                            (case.apfs.KIND, where_froms.ACTION)))
+                elif mode == ntfs_links.MODE:
+                    history = case._has_paths(db)
+                    columns = "h.path,h.status" if history else "NULL,NULL"
+                    join = "LEFT JOIN historical h ON h.event_id=e.id" if history else ""
+                    consume(db.execute(f"""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
+                                          CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END,
+                                          {columns},s.path,s.sha256,e.entity
+                                          FROM sources s CROSS JOIN events e ON e.source_id=s.id {join}
+                                          WHERE s.kind='MFT' AND {ntfs_links.SELECT} ORDER BY s.id,e.id"""))
                 elif mode in LINK_REVIEWS:
                     sql = """SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
                              CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END,
@@ -1134,12 +1157,13 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Select fewer cases or use the timeline.")
         limits = comparison.CONTEXT
-    if mode == disk_links.MODE:
+    if mode in (disk_links.MODE, ntfs_links.MODE):
+        limits = ntfs_links.CONTEXT if mode == ntfs_links.MODE else disk_links.CONTEXT
         disk_links.annotate(results)
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
-            raise ValueError("Over 12 MiB. Filter by path or target hash.")
-    if mode in LINK_REVIEWS:
-        limits = disk_links.CONTEXT if mode == disk_links.MODE else ext4_links.CONTEXT
+            raise ValueError("Over 12 MiB. Filter by target hash.")
+    if mode == ext4_links.MODE:
+        limits = ext4_links.CONTEXT
     if mode in CASE_REVIEWS:
         limits = CASE_REVIEWS[mode].CONTEXT
     if mode == download_review.MODE:
