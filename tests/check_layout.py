@@ -3932,6 +3932,22 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertIn("Creation · Invalid clock", merged.first.inner_text())
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def choose_mac_activity(self, page, value):
+        # Exercise typeahead and arrow navigation without fixing the macOS option order.
+        select = page.locator("#filters [name=activity]")
+        target = select.locator(f'option[value="{value}"]').text_content()
+        trigger = page.locator("#filters [name=activity]+.ftChoice")
+        trigger.press("Enter")
+        page.keyboard.type("macos")
+        for _ in range(select.locator("option").count()):
+            active = page.locator("#"+trigger.get_attribute("aria-activedescendant"))
+            self.assertTrue(active.text_content().startswith("macOS "))
+            if active.text_content() == target:
+                break
+            page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+        self.assertEqual(select.input_value(), value)
+
     def choose_trace_mode(self, page, mode):
         # Exercise the keyboard path without assuming a fixed menu order.
         modes = page.locator("#traceMode option").evaluate_all("opts=>opts.map(o=>o.value)")
@@ -6308,12 +6324,7 @@ class WorkbenchLayout(unittest.TestCase):
                 for token in (digest, "Exact UTC", "Undated", "NDJSON line 2"):
                     self.assertIn(token, page.inner_text("#families"))
                 self.navigate(page, "timeline")
-                page.press("#filters [name=activity]+.ftChoice", "Enter")
-                page.keyboard.press("m")
-                for _ in range(4):
-                    page.keyboard.press("ArrowDown")
-                page.keyboard.press("Enter")
-                self.assertEqual(page.input_value("#filters [name=activity]"), "macos-unified")
+                self.choose_mac_activity(page, "macos-unified")
                 page.press("#filters [type=submit]", "Enter")
                 page.wait_for_selector('#json[href*="activity=macos-unified"]')
                 events = page.locator("#results button.event")
@@ -6434,12 +6445,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.locator("#families summary").filter(has_text="macOS crash reports").press("Enter")
                 self.assertIn(digest, page.inner_text("#families"))
                 self.navigate(page, "timeline")
-                page.press("#filters [name=activity]+.ftChoice", "Enter")
-                page.keyboard.press("m")
-                for _ in range(3):
-                    page.keyboard.press("ArrowDown")
-                page.keyboard.press("Enter")
-                self.assertEqual(page.input_value("#filters [name=activity]"), "macos-crashes")
+                self.choose_mac_activity(page, "macos-crashes")
                 page.press("#filters [type=submit]", "Enter")
                 page.wait_for_selector('#json[href*="activity=macos-crashes"]')
                 event = page.locator("#results button.event").filter(has_text="SIGSEGV")
@@ -6509,12 +6515,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.locator("#families summary").filter(has_text="macOS launchd").press("Enter")
                 self.assertIn(digest, page.inner_text("#families"))
                 self.navigate(page, "timeline")
-                page.press("#filters [name=activity]+.ftChoice", "Enter")
-                page.keyboard.press("m")
-                page.keyboard.press("ArrowDown")
-                page.keyboard.press("ArrowDown")
-                page.keyboard.press("Enter")
-                self.assertEqual(page.input_value("#filters [name=activity]"), "launchd-schedules")
+                self.choose_mac_activity(page, "launchd-schedules")
                 page.press("#filters [type=submit]", "Enter")
                 page.wait_for_selector('#json[href*="activity=launchd-schedules"]')
                 event = page.locator("#results button.event").filter(has_text="StartCalendarInterval[0]")
@@ -6862,11 +6863,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.locator("#families summary").filter(has_text="macOS network interfaces").press("Enter")
                 self.assertIn(sha, page.inner_text("#families"))
                 self.navigate(page, "timeline")
-                page.press("#filters [name=activity]+.ftChoice", "Enter")
-                page.keyboard.press("m")
-                page.keyboard.press("ArrowDown")
-                page.keyboard.press("Enter")
-                self.assertEqual(page.input_value("#filters [name=activity]"), "network-interfaces")
+                self.choose_mac_activity(page, "network-interfaces")
                 page.press("#filters [type=submit]", "Enter")
                 page.wait_for_selector('#json[href*="activity=network-interfaces"]')
                 target = page.locator("#results button.event").filter(has_text=MAC)
@@ -7369,11 +7366,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.locator("#families summary").filter(has_text="macOS package receipts").press("Enter")
                 self.assertIn("filename differs", page.inner_text("#families"))
                 self.navigate(page, "timeline")
-                page.press("#filters [name=activity]+.ftChoice", "Enter")
-                page.keyboard.type("macos")
-                page.keyboard.press("ArrowDown")
-                page.keyboard.press("Enter")
-                self.assertEqual(page.input_value("#filters [name=activity]"), "package-receipts")
+                self.choose_mac_activity(page, "package-receipts")
                 page.press("#filters [type=submit]", "Enter")
                 page.wait_for_selector('#json[href*="activity=package-receipts"]')
                 button = page.locator("#results button.event")
