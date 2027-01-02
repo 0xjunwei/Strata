@@ -1,9 +1,10 @@
 """Undated machine name settings. Never resolve a name or expand a machine ID."""
+import json
 import re
 import struct
 from xml.etree import ElementTree as ET
 
-from . import plist_fields
+from . import plist_fields, review
 
 LINUX = "Linux hostname"
 MACOS = "macOS computer names"
@@ -24,6 +25,67 @@ _MAC = {
     "System/Network/HostNames/LocalHostName": "Local host name",
 }
 _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+# Describes only the spelling saved by the importer. A collected folder can
+# start anywhere, and a volume can be an offline copy or a container.
+LAYOUTS = ("Volume root", "Collection root", "Nested path", "Trash layout", "RegBack path",
+           "Hive filename only", "Other path")
+_LAYOUT_PATHS = {
+    LINUX: ("etc", "hostname"),
+    MACOS: ("Library", "Preferences", "SystemConfiguration", "preferences.plist"),
+    WINDOWS: ("windows", "system32", "config", "system"),
+}
+
+
+def _trash_path(parents):
+    for index, name in enumerate(parents):
+        if name == ".Trash" or (name == ".Trashes" and index+1 < len(parents)
+                                and re.fullmatch("[0-9]{1,10}", parents[index+1])):
+            return True
+        if (index+1 < len(parents) and parents[index+1] == "files"
+                and (name == "Trash" or re.fullmatch(r"\.Trash-[0-9]{1,10}", name))):
+            return True
+        if name.isascii() and name.lower() == "$recycle.bin":
+            return True
+    return False
+
+
+def source_layout(kind, source):
+    """Classify a saved label without resolving, folding Unicode or rewriting separators."""
+    if not isinstance(source, str) or not 0 < len(source) <= 16384 or not source.isprintable():
+        return "Other path"
+    windows = kind == WINDOWS
+    volume = source.startswith("\\" if windows else "/")
+    separator = "\\" if windows and volume else "/"
+    parts = (source[1:] if volume else source).split(separator)
+    if any(p in ("", ".", "..") or "\\" in p or "/" in p for p in parts):
+        return "Other path"
+    standard = _LAYOUT_PATHS[kind]
+    original = parts
+    if windows:
+        parts = [p.lower() if p.isascii() else p for p in parts]
+        if not volume and parts == ["system"]:
+            return "Hive filename only"
+    if tuple(parts) == standard:
+        return "Volume root" if volume else "Collection root"
+    suffix = standard[-1:] if windows else standard
+    if len(parts) <= len(suffix) or tuple(parts[-len(suffix):]) != suffix:
+        return "Other path"
+    if _trash_path(original[:-len(suffix)]):
+        return "Trash layout"
+    if windows and parts[-2] == "regback":
+        return "RegBack path"
+    return "Nested path"
+
+
+def review_text(kind, source, raw):
+    """Add review context to a copy so older cases have the same path interpretation."""
+    data = review.unique_metadata(raw)
+    if data is None:
+        raise ValueError("Invalid configured name metadata.")
+    data["Source layout"] = source_layout(kind, source)
+    return json.dumps(data)
 
 
 def _dns(value):

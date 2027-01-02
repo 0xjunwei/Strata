@@ -160,7 +160,8 @@ class HostsWebTests(unittest.TestCase):
 
     def test_invalid_filters_rejected_before_export_headers(self):
         invalid = (dict(scope="archive"), dict(offset="-1"), dict(offset="x"), dict(q="x" * 256),
-                   dict(q=["x", "y"]), dict(unknown="1"))
+                   dict(q=["x", "y"]), dict(unknown="1"), dict(layout="Nested path"),
+                   dict(scope="configured", layout=""), dict(scope="configured", layout="active"))
         for mode in self.surfaces:
             for route in ("hosts", "hosts.csv", "hosts.json"):
                 for filters in invalid:

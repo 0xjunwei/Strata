@@ -17,7 +17,7 @@ LIMITATION = ("Names come from the Computer field in each log. Windows can recor
 _COMMON = ("computer", "source_id", "source", "sha256")
 _FIELDS = {"names": (*_COMMON, "decoded", "indexed", "first", "last", "min_record", "max_record"),
            "configured": ("name", "role", "setting", "kind", "id", "source_id", "source", "locator", "sha256",
-                          "system_hive"),
+                          "system_hive", "source_layout"),
            "changes": (*_COMMON, "previous", "current", "time", "record_id", "id")}
 _CONFIGURED = """SELECT s.id, s.path, s.sha256, s.kind, e.id, e.action, e.time, e.locator, e.path,
                         CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END
@@ -95,7 +95,7 @@ def _configured(values):
         hive = report.hive_fields(data, "SYSTEM")
         hive["Select Current"] = data["Select Current"]
     return dict(_source(sid, path, sha), id=key, name=name, role=role, kind=kind, locator=locator,
-                setting=data["Setting"], system_hive=hive)
+                setting=data["Setting"], system_hive=hive, source_layout=configured_names.source_layout(kind, path))
 
 
 def _scan(db, sql, parse, notices, label, params=(case.EVENTS,)):
@@ -116,8 +116,10 @@ def _scan(db, sql, parse, notices, label, params=(case.EVENTS,)):
 
 def _selection(db, args):
     scope, q, offset = args.get("scope", "names"), args.get("q", ""), args.get("offset", 0)
-    if set(args) - {"scope", "q", "offset"} or scope not in ("names", "changes", "configured"):
+    if set(args) - {"scope", "q", "offset", "layout"} or scope not in ("names", "changes", "configured"):
         raise ValueError("Unknown computer name filter.")
+    if "layout" in args and (scope != "configured" or args["layout"] not in configured_names.LAYOUTS):
+        raise ValueError("Unknown configured name source layout.")
     if not isinstance(q, str) or not q.isprintable() or len(q) > 255:
         raise ValueError("Check the computer name.")
     if isinstance(offset, str) and re.fullmatch("[0-9]{1,9}", offset):
@@ -166,8 +168,16 @@ def _selection(db, args):
             config_notices.append(f"Configuration files have {warnings:,} import warnings. Check Evidence coverage.")
     else:
         config_notices.append("No supported name settings indexed. Import the original files into a new case.")
+    filters = {"scope": scope, "q": q.strip()}
+    layouts = {}
     if scope == "configured":
         notices = config_notices
+        layouts = dict.fromkeys(configured_names.LAYOUTS, 0)
+        for row in configured:
+            layouts[row["source_layout"]] += 1
+        if "layout" in args:
+            filters["layout"] = args["layout"]
+            configured = [row for row in configured if row["source_layout"] == args["layout"]]
     items = {"names": names, "changes": changes, "configured": configured}[scope]
     if any(r["sha256"] is None for r in items):
         notices.append("Some source hashes are missing or invalid. Verify the evidence separately.")
@@ -182,7 +192,7 @@ def _selection(db, args):
                 changes_total=len(changes), configured_total=len(configured), configuration_files=count,
                 unknown=unknown, notices=notices,
                 limitation=configured_names.CONTEXT if scope == "configured" else LIMITATION,
-                filters={"scope": scope, "q": q.strip()})
+                filters=filters, layouts=layouts)
     return data, items, offset
 
 

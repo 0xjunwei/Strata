@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from strata import (assistant, case, combined, configured_names as names, hosts, indicators,
-                    investigation, notebook, observables, sample_apfs, sample_ext4, sample_unix, timeline)
+                    investigation, notebook, observables, report, sample_apfs, sample_ext4, sample_unix, timeline)
 from strata.manager import readonly
 
 PREFS = "Library/Preferences/SystemConfiguration/preferences.plist"
@@ -119,11 +119,13 @@ class NameSettings(unittest.TestCase):
                 rows = hosts.page(db, {"scope": "configured", "q": "example.com"})["records"]
                 row, = rows
                 self.assertEqual(row["sha256"], sha256(payload).hexdigest())
+                self.assertEqual(row["source_layout"], "Volume root")
                 selected = timeline.page(db, {"activity": "configured-name", "q": "Example.com"})
                 event, = selected["records"]
                 self.assertEqual(json.loads(event["details"])["Inode"], inode)
                 self.assertEqual(row["id"], event["id"])
                 self.notes.save(dest, row["id"], "Check origin")
+            self.assertIn(b"Volume root", report.render(self.notes.report(dest)))
             for paths_flag in (False, True):
                 args = {"scope": "findings", "paths": paths_flag}
                 self.assertNotIn("Example.com", json.dumps(assistant.preview(dest, self.notes, args)))
@@ -140,11 +142,90 @@ class NameSettings(unittest.TestCase):
         args = {"scope": "findings", "activity": "configured-name"}
         page = combined.page(paths, args, lambda _: self.notes)
         self.assertEqual(len(page["records"]), 2)
+        self.assertTrue(all(json.loads(r["details"])["Source layout"] == "Volume root" for r in page["records"]))
         for fmt in ("csv", "json"):
             data = b"".join(combined.export(paths, args, lambda _: self.notes, fmt, page["fingerprint"]))
-            for text in (b"Check origin", b"System/System/HostName", b"byte offset 15", b"Example.com"):
+            for text in (b"Check origin", b"Volume root", b"System/System/HostName", b"byte offset 15", b"Example.com"):
                 self.assertIn(text, data)
             self.assertNotIn(b"OMIT_TOKEN", data)
+
+    def test_saved_layout_is_a_path_observation(self):
+        for kind, path, expected in (
+            (names.WINDOWS, r"\Windows\System32\config\SYSTEM", "Volume root"),
+            (names.WINDOWS, "WINDOWS/SYSTEM32/CONFIG/System", "Collection root"),
+            (names.WINDOWS, "SYSTEM", "Hive filename only"),
+            (names.WINDOWS, "Windows.old/System32/config/SYSTEM", "Nested path"),
+            (names.WINDOWS, "WINDOWſ/System32/config/SYSTEM", "Nested path"),
+            (names.WINDOWS, r"\Windows/System32/config/SYSTEM", "Other path"),
+            (names.WINDOWS, r"Windows\System32\config\SYSTEM", "Other path"),
+            (names.WINDOWS, "$Recycle.Bin/old/Windows/System32/config/SYSTEM", "Trash layout"),
+            (names.MACOS, ".Trashes/501/folder/"+PREFS, "Trash layout"),
+            (names.MACOS, "users/demo/.Trash/old/"+PREFS, "Trash layout"),
+            (names.MACOS, "/System/Volumes/Data/"+PREFS, "Nested path"),
+            (names.LINUX, "/.Trash/123/files/old/etc/hostname", "Trash layout"),
+            (names.LINUX, "profile/Trash/files/old/etc/hostname", "Trash layout"),
+            (names.LINUX, ".Trash-42/info/old/etc/hostname", "Nested path"),
+            (names.LINUX, "Trash/copy/etc/hostname", "Nested path"),
+            (names.LINUX, "trash/files/etc/hostname", "Nested path"),
+            (names.LINUX, "../etc/hostname", "Other path"),
+            (names.LINUX, "//etc/hostname", "Other path"),
+            (names.LINUX, "/etc/HostName", "Other path"),
+            (names.LINUX, "copy\n/etc/hostname", "Other path"),
+            (names.LINUX, None, "Other path"),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(names.source_layout(kind, path), expected)
+
+    def test_source_layout_filters_and_old_case_exports(self):
+        paths = {"etc/hostname": "Collection root", "backup/etc/hostname": "Nested path",
+                 ".Trash-42/files/old/etc/hostname": "Trash layout", "other/etc/hostname": "Nested path"}
+        for source in paths:
+            sample_unix.put(self.folder, source, LINUX)
+        case.build(self.folder, self.dest)
+        # A stored hint cannot promote a copy to a root configuration.
+        with closing(sqlite3.connect(self.dest)) as db, db:
+            db.execute("""UPDATE events SET details=replace(details,'{','{"Source layout":"Volume root",')""")
+        before = self.dest.read_bytes()
+        args = {"scope": "configured", "q": "example", "layout": "Nested path"}
+        with closing(readonly(self.dest)) as db:
+            with patch.object(hosts, "PAGE_SIZE", 1):
+                page = hosts.page(db, args)
+                self.assertEqual(page["total"], 2)
+                self.assertEqual(page["layouts"]["Trash layout"], 1)
+                self.assertEqual(page["layouts"]["Nested path"], 2)
+                self.assertEqual(page["filters"], args)
+                second = hosts.page(db, dict(args, offset=1))
+                rows = page["records"] + second["records"]
+                for fmt in ("csv", "json"):
+                    payload = b"".join(hosts.export(db, dict(args, offset=1), fmt))
+                    self.assertNotIn(b".Trash-42", payload)
+                    if fmt == "json":
+                        self.assertEqual(json.loads(payload)["records"], rows)
+                    else:
+                        data = list(csv.DictReader(StringIO(payload.decode("utf-8-sig"))))
+                        self.assertEqual([r["source"] for r in data], [r["source"] for r in rows])
+                        self.assertEqual({r["source_layout"] for r in data}, {"Nested path"})
+            self.assertFalse(hosts.page(db, dict(args, q="other"))["records"])
+            self.assertFalse(hosts.page(db, dict(args, layout="Volume root"))["records"])
+            for query in ({"host_label": "EXAMPLE.COM."}, {"activity": "configured-name"}):
+                events = timeline.page(db, query)["records"]
+                self.assertEqual(len(events), 4)
+                for row in events:
+                    self.assertIsNone(row["time"])
+                    self.assertEqual(json.loads(row["details"])["Source layout"], paths[row["source"]])
+                for fmt in ("csv", "json"):
+                    data = b"".join(timeline.export(db, query, fmt))
+                    self.assertIn(b"Trash layout", data)
+                    self.assertNotIn(b"Volume root", data)
+        for mode in ("host-label", "hostnames"):
+            result = investigation.scan([self.dest], mode, "Example.com")
+            self.assertEqual(len(result["records"]), 4)
+            for row in result["records"]:
+                self.assertEqual(row["details"]["Source layout"], paths[row["source"]])
+                self.assertIsNone(row["host"])
+                self.assertEqual(row["sha256"], sha256(LINUX).hexdigest())
+            self.assertNotIn(b"Volume root", investigation.export_csv(result))
+        self.assertEqual(before, self.dest.read_bytes())
 
     def test_conflicting_case_fields_and_scan_limit(self):
         for i in range(3):

@@ -420,6 +420,8 @@ def _record(index, row, data, roles, mode):
         details.update({k: str(data[k]) for k in ("USN version", "File ID bytes", "Parent ID bytes", "ID basis",
                         "ID status", "Filename offset", "Filename bytes", "Record length", "FILETIME", "FILETIME status",
                         "Attributes", "Source info", "Security ID") if type(data.get(k)) in (str, int)})
+    if kind in case.configured_names.KINDS:
+        details["Source layout"] = case.configured_names.source_layout(kind, source)
     if kind == case.configured_names.WINDOWS:
         details.update({k: str(data[k]) for k in (*case.configured_names.FIELDS, "Select Current")})
         details.update(report.hive_fields(data, "SYSTEM"))

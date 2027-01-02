@@ -12,7 +12,9 @@
         '<button id="hostNames" aria-pressed="true">Recorded names <span id="hostNamesTotal"></span></button>'+
         '<button id="hostChanges" aria-pressed="false">Name changes <span id="hostChangesTotal"></span></button>'+
         '<button id="hostConfigured" aria-pressed="false">Configured names <span id="hostConfiguredTotal"></span></button></div></div>'+
-    '<p id="hostHelp"></p><div id="hostNotices" hidden></div><p id="hostError" role="alert"></p>'+
+    '<p id="hostHelp"></p><label id="hostLayoutFilter" hidden>Source layout '+
+      '<select id="hostLayout"><option value="">All paths</option></select></label>'+
+    '<div id="hostNotices" hidden></div><p id="hostError" role="alert"></p>'+
     '<div class="hostSummary" role="status"><strong id="hostStatus" tabindex="-1"></strong><span id="hostCounts"></span></div>'+
     '<div id="hostRows"></div><div class="pager" id="hostPager" hidden>'+
       '<button id="hostPrev">Previous</button><span id="hostRange"></span><button id="hostNext">Next</button></div>'+
@@ -27,14 +29,16 @@
     return '<time datetime="'+esc(value)+'" title="'+esc(value)+'">'+esc(day)+' <span>'+esc(part)+'</span></time>';
   }
   function source(row){
-    const file=row.source.split(/[\\/]/).pop();
+    const full=row.source_layout && row.source.length<=100;
+    const file=full?row.source:row.source.split(/[\\/]/).pop();
     const hive=row.system_hive;
     const detail=(key,value)=>value==null?"":'<span>'+esc(key)+'</span><code>'+esc(String(value))+'</code>';
     const replay=hive?Object.entries(hive).map(([key,value])=>
       key==="Applied Registry logs" && Array.isArray(value)?
         registryLogFields(value).map(([label,text])=>detail(label,text)).join(""):detail(key,value)).join(""):"";
     return '<details class="hostSource"><summary title="'+esc(row.source)+'">Source '+esc(row.source_id)+
-      ' · <bdi>'+esc(file)+'</bdi></summary><div><bdi>'+esc(row.source).replaceAll("/","/<wbr>")+'</bdi>'+
+      ' · <bdi>'+esc(file).replaceAll("/","/<wbr>")+'</bdi></summary><div>'+
+      (full?"":'<bdi>'+esc(row.source).replaceAll("/","/<wbr>")+'</bdi>')+
       detail(hive?"Main hive SHA-256":"SHA-256",row.sha256||"Unavailable")+replay+'</div></details>';
   }
   function nameField(value){
@@ -65,7 +69,7 @@
   function setting(row,index){
     return '<div class="hostGrid hostRow hostSetting">'+
       '<div class="hostComputer"><small>Configured name</small>'+nameField(row.name)+'</div>'+
-      '<div class="hostRole">'+esc(row.role)+'</div>'+
+      '<div class="hostRole">'+esc(row.role)+'<span>'+esc(row.source_layout)+'</span></div>'+
       '<div class="hostSettingPath">'+esc(row.kind)+' · Undated'+
       (row.system_hive?' · '+esc(row.system_hive["Registry view"]):'')+
       '<code>'+esc(row.locator).replaceAll("\\","\\<wbr>")+'</code></div>'+
@@ -78,22 +82,30 @@
     $("hostNamesTotal").textContent=num(data.names_total);
     $("hostChangesTotal").textContent=num(data.changes_total);
     $("hostConfiguredTotal").textContent=num(data.configured_total);
+    if(configured){
+      const select=$("hostLayout");
+      select.replaceChildren(new Option("All paths",""));
+      for(const [name,count] of Object.entries(data.layouts)){
+        if(count || args.layout===name) select.add(new Option(name+" ("+num(count)+")",name));
+      }
+      select.value=args.layout || "";
+    }
     status.textContent=configured?num(total)+(total===1?" name setting":" name settings"):
       names?num(name_count)+(name_count===1?" distinct name":" distinct names"):
       num(total)+(total===1?" name change event":" name change events");
     $("hostCounts").textContent=configured?
-      num(data.configuration_files)+(data.configuration_files===1?" configuration file":" configuration files"):
+      num(data.configuration_files)+(data.configuration_files===1?" configuration file in case":" configuration files in case"):
       num(source_count)+(source_count===1?" Windows log in case":" Windows logs in case");
     notices.innerHTML=data.notices.map(message=>'<p>'+esc(message)+'</p>').join("");
     notices.hidden=!data.notices.length;
     $("hostLimit").textContent=data.limitation;
     const header=configured?
-      '<div class="hostGrid hostHead" aria-hidden="true"><span>Configured name</span><span>Role</span><span>Source and location</span><span>Verification</span></div>':
+      '<div class="hostGrid hostHead" aria-hidden="true"><span>Configured name</span><span>Role and layout</span><span>Source and location</span><span>Verification</span></div>':
       names?
       '<div class="hostGrid hostHead" aria-hidden="true"><span>Recorded Computer</span><span>Events</span><span>Observed · UTC</span><span>Record numbers and log</span></div>':
       '<div class="hostGrid hostHead hostChange" aria-hidden="true"><span>Recorded Computer</span><span>Reported change</span><span>Logged · UTC</span><span>EventLog 6011</span></div>';
     rows.innerHTML=total?header+data.records.map(configured?setting:names?observation:change).join(""):
-      '<p class="hostEmpty">'+(args.q?"No matches in this view. Try a shorter name or reset the search.":
+      '<p class="hostEmpty">'+(args.q || args.layout?"No matches in this view. Try a shorter name or reset the search.":
         configured?"No supported name settings available.":
         names?"No recorded computer names available.":"No indexed EventLog 6011 records available.")+'</p>';
     pager.hidden=total<=limit;
@@ -123,11 +135,14 @@
   async function load(offset=0){
     invalidate();
     const request=version, names=scope==="names", args={scope,q:search.value.trim()};
+    $("hostLayoutFilter").hidden=scope!=="configured";
+    if(scope!=="configured") $("hostLayout").value="";
+    else if($("hostLayout").value) args.layout=$("hostLayout").value;
     $("hostNames").setAttribute("aria-pressed",String(names));
     $("hostChanges").setAttribute("aria-pressed",String(scope==="changes"));
     $("hostConfigured").setAttribute("aria-pressed",String(scope==="configured"));
     $("hostHelp").textContent=scope==="configured"?
-      "Each row shows one setting. Windows key timestamps cannot date a rename. Linux templates stay literal. Open a case record to verify the source or add a note.":
+      "Layout describes the saved path. A collection may start anywhere. Even a volume root cannot establish the active name. Open a case record to verify the setting or add a note.":
       (names?
       "Each row shows one Computer name in one log. ":
       "EventLog 6011 reports the previous and new names separately from the Computer field. Search checks all three names. ")+
@@ -176,7 +191,8 @@
   $("hostChanges").onclick=()=>{scope="changes";load();};
   $("hostConfigured").onclick=()=>{scope="configured";load();};
   $("hostFilter").onsubmit=event=>{event.preventDefault();load();};
-  $("hostFilter").onreset=event=>{event.preventDefault();search.value="";load();};
+  $("hostLayout").onchange=()=>load();
+  $("hostFilter").onreset=event=>{event.preventDefault();search.value="";$("hostLayout").value="";load();};
   search.oninput=()=>{invalidate();timer=setTimeout(()=>load(),300);};
   $("hosts").onclick=()=>{
     page("hosts");

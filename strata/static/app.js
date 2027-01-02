@@ -1188,7 +1188,7 @@ function hostLabelCaption(row){
   if(row.kind==="Windows events") return "Event computer · "+esc(data.Computer);
   if(row.kind==="PowerShell transcripts") return "Transcript machine · "+esc(data.Machine);
   if(row.kind==="Linux authentication") return "Authentication log · "+esc(data.Computer);
-  return "Configuration · "+esc(data["Name role"]);
+  return "Configuration · "+esc(data["Name role"])+(data["Source layout"]?" · "+esc(data["Source layout"]):"");
 }
 function eventHTML(records,related,hostLabel=false){
   let html="";
@@ -1602,7 +1602,7 @@ function evidenceDetails(container, row, data, caseLabel) {
       "Bias convention","DynamicDaylightTimeDisabled"].map(key=>[key,data[key]]) : row.kind==="Windows OS version" ?
     ["ProductName","DisplayVersion","EditionID","InstallationType","CurrentBuild","CurrentBuildNumber","UBR",
       "Registry key","Value names"].map(key=>[key,data[key]]) : row.kind==="Windows computer names" ? [
-    ["Configured name",row.path],["Name role",data["Name role"]],["Control set",data["Control set"]],
+    ["Configured name",row.path],["Name role",data["Name role"]],["Source layout",data["Source layout"]],["Control set",data["Control set"]],
     ["Registry key",data["Registry key"]],["Value name",data.Setting]
   ] : registry ? [
     ["Recorded target",["BAM/DAM","Amcache"].includes(row.kind)?row.path:null],

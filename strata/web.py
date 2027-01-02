@@ -455,7 +455,7 @@ def server(path=None, port=0, *, manager=None):
                     raise ValueError("Empty review filter")
                 args = {k: v[0] for k, v in values.items()
                         if v[0] or k in ("source_id", "memory_source", "memory_clock", "log_source", "history_source", "history_change", "zone_id",
-                                        "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer", "host_label")}
+                                        "zone_key", "zone_anchor", "link_key", "link_anchor", "provider", "computer", "host_label", "layout")}
                 with closing(readonly(source)) as db:
                     if route in FILE_EXPORTS:
                         reader = FILE_EXPORTS[route]
