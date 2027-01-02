@@ -312,6 +312,13 @@ def _gpt(root):
     with open_image(path) as disk:
         check(disk.gpt["checks"][3]["status"] == "Mismatch" and disk.gpt["entry_arrays"] == "Different"
               and any("Backup entry array" in w for w in disk.warnings), "GPT backup mismatch")
+    path.write_bytes(sample_gpt.disk(sample_ext4.image(), 4096, overlap=True))
+    with open_image(path) as disk:
+        primary = disk.gpt["checks"][1]
+        issue, = primary["layout"]["issues"]
+        check(primary["status"] == "Matched" and disk.gpt["status"] == "Review required"
+              and issue["reason"] == "Overlapping ranges" and issue["example"][1]["offset"] == "8448"
+              and disk.select(1).offset == 24576, "GPT overlap with matching checksums")
 
 
 def _ext4(root):

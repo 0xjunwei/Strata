@@ -1090,11 +1090,18 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(rows.locator('[data-compare-time][aria-pressed="false"]').count(), 2)
 
     def test_gpt_checks(self):
+        self.check_gpt_case(overlap=False)
+
+    def test_gpt_partition_overlap(self):
+        self.check_gpt_case(overlap=True)
+
+    def check_gpt_case(self, overlap):
         from strata import sample_ext4, sample_gpt
 
         src = self.case_file.parent / "disk.raw"
-        raw = sample_gpt.disk(sample_ext4.image())
-        raw[1024+56] ^= 1
+        raw = sample_gpt.disk(sample_ext4.image(), overlap=overlap)
+        if not overlap:
+            raw[1024+56] ^= 1
         src.write_bytes(raw)
         for width in (320, 1366):
             with closing(self.browser.new_page(viewport={"width": width, "height": 860})) as page:
@@ -1108,12 +1115,24 @@ class WorkbenchLayout(unittest.TestCase):
                 status = page.locator("#volumes .gptCheck summary")
                 status.press("Enter")
                 self.assertIn("Review required", status.inner_text())
-                self.assertIn("CRC-32 mismatch", page.inner_text("#volumes"))
+                issue = "Overlapping ranges" if overlap else "CRC-32 mismatch"
+                self.assertIn(issue, page.inner_text("#volumes"))
                 rows = page.locator("#volumes .gptRow")
                 self.assertEqual(rows.count(), 4)
                 inspected = rows.all_inner_texts()
                 self.assertIn("Byte 1024", inspected[1])
-                self.assertIn("Mismatch", inspected[1])
+                self.assertIn("Matched" if overlap else "Mismatch", inspected[1])
+                slots = page.locator("#volumes .gptSlots")
+                self.assertEqual(slots.count(), 2)
+                layout = slots.all_inner_texts()
+                if overlap:
+                    self.assertIn("2 of 128 slots used", layout[0])
+                    self.assertIn("Slot 3 at byte 1280", layout[0])
+                    self.assertIn("Shared LBA 289", layout[0])
+                    self.assertIn("Slot 3 at byte 148736", layout[1])
+                    self.assertIn("Overlapping ranges", layout[1])
+                for panel in slots.all():
+                    self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
                 status.press("Space")
                 self.assertFalse(rows.first.is_visible())
@@ -1123,7 +1142,8 @@ class WorkbenchLayout(unittest.TestCase):
                 self.navigate(page, "coverage")
                 saved = page.locator("#provenance .gptCheck summary")
                 saved.press("Space")
-                self.assertIn("Entry arrays differ", page.inner_text("#provenance"))
+                self.assertIn("Overlapping ranges" if overlap else "Entry arrays differ", page.inner_text("#provenance"))
+                self.assertEqual(page.locator("#provenance .gptSlots").all_inner_texts(), layout)
                 self.assertEqual(page.locator("#provenance .gptRow").all_inner_texts(), inspected)
                 self.assertTrue(page.locator("#provenance").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))

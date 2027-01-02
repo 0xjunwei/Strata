@@ -803,6 +803,14 @@
 .gptRow>div{display:grid;align-content:start}
 .gptRow>div:last-child{grid-template-columns:auto auto;gap:0 10px}
 .gptRow code{font:13px/1.55 var(--mono);background:none;padding:0}
+.gptSlots{display:grid;gap:2px;padding:0 0 12px;min-width:0}
+.gptSlots>strong{color:#203b55}
+.gptConflict{margin-top:6px;background:#fff;border-left:3px solid #b6752e;padding:9px 12px;display:grid;gap:3px}
+.gptConflict>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 14px;color:#203b55}
+.gptConflict>div+div{border-top:1px solid #e6ecf2;padding-top:3px}
+@container gpt (min-width:526px){
+ .gptConflict>div{display:grid;grid-template-columns:minmax(210px,32%) minmax(0,1fr)}
+}
 .gptCompare{border-top:1px solid #d6e0ea;padding:10px 0 5px;font-weight:600}
 @container gpt (max-width:525px){
  .gptRow{grid-template-columns:1fr}
