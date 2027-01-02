@@ -551,6 +551,13 @@ def _finding(number, entry):
             transcript_fields({"kind": record["kind"], "clock": clock}))
         # Retain any other stored fields, including unfamiliar legacy forms.
         details = {k: v for k, v in details.items() if k not in clock or v != clock[k]}
+    if record["kind"] == "Packet capture" and isinstance(details, dict):
+        from .packets import address_records
+        if records := address_records(details):
+            metadata += "<h4>Direct DNS answers</h4>" + _fields(
+                (f"Answer {r['Answer']}", f"{r['Type']} {r['Address']} · TTL (raw) {r['TTL (raw)']} · "
+                 f"offset {r['DNS offset']} from DNS ID") for r in records)
+            details = {k: v for k, v in details.items() if k != "DNS address records"}
     if record["kind"] == "Task definitions" and isinstance(details, dict):
         schedules = details.get("Trigger schedules")
         if (isinstance(schedules, list) and 1 <= len(schedules) <= 64
@@ -571,6 +578,9 @@ def _finding(number, entry):
     if details:
         metadata += "<h4>Parser details</h4>" + _fields(details.items())
     limit = _LIMITS.get(record["kind"])
+    if record["kind"] == "Packet capture" and record["action"] == "DNS response":
+        limit = ("Review DNS answer coverage and the question type. Older indexes may lack answer coverage. "
+                 "A response cannot establish receipt, caching or a connection.")
     if record["kind"] == "macOS APFS metadata" and record["action"] == quarantine_attr.ACTION:
         limit = quarantine_attr.CAUTION
     if record["kind"] == "macOS APFS metadata" and record["action"] == where_froms.ACTION:

@@ -198,6 +198,107 @@ def _frames(stream, warn, check):
             warn(f"Unsupported legacy packet block at offset {start}")
 
 
+def _answers(data, pos, flags, count, qtype):
+    """Read only direct owner pointers. Offsets start at the DNS ID, including over TCP."""
+    fields = {"Response code": flags & 15, "Answer count": count, "DNS flags": f"0x{flags:04x}"}
+    records = []
+    inspected = 0
+    issue = ""
+    unexpected = 0
+    unsupported = 0
+    if flags & 0x0200:
+        status = "Truncated"
+    elif flags & 15:
+        status = "Error response"
+    elif not count:
+        status = "No answers"
+    else:
+        for index in range(1, min(count, 32)+1):
+            start = pos
+            if pos+2 > len(data):
+                issue = f"DNS answer {index} has an incomplete owner name"
+                break
+            if data[pos:pos+2] != b"\xc0\x0c":
+                issue = f"DNS answer {index} has an unsupported owner encoding"
+                break
+            if pos+12 > len(data):
+                issue = f"DNS answer {index} has an incomplete header"
+                break
+            kind, cls, ttl, size = struct.unpack_from(">HHIH", data, pos+2)
+            pos += 12
+            if pos+size > len(data):
+                issue = f"DNS answer {index} has incomplete data"
+                break
+            if cls != 1 or kind not in (1, 28):
+                unsupported += 1
+            elif size != (4 if kind == 1 else 16):
+                issue = f"DNS answer {index} has an invalid address length"
+                break
+            else:
+                records.append({"Answer": index, "DNS offset": start, "Type": "A" if kind == 1 else "AAAA",
+                                "Address": str(ipaddress.ip_address(data[pos:pos+size])), "TTL (raw)": ttl})
+                if qtype not in (kind, 255):
+                    unexpected += 1
+            inspected += 1
+            pos += size
+        if not issue and count > 32:
+            issue = "DNS review limited to the first 32 answers"
+        if unsupported:
+            fields["Unsupported DNS answers"] = unsupported
+            issue = issue or "DNS answer type or class outside direct IN A and AAAA review"
+        if unexpected:
+            fields["DNS type differences"] = unexpected
+            issue = issue or "DNS address type differs from the question"
+        status = "Limited" if issue else "Direct addresses"
+    fields.update({"DNS answer review": status, "Answers inspected": inspected})
+    if records:
+        fields["DNS addresses"] = [r["Address"] for r in records]
+        fields["DNS address records"] = records
+    if issue:
+        fields["Decode warning"] = issue
+    return fields
+
+
+def address_records(data):
+    """Restrict the investigation projection to bounded address metadata from the packet index."""
+    records = data.get("DNS address records")
+    if not isinstance(records, list) or not 1 <= len(records) <= 32:
+        return []
+    total, inspected = data.get("Answer count"), data.get("Answers inspected")
+    name = data.get("QueryName")
+    if (data.get("DNS role") != "Response" or data.get("DNS answer review") not in ("Direct addresses", "Limited")
+            or type(total) is not int or type(inspected) is not int or not 1 <= inspected <= min(total, 32)
+            or total > 65535 or not isinstance(name, str) or not name.isascii() or not 1 <= len(name) <= 253):
+        return []
+    size = data.get("Transport payload bytes", 65535)
+    if type(size) is not int or not 0 < size <= 65535:
+        return []
+    if data.get("Protocol") == "TCP":
+        size -= 2
+    # Uncompressed question name adds a length byte and terminator to dotted text.
+    previous, end = 0, 12 + len(name) + 2 + 4
+    for r in records:
+        if not isinstance(r, dict) or set(r) != {"Answer", "DNS offset", "Type", "Address", "TTL (raw)"}:
+            return []
+        number, offset, ttl = r["Answer"], r["DNS offset"], r["TTL (raw)"]
+        if (type(number) is not int or not previous < number <= inspected
+                or type(offset) is not int or offset < end + 12*(number-previous-1)
+                or number == previous+1 and offset != end
+                or type(ttl) is not int or not 0 <= ttl < 2**32
+                or not isinstance(r["Address"], str) or len(r["Address"]) > 39 or "%" in r["Address"]):
+            return []
+        try:
+            ip = ipaddress.ip_address(r["Address"])
+        except ValueError:
+            return []
+        if r["Type"] != ("A" if ip.version == 4 else "AAAA") or str(ip) != r["Address"]:
+            return []
+        previous, end = number, offset + 12 + len(ip.packed)
+        if end > size:
+            return []
+    return records if [r["Address"] for r in records] == data.get("DNS addresses") else []
+
+
 def _question(data, tcp):
     if tcp:
         length, = struct.unpack_from(">H", data)
@@ -222,23 +323,7 @@ def _question(data, tcp):
     meta = {"DNS ID": ident, "QueryName": ".".join(parts), "Question type": qtype,
             "DNS role": "Response" if response else "Request"}
     if response:
-        meta.update({"Response code": flags & 15, "Answer count": answers})
-        pos += 5
-        resolved = []
-        # Only direct owner pointers to this question, never chase untrusted compression chains.
-        if not flags & 0x020f:
-            for _ in range(min(answers, 32)):
-                if data[pos:pos+2] != b"\xc0\x0c":
-                    break
-                kind, cls, ttl, size = struct.unpack_from(">HHIH", data, pos+2)
-                pos += 12
-                if pos+size > len(data):
-                    raise ValueError
-                if cls == 1 and (kind, size) in ((1, 4), (28, 16)):
-                    resolved.append(str(ipaddress.ip_address(data[pos:pos+size])))
-                pos += size
-        if resolved:
-            meta["DNS addresses"] = resolved
+        meta.update(_answers(data, pos+5, flags, answers, qtype))
     return meta
 
 

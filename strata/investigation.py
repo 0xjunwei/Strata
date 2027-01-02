@@ -43,6 +43,7 @@ DETAILS.update(("Capture block", "Interface block offset", "Recorded seconds", "
                 "Resolution basis", "Offset basis", "Packet SHA-256", "Interface", "Wire bytes", "Captured bytes", "IP bytes", "VLAN", "TCP flags",
                 "Transport payload bytes", "Flow", "Direction", "Recorded ticks", "Ticks per second", "Interface offset (s)",
                 "Time status", "DNS ID", "Question type", "DNS role", "Response code", "Answer count", "Decode warning",
+                "DNS flags", "DNS answer review", "Answers inspected", "Unsupported DNS answers", "DNS type differences",
                 "SMB2 command", "SMB2 role", "Message ID", "SMB2 status", "Transfer state", "Evidence", "Client",
                 "Bytes sent", "Bytes received", "Size field", "Local time", "Local time status"))
 DETAILS.update(("JobId", "BytesTransferred", "BytesTotal", "FilesTransferred", "FilesTotal", "TransferType",
@@ -516,6 +517,8 @@ def _record(index, row, data, roles, mode):
         details["Windows application IDs"] = json.dumps(data["Windows application IDs"], ensure_ascii=False)
     if kind == case.packets.KIND and isinstance(data.get("DNS addresses"), list):
         details["DNS addresses"] = ", ".join(map(str, data["DNS addresses"][:32]))
+        if records := case.packets.address_records(data):
+            details["DNS address records"] = records
     if kind == case.MEMORY:
         details.update(case.memory.clock_citation(data))
         if action == case.raw_memory.ACTION:
@@ -1108,6 +1111,9 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode in ("memory", "network", "tcp", "ip"):
         limits += (" Socket endpoints alone cannot establish traffic, direction or ownership. "
                    "Clear UTC bounds to include undated observations.")
+    if any(r["kind"] == case.packets.KIND and r["details"].get("DNS role") == "Response" for r in results):
+        limits += (" DNS addresses are direct answer observations only. Check answer coverage and type before use. "
+                   "Offsets start at the DNS ID. A response does not prove receipt, caching or a connection.")
     if endpoints:
         sockets = endpoints.annotate(cases)
         clocks = sysmon_packets.annotate(network_events, endpoints, cases)

@@ -1159,7 +1159,7 @@ function investigationPanel(cases,openRecord){
         d.Terminal,d["Remote host"],d.Label,d.Schedule,d.Agent,d["Time status"],d["Database view"]] :
       [r.stages.join(" · "),fields,...(packet?packetLabels(d):[]),packet && d.Protocol+" flow "+d.Flow,packet && d.Direction,
         packet && d["Transport payload bytes"]+" payload bytes",!showPair && endpoints && endpoints!==r.path && endpoints,
-        d.ServiceName,d["Transfer state"],d["Decode warning"]];
+        d.ServiceName,d["Transfer state"],!packet && d["Decode warning"]];
     const files=result.mode==="memory-file" || result.mode==="memory-file-name";
     const pivot=files && memoryFilePivot(r,result.mode);
     const event={"Case record":r.id,"Time (UTC)":r.time,"File grouping":r.reference,
@@ -1172,6 +1172,8 @@ function investigationPanel(cases,openRecord){
         r.kind==="Linux Audit authentication" && d["Audit node"]?"Verify reported node":r.host || "Source computer unrecorded")+'</p>')+
       '<div class="traceTarget">'+literal(files && r.action==="Memory handle observed"?
         d["Object name"] || "Object name unavailable":showPair?endpoints:r.historical_path || r.path)+'</div>'+
+      (packet && d["DNS addresses"]?'<p class="traceTarget">Direct answers · '+literal(d["DNS addresses"])+'</p>':"")+
+      (packet && d["Decode warning"]?'<p class="nameWarning">'+literal(d["Decode warning"])+'</p>':"")+
       (sysmon?'<p class="traceTarget">UtcTime · '+literal(d["Sysmon UTC"] || "Unresolved")+'</p>':"")+
       (clocks && d["Clock comparison issue"]?'<p class="nameWarning">'+literal(d["Clock comparison issue"])+'</p>':"")+
       (showPair && (d.QueryName || d.ShareName)?'<p>'+literal(r.path)+'</p>':"")+

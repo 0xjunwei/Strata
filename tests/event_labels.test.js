@@ -139,6 +139,19 @@ test("Linux modification examples keep mixed outcomes distinct and bound case re
   assert.deepEqual(Array.from(refs, pair=>Array.from(pair)),[["Different UTC","H · R73"],["Same UTC","B · R2"]]);
 });
 
+test("DNS labels distinguish absent coverage, limited parsing and empty responses", () => {
+  const d={"DNS role":"Response","Question type":1,"Answer count":2,"Answers inspected":1};
+  assert.equal(page.dnsAnswerLabel(d),"DNS answer coverage unavailable");
+  assert.equal(page.dnsAnswerLabel({...d,"DNS role":"Request"}),"");
+  assert.equal(page.dnsAnswerLabel({...d,"DNS answer review":"Limited"}),"A · Limited · 1 of 2 answers inspected");
+  assert.equal(page.dnsAnswerLabel({...d,"DNS answer review":"No answers","Answer count":0}),"A · No answers");
+  assert.equal(page.dnsAnswerLabel({...d,"DNS answer review":"Direct addresses","Answer count":"1"}),"A · 1 direct answer");
+  assert.match(page.dnsCoverage({dns_responses:{Limited:2}},1),/Check DNS response counts/);
+  assert.match(page.dnsCoverage({dns_responses:{"<svg>":1}},1),/Check DNS response counts/);
+  const records=[{Answer:1,"DNS offset":33,Type:"A",Address:"192.0.2.3","TTL (raw)":0}];
+  assert.match(page.evidenceValue("Packet capture","DNS address records",records),/TTL \(raw\) 0 · offset 33/);
+});
+
 test("Packet clock examples keep exact signed text, tied counts and bounded record citations", () => {
   const d={"Earlier packet example":"A · R2","Earlier packet delta (s)":"-0.000000001","Earlier packet (rows)":2,
     "Equal packet example":"B · R0","Equal packet delta (s)":"0.000000000","Equal packet (rows)":1,

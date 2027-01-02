@@ -298,6 +298,8 @@ function reviewFields(row){
   const fields={...row.event,...(row.kind==="Registry services"?row.service:{})};
   const details=Object.entries(fields).flatMap(([key,value])=>
     row.kind==="Windows DHCP settings" && (key==="Lease" || key==="Value names")?[[key,evidenceValue(row.kind,key,value)]]:
+    row.kind==="Packet capture" && key==="DNS address records" && Array.isArray(value)?
+      value.map(r=>["Answer "+r.Answer,dnsRecordText(r)]):
     key==="Applied Registry logs" && Array.isArray(value)?registryLogFields(value):[[key,value]]);
   const clock=row.kind==="PowerShell transcripts"?Object.entries(row.clock || {}).map(([key,value])=>
     [key,evidenceValue(row.kind,key,value)]):[];
@@ -675,9 +677,25 @@ function browserLabels(kind,data){
   }
   return [...labels,data["History view"],data["History comparison"]].filter(Boolean).map(esc);
 }
+function dnsAnswerLabel(d){
+  if(d["DNS role"]!=="Response") return "";
+  const status=d["DNS answer review"];
+  if(!["Direct addresses","No answers","Limited","Truncated","Error response"].includes(status))
+    return "DNS answer coverage unavailable";
+  const type=String(d["Question type"]), name=type==="1"?"A":type==="28"?"AAAA":type==="255"?"ANY":"Type "+type;
+  if(status==="Error response") return name+" · DNS error "+d["Response code"];
+  if(status==="Truncated") return name+" · Truncated response";
+  if(status==="No answers") return name+" · No answers";
+  if(status==="Direct addresses" && String(d["Answer count"])==="1") return name+" · 1 direct answer";
+  return name+" · "+(status==="Limited"?"Limited · ":"")+d["Answers inspected"]+" of "+d["Answer count"]+
+    (String(d["Answer count"])==="1"?" answer inspected":" answers inspected");
+}
+function dnsRecordText(r){
+  return r.Type+" "+r.Address+" · TTL (raw) "+r["TTL (raw)"]+" · offset "+r["DNS offset"]+" from DNS ID";
+}
 function packetLabels(d){
   return [d["Capture block"],d.Interface && "Interface "+d.Interface,
-    d["Time status"] || (d["Ticks per second"]==="1000000000" && "Nanosecond clock")].filter(Boolean);
+    d["Time status"] || (d["Ticks per second"]==="1000000000" && "Nanosecond clock"),dnsAnswerLabel(d)].filter(Boolean);
 }
 function dhcpClock(value){
   return typeof value==="string"?value.replace("T"," ").replace(/\.0000000Z$/,""):"";
@@ -1193,6 +1211,10 @@ function evidenceValue(kind,key,value) {
   }
   if(kind==="PowerShell transcripts" && key==="UTC candidates" && Array.isArray(value)){
     return value.map(item=>String(item?.UTC)+"  (offset "+String(item?.["UTC offset"])+")").join("\n");
+  }
+  if(kind==="Packet capture" && key==="DNS address records" && Array.isArray(value) &&
+     value.length<=32 && value.every(r=>r && typeof r.Address==="string" && Number.isInteger(r.Answer))){
+    return value.map(r=>"Answer "+r.Answer+" · "+dnsRecordText(r)).join("\n");
   }
   if(kind==="Cloud transfers" && key==="Year evidence" && Array.isArray(value) && value.every(x=>typeof x==="string")){
     return value.join("\n");
@@ -1881,6 +1903,18 @@ function browserInventory(s,issues){
     '<details><summary>Source files and SHA-256</summary><dl class="historyFacts">'+
     (request?'<dt>Import setting</dt><dd>'+request+'</dd>':"")+documents+facts+'</dl></details></article>';
 }
+function dnsCoverage(clock,n){
+  const counts=clock.dns_responses;
+  if(!counts) return "";
+  const keys=["Direct addresses","No answers","Limited","Truncated","Error response"];
+  const valid=Object.keys(counts).every(k=>keys.includes(k) && Number.isSafeInteger(counts[k]) && counts[k]>0);
+  const total=valid && keys.reduce((sum,key)=>sum+(counts[key]??0),0);
+  if(!Number.isSafeInteger(total) || total<1 || total>n)
+    return '<p class="warning">Check DNS response counts against individual packets.</p>';
+  return '<p class="clockBasis">DNS responses · '+num(total)+'</p>'+
+    '<ul class="clockCounts" aria-label="DNS responses by answer review">'+keys.filter(k=>counts[k]).map(k=>
+      '<li>'+k+' <strong>'+num(counts[k])+'</strong></li>').join("")+'</ul>';
+}
 function sourceClockCoverage(s){
   const clock=s.packet_clock || s.transcript_clock || s.transfer_clock || s.firewall_clock || s.journal_clock || s.unified_clock;
   if(!clock?.basis || !clock.counts) return "";
@@ -1896,7 +1930,8 @@ function sourceClockCoverage(s){
   if(statuses.reduce((n,key)=>n+counts[key],0)!==s.n)
     return '<p class="warning">Clock totals do not match this source. Check the individual records.</p>';
   return '<p class="clockBasis">'+policy+'</p><ul class="clockCounts" aria-label="Records by clock status">'+statuses.map(key=>
-    '<li>'+key+' <strong>'+num(counts[key])+'</strong></li>').join("")+'</ul>';
+    '<li>'+key+' <strong>'+num(counts[key])+'</strong></li>').join("")+'</ul>'+
+    (s.kind==="Packet capture"?dnsCoverage(clock,s.n):"");
 }
 function memoryCSVReport(s){
   const r=s.memory_csv;

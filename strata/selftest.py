@@ -602,6 +602,28 @@ def _profile_events(root):
         and "OMIT_TOKEN" not in str(records), "NetworkProfile UTC events and same-case Registry leads")
 
 
+def _dns_answers(root):
+    from struct import pack
+
+    folder = root / "dns"
+    folder.mkdir()
+    # The second answer ends midway through its owner pointer.
+    question = b"\x07example\x07invalid\x00"+pack(">HH", 1, 1)
+    body = (pack(">6H", 7, 0x8180, 1, 2, 0, 0)+question
+            + pack(">HHHIHI", 0xc00c, 1, 1, 60, 4, 0xc0000203)+b"\xc0")
+    udp = pack(">HHHH", 53, 40000, 8+len(body), 0)+body
+    frame = pack(">BBHHHBBHII", 69, 0, 20+len(udp), 1, 0, 64, 17, 0, 0xc0000202, 0xc0000201)+udp
+    head = pack("<IHHIIII", 0xa1b2c3d4, 2, 4, 0, 0, 65535, 101)
+    (folder/"example.pcap").write_bytes(head+pack("<4I", 1700000000, 0, len(frame), len(frame))+frame)
+    path = folder.with_suffix(".sqlite")
+    source, = case.build(folder, path)["sources"]
+    row, = investigation.scan([path], "network", "192.0.2.3")["records"]
+    record, = row["details"]["DNS address records"]
+    check(source["packet_clock"]["dns_responses"] == {"Limited": 1} and record["DNS offset"] == 33
+          and record["TTL (raw)"] == 60 and row["details"]["Answers inspected"] == "1",
+          "Incomplete DNS answer retains earlier direct address and coverage")
+
+
 def _packet_clocks(root):
     folder = root / "synthetic-packets"
     folder.mkdir()
@@ -1034,6 +1056,7 @@ def run():
         pair, = disk_compare.compare(paths)["comparisons"]
         check(pair["disk"] == "Different" and pair["shared_inputs"] == 0, "disk inventory comparison")
         _packet_clocks(root)
+        _dns_answers(root)
         _csv_boundaries(root)
         _descriptor_exports(root)
         _task_exports(root)

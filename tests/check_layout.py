@@ -3514,6 +3514,59 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertNotIn("OMIT_", panel.inner_text())
                 self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
 
+    def test_dns_answer_review(self):
+        from tests.test_dns_answers import sample
+        from tests.test_socket_packets import build
+
+        path = build(self.case_file.parent, "dns", **{"responses.pcap": sample()})
+        url = self.base + self.app.register(path)
+        for width in (320, 1366):
+            with closing(self.browser.new_page(viewport={"width": width, "height": 950})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Packet capture").press("Enter")
+                card = page.locator(".clockSource").filter(has_text="responses.pcap")
+                self.assertIn("DNS responses · 5", card.inner_text())
+                self.assertIn("Limited 1", card.inner_text())
+                self.assertIn("incomplete owner", card.inner_text())
+                self.assertTrue(card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.navigate(page, "timeline")
+                rows = page.locator("#results button.event")
+                rows.nth(4).wait_for()
+                self.assertIn("Limited", rows.first.inner_text())
+                self.assertIn("No answers", rows.nth(2).inner_text())
+                self.assertIn("Truncated response", rows.nth(3).inner_text())
+                self.assertIn("DNS error 3", rows.last.inner_text())
+                rows.first.press("Enter")
+                record = page.locator("#record[open]")
+                self.assertIn("TTL (raw) 300", record.inner_text())
+                self.assertIn("offset 33 from DNS ID", record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "network")
+                page.fill("#traceValue", "192.0.2.3")
+                page.press("#traceRun", "Enter")
+                item = page.locator("#traceRows article")
+                item.first.wait_for()
+                self.assertEqual(item.count(), 1)
+                self.assertIn("incomplete owner", item.inner_text())
+                self.assertIn("1 of 2 answers inspected", item.inner_text())
+                item.locator("summary").press("Enter")
+                for token in ("TTL (raw) 300", "offset 33 from DNS ID", "Packet offset 24", "Packet SHA-256"):
+                    self.assertIn(token, item.inner_text())
+                self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    for token in (b"incomplete owner", b"DNS address records", b"Packet offset 24"):
+                        self.assertIn(token, data)
+
     def test_packet_clock_coverage(self):
         folder = self.case_file.parent / "packets"
         folder.mkdir()
