@@ -392,6 +392,7 @@
 @container (max-width:410px){
   .coreFile [role=group]{grid-template-columns:repeat(2,minmax(0,1fr))}
   .coreFile [role=group] button{padding:7px 4px}
+  .coreFile [data-core=lime][data-file-scope=all]{grid-column:1/-1}
 }
 .coreFile p[role=status]{margin:12px 0;scroll-margin-top:86px;font-variant-numeric:tabular-nums}
 .coreFile table{width:100%;margin:12px 0;border-collapse:collapse;table-layout:fixed}
@@ -403,6 +404,7 @@
 .coreFile td bdi{font:13px/1.5 var(--mono);color:#193c5c}
 .coreFile td span{display:none}
 @container (min-width:791px){
+  .coreFile .lime th:last-child{width:24%}
   .coreFile :is(.mach,.minidump) th:first-child{width:21%}
   .coreFile :is(.mach,.minidump) th:nth-child(4){width:10%}
   .coreFile :is(.mach,.minidump) th:nth-child(5){width:17%}

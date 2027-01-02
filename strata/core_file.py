@@ -27,6 +27,7 @@ def partition(size, spans, gap):
 def split_selection(parts, regions):
     """Intersect the selected file offsets with a validated file partition in one pass."""
     minidump = "directory_index" in regions[0]
+    lime = regions[0]["kind"] == "LiME header"
     inventory = iter(regions)
     region = next(inventory, None)
     for part in parts:
@@ -55,6 +56,7 @@ def split_selection(parts, regions):
                        region_program_header_index=current.get("program_header_index"),
                        region_header_offset=current.get("directory_offset") if minidump else
                        current.get("command_offset", current.get("header_offset")),
+                       **(dict(region_segment=current.get("segment")) if lime else {}),
                        **(dict(region_directory_index=current.get("directory_index"),
                                region_stream_type=current.get("stream_type")) if minidump else {}))
             start = last + 1
@@ -71,7 +73,9 @@ def review(db, args, *, full, name, marker, filters, interpretation):
         raise ValueError("Invalid core file page.")
     offset = int(offset)
     data = memory_layout.page(db, limit=1, file_regions=True)
-    if "file_regions" not in data or marker not in data["coverage"]:
+    if marker is None and data["coverage"]["Layout"] != name:
+        raise ValueError(f"Select an indexed {name} capture.")
+    if "file_regions" not in data or (marker is not None and marker not in data["coverage"]):
         label = name if name == "minidump" else f"{name} core"
         raise ValueError(f"Indexed {label} file coverage is required. Import into a new case.")
     totals = dict.fromkeys(filters["all"], 0)
@@ -99,7 +103,7 @@ def export(data, fmt, columns, **extra):
         raise ValueError("Choose CSV or JSON.")
     report = data["coverage"]
     common = {k: data[k] for k in ("source", "sha256", "file_size", "scope", "total", "total_bytes")}
-    common.update(layout=report["Layout"], **extra, map_sha256=report["Map SHA-256"],
+    common.update(layout=report["Layout"], **extra, map_sha256=report.get("Map SHA-256"),
                   interpretation=data["interpretation"])
     output = StringIO(newline="")
     writer = csv.writer(output)

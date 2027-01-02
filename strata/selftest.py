@@ -874,6 +874,14 @@ def _task_exports(root):
         case.build(source, segmented, fmt="memory", memory_os=system)
         hit, = investigation.scan([segmented], "memory-banner")["records"]
         check(hit["details"]["Recorded address"] == address, "Segment mapping and isolation")
+        if system == "linux":
+            from . import lime_file
+            with closing(readonly(segmented)) as db:
+                headers = lime_file.review(db, {"scope": "headers"})
+                byte = case.memory_layout.lookup(db, file_offset="41")
+                check(headers["total_bytes"] == "64" and byte["lookup"]["address"] is None
+                      and byte["file_region"]["segment"] == 2
+                      and byte["header_field"]["name"] == "First physical address", "LiME file coverage")
         if system == "macos":
             with closing(readonly(segmented)) as db:
                 from . import mach_file
