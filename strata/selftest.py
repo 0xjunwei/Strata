@@ -365,6 +365,16 @@ def _ext4(root):
         check(unresolved["total"] == 3, "ext4 invalid fraction on two links and unset root creation")
         check(timeline.page(db, {"ext4_owner": "UID 0", "q": "/linked.log"})["total"] == 4,
               "ext4 inode ownership by path")
+    raw = root / "trash.raw"
+    raw.write_bytes(sample_ext4.image(directory=b".Trash/7/info", name=b"a.1.trashinfo",
+                                      payload=b"[Trash Info]\nPath=docs/a\nDeletionDate=20250201T01:00:00\n",
+                                      trash_item=(b"a.1", b"OMIT_ITEM")))
+    dest = raw.with_suffix(".sqlite")
+    case.build(raw, dest)
+    trash, = investigation.scan([dest], "linux-trash", "docs/a")["records"]
+    check(trash["time"] is None and trash["details"]["Item path"] == "/.Trash/7/files/a.1"
+          and trash["details"]["Item inode"] == "15" and "OMIT_ITEM" not in str(trash),
+          "Trash metadata and separate ext4 item citation")
     raw = root / "ext4-link.raw"
     raw.write_bytes(sample_ext4.symlink())
     dest = raw.with_suffix(".sqlite")

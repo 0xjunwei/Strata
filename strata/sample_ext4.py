@@ -7,7 +7,7 @@ UUID_TEXT = "00000000-0000-4000-8000-000000000024"
 AUTH = b"2025-01-02T01:01:01Z test sshd[5]: Failed password for Demo from 192.0.2.7 port 22 ssh2\r\n"
 
 
-def image(*, payload=AUTH, name=b"auth.log", directory=None, sidecar=None):
+def image(*, payload=AUTH, name=b"auth.log", directory=None, sidecar=None, trash_item=None):
     if len(name) > (255 if directory else 8) or len(payload) > BLOCK:
         raise ValueError("Fixture exceeds its directory entry or data block")
     data = bytearray(32 * BLOCK)
@@ -58,7 +58,22 @@ def image(*, payload=AUTH, name=b"auth.log", directory=None, sidecar=None):
             inode(12+i, 0o40755, BLOCK, 7+i)
             entries(block, current, [(12+i, component, BLOCK-24, 2)], parent)
             block, current, parent = 7+i, 12+i, current
-        if sidecar:
+        if trash_item:
+            label, content = trash_item
+            if (len(components) not in (2, 3) or components[-1] != b"info" or sidecar
+                    or not 1 <= len(label) <= 255 or len(content) > BLOCK):
+                raise ValueError("Unsupported Trash fixture")
+            item, files = current+1, current+2
+            put(BLOCK*2, "H", (1 << (block+3)) - 1)
+            put(BLOCK*3, "H", (1 << files) - 1)
+            entries(block-1, parent, [(current, b"info", 12, 2), (files, b"files", BLOCK-36, 2)],
+                    2 if parent == 12 else parent-1)
+            entries(block, current, [(11, name, BLOCK-24, 1)], parent)
+            inode(files, 0o40755, BLOCK, block+2)
+            entries(block+2, files, [(item, label, BLOCK-24, 1)], parent)
+            inode(item, 0o100600, len(content), block+1)
+            data[(block+1)*BLOCK:(block+1)*BLOCK+len(content)] = content
+        elif sidecar:
             label, content = sidecar
             if len(components) > 4 or len(label) > 255 or len(content) > BLOCK:
                 raise ValueError("Oversized sidecar fixture")

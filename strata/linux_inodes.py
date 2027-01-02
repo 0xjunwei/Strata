@@ -50,7 +50,7 @@ def _decimal(value, bits=64):
     return isinstance(value, str) and re.fullmatch("[0-9]{1,20}", value) and int(value) < 1 << bits
 
 
-def _disk(row, data):
+def disk_entry(row, data, *, directory=False):
     _, _, _, path, action, when, locator, _, _, _, source, _, entity = row
     identity = owner_inventory._identity(data)
     if not identity or identity[0][0] != ext4.KIND:
@@ -59,7 +59,7 @@ def _disk(row, data):
     if (not re.fullmatch(r"ext4 volume [0-9]+ · "+uuid, source)
             or not isinstance(entity, str) or not re.fullmatch(r"ext4:[1-9][0-9]*:"+str(inode), entity)
             or not owner_inventory._disk_path(ext4.KIND, path, data)
-            or data.get("Directory") is not False or "Directory status" in data
+            or data.get("Directory") is not directory or "Directory status" in data
             or not _uint(data.get("Size"), 64) or not _uint(data.get("Links"), 16)
             or not _uint(data.get("Parent inode"), 32) or not data["Parent inode"]
             or not _uint(data.get("Directory entry offset"), 32) or data["Directory entry offset"] % 4):
@@ -139,7 +139,7 @@ def project(row, data, key, stats):
             or not isinstance(row[3], str) or not row[3] or not row[3].isprintable()):
         fields = None
     else:
-        fields = _disk(row, data) if disk else _descriptor(row, data)
+        fields = disk_entry(row, data) if disk else _descriptor(row, data)
     if not fields:
         stats["ambiguous"] += 1
         return
