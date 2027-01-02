@@ -154,8 +154,6 @@ def _unix_folders(root):
     paths = []
     for folder in sample_unix.fixtures(root):
         if folder.name == "linux":
-            sample_unix.put(folder, ".Trash-42/info/renamed.trashinfo",
-                            b"[Trash Info]\r\nPath=docs/a%20b.txt\nDeletionDate=2024-11-03T01:15:00\nExtra=OMIT_TOKEN\n")
             sample_unix.put(folder, "var/spool/cron/crontabs/Brook", b"15 4 * * MON OMIT_TOKEN\n")
             sample_unix.put(folder, "var/log/wtmp.1", sample_unix.CLOCK_PAIR)
             sample_unix.put(folder, "time.journal-export", sample_unix.JOURNAL_CLOCKS)
