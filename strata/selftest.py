@@ -1066,6 +1066,10 @@ def _task_exports(root):
     dest = root / "complete.sqlite"
     summary = case.build(source, dest, fmt="memory")
     with closing(readonly(dest)) as db:
+        from . import dump_file
+        descriptors = dump_file.review(db, {"scope": "index"})
+        check(descriptors["total_bytes"] == "32" and descriptors["intervals"][1]["file_offset"] == "168",
+              "Windows dump run descriptor coverage")
         span = case.memory_layout.lookup(db, address="0x1fff", length="8194")
         check([r["file_offset"] for r in span["parts"]] == ["12287", None, "12288"]
               and span["coverage"]["Address role"] == "Physical address"
@@ -1085,6 +1089,9 @@ def _task_exports(root):
     dest = root / "bitmap.sqlite"
     case.build(source, dest, fmt="memory")
     with closing(readonly(dest)) as db:
+        bits = case.memory_layout.lookup(db, file_offset="8248")["bitmap_pages"]
+        check(len(bits) == 8 and bits[0]["file_offset"] is None and bits[7]["file_offset"] == "20480",
+              "Windows bitmap byte to stored and omitted pages")
         span = case.memory_layout.lookup(db, address="0x2fff", length="16386")
         check([r["file_offset"] for r in span["parts"]] == ["20479", None, "20480"]
               and span["parts"][-1]["bitmap_bit"] == "7"

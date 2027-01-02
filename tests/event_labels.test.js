@@ -1503,6 +1503,20 @@ test("DHCP settings distinguish lease clocks from scheduled expiry and escape me
   assert.doesNotMatch(unresolved,/registry:|<input>|Scheduled expiry/);
 });
 
+test("Windows bitmap byte lookup includes omitted pages and excludes undeclared tail bits", ()=>{
+  const map={coverage:{"Bitmap bits":"10","Bitmap offset":"8248","Page bytes":4096},
+    segments:[{base_page:"0",page_count:"7",file_offset:null},
+              {base_page:"7",page_count:"2",file_offset:"12288"},
+              {base_page:"9",page_count:"1",file_offset:null}]};
+  assert.equal(page.dumpBitmapPages(map,8247n).length,0);
+  assert.equal(page.dumpBitmapPages(map,8250n).length,0);
+  assert.equal(page.dumpBitmapPages(map,8248n).at(-1).offset,"12288");
+  const [first,last,...other]=page.dumpBitmapPages(map,8249n);
+  assert.deepEqual({...first},{bit:"0",page:"8",address:"0x8000",offset:"16384"});
+  assert.deepEqual({...last},{bit:"1",page:"9",address:"0x9000",offset:null});
+  assert.equal(other.length,0);
+});
+
 test("LiME file offsets preserve full precision and never assign RAM to a header", ()=>{
   const start="9007199254740993",header={kind:"LiME header",segment:2,header_offset:start,
     file_offset:start,file_end:"9007199254741024",mapped_start:null,bytes:"32"};

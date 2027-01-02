@@ -27,7 +27,7 @@ def partition(size, spans, gap):
 def split_selection(parts, regions):
     """Intersect the selected file offsets with a validated file partition in one pass."""
     minidump = "directory_index" in regions[0]
-    lime = regions[0]["kind"] == "LiME header"
+    physical = regions[0]["kind"] in ("LiME header", "Dump header")
     inventory = iter(regions)
     region = next(inventory, None)
     for part in parts:
@@ -56,13 +56,13 @@ def split_selection(parts, regions):
                        region_program_header_index=current.get("program_header_index"),
                        region_header_offset=current.get("directory_offset") if minidump else
                        current.get("command_offset", current.get("header_offset")),
-                       **(dict(region_segment=current.get("segment")) if lime else {}),
+                       **(dict(region_segment=current.get("segment")) if physical else {}),
                        **(dict(region_directory_index=current.get("directory_index"),
                                region_stream_type=current.get("stream_type")) if minidump else {}))
             start = last + 1
 
 
-def review(db, args, *, full, name, marker, filters, interpretation):
+def review(db, args, *, full, name, marker, filters, interpretation, layouts=None):
     from . import memory_layout
 
     scope = args.get("scope")
@@ -73,7 +73,7 @@ def review(db, args, *, full, name, marker, filters, interpretation):
         raise ValueError("Invalid core file page.")
     offset = int(offset)
     data = memory_layout.page(db, limit=1, file_regions=True)
-    if marker is None and data["coverage"]["Layout"] != name:
+    if marker is None and data["coverage"]["Layout"] not in (layouts or (name,)):
         raise ValueError(f"Select an indexed {name} capture.")
     if "file_regions" not in data or (marker is not None and marker not in data["coverage"]):
         label = name if name == "minidump" else f"{name} core"

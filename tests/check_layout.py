@@ -1974,6 +1974,82 @@ class WorkbenchLayout(unittest.TestCase):
                 panel.get_by_role("button", name="Back to segments").press("Enter")
                 panel.get_by_role("button", name="Review Mach-O file coverage").wait_for()
 
+    def test_windows_dump_file_coverage(self):
+        from strata import dump_file, memory_layout, sample_tasks
+
+        for bitmap in (False, True):
+            src = self.case_file.parent / ("summary.dmp" if bitmap else "runs.dmp")
+            src.write_bytes(sample_tasks.bitmap_dump(kind=6) if bitmap else sample_tasks.complete_dump())
+            path = src.with_suffix(".sqlite")
+            case.build(src, path, fmt="memory", title="Physical memory")
+            src.rename(src.with_suffix(".offline"))
+            pos = "8248" if bitmap else "152"
+            first, length = ("8247", "4043") if bitmap else ("151", "8043")
+            with closing(manager.readonly(path)) as db:
+                index = {fmt: dump_file.export(db, {"scope": "index"}, fmt) for fmt in ("csv", "json")}
+                span = memory_layout.lookup(db, file_offset=first, length=length)
+            url = self.base + self.app.register(path)
+            for width in (320, 1366):
+                with self.subTest(width=width, bitmap=bitmap), closing(self.browser.new_page(
+                        viewport={"width": width, "height": 950})) as page:
+                    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                    page.set_default_timeout(8000)
+                    page.goto(url)
+                    self.navigate(page, "coverage")
+                    panel = page.locator(".memoryMap")
+                    if not panel.is_visible():
+                        page.locator("#families summary").filter(has_text="Memory observations").press("Enter")
+                    panel.get_by_role("button", name="Review segments").press("Enter")
+                    panel.get_by_role("radio", name="Physical address").press("ArrowRight")
+                    start = panel.locator("input[name=byte]")
+                    start.fill(pos)
+                    start.press("Enter")
+                    output = panel.locator("output").filter(has_text="No physical address")
+                    output.wait_for()
+                    if bitmap:
+                        pages = output.locator(".bitmapPage")
+                        self.assertEqual(pages.count(), 8)
+                        self.assertEqual(pages.first.locator("span").all_text_contents(), ["Bit 0 · Page 0\n0x0", "Omitted"])
+                        self.assertEqual(pages.last.locator("span").all_text_contents(),
+                                         ["Bit 7 · Page 7\n0x7000", "File offset\n20480"])
+                    else:
+                        self.assertIn("Run descriptor · File offsets 152–167", output.inner_text())
+                        self.assertIn("For segment 1", output.inner_text())
+                    panel.get_by_role("button", name="Review dump file coverage").press("Enter")
+                    table = panel.get_by_role("table", name="Windows dump file regions in file order")
+                    table.wait_for()
+                    self.assertIn("Bitmap byte 8248 · Bit 1" if bitmap else "Descriptor at 152", table.inner_text())
+                    status = panel.locator(".coreFile [role=status]")
+                    self.assertTrue(status.evaluate("e=>e===document.activeElement"))
+                    self.assertTrue(panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                    controls = panel.get_by_role("group", name="File region filter")
+                    controls.get_by_role("button", name="Page bitmap" if bitmap else "Run descriptors").press("Enter")
+                    controls.locator('[data-file-scope="index"][aria-pressed=true]').wait_for()
+                    self.assertEqual(table.locator("tbody tr").count(), 1 if bitmap else 2)
+                    self.assertNotIn("Page data", table.inner_text())
+                    for fmt in index:
+                        with page.expect_download() as download:
+                            panel.get_by_role("link", name="Export matching file regions as "+fmt.upper()).press("Enter")
+                        self.assertEqual(download.value.path().read_bytes(), index[fmt])
+                    start.fill(first)
+                    count = panel.locator("input[name=count]")
+                    count.fill(length)
+                    count.press("Enter")
+                    result = panel.locator(".mapSelection")
+                    result.wait_for()
+                    self.assertIn("Physical address 0x1000", result.inner_text())
+                    self.assertNotIn("irtual address", result.inner_text())
+                    self.assertIn("Bitmap byte offset 8248" if bitmap else "Descriptor offset 152", result.inner_text())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                    for fmt in index:
+                        with page.expect_download() as download:
+                            result.get_by_role("button", name="Export selected range as "+fmt.upper()).press("Enter")
+                        raw = download.value.path().read_bytes()
+                        if fmt == "json":
+                            self.assertEqual(json.loads(raw), span)
+                        else:
+                            self.assertEqual(raw, memory_layout.export_range(span, fmt))
+
     def test_lime_file_coverage(self):
         from strata import lime_file, memory_layout, sample_tasks
 

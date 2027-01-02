@@ -13,11 +13,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import bridge, case, connections, indicators, jobs, leads, lineage, notebook, relationships, timeline
 from .assistant import Assistant
-from . import elf_file, finding_export, lime_file, mach_file, minidump_file, programs, tasks
+from . import dump_file, elf_file, finding_export, lime_file, mach_file, minidump_file, programs, tasks
 from .manager import readonly
 
 STATIC = Path(__file__).with_name("static")
-FILE_READERS = {"lime-file": lime_file, "mach-file": mach_file, "elf-file": elf_file, "minidump-file": minidump_file}
+FILE_READERS = {"dump-file": dump_file, "lime-file": lime_file, "mach-file": mach_file, "elf-file": elf_file, "minidump-file": minidump_file}
 FILE_EXPORTS = {name + "." + fmt: reader for name, reader in FILE_READERS.items() for fmt in ("csv", "json")}
 STRICT_REVIEW_ROUTES = (*FILE_READERS, *FILE_EXPORTS,
                         "window-coverage", "window-coverage.csv", "window-coverage.json",

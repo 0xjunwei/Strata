@@ -32,6 +32,8 @@ class BitmapDump(unittest.TestCase):
         return self.enterContext(closing(readonly(self.dest)))
 
     def test_all_byte_patterns_and_file_positions(self):
+        from strata import dump_file
+
         # Compare compressed runs with a per-page oracle, including mixed partial bytes.
         for mask in range(256):
             raw = sample_tasks.bitmap_dump(bytes([mask, 3]), bits=11, kind=6)
@@ -50,6 +52,11 @@ class BitmapDump(unittest.TestCase):
                     seen.append(bool(run.length))
             self.assertEqual(seen, bits)
             self.assertEqual(offset, len(raw))
+            runs = [r.row() for r in parsed.ranges]
+            pages = dump_file.bitmap_pages(runs, 8248) + dump_file.bitmap_pages(runs, 8249)
+            self.assertEqual([p["bit"] for p in pages], [*range(8), 0, 1, 2])
+            self.assertEqual([p["file_offset"] for p in pages],
+                             [str(12288 + sum(bits[:i])*4096) if b else None for i, b in enumerate(bits)])
 
     def test_cross_chunk_runs_and_metadata_reads_only(self):
         raw = sample_tasks.bitmap_dump(b"\0\x80\xff\x03\0")

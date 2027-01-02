@@ -8,7 +8,7 @@ import re
 import sqlite3
 import struct
 
-from . import core_file, dump_header, lime_file, mach_file, minidump_file, windows_bitmap as bitmap
+from . import core_file, dump_file, dump_header, lime_file, mach_file, minidump_file, windows_bitmap as bitmap
 from .review import unique_metadata
 
 LIMIT = 4096
@@ -929,6 +929,8 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None, file_regions=False):
     if commands is not None:
         # Keep derived command citations out of the saved v1 map and its digest.
         mach_file.cite_segments(result["segments"], commands)
+    if file_regions and name in (DUMP_NAME, bitmap.NAME):
+        result["file_regions"] = dump_file.partition(coverage, regions)
     if file_regions and name == "LiME v1":
         result["file_regions"] = lime_file.partition(regions)
         result["lime_fields"] = lime_file.FIELDS
@@ -1161,8 +1163,11 @@ def select(data, *, address=None, file_offset=None, length=None):
         match = dict(status=item["status"], address=item["address_start"], file_offset=item["file_offset"])
         if not by_address and regions and (item["status"] == "Outside file-backed segments"
                 or item["status"] == "File-backed" and (mach_file.MARKER in data["coverage"]
-                                                       or data["coverage"]["Layout"] == "LiME v1")):
+                                                       or data["coverage"]["Layout"] in
+                                                       ("LiME v1", DUMP_NAME, bitmap.NAME))):
             result["file_region"] = next(r for r in regions if int(r["file_offset"]) <= start <= int(r["file_end"]))
+            if result["file_region"]["kind"] == dump_file.BITS:
+                result["bitmap_pages"] = dump_file.bitmap_pages(segments, start)
             if result["file_region"]["kind"] == lime_file.HEADER:
                 result["header_field"] = lime_file.field_at(result["file_region"], start)
         return dict(result, lookup=match, segment=segments[item["segment"]-1] if item["segment"] else None)

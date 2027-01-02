@@ -1186,6 +1186,20 @@ Choose **Review address gaps → Unbacked** to see clear bits, including leading
 
 The bitmap is limited to 16 MiB and 4096 runs including omitted runs. At least one page must be stored. STRATA requires zero writer status, zero unused bits in the final bitmap byte, and a payload starting at the next 4096-byte boundary at or after the bitmap end. RequiredDumpSpace and the exact file size must agree with the payload offset and population count. Unsupported variants and inconsistent or excessive maps stop the import. Use **Verify capture** to compare the original bytes with the saved map.
 
+#### Account for Windows dump file bytes
+
+In **Evidence coverage → Review segments → Review dump file coverage**, switch between **All bytes**, **Outside pages**, the **Run descriptors** or **Page bitmap** index, and **Page data**. File offsets are decimal and inclusive. CSV and JSON include all matching regions, the source SHA-256 and the saved map checksum. This works with a validated case while the original dump is offline. Verify the capture separately.
+
+For type 1, each active descriptor is a separate 16-byte region inside the 8192-byte header. For types 5 and 6, STRATA separates the dump header, bitmap header, page bitmap and any alignment area. A bitmap byte can describe several runs. Choose **File offset**, enter a bitmap byte offset such as `8248`, leave the byte count blank and select **Locate**. The lookup shows each declared bit, physical page start and corresponding file offset or **Omitted**. An omitted page has no stored bytes. The last bitmap byte may describe fewer than eight pages.
+
+A file range splits at region boundaries. Only **Page data** maps to physical addresses. STRATA derives these locations from the saved map without interpreting alignment contents or creating timeline events.
+
+```sh
+python -m strata memory-map example.sqlite --dump-file outside --format csv
+python -m strata memory-map example.sqlite --dump-file index
+python -m strata memory-map example.sqlite --file-offset 8248
+```
+
 #### Compare Windows stop codes with Event 41
 
 Import a supported Windows x64 complete or bitmap dump as a memory capture. In **Evidence coverage**, check the numeric header fields, the file SHA-256 and the map checksum. Add a separate case with a System event log under **Combined timeline → Investigation**. Choose **Windows · dump and Event 41 stop codes** and select **Compare codes**. Leave the filter empty to review all fields or enter a decimal or hexadecimal code. Expand a result to see its citations, filter by that code or open the original Event 41 record and save a finding.

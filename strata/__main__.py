@@ -9,7 +9,7 @@ import webbrowser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import __version__, case, elf_file, lime_file, mach_file, minidump_file, sample
+from . import __version__, case, dump_file, elf_file, lime_file, mach_file, minidump_file, sample
 from .images import open_image
 from .library import DEFAULT_RECENT_LIMIT, MAX_RECENT_LIMIT
 from .manager import Manager
@@ -178,6 +178,8 @@ def main():
                         help="Account for Windows minidump directory entries, streams, memory and unclassified bytes.")
     target.add_argument("--mach-file", choices=mach_file.SCOPES,
                         help="Review Mach-O commands, segment data, note locations and unclassified bytes.")
+    target.add_argument("--dump-file", choices=dump_file.SCOPES,
+                        help="Account for Windows x64 complete and bitmap dump metadata and stored pages.")
     target.add_argument("--lime-file", choices=lime_file.SCOPES,
                         help="Account for Linux LiME v1 headers and physical range data.")
     target.add_argument("--elf-file", choices=elf_file.SCOPES,
@@ -234,7 +236,8 @@ def main():
         from .manager import readonly
         with closing(readonly(args.case)) as db:
             for scope, reader in ((args.elf_file, elf_file), (args.mach_file, mach_file),
-                                  (args.minidump_file, minidump_file), (args.lime_file, lime_file)):
+                                  (args.minidump_file, minidump_file), (args.lime_file, lime_file),
+                                  (args.dump_file, dump_file)):
                 if scope is None:
                     continue
                 if args.length is not None:
