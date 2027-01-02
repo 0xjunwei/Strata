@@ -407,7 +407,7 @@
 .coreFile td bdi{font:13px/1.5 var(--mono);color:#193c5c}
 .coreFile td span{display:none}
 @container (min-width:791px){
-  .coreFile .lime th:last-child{width:24%}
+  .coreFile :is(.lime,.dump) th:last-child{width:24%}
   .coreFile :is(.mach,.minidump) th:first-child{width:21%}
   .coreFile :is(.mach,.minidump) th:nth-child(4){width:10%}
   .coreFile :is(.mach,.minidump) th:nth-child(5){width:17%}
@@ -493,6 +493,13 @@
   .corePart>div>code{order:1;flex-basis:100%}
   .corePart>div>span{flex-basis:100%}
 }
+.mapLookup .bitmapPage{
+  display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:8px;
+  max-width:420px;padding:6px 0;border-top:1px solid #d2deea;font-variant-numeric:tabular-nums
+}
+.mapLookup .bitmapPage:first-child{margin-top:8px}
+.mapLookup .bitmapPage span:last-child{text-align:right}
+.mapLookup .bitmapPage span::first-line{font:600 13px/1.6 system-ui,sans-serif;color:#405b77}
 .mapLookup output:not(:empty){display:block;white-space:pre-line;margin-top:10px;font:13px/1.6 var(--mono);color:#163c5e;overflow-wrap:anywhere}
 .clockSource>code bdi{display:inline-block;vertical-align:top;max-width:100%;overflow-wrap:anywhere;line-height:1.5}
 @media(max-width:540px){.clockSource>code bdi{max-width:min(100%,32ch)}}
