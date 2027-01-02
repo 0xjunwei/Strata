@@ -693,7 +693,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                       unix_artifacts.mac_interfaces.KIND, unix_artifacts.LASTLOG2, *unix_artifacts.PACKAGES, *unix_artifacts.RELEASES, *configured_names.KINDS, network_profiles.KIND, *clock_settings.KINDS):
             name = path  # A display label can contain slashes. It is not a path.
         else:
-            name = (path.rsplit("/", 1)[-1] or "/") if kind in (*unix_artifacts.DISKS, unix_artifacts.FSEVENTS) else readers.target_name(path)
+            name = (path.rsplit("/", 1)[-1] or "/") if kind in (*unix_artifacts.DISKS, unix_artifacts.FSEVENTS, unix_artifacts.TRASH) else readers.target_name(path)
         if not name or "\0" in path:
             raise ValueError("Missing or invalid target name")
         if kind == EVENTS:
@@ -887,7 +887,7 @@ def ingest(db, kind, label, opener, partner=None, local=False, *, progress=None,
                 options.update(system=raw_system, digest=digest, layout=layout)
             elif kind == MEMORY:
                 options.update(filename=label, provenance=provenance, csv_report={})
-            if kind == unix_artifacts.CRON:
+            if kind in (unix_artifacts.CRON, unix_artifacts.TRASH):
                 options["source"] = label
             if kind in (*unix_artifacts.CONFIGS, unix_artifacts.SESSIONS):
                 options["filename"] = label.rsplit("/", 1)[-1]

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, apfs_links, case, combined, core_report, defender, directory, disk_links, download_review, evtx, ext4_links, indicator_fields, indicators, jobs, ntfs_links, observables, report, review, timeline
 from .manager import readonly
-from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, socket_packets, sysmon_packets, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
+from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, linux_trash, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, socket_packets, sysmon_packets, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
 
 LIMIT = 2000
 MAX_BYTES = 12 * 1024**2
@@ -196,6 +196,8 @@ def _match(mode, key, row, data):
         values = {"Label": data["Label"], "Trigger": data["Trigger"], "Name": name, "Source": row[10],
                   "Directory": launchd.directory(row[10], path)}
         return {role: value for role, value in values.items() if value == key}
+    if kind == linux_trash.KIND:
+        return linux_trash.match(key, row, data) if mode in ("linux", linux_trash.MODE) else {}
     if kind == linux_cron.KIND:
         return linux_cron.match(data, key, row[10], path) if mode in ("linux", linux_cron.MODE) else {}
     if kind == systemd_timers.KIND:
@@ -450,6 +452,8 @@ def _record(index, row, data, roles, mode):
         details = {k: data[k] for k in mac_crashes.FIELDS if k in data}
     elif kind == mac_interfaces.KIND:
         details = {k: data[k] for k in mac_interfaces.FIELDS if k in data}
+    elif kind == linux_trash.KIND:
+        details = {k: data[k] for k in linux_trash.FIELDS if k in data}
     elif kind == linux_cron.KIND:
         details = linux_cron.citation(data)
     elif kind == systemd_timers.KIND:
@@ -463,7 +467,7 @@ def _record(index, row, data, roles, mode):
         details = {k: data[k] for k in launchd.FIELDS if k in data}
         details["Directory"] = launchd.directory(source, path)
     if schedule or kind in (*unix_accounts.KINDS, case.unix_artifacts.PRIVACY, mac_interfaces.KIND,
-                             hosts_file.KIND, mac_crashes.KIND, unified_log.KIND, systemd_timers.KIND, linux_cron.KIND):
+                             hosts_file.KIND, mac_crashes.KIND, unified_log.KIND, systemd_timers.KIND, linux_cron.KIND, linux_trash.KIND):
         for key in ("Inode", "Inode byte offset", "Inode generation", "Filesystem UUID", "Container UUID", "Checkpoint XID", "Volume XID"):
             if type(data.get(key)) in (int, str):
                 details[key] = str(data[key])
@@ -681,6 +685,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
             raise ValueError("Launchd schedule settings are undated. Clear the UTC range.")
         if value and not value.isprintable():
             raise ValueError("Use an exact label, plist name, directory or trigger.")
+        key = value
+    elif mode == linux_trash.MODE:
+        if start or end:
+            raise ValueError("Trash clocks are local. Clear the UTC range.")
+        if value and not value.isprintable():
+            raise ValueError("Enter an exact original path, name, source, layout or DeletionDate.")
         key = value
     elif mode == linux_cron.MODE:
         if start or end:
@@ -900,6 +910,10 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                         validator = launchd.verified
                     elif row[1] == mac_interfaces.KIND and mode in ("macos", mac_interfaces.MODE):
                         validator = mac_interfaces.verified
+                    elif row[1] == linux_trash.KIND and mode in ("linux", linux_trash.MODE):
+                        if not linux_trash.verified(row, data):
+                            stats["ambiguous"] += 1
+                            continue
                     elif row[1] == linux_cron.KIND and mode in ("linux", linux_cron.MODE):
                         if (not linux_cron.verified(row[10], row[3], row[4], row[5], row[6], data)
                                 or row[2] != row[3] or not isinstance(row[11], str)
@@ -1055,19 +1069,19 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     consume(journal_clock.linux_rows(db, case.unix_artifacts.LINUX if mode == "linux" else None))
                 elif mode == "host-label":
                     consume(host_labels.rows(db))
-                elif mode in (wer.MODE, mac_crashes.MODE, unified_log.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, linux_cron.MODE, launchd.MODE, "dhcp"):
+                elif mode in (wer.MODE, mac_crashes.MODE, unified_log.MODE, mac_interfaces.MODE, hosts_file.MODE, systemd_timers.MODE, linux_cron.MODE, linux_trash.MODE, launchd.MODE, "dhcp"):
                     first_record = len(results)
                     source = {wer.MODE: wer.KIND, mac_crashes.MODE: mac_crashes.KIND, unified_log.MODE: unified_log.KIND,
                               mac_interfaces.MODE: mac_interfaces.KIND, hosts_file.MODE: hosts_file.KIND,
                               systemd_timers.MODE: systemd_timers.KIND, launchd.MODE: launchd.KIND,
-                              linux_cron.MODE: linux_cron.KIND,
+                              linux_cron.MODE: linux_cron.KIND, linux_trash.MODE: linux_trash.KIND,
                               "dhcp": case.registry_dhcp.KIND}[mode]
                     consume(db.execute("""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
                                          CASE WHEN length(CAST(e.details AS BLOB))<=? THEN e.details END,
                                          NULL,NULL,s.path,s.sha256,e.entity
                                          FROM sources s CROSS JOIN events e ON e.source_id=s.id
                                          WHERE s.kind=? ORDER BY s.id,e.id""",
-                                       (65536 if source == case.registry_dhcp.KIND else 8192, source)))
+                                       (65536 if source in (case.registry_dhcp.KIND, linux_trash.KIND) else 8192, source)))
                     if mode == systemd_timers.MODE:
                         systemd_timers.service_leads(db, results[first_record:], case.unix_artifacts.SERVICE)
                         size = sum(len(json.dumps(r)) for r in results)
@@ -1213,6 +1227,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
     if mode == launchd.MODE:
         limits = ("Missing calendar fields are wildcards. Weekday 0 and 7 both mean Sunday. "
                   "Verify job state and execution separately. Older imports may record trigger presence only.")
+    if mode == linux_trash.MODE:
+        limits = linux_trash.CONTEXT
     if mode == linux_cron.MODE:
         limits = linux_cron.CONTEXT
     if mode == systemd_timers.MODE:

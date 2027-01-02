@@ -154,6 +154,8 @@ def _unix_folders(root):
     paths = []
     for folder in sample_unix.fixtures(root):
         if folder.name == "linux":
+            sample_unix.put(folder, ".Trash-42/info/renamed.trashinfo",
+                            b"[Trash Info]\r\nPath=docs/a%20b.txt\nDeletionDate=2024-11-03T01:15:00\nExtra=OMIT_TOKEN\n")
             sample_unix.put(folder, "var/spool/cron/crontabs/Brook", b"15 4 * * MON OMIT_TOKEN\n")
             sample_unix.put(folder, "var/log/wtmp.1", sample_unix.CLOCK_PAIR)
             sample_unix.put(folder, "time.journal-export", sample_unix.JOURNAL_CLOCKS)
@@ -247,6 +249,10 @@ def _unix_folders(root):
     check(interval["details"]["Seconds"] == 300 and calendar["details"]["Hour"] == 0 and
           calendar["locator"].endswith("StartCalendarInterval[0]") and calendar["time"] is None,
           "macOS launchd interval and calendar citation")
+    trash, = investigation.scan(paths, "linux-trash", "docs/a b.txt")["records"]
+    check(trash["time"] is None and trash["details"]["DeletionDate"] == "2024-11-03T01:15:00"
+          and "Path Line 2 · byte offset 14" in trash["locator"] and "OMIT_TOKEN" not in str(trash),
+          "Linux Trash original path and local deletion clock")
     spool, = investigation.scan(paths, "linux-cron", "Per-user")["records"]
     check(spool["details"]["Spool filename"] == "Brook" and spool["time"] is None
           and "User" not in spool["details"] and "OMIT_TOKEN" not in str(spool), "Linux cron spool scope")

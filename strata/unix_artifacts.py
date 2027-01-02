@@ -11,7 +11,7 @@ from xml.parsers.expat import ExpatError
 from . import fsevents, journal_export, native_journal
 from . import hosts_file, launchd, mac_crashes, mac_interfaces, systemd_timers, tcc, unified_log, unix_accounts
 from . import quarantine as quarantine_events
-from . import linux_audit, linux_cron, linux_login, linux_pam
+from . import linux_audit, linux_cron, linux_login, linux_pam, linux_trash
 from . import safari_downloads
 from . import artifact_databases, clock_settings, configured_names, downloads, install_history, instants, os_release, registry_version
 
@@ -27,6 +27,7 @@ LASTLOG2 = "Linux lastlog2"
 LASTLOG2_ACTION = "Last login entry recorded"
 SERVICE = "Linux systemd services"
 CRON = linux_cron.KIND
+TRASH = linux_trash.KIND
 DPKG = "Linux dpkg history"
 INSTALL = "macOS install history"
 RELEASE = "Linux OS release"
@@ -41,7 +42,7 @@ SAFARI_VISIT = "Safari visit recorded"
 EXT4 = "Linux ext4 metadata"
 APFS = "macOS APFS metadata"
 DISKS = (EXT4, APFS)
-LINUX = (unix_accounts.PASSWD, AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, systemd_timers.KIND, CRON, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
+LINUX = (unix_accounts.PASSWD, AUTH, AUDIT, JOURNAL, NATIVE_JOURNAL, SESSIONS, LASTLOG, LASTLOG2, SERVICE, systemd_timers.KIND, CRON, TRASH, DPKG, RELEASE, configured_names.LINUX, clock_settings.LINUX)
 MACOS = (unix_accounts.DSLOCAL, mac_interfaces.KIND, mac_crashes.KIND, unified_log.KIND, LAUNCH, QUARANTINE, PRIVACY, FSEVENTS, INSTALL, SYSTEM_VERSION, SAFARI, DOWNLOADS, configured_names.MACOS)
 HOSTNAMES = (configured_names.LINUX, configured_names.MACOS)
 RELEASES = (RELEASE, SYSTEM_VERSION, registry_version.KIND)
@@ -76,6 +77,8 @@ _ACCOUNT = linux_pam.ACCOUNT
 def identify(parts):
     """Use collection-relative components, never a directory above the chosen root."""
     name = parts[-1]
+    if linux_trash.scope(parts):
+        return TRASH
     if linux_cron.scope(parts):
         return CRON
     if len(parts) >= 2 and parts[-2] == ".fseventsd" and re.fullmatch(r"[0-9a-fA-F]{16}", name):
@@ -640,7 +643,7 @@ def safari(stream, emit, warn, *, check):
 
 READERS = {unix_accounts.PASSWD: unix_accounts.passwd, unix_accounts.DSLOCAL: unix_accounts.dslocal,
            AUTH: auth, AUDIT: linux_audit.read, SESSIONS: sessions, LASTLOG: lastlog, SERVICE: service, CRON: linux_cron.read,
-           clock_settings.LINUX: clock_settings.linux,
+           clock_settings.LINUX: clock_settings.linux, TRASH: linux_trash.read,
            configured_names.LINUX: configured_names.linux, configured_names.MACOS: configured_names.macos,
            SAFARI: safari, DOWNLOADS: safari_downloads.read, JOURNAL: journal_export.read, LASTLOG2: lastlog2,
            RELEASE: os_release.linux, SYSTEM_VERSION: os_release.macos,

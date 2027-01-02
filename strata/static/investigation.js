@@ -361,6 +361,7 @@ function investigationReviews(){
       ["linux-pam","Linux · PAM sessions","by UID 42, by River or user root (optional)","pam_unix session account roles su sudo sshd login"],
       ["audit-sessions","Linux · Audit sessions","Decimal Audit session ID (optional)","auditd user_start user_end user_auth user_login ses pam"],
       ["linux-coredumps","Linux · core dump reports","Process, boot ID, PID 42, SIGSEGV or Signal 11 (optional)","coredump crash pid signal"],
+      ["linux-trash","Linux · Trash metadata","Exact original path, name, source, layout or DeletionDate (optional)","trashinfo deletion recycle"],
       ["linux-cron","Linux · cron schedules","Exact schedule, user, filename, source, System or Per-user (optional)","crontab spool jobs"],
       ["systemd-timers","Linux · systemd timers","Timer, target unit or directive (optional)"],
       ["ext4-links","Linux · ext4 symbolic links","Exact link path or target SHA-256 (optional)","symlink target bytes relative absolute"],
@@ -592,6 +593,9 @@ function investigationPanel(cases,openRecord){
       empty:"No matching schedules. Check the filter and coverage. Older imports may record trigger presence only.",
       style:"launchdLine",labels:["Job label","Directory","Trigger","Recorded fields"],
       values:d=>[d.Label,d.Directory,d.Trigger==="StartInterval"?"Interval":"Calendar",launchdSetting(d)]},
+    "linux-trash":{action:"Review trash",noun:"trash record",empty:"No matching Trash entries. Check the source layout and filter.",
+      style:"trashLine",labels:["Original path","Local deletion","Path basis","Trash layout"],
+      values:(d,r)=>[r.path,d["Time status"]==="Local time only"?d.DeletionDate:d["Time status"],d["Path basis"],d["Trash layout"]]},
     "linux-cron":{action:"Review schedules",noun:"cron setting",
       empty:"No matching schedules. Check the filter and source coverage.",
       style:"cronLine",labels:["Schedule","Name","Name source","Location"],
@@ -1007,6 +1011,10 @@ function investigationPanel(cases,openRecord){
         notes[2]=r.utc?r.utc.slice(11):d["Clock status"] || "Undated";
         notes[3]=r.citation_copies>1?tally(r.citation_copies,"copy","copies")+" of citation":"";
       }
+      if(result.mode==="linux-trash"){
+        if(d["Path occurrences"]>1) notes[0]="First Path used";
+        if(d["DeletionDate occurrences"]>1) notes[1]="First DeletionDate used";
+      }
       const cells=values.map((v,i)=>'<span'+(tasks && i>=2 && notes[i]!=="Same" ||
         inodes && i===2 && d["Rows compared"] && d.Comparison!=="Size agrees"?' class="checkPair"':'')+
         '><span>'+labels[i]+' </span><bdi>'+esc(String(v??"—"))+
@@ -1200,6 +1208,7 @@ function investigationPanel(cases,openRecord){
       r.kind==="macOS Unified Log"?unifiedLabels(d):
       r.kind==="macOS crash reports"?crashLabels(d):
       r.action==="launchd schedule setting"?launchdLabels(d):
+      r.kind==="Linux Trash metadata"?trashLabels(d):
       r.kind==="Linux cron"?cronLabels(d):
       r.kind==="Linux systemd timers"?timerLabels(d):
       r.kind==="Hosts file mappings"?mappingLabels(d):

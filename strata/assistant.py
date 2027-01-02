@@ -105,6 +105,9 @@ def _record(row, args):
     if row["kind"] == case.unix_artifacts.mac_crashes.KIND:
         result.update(path="[macOS crash report]", entity="source observation")
         return result
+    if row["kind"] == case.unix_artifacts.TRASH:
+        result.update(path="[Linux Trash metadata]", entity="source observation")
+        return result
     if row["kind"] == case.unix_artifacts.CRON:
         result.update(path="[Linux cron]", entity="source observation")
         return result

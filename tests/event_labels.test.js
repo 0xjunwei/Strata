@@ -255,7 +255,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 69);
+  assert.equal(entries.length, 70);
+  assert.deepEqual(find("trashinfo"), ["linux-trash"]);
   assert.deepEqual(find("junction"), ["ntfs-links"]);
   assert.deepEqual(find("mft symlink"), ["ntfs-links"]);
   assert.deepEqual(find("apfs symlink"), ["disk-links"]);
@@ -1587,6 +1588,20 @@ test("Hosts file rows show position and escape untrusted labels without implying
   assert.match(label,/Undated configuration/);
   assert.doesNotMatch(label,/connected|process started|DNS query/i);
   const bad=page.eventLabel({...event,details:'{"Line":"<img>","Name position":"<script>"}'},true);
+  assert.doesNotMatch(bad,/<img>|<script>/);
+  assert.match(bad,/&lt;img&gt;/);
+});
+
+test("Trash labels keep the recorded local clock separate from UTC and flag repeated fields", () => {
+  const event={kind:"Linux Trash metadata",action:"Trash entry recorded",path:"docs/a b.txt"};
+  const label=d=>page.eventLabel({...event,details:JSON.stringify(d)},true);
+  const entry={"Path basis":"Relative to trash parent","Time status":"Local time only",
+    DeletionDate:"2024-11-03T01:15:00","Path occurrences":2};
+  const value=label(entry);
+  assert.match(value,/2024-11-03T01:15:00 · Local time only/);
+  assert.match(value,/First Path used/);
+  assert.doesNotMatch(value,/UTC|01:15:00Z/);
+  const bad=label({...entry,DeletionDate:"<img>","Path basis":"<script>"});
   assert.doesNotMatch(bad,/<img>|<script>/);
   assert.match(bad,/&lt;img&gt;/);
 });

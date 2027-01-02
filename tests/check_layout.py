@@ -6340,6 +6340,65 @@ class WorkbenchLayout(unittest.TestCase):
                     self.assertNotIn(b"StartInterval", data)
                     self.assertNotIn(b"OMIT_TOKEN", data)
 
+    def test_linux_trash_metadata(self):
+        from hashlib import sha256
+        from tests.test_linux_trash import fixtures, NAME, DATA, PREFIX
+
+        first, second = fixtures(self.case_file.parent / "trash-review")
+        url = self.base + self.app.register(first)
+        digest = sha256(DATA).hexdigest()
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 950})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "coverage")
+                page.locator("#families summary").filter(has_text="Linux Trash metadata").press("Enter")
+                self.assertIn(digest, page.inner_text("#families"))
+                self.navigate(page, "timeline")
+                event = page.locator("#results button.event").filter(has_text=NAME)
+                self.assertIn("Local time only", event.inner_text())
+                event.press("Enter")
+                page.wait_for_selector("#record[open]")
+                for token in (digest, "2024-11-03T01:15:00", "Path value", "First Path and DeletionDate used"):
+                    self.assertIn(token, page.inner_text("#record"))
+                self.assertTrue(page.is_hidden("#programPivot"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedPath", "Enter")
+                page.wait_for_selector("#combinedRun:enabled")
+                page.locator("#investigation summary").first.press("Enter")
+                self.choose_trace_mode(page, "linux-trash")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows summary.trashLine")
+                rows.nth(3).wait_for()
+                self.assertEqual(rows.filter(has_text="Invalid DeletionDate").count(), 1)
+                self.assertEqual(rows.filter(has_text="First Path used").count(), 2)
+                for row in rows.all():
+                    self.assertTrue(row.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.fill("#traceValue", NAME)
+                self.assertTrue(page.is_hidden("#traceReport"))
+                page.press("#traceValue", "Enter")
+                rows.nth(1).wait_for()
+                self.assertEqual(rows.count(), 2)
+                rows.last.press("Enter")
+                details = page.locator("#traceRows .interfaceRow[open]")
+                for text in (digest, "Inode", f"Line 3 · byte offset {len(PREFIX)}", "/.Trash-42/info/renamed.trashinfo"):
+                    self.assertIn(text, details.inner_text())
+                self.assertTrue(details.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as download:
+                        page.press("#trace"+fmt, "Enter")
+                    data = download.value.path().read_bytes()
+                    self.assertIn(digest.encode(), data)
+                    self.assertIn(b"2024-11-03T01:15:00", data)
+                    self.assertNotIn(b"OMIT_", data)
+                    self.assertNotIn(b"unsafe.trashinfo", data)
+
     def test_cron_scope_and_exports(self):
         from hashlib import sha256
         from tests.test_linux_cron import fixtures, SPOOL, PREFIX
