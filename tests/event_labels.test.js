@@ -139,6 +139,16 @@ test("Linux modification examples keep mixed outcomes distinct and bound case re
   assert.deepEqual(Array.from(refs, pair=>Array.from(pair)),[["Different UTC","H · R73"],["Same UTC","B · R2"]]);
 });
 
+test("Packet clock examples keep exact signed text, tied counts and bounded record citations", () => {
+  const d={"Earlier packet example":"A · R2","Earlier packet delta (s)":"-0.000000001","Earlier packet (rows)":2,
+    "Equal packet example":"B · R0","Equal packet delta (s)":"0.000000000","Equal packet (rows)":1,
+    "Later packet example":"H · R3","Later packet delta (s)":"<time>","Later packet (rows)":1};
+  assert.deepEqual(Array.from(page.packetClockExamples(d,false), x=>[x.ref,x.count,x.delta]),
+    [["A · R2",2,"-0.000000001"]]);
+  assert.equal(page.packetClockExamples(d,true).length,0);
+  assert.equal(page.packetClockExamples({"Sysmon example":"B · R22"},true)[0].ref,"B · R22");
+});
+
 test("Socket examples require a positive count and a plain record citation for each orientation", () => {
   const d={"Local matches packet source example":"A · R3","Local matches packet source (rows)":2,
     "Local matches packet destination example":"H · R8","Local matches packet destination (rows)":1};

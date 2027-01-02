@@ -624,6 +624,22 @@ def _packet_clocks(root):
     check(socket["time"] is None and socket["details"]["Packet rows"] == 4
           and socket["details"]["Capture flows"] == 3 and rows[0]["details"]["Socket rows"] == 1,
           "Packet and socket endpoints across isolated undated packets")
+    from . import sample_evtx
+
+    logs = root / "packet-events"
+    logs.mkdir()
+    fields = [("Protocol", "udp"), ("SourceIp", "192.0.2.1"), ("SourcePort", "40000"),
+              ("DestinationIp", "192.0.2.2"), ("DestinationPort", "40001"),
+              ("UtcTime", "2023-11-14 22:13:20.0000001")]
+    (logs/"Sysmon.evtx").write_bytes(sample_evtx.generate(
+        [(17, 3, fields, "2023-11-14T22:13:21.0000000Z")], provider="Microsoft-Windows-Sysmon",
+        channel="Microsoft-Windows-Sysmon/Operational"))
+    events = logs.with_suffix(".sqlite")
+    case.build(logs, events)
+    review = investigation.scan([events, path], "network")
+    event, = [r["details"] for r in review["records"] if r["kind"] == case.EVENTS]
+    check(event["Equal packet (rows)"] == 1 and event["Later packet delta (s)"] == "+0.000000001"
+          and event["Packet clocks unresolved"] == 1, "Sysmon and pcapng clocks retain nanoseconds")
 
 
 def _csv_boundaries(root):

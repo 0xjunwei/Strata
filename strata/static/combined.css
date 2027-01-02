@@ -171,6 +171,10 @@
 #traceRows .endpointReview button {min-height:36px;color:#174f80;max-width:100%;white-space:normal}
 #traceRows .endpointReview strong {color:#193956}
 #traceRows .checkEndpoints strong {color:#85400c}
+#traceRows .clockTitle {padding-top:9px;border-top:1px solid var(--line)}
+#traceRows .clockBasis {color:#48637d;font-size:12px}
+#traceRows .packetDelta bdi {font:12.5px/1.6 var(--mono);color:#193956}
+#traceRows .packetDelta button {min-width:148px}
 @container (min-width:840px) {
   #traceRows .endpointMatch {display:grid;grid-template-columns:minmax(0,1fr) minmax(386px,40%);column-gap:18px}
   #traceRows .endpointMatch>div {min-width:0}
