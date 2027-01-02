@@ -378,6 +378,14 @@ def _apfs(root):
     from . import sample_apfs, unix_artifacts
     from .images import open_image
 
+    link_image = root / "apfs-link.raw"
+    link_image.write_bytes(sample_apfs.symlink())
+    link_case = link_image.with_suffix(".sqlite")
+    case.build(link_image, link_case)
+    link, = investigation.scan([link_case], "disk-links")["records"]
+    check(link["time"] is None and link["details"]["Target terminator"] == "NUL"
+          and link["details"]["Stored target"] == "../example.service"
+          and link["details"]["Volume XID"] == "7", "APFS embedded symbolic link citation")
     mixed = root / "mixed.raw"
     mixed.write_bytes(sample_apfs.mixed_disk())
     with open_image(mixed) as disk:

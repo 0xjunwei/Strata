@@ -10,13 +10,13 @@ import stat
 from struct import unpack_from
 from uuid import UUID
 
-from . import quarantine_attr, unix_artifacts, where_froms
+from . import apfs_links, quarantine_attr, unix_artifacts, where_froms
 
 KIND = unix_artifacts.APFS
 ENTRY = "APFS directory entry added"
 ENTRY_FIELDS = ("Clock field", "Directory time (raw)", "Clock byte offset", "Target status", "Referenced file ID")
 SCOPE = ("Current APFS records only. A target inode can be unavailable. "
-         "Source hash covers the shared container partition. Only embedded quarantine and WhereFroms attributes are reviewed. "
+         "Source hash covers the shared container partition. Only embedded quarantine, WhereFroms and symlink attributes are reviewed. "
          "Directory entry clocks describe individual names. They cannot prove file creation, a move or execution. "
          "No snapshots, sealed or encrypted volumes, "
          "firmlink merging, symlink traversal, compressed content or deleted-file recovery. "
@@ -57,7 +57,7 @@ def _ownership(inode, number, pos, warn):
 
 
 def owner_match(action, locator, fields, role, number):
-    if not fields or fields.get("Time basis") != "APFS inode · Unix UTC":
+    if not fields or (action != apfs_links.ACTION and fields.get("Time basis") != "APFS inode · Unix UTC"):
         return False
     for key in ("Container UUID", "Filesystem UUID"):
         value = fields.get(key)
@@ -73,7 +73,10 @@ def owner_match(action, locator, fields, role, number):
     if (not isinstance(inode, str) or not re.fullmatch("[1-9][0-9]{0,18}", inode)
             or int(inode) > _MASK or type(pos) is not int or not 0 <= pos < 2**63):
         return False
-    if not any(action == f"APFS {clock} time" and locator == f"Inode {inode} · container byte {pos} · field +{offset}"
+    if action == apfs_links.ACTION:
+        if not apfs_links.valid_locator(locator, fields):
+            return False
+    elif not any(action == f"APFS {clock} time" and locator == f"Inode {inode} · container byte {pos} · field +{offset}"
                for clock, offset in _CLOCKS):
         return False
     label, raw, _ = _IDS[role]
@@ -306,6 +309,7 @@ def _index(fs, volume, warn):
     inodes, links, runs = {}, defaultdict(list), defaultdict(list)
     names = set()
     attributes, origins = {}, {}
+    symlinks = apfs_links.Index(warn)
     for key, val, pos in fs.tree(_u64(volume, 136), version, mapping):
         oid = _u64(key, 0)
         kind, num = oid >> 60, oid & _MASK
@@ -315,6 +319,11 @@ def _index(fs, volume, warn):
             inodes[num] = val, pos
         elif kind == 4:
             field = key[10:].split(b"\0", 1)[0]
+            if field == apfs_links.NAME[:-1]:
+                if num not in symlinks.records and len(symlinks.records) >= MAX_NODES:
+                    raise ValueError("APFS symbolic link limit exceeded")
+                symlinks.add(num, key, val, pos)
+                continue
             if field == quarantine_attr.NAME[:-1]:
                 table, reader, label = attributes, quarantine_attr, "quarantine"
             elif field == where_froms.NAME[:-1]:
@@ -343,14 +352,15 @@ def _index(fs, volume, warn):
             if name in (".", "..") or "/" in name or "\0" in name or (num, name) in names:
                 raise ValueError("Invalid or duplicate APFS name")
             names.add((num, name))
-            links[num].append((name, _u64(val, 0), pos, _u64(val, 8)))
+            dtype = unpack_from("<H", val, 16)[0] & 15
+            links[num].append((name, _u64(val, 0), pos, _u64(val, 8), dtype))
         elif kind == 8:
             if len(key) != 16 or len(val) != 24:
                 raise ValueError("Invalid APFS file extent record")
             runs[num].append((_u64(key, 8), *unpack_from("<QQQ", val)))
         if len(inodes) > MAX_NODES or len(names) > MAX_NODES:
             raise ValueError("APFS name or inode limit exceeded")
-    return inodes, links, runs, attributes, origins
+    return inodes, links, runs, attributes, origins, symlinks
 
 
 def _sqlite_inputs(fs, inodes, runs, siblings, kind):
@@ -358,7 +368,9 @@ def _sqlite_inputs(fs, inodes, runs, siblings, kind):
     from io import BytesIO
     from . import history_recovery
 
-    def open_file(number):
+    def open_file(number, dtype):
+        if dtype == apfs_links.TYPE:
+            raise ValueError("APFS sidecar directory entry indicates a symbolic link")
         if number not in inodes:
             raise ValueError("Missing APFS sidecar inode")
         inode, _ = inodes[number]
@@ -371,13 +383,13 @@ def _sqlite_inputs(fs, inodes, runs, siblings, kind):
     members = []
     targets = set()
     mains = 0
-    for name, child, offset, _ in siblings:
+    for name, child, offset, _, dtype in siblings:
         key = name.casefold()
         if key == main:
             mains += 1
         elif key in allowed:
             reference = f"APFS inode {child} · directory record · container byte {offset}"
-            members.append(history_recovery.Companion(name, lambda n=child: open_file(n), reference))
+            members.append(history_recovery.Companion(name, lambda n=child, d=dtype: open_file(n, d), reference))
         else:
             continue
         targets.add(child)
@@ -390,13 +402,14 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
     if len(selected) != 1:
         raise ValueError("Selected APFS volume is missing or unsupported")
     volume, = selected
-    inodes, links, runs, attributes, origins = _index(fs, volume, warn)
+    inodes, links, runs, attributes, origins, symlinks = _index(fs, volume, warn)
+    seen_links = set()
     observed = set()
-    queue = deque([(2, (), None, None, None)])
+    queue = deque([(2, (), None, None, None, None)])
     visited = set()
     while queue:
         check()
-        number, parts, parent, entry, added = queue.popleft()
+        number, parts, parent, entry, added, dtype = queue.popleft()
         path = "/" + "/".join(parts)
         meta = {"Filesystem UUID": volume_uuid, "Container UUID": fs.uuid, "Checkpoint XID": str(fs.xid),
                 "Volume XID": str(_u64(volume, 16))}
@@ -441,16 +454,24 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
             loc = f"Inode {number} · container byte {pos} · field +{base}"
             emit(path, "APFS " + field + " time", loc, {**meta, **ownership, **details},
                  identity=str(number), time=when)
+        if stat.S_ISLNK(mode):
+            seen_links.add(number)
+            loc, fields = symlinks.snapshot(number, dtype, meta)
+            emit(path, apfs_links.ACTION, loc, {**meta, **ownership, **fields}, identity=str(number))
+            continue
+        if dtype == apfs_links.TYPE:
+            warn(f"Container byte {entry} · symlink directory type conflicts with inode · metadata only")
+            continue
         if directory:
             if number in visited or len(parts) >= 64:
                 warn(f"Inode {number} · repeated directory or depth limit")
                 continue
             visited.add(number)
-            for name, child, offset, raw_time in links[number]:
+            for name, child, offset, raw_time, child_type in links[number]:
                 if len(path)+len(name) > 4095:
                     warn(f"Container byte {offset} · oversized path omitted")
                     continue
-                queue.append((child, (*parts, name), number, offset, raw_time))
+                queue.append((child, (*parts, name), number, offset, raw_time, child_type))
         elif stat.S_ISREG(mode) and (kind := unix_artifacts.identify(parts)) in (
                 *unix_artifacts.MACOS, unix_artifacts.hosts_file.KIND):
             try:
@@ -469,5 +490,7 @@ def read(stream, emit, warn, *, check, artifact, volume_uuid):
         warn("Some quarantine attributes had no reachable inode and were omitted.")
     if any(record and number not in observed for number, record in origins.items()):
         warn("Some WhereFroms attributes had no reachable inode and were omitted.")
+    if symlinks.records.keys()-seen_links:
+        warn("Some symlink attributes lacked a reachable symbolic link inode and were omitted.")
     if links.keys()-visited:
         warn("Some directory records were outside the reachable APFS root or omitted.")

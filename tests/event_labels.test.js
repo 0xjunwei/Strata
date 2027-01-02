@@ -179,8 +179,11 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 67);
-  assert.deepEqual(find("ext4 symlink"), ["ext4-links"]);
+  assert.equal(entries.length, 68);
+  assert.deepEqual(find("apfs symlink"), ["disk-links"]);
+  assert.deepEqual(find("ext4 symlink"), ["ext4-links", "disk-links"]);
+  assert.equal(find("disk")[0], "disk-uids");
+  assert.deepEqual(find("disk ownership"), ["disk-uids", "inode-owner"]);
   assert.deepEqual(find("4688 pslist"), ["windows-process-clocks"]);
   assert.deepEqual(find("ips pslist"), ["macos-process-starts"]);
   assert.deepEqual(find("psscan visibility"), ["windows-processes"]);
@@ -504,6 +507,7 @@ test("APFS quarantine labels escape values and keep missing UUIDs separate", () 
                "Flags 0083 · &lt;tag&gt;");
   assert.equal(page.attributeLabels({"Time status":"Zero clock","Identifier status":"No event UUID",
     "Event identifier":"hidden"}).join(" · "),"Zero clock · No event UUID");
+  assert.match(page.browserExportWarning({activity:"disk-links"}),/sensitive/);
   assert.match(page.browserExportWarning({activity:"apfs-quarantine"}),/sensitive/);
 });
 

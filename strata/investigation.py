@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from . import __version__, case, combined, core_report, defender, directory, download_review, evtx, ext4_links, indicator_fields, indicators, jobs, observables, report, review, timeline
+from . import __version__, apfs_links, case, combined, core_report, defender, directory, disk_links, download_review, evtx, ext4_links, indicator_fields, indicators, jobs, observables, report, review, timeline
 from .manager import readonly
 from . import host_labels, hosts_file, inode_owners, instants, journal_clock, journal_sequences, launchd, linux_audit, linux_cron, linux_inodes, linux_pam, linux_task_ids, logon_guids, mac_crashes, mac_descriptors, mac_interfaces, mac_nodes, mac_starts, module_review, owner_inventory, process_clocks, process_review, quarantine, quarantine_attr, systemd_timers, unified_log, unix_accounts, wer, where_froms, windows_handles
 
@@ -116,13 +116,14 @@ def _stages(kind, action, data, roles):
 
 
 MEMORY_FILES = ("memory-file", "memory-file-name")
+LINK_REVIEWS = (ext4_links.MODE, disk_links.MODE)
 ROLE_REVIEWS = {m.MODE: m for m in (linux_pam, linux_task_ids)}
 CASE_REVIEWS = {m.MODE: m for m in (mac_descriptors, windows_handles, module_review, process_review, mac_starts, process_clocks)}
 
 
 def _match(mode, key, row, data):
     _, kind, name, path, action, _, _, _, historical, status, _, _, entity = row
-    if mode == ext4_links.MODE:
+    if mode in LINK_REVIEWS:
         if not key:
             return {"Link status": data["Link status"]}
         return {k: v for k, v in (("Link path", path), ("Target SHA-256", data.get("Target SHA-256"))) if key == v}
@@ -419,7 +420,7 @@ def _record(index, row, data, roles, mode):
         details.update(report.hive_fields(data, "SOFTWARE"))
     if kind == case.ext4.KIND:
         details.update(case.ext4.name_citation(path, data))
-        if mode == ext4_links.MODE:
+        if mode in LINK_REVIEWS:
             details.update({k: data[k] for k in ("Link status", *ext4_links.TARGET_FIELDS) if k in data})
         if data.get("Directory status") in ("Duplicate name", "Incomplete directory"):
             details["Directory status"] = data["Directory status"]
@@ -483,6 +484,9 @@ def _record(index, row, data, roles, mode):
         details.update(download_review.fields(kind, data))
     if kind == quarantine.KIND:
         details.update({k: data[k] for k in quarantine.FIELDS if isinstance(data.get(k), str)})
+    if kind == case.apfs.KIND and mode == disk_links.MODE:
+        details.update({k: data[k] for k in apfs_links.FIELDS if k in data})
+        details["Hash scope"] = "APFS container partition"
     if kind == case.apfs.KIND and action == quarantine_attr.ACTION:
         details.update({k: str(data[k]) for k in quarantine_attr.FIELDS if type(data.get(k)) in (int, str)})
     if kind == case.apfs.KIND and action == where_froms.ACTION:
@@ -689,7 +693,7 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if start or end:
             raise ValueError("Interface settings are undated. Clear the UTC range.")
         key = mac_interfaces.query(value)
-    elif mode == ext4_links.MODE:
+    elif mode in LINK_REVIEWS:
         if start or end:
             raise ValueError("Symbolic links are undated. Clear the UTC range.")
         key = value.lower() if re.fullmatch("[a-fA-F0-9]{64}", value) else value
@@ -780,7 +784,8 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                             raise jobs.Cancelled
                         progress(index+1, "Reviewing source fields", seen)
                     seen += 1
-                    if mode == "ext4" and row[4] == ext4_links.ACTION:
+                    if ((mode == "ext4" and row[4] == ext4_links.ACTION)
+                            or (mode == "apfs" and row[4] == apfs_links.ACTION)):
                         continue
                     if mode == launchd.MODE and row[4] != launchd.ACTION:
                         continue
@@ -802,9 +807,11 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                             if not data:
                                 continue
                         row = row[:13]
-                    if mode == ext4_links.MODE and not ext4_links.verified(row, data):
-                        stats["ambiguous"] += 1
-                        continue
+                    if mode in LINK_REVIEWS:
+                        links = apfs_links if row[1] == case.apfs.KIND else ext4_links
+                        if not links.verified(row, data):
+                            stats["ambiguous"] += 1
+                            continue
                     validator = None
                     if mode == journal_sequences.MODE:
                         data = journal_sequences.project(row, data, key, stats)
@@ -991,13 +998,15 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
                     if quarantine_links and not (first or last):
                         consume(db.execute(fields + "WHERE s.kind=? AND e.action=? ORDER BY s.id,e.id",
                                            (case.apfs.KIND, where_froms.ACTION)))
-                elif mode == ext4_links.MODE:
-                    consume(db.execute("""SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
-                                         CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END,
-                                         NULL,NULL,s.path,s.sha256,e.entity
-                                         FROM sources s CROSS JOIN events e ON e.source_id=s.id
-                                         WHERE s.kind=? AND e.action=? ORDER BY s.id,e.id""",
-                                       (case.ext4.KIND, ext4_links.ACTION)))
+                elif mode in LINK_REVIEWS:
+                    sql = """SELECT e.id,s.kind,e.name,e.path,e.action,e.time,e.locator,
+                             CASE WHEN length(CAST(e.details AS BLOB))<=65536 THEN e.details END,
+                             NULL,NULL,s.path,s.sha256,e.entity
+                             FROM sources s CROSS JOIN events e ON e.source_id=s.id
+                             WHERE s.kind=? AND e.action=? ORDER BY s.id,e.id"""
+                    consume(db.execute(sql, (case.ext4.KIND, ext4_links.ACTION)))
+                    if mode == disk_links.MODE:
+                        consume(db.execute(sql, (case.apfs.KIND, apfs_links.ACTION)))
                 elif mode in (core_report.MODE, "linux"):
                     consume(journal_clock.linux_rows(db, case.unix_artifacts.LINUX if mode == "linux" else None))
                 elif mode == "host-label":
@@ -1125,8 +1134,12 @@ def scan(paths, mode, value="", start="", end="", *, progress=lambda *args: None
         if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
             raise ValueError("Over 12 MiB. Select fewer cases or use the timeline.")
         limits = comparison.CONTEXT
-    if mode == ext4_links.MODE:
-        limits = ext4_links.CONTEXT
+    if mode == disk_links.MODE:
+        disk_links.annotate(results)
+        if sum(len(json.dumps(r)) for r in results) > MAX_BYTES:
+            raise ValueError("Over 12 MiB. Filter by path or target hash.")
+    if mode in LINK_REVIEWS:
+        limits = disk_links.CONTEXT if mode == disk_links.MODE else ext4_links.CONTEXT
     if mode in CASE_REVIEWS:
         limits = CASE_REVIEWS[mode].CONTEXT
     if mode == download_review.MODE:

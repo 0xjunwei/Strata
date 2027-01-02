@@ -589,7 +589,17 @@ To find unresolved targets, enter `Inode unavailable` in **Details contain**. Op
 - STRATA sequences positive readings through 2⁶³−1 nanoseconds. Zero may be unset or the epoch. A high bit can give conflicting signed and unsigned readings. STRATA retains both categories under **Undated only** with coverage warnings. Check the raw value before drawing conclusions.
 - CSV and JSON retain the source hash, volume and container UUIDs, transaction IDs and locator. The same fields appear in **Investigation → macOS · APFS inode, directory and attribute times** and the CLI trace above.
 
-The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmlink merging, symlink targets, compressed and sparse file contents, and deleted files. It does not validate the complete container or replay transactions. Check import warnings for skipped volumes and files. Large or unsupported trees can stop import. Limits include 100,000 names and inodes each, 64 directory levels, 500,000 records per tree, 65,536 metadata block reads per pass, 64 MiB per selected file and 1 GiB of selected file contents. Tests use synthetic structures, including sibling volumes and GPT and MBR partitions. Independent validation on a populated production macOS filesystem is still needed.
+**Compare symbolic links across APFS and ext4.** For new imports, choose **Activity → Symbolic links (APFS and ext4)** in either timeline. In **Combined timeline → Investigation → Disk · symbolic links**, select the cases to compare. Enter an exact link path or open a row and choose **Filter by target SHA-256**. The CLI accepts the same optional filter with `--value`.
+
+```sh
+python -m strata trace ./selected.sqlite ./volume.sqlite --mode disk-links --format json
+```
+
+- Each row describes one name, undated. The counts include hard links in the filtered results. Identical target bytes can resolve differently under different parents or mounts. STRATA never follows the link. A match does not establish a common destination, access or execution.
+- On APFS, check the volume UUID, checkpoint, inode and directory entry. The source hash covers the container partition. STRATA reads only an embedded, filesystem-owned `com.apple.fs.symlink` attribute with matching inode and directory types. The [Apple File System Reference](https://developer.apple.com/support/downloads/Apple-File-System-Reference.pdf) describes the four-byte `j_xattr_val_t` header. **Attribute SHA-256** covers the payload after that header, including any final NUL. **Target SHA-256** and **Target bytes (hex)** exclude one final NUL. No other bytes are normalized.
+- Check coverage for missing, duplicate, malformed or unsupported attributes and directory type conflicts. The link inode stays visible without a target. STRATA budgets 8 MiB each for collecting embedded payloads and copying them across names. Exported paths and bytes can be sensitive. Import separately to review links from older cases.
+
+The reader omits encrypted and sealed volumes, snapshots, Fusion devices, firmlink merging, external symlink streams, compressed and sparse file contents, and deleted files. It does not validate the complete container or replay transactions. Check import warnings for skipped volumes and files. Large or unsupported trees can stop import. Limits include 100,000 names and inodes each, 64 directory levels, 500,000 records per tree, 65,536 metadata block reads per pass, 64 MiB per selected file and 1 GiB of selected file contents. Tests use synthetic structures, including sibling volumes and GPT and MBR partitions. Independent validation on a populated production macOS filesystem is still needed.
 
 ### Precise UTC timelines
 

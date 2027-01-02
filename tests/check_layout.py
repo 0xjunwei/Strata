@@ -118,6 +118,72 @@ class WorkbenchLayout(unittest.TestCase):
                 self.assertEqual(results.filter(has_text="Entry +40").count(), 4)
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
 
+    def test_apfs_symbolic_links(self):
+        from hashlib import sha256
+        from tests.test_apfs_links import build, sample, sample_ext4, TARGET
+
+        root = self.case_file.parent
+        first = build(root, sample.symlink(), "apfs-links")
+        second = build(root, sample_ext4.symlink(), "linux-links")
+        digest = sha256(TARGET).hexdigest()
+        url = self.base + self.app.register(first)
+        for width in (320, 1366):
+            with self.subTest(width=width), closing(self.browser.new_page(
+                    viewport={"width": width, "height": 920})) as page:
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.base) else r.abort())
+                page.set_default_timeout(9000)
+                page.goto(url)
+                self.navigate(page, "timeline")
+                page.press("#filters [name=activity]+.ftChoice", "Enter")
+                page.keyboard.type("symbolic")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.input_value("#filters [name=activity]"), "disk-links")
+                page.press("#filters [type=submit]", "Enter")
+                page.wait_for_selector('#json[href*="activity=disk-links"]')
+                button = page.locator("#results button.event")
+                self.assertIn(TARGET.decode(), button.inner_text())
+                button.press("Enter")
+                record = page.locator("#record[open]")
+                for label in ("APFS attribute", "Target container byte", "NUL", "Checkpoint XID", digest):
+                    self.assertIn(label, record.inner_text())
+                self.assertTrue(record.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                page.keyboard.press("Escape")
+                self.navigate(page, "combined")
+                page.fill("#combinedPath", str(second))
+                page.press("#combinedAdd", "Enter")
+                page.locator("#combinedCases [role=listitem]").nth(1).wait_for()
+                page.locator("#investigation summary").first.press("Enter")
+                picker = page.get_by_role("combobox", name="Review", exact=True)
+                picker.press("Enter")
+                picker.fill("apfs symlink")
+                picker.press("Enter")
+                self.assertEqual(page.input_value("#traceMode"), "disk-links")
+                self.assertTrue(page.is_hidden("#traceStart"))
+                page.press("#traceRun", "Enter")
+                rows = page.locator("#traceRows .interfaceRow")
+                rows.nth(1).wait_for()
+                self.assertIn("Embedded xattr", rows.first.inner_text())
+                self.assertIn("2 rows with same bytes", rows.last.inner_text())
+                for item in rows.locator("summary").all():
+                    self.assertTrue(item.evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                rows.first.locator("summary").press("Enter")
+                for term in (digest, "A × 1 · B × 1", "Attribute SHA-256", "APFS container partition"):
+                    self.assertIn(term, rows.first.inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"))
+                rows.first.get_by_role("button", name="Filter by target SHA-256").press("Enter")
+                self.assertEqual(page.input_value("#traceValue"), digest)
+                page.wait_for_selector("#inventoryTitle:has-text('2 records')")
+                for fmt in ("CSV", "JSON"):
+                    with page.expect_download() as saved:
+                        page.press("#trace"+fmt, "Enter")
+                    data = saved.value.path().read_bytes()
+                    for value in (TARGET, digest.encode(), b"Target container byte", b"Target volume byte"):
+                        self.assertIn(value, data)
+                rows.first.locator("summary").press("Enter")
+                rows.first.get_by_role("button", name="Open record in case A").press("Enter")
+                record.wait_for()
+                self.assertIn("com.apple.fs.symlink", record.inner_text())
+
     def test_ext4_symbolic_links(self):
         from hashlib import sha256
         from tests.test_ext4_links import build, sample, LONG, LINK
@@ -3565,7 +3631,7 @@ class WorkbenchLayout(unittest.TestCase):
                 page.on("request", lambda r: requests.append(r.method) if "investigation" in r.url else None)
                 picker.press("Enter")
                 menu = page.locator("#ftChoiceList")
-                menu.get_by_role("group", name="Disk ownership").wait_for()
+                menu.get_by_role("group", name="Disk metadata").wait_for()
                 self.assertEqual(picker.get_attribute("aria-expanded"), "true")
                 picker.fill("<unmatched>")
                 self.assertEqual(menu.inner_text(), "No matching reviews")

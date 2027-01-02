@@ -98,7 +98,8 @@ def inventory(db, selected, index, stats, progress, stopped, limit, max_bytes):
         _, kind, _, path, action, stamp, locator, _, _, _, _, digest, _, sid = row
         if kind == ext4.KIND and action == ext4_links.ACTION:
             continue
-        if kind == apfs.KIND and action in (apfs.ENTRY, apfs.quarantine_attr.ACTION, apfs.where_froms.ACTION):
+        if kind == apfs.KIND and action in (apfs.ENTRY, apfs.quarantine_attr.ACTION, apfs.where_froms.ACTION,
+                                           apfs.apfs_links.ACTION):
             continue
         uid = data.get("Owner UID") if data else None
         identity = _identity(data) if data else None

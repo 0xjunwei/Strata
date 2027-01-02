@@ -236,9 +236,10 @@ function investigationReviews(){
       ["ext4","Linux · ext4 inode times","Exact path or filename (optional)"],
       ["ext4-owner","Linux · ext4 ownership","Stored UID or GID, e.g. UID 42","uid gid"]
     ]],
-    ["Disk ownership",[
-      ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)"],
-      ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42","linux macos gid"]
+    ["Disk metadata",[
+      ["disk-uids","Disk · UID inventory by volume","Decimal owner UID (optional)","ownership"],
+      ["inode-owner","Disk · ext4 and APFS ownership","Stored UID or GID, e.g. UID 42","linux macos gid"],
+      ["disk-links","Disk · symbolic links","Exact link path or target SHA-256 (optional)","symlink apfs ext4 macos linux bytes"]
     ]],
     ["macOS",[
       ["apfs-owner","macOS · APFS ownership","Stored UID or GID, e.g. UID 501","uid gid"],
@@ -357,6 +358,10 @@ function investigationPanel(cases,openRecord){
     $("traceFlows").querySelector("div").replaceChildren();
     for(const fmt of ["CSV","JSON"]) $("trace"+fmt).removeAttribute("href");
   }
+  const linkView={action:"Review links",style:"crashLine symbolicLine",
+    labels:["Link path","Stored target","Storage","Target form"],
+    empty:"No matching links. Check the volume, exact path and coverage. Older cases need a separate import.",
+    values:(d,r)=>[r.path,d["Stored target"]?linkTargetLabel(d["Stored target"]):"Omitted",d["Link storage"] || "—",d["Target form"] || "Unresolved"]};
   const inventories={
     "windows-dump-process":{action:"Compare starts",title:"Minidump process starts",
       empty:"No usable minidump PID in the selected cases. Check coverage and the PID filter.",
@@ -400,10 +405,8 @@ function investigationPanel(cases,openRecord){
       empty:"No matching node or path. Check the selected volumes and log coverage.",
       labels:["Recorded path","Record","Node or file ID","Comparison"],
       values:(d,r)=>[r.path,d.Layout?"FSEvents":"APFS",d["Node ID"] || d.Inode || d["Referenced file ID"] || "—",d.Comparison]},
-    "ext4-links":{action:"Review links",title:"ext4 symbolic links",style:"crashLine symbolicLine",
-      labels:["Link path","Stored target","Storage","Target form"],
-      empty:"No matching links. Check the volume, exact path and coverage. Older cases need a separate import.",
-      values:(d,r)=>[r.path,d["Stored target"]?ext4TargetLabel(d["Stored target"]):"Omitted",d["Link storage"] || "—",d["Target form"] || "Unresolved"]},
+    "ext4-links":{...linkView,title:"ext4 symbolic links"},
+    "disk-links":{...linkView,title:"APFS and ext4 symbolic links"},
     "windows-process-clocks":{action:"Compare clocks",title:"Event and memory clocks",style:"crashLine processClockLine",
       labels:["Process · PID","Clock source","Compared UTC","Event − creation (s)"],
       empty:"No readings for this PID. Check process creation events and Windows memory exports.",
@@ -790,12 +793,15 @@ function investigationPanel(cases,openRecord){
         notes[2]=macStartTime(d);
         notes[3]=d["Label comparison"] && d["Label comparison"]+" · "+tally(d["Other rows at PID"],"peer");
       }
-      const symbolic=result.mode==="ext4-links";
+      const symbolic=["ext4-links","disk-links"].includes(result.mode);
       if(symbolic){
-        notes[0]="Inode "+d.Inode;
+        const apfs=r.kind==="macOS APFS metadata";
+        notes[0]=(apfs?"APFS":"ext4")+" · Inode "+d.Inode;
         notes[1]=d["Target display"] || d["Link status"];
-        notes[2]=d["Target volume byte"] && "Byte "+d["Target volume byte"];
+        notes[2]=apfs?(d["Target container byte"] && "Container byte "+d["Target container byte"]):
+          d["Target volume byte"] && "Volume byte "+d["Target volume byte"];
         notes[3]=d["Target length (bytes)"]?tally(d["Target length (bytes)"],"byte"):"Check source";
+        if(d["Matching link rows"]>1) notes[3]+=" · "+tally(d["Matching link rows"],"row")+" with same bytes";
       }
       const clocks=result.mode==="windows-process-clocks";
       if(clocks){
@@ -1060,7 +1066,7 @@ function investigationPanel(cases,openRecord){
         };
       });
     }
-    if(["ext4-links","macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
+    if(["disk-links","ext4-links","macos-crashes","macos-process-starts","windows-process-clocks","windows-processes","windows-modules","macos-unified","windows-stop-codes","windows-dump-process","journal-sequences","linux-task-ids","linux-pam","audit-sessions","wer","logon-guids","linux-coredumps","macos-quarantine","download-hashes","linux-inodes","macos-nodes","macos-descriptors","windows-handles"].includes(result.mode)) $("traceRows").querySelectorAll(".interfaceRow").forEach((el,i)=>{
       const event=el.querySelector(".openStopEvent");
       if(event) event.onclick=()=>openRecord(slice[i],event,status);
       const compareClocks=el.querySelector(".clockCompare");
@@ -1084,7 +1090,7 @@ function investigationPanel(cases,openRecord){
           return;
         }
         if(["windows-modules","windows-processes"].includes(result.mode)) moduleReview.checked=value.disabled=false;
-        value.value=result.mode==="ext4-links"?details["Target SHA-256"]:
+        value.value=["disk-links","ext4-links"].includes(result.mode)?details["Target SHA-256"]:
           result.mode==="windows-processes"?String(details.PID):
           result.mode==="windows-modules"?"base:"+details["Module base"]:
           result.mode==="macos-unified"?unifiedSearch(details,result.value):

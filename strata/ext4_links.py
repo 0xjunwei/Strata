@@ -1,14 +1,14 @@
 """Local citations for stored ext4 symlinks. Targets are bytes, never paths to open."""
-from hashlib import sha256
 import re
-from urllib.parse import quote_from_bytes
+
+from . import disk_links
 
 MODE = "ext4-links"
 ACTION = "ext4 symbolic link"
 CONTEXT = ("Undated inode snapshots. STRATA never follows links. Compare the containing directory, volume "
            "and exact target bytes. A target need not exist and cannot establish access, activation or execution. "
            "Target text and hex can be sensitive. Older cases require a separate import.")
-BUDGET = 8 << 20
+BUDGET = disk_links.BUDGET
 INODE = "Inode i_block"
 BLOCK = "Single extent"
 ISSUES = ("Uncertain directory entry", "Unsupported inode flags or layout", "Invalid size or block count",
@@ -22,14 +22,8 @@ def locator(meta):
 
 def target(raw, storage, offset, block_size):
     """Preserve exact bytes even for unsafe Unicode or whitespace."""
-    text = raw.decode("utf-8", "surrogateescape")
-    literal = text.isprintable() and text == text.strip() and "  " not in text
-    return {"Link status": "Stored", "Link storage": storage, "Filesystem block size": block_size,
-            "Target volume byte": str(offset), "Target length (bytes)": len(raw),
-            "Target form": "Absolute" if raw.startswith(b"/") else "Relative",
-            "Target display": "Literal UTF-8" if literal else "Percent-escaped bytes",
-            "Stored target": text if literal else quote_from_bytes(raw, safe="/"),
-            "Target bytes (hex)": raw.hex(), "Target SHA-256": sha256(raw).hexdigest()}
+    return {**disk_links.target_bytes(raw), "Link storage": storage,
+            "Filesystem block size": block_size, "Target volume byte": str(offset)}
 
 
 def valid_locator(where, data):

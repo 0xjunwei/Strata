@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, case, core_report, evtx, ext4_links, indicator_fields, inode_owners, instants, linux_login, linux_pam, linux_task_ids, review, srum, unix_accounts, zone
+from . import __version__, apfs_links, case, core_report, disk_links, evtx, ext4_links, indicator_fields, inode_owners, instants, linux_login, linux_pam, linux_task_ids, review, srum, unix_accounts, zone
 from .observables import windows_key
 
 EVENT_FAMILIES = frozenset(family for codes in evtx.PROVIDERS.values() for family, _ in codes.values())
@@ -42,6 +42,7 @@ ACTIONS = {
     "timezone-setting": (case.clock_settings.ACTION,),
     "configured-name": (case.configured_names.ACTION,),
     ext4_links.MODE: (ext4_links.ACTION,),
+    disk_links.MODE: (ext4_links.ACTION, apfs_links.ACTION),
     "apfs-entry": (case.apfs.ENTRY,),
     "apfs-quarantine": (case.apfs.quarantine_attr.ACTION,),
     "apfs-wherefroms": (case.apfs.where_froms.ACTION,),
@@ -329,6 +330,9 @@ def _filter(db, args, *, times_only=False, coordinates_only=False):
     if network:
         clauses.append("((s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?) OR s.kind=?)")
         params.extend((case.SRUM, srum.ACTION, case.EVENTS, evtx.SYSMON[3][1], case.packets.KIND))
+    if args.get("activity") == disk_links.MODE:
+        clauses.append("((s.kind=? AND e.action=?) OR (s.kind=? AND e.action=?))")
+        params.extend((case.ext4.KIND, ext4_links.ACTION, case.apfs.KIND, apfs_links.ACTION))
     if args.get("activity") == linux_login.MODE:
         db.create_function("login_conflict", 3, linux_login.conflict, deterministic=True)
         clauses.append(_event_test("login_conflict(e.action,e.locator,e.details)=1"))
