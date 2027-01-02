@@ -1242,6 +1242,21 @@ python -m strata verify-memory ./mac.sqlite ./process.core --mach-threads --form
 
 **Thread command coverage** shows the structural index hash. The full capture hash covers the actual bytes. JSON uses `mach_threads.records`. CSV separates `Mach-O block` rows from range hashes. Both exports include every reviewed row regardless of filtering. The review adds nothing to the saved case, timeline, findings or AI preview.
 
+### Account for the bytes in a Linux LiME v1 capture
+
+Open **Evidence coverage → Memory observations → Review segments → Review LiME file coverage**. Select **Headers** or **Range data** to reconcile the bytes outside and inside the physical segments. Exports include every matching page, the capture SHA-256 and the map check. The review reads a validated segment index, even with the capture offline. Older indexes without a checksum show **Structure only**. Use **Verify capture** with the original to check its bytes separately.
+
+```sh
+python -m strata memory-map ./ram.sqlite --lime-file all
+python -m strata memory-map ./ram.sqlite --lime-file headers --format csv
+python -m strata memory-map ./ram.sqlite --file-offset 8
+python -m strata memory-map ./ram.sqlite --file-offset 30 --length 8
+```
+
+Choose **File offset** and leave the count blank to identify a header field. The [32-byte LiME v1 header](https://github.com/504ensicsLabs/LiME/blob/master/src/lime.h) contains magic (bytes 0–3), version (4–7), first and last physical addresses (8–15 and 16–23) and reserved bytes (24–31). These positions are relative to each header. STRATA reports inclusive offsets from the start of the file. Lookup values stay in the browser.
+
+Each header describes the following segment. Header bytes have no physical address. A file range crossing a header keeps its file offsets and segment references, with separate mapped payloads. **Verify capture** only hashes mapped parts of that selection and withholds the whole-range digest when any selected bytes are unmapped. Adjacent ranges in a file may also have gaps in physical memory. Use **Review address gaps** to inspect them.
+
 ### Account for the bytes in an ELF core
 
 Open **Evidence coverage → Memory observations → Review segments → Review ELF file coverage** after a Linux ELF32 or ELF64 import. The table follows file order, including regions that have no virtual address. Enter a single **File offset** with the byte count blank to identify the containing region. Offset queries stay in the browser.

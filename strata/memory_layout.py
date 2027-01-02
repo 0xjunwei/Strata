@@ -8,7 +8,7 @@ import re
 import sqlite3
 import struct
 
-from . import core_file, dump_header, mach_file, minidump_file, windows_bitmap as bitmap
+from . import core_file, dump_header, lime_file, mach_file, minidump_file, windows_bitmap as bitmap
 from .review import unique_metadata
 
 LIMIT = 4096
@@ -929,6 +929,9 @@ def page(db, offset=0, limit=PAGE, *, expected_source=None, file_regions=False):
     if commands is not None:
         # Keep derived command citations out of the saved v1 map and its digest.
         mach_file.cite_segments(result["segments"], commands)
+    if file_regions and name == "LiME v1":
+        result["file_regions"] = lime_file.partition(regions)
+        result["lime_fields"] = lime_file.FIELDS
     if file_regions and streams is not None:
         result["file_regions"] = minidump_file.partition(coverage, size, regions, streams)
     if file_regions and commands is not None:
@@ -1148,6 +1151,7 @@ def select(data, *, address=None, file_offset=None, length=None):
     if by_address and ELF_LAYOUTS.get(result["coverage"]["Layout"]) == 32 and stop > 1 << 32:
         raise ValueError("ELF32 virtual addresses must stay within 0x0–0xffffffff.")
     regions = result.pop("file_regions", ())
+    result.pop("lime_fields", None)
     segments = result.pop("segments")
     result.pop("offset")
     parts = list(_parts(segments, by_address, int(result["file_size"]), start, stop))
@@ -1156,8 +1160,11 @@ def select(data, *, address=None, file_offset=None, length=None):
         item, = parts
         match = dict(status=item["status"], address=item["address_start"], file_offset=item["file_offset"])
         if not by_address and regions and (item["status"] == "Outside file-backed segments"
-                or item["status"] == "File-backed" and mach_file.MARKER in data["coverage"]):
+                or item["status"] == "File-backed" and (mach_file.MARKER in data["coverage"]
+                                                       or data["coverage"]["Layout"] == "LiME v1")):
             result["file_region"] = next(r for r in regions if int(r["file_offset"]) <= start <= int(r["file_end"]))
+            if result["file_region"]["kind"] == lime_file.HEADER:
+                result["header_field"] = lime_file.field_at(result["file_region"], start)
         return dict(result, lookup=match, segment=segments[item["segment"]-1] if item["segment"] else None)
     if regions and not by_address:
         parts = list(core_file.split_selection(parts, regions))

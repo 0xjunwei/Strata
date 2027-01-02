@@ -1490,6 +1490,25 @@ test("DHCP settings distinguish lease clocks from scheduled expiry and escape me
   assert.doesNotMatch(unresolved,/registry:|<input>|Scheduled expiry/);
 });
 
+test("LiME file offsets preserve full precision and never assign RAM to a header", ()=>{
+  const start="9007199254740993",header={kind:"LiME header",segment:2,header_offset:start,
+    file_offset:start,file_end:"9007199254741024",mapped_start:null,bytes:"32"};
+  const map={file_size:"9007199254741026",coverage:{Layout:"LiME v1","Address role":"Physical address"},
+    lime_fields:[["Version",4,7]],segments:[],file_regions:[header]};
+  const label=page.memoryByte(map,"offset","9007199254740997");
+  assert.match(label,/Version field · File offsets 9007199254740997–9007199254741000/);
+  assert.match(label,/No physical address/);
+  const [part]=page.memoryRange(map,"offset",start,"30").parts;
+  assert.equal(part.region_segment,2);
+  assert.equal(part.segment,null);
+  assert.equal(part.region_header_offset,start);
+  assert.match(page.coreRangePart(part,1),/For segment 2 · Full region 9007199254740993–9007199254741024/);
+  const html=page.coreFileHTML({...map,scope:"headers",total:1,offset:0,total_bytes:"32",intervals:[header]});
+  assert.match(html,/Structure only/);
+  assert.match(html,/lime-file.json\?scope=headers/);
+  assert.doesNotMatch(html,/virtual|PT_LOAD|PT_NOTE/i);
+});
+
 test("ELF file regions retain exact offsets, header zero and local-only exclusions", () => {
   const region={kind:"PT_NOTE",program_header_index:0,header_offset:"64",
     file_offset:"9007199254740993",file_end:"9007199254740995",bytes:"3"};
