@@ -247,6 +247,10 @@ def _unix_folders(root):
     check(interval["details"]["Seconds"] == 300 and calendar["details"]["Hour"] == 0 and
           calendar["locator"].endswith("StartCalendarInterval[0]") and calendar["time"] is None,
           "macOS launchd interval and calendar citation")
+    trash, = investigation.scan(paths, "linux-trash", "docs/a b.txt")["records"]
+    check(trash["time"] is None and trash["details"]["DeletionDate"] == "2024-11-03T01:15:00"
+          and "Path Line 2 · byte offset 14" in trash["locator"] and "OMIT_TOKEN" not in str(trash),
+          "Linux Trash original path and local deletion clock")
     spool, = investigation.scan(paths, "linux-cron", "Per-user")["records"]
     check(spool["details"]["Spool filename"] == "Brook" and spool["time"] is None
           and "User" not in spool["details"] and "OMIT_TOKEN" not in str(spool), "Linux cron spool scope")

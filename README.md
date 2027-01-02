@@ -35,6 +35,7 @@ Choose **New case → Artifact folder**. Preserve the paths below relative to th
 | Linux `*.journal` or `*.journal~` | [Native journal entries](#review-native-linux-journals), reception and boot clocks, selected metadata | No message contents, carving or seal verification |
 | Linux `journal.export` or `*.journal-export` | [Journal reception times](#review-linux-journal-exports), boot IDs, unit names and clock metadata | Uncompressed systemd Journal Export Format only. Message bodies and process arguments are excluded. |
 | Linux `audit.log` and numeric rotations, plain or gzip | [Audit authentication, login and session results](#review-linux-audit-authentication) with serial, reported IDs, node and literal address | Selected text records only. Authentication alone cannot establish a session. |
+| [Linux Trash metadata](#review-linux-trash-metadata) in `Trash/info`, `.Trash-UID/info` or `.Trash/UID/info` | Recorded original path, local deletion clock, field offsets and duplicate counts | Metadata only. No payload recovery or UTC inference. |
 | Linux `etc/timezone` | [Timezone declaration](#review-timezone-declarations), line and byte offset | One text setting. No automatic conversion. |
 | Linux `etc/hostname` | Static name or literal question-mark template, line number and byte offset | One supported line in a regular file of up to 64 KiB. No expansion, live lookup or inference of the active name. |
 | Linux `wtmp`, `btmp` | Boot, login, end or failure records with byte offsets. Compare [login addresses](#compare-linux-login-addresses) and check [wtmp clock readings](#linux-wtmp-clock-readings) separately. | Little-endian 384-byte Linux utmp layout only. Check the layout independently. Terminal names and PIDs can be reused. |
@@ -191,6 +192,20 @@ Use **New case → Folder** or import a supported ext4 volume. Leave gzip files 
 Check **Evidence coverage** for warnings. Source size and SHA-256 describe the original compressed file. Each decoded observation includes the decoded length and SHA-256 in its details. A **Gzip · decoded log** locator counts lines or records from one and byte offsets from zero in the decompressed bytes. On ext4, check the inode fields separately. The gzip filename, modification time and rotation suffix never supply a host, event date or timezone. Only adjacent markers within one decoded wtmp file can form a clock comparison.
 
 STRATA validates one [gzip member](https://www.rfc-editor.org/rfc/rfc1952) in memory before indexing records. It checks CRC32 and decoded length. Truncation, multiple members, trailing bytes and failed validation leave a warning and no records for that source. Limits are 64 MiB compressed and 96 MiB decoded per log, with 512 MiB of decoded bytes across the import, including work on rejected streams. The existing record and line limits still apply. STRATA writes no decompressed log to disk.
+
+### Review Linux Trash metadata
+
+Import an artifact folder containing the trash directory or select a supported ext4 volume. Keep the relative layout, for example `.local/share/Trash/info/item.trashinfo`, `.Trash-42/info/item.trashinfo` or `.Trash/42/info/item.trashinfo`. Select **Linux Trash metadata** in **Case timeline** and include undated rows. Under **Combined timeline → Investigation → Linux · Trash metadata**, leave the filter empty or enter the exact original path, basename, source, layout or raw `DeletionDate`. Matches are case-sensitive.
+
+```sh
+python -m strata trace folder.sqlite disk.sqlite --mode linux-trash
+python -m strata trace folder.sqlite disk.sqlite --mode linux-trash --value "docs/example.txt" --format csv
+```
+
+- The [Freedesktop Trash specification](https://specifications.freedesktop.org/trash/latest/) defines a local clock. STRATA preserves the recorded seconds, including dates in the specification's compact example format. It never applies the examiner's timezone. UTC filters exclude these observations.
+- Only the first `Path` and `DeletionDate` under a leading `[Trash Info]` header are used. Check warnings for duplicates or missing fields. Locations cite the line and zero-based byte offset of each first key. The source hash covers the whole info file. Unrelated field contents stay out of the record.
+- STRATA decodes percent escapes once and keeps literal plus signs. Relative paths stay relative. The reader never follows the path or uses the trash filename to infer the original. Invalid escapes, parent traversal, nonprintable or non-UTF-8 names and unsupported lengths leave the original path unresolved. Review the recorded value or its hex bytes in the details.
+- Limits are 64 KiB per info file, 12,288 bytes per recorded path, 4,096 decoded path bytes and 64 bytes per recorded clock. Oversized values are omitted with a warning. A trash entry alone cannot identify an actor or establish that file contents survive. The local AI preview masks these fields. Protect findings and exports containing paths and timestamps.
 
 ### Review Linux lastlog2 entries
 

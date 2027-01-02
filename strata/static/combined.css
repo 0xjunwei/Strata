@@ -434,6 +434,10 @@
 .coreLine>span:nth-child(5) small {font-family:var(--mono)}
 .coreLine>span:nth-child(5) .coreOrder {font-family:var(--sans,system-ui)}
 .coreLine.coreReview>span:nth-child(5) bdi,.coreLine.coreReview>span:nth-child(5) small {color:#834208;font-weight:600}
+#traceRows .trashLine {grid-template-columns:92px minmax(0,1.6fr) minmax(154px,1fr) minmax(0,.9fr) minmax(0,.9fr) 14px;overflow-wrap:anywhere}
+.trashLine>span,.trashLine bdi {min-width:0}
+.trashLine>span:nth-child(2) bdi {white-space:pre-wrap}
+.trashLine small {display:block;font:500 12px/1.6 var(--sans,system-ui);color:#834208}
 #traceRows .cronLine {grid-template-columns:92px minmax(0,1.2fr) minmax(0,1fr) minmax(110px,.8fr) minmax(0,1.2fr) 14px;
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .cronLine>span,.cronLine bdi {min-width:0}
@@ -453,7 +457,7 @@
 .dhcpLine small {grid-column:2/-1;font-size:12px}
 #traceRows .dhcpLine small bdi {color:#794a05}
 @container (max-width:790px){
-  .captureLine>span:not(:first-child) bdi,.crashLine bdi,.launchdLine bdi,.timerLine bdi,.cronLine bdi {max-width:100%;text-align:right;margin-left:auto}
+  .captureLine>span:not(:first-child) bdi,.crashLine bdi,.launchdLine bdi,.timerLine bdi,.cronLine bdi,.trashLine bdi {max-width:100%;text-align:right;margin-left:auto}
   .dhcpLine small {grid-column:1/-1}
   #traceRows .interfaceHead {display:none}
   #traceRows .interfaceRow summary,#traceRows .interfaceRow .captureLine {grid-template-columns:minmax(0,1fr) 14px;gap:5px 10px;padding:12px 6px}

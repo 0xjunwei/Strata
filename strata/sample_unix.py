@@ -199,6 +199,8 @@ def fixtures(root):
     put(mac, "Library/Logs/DiagnosticReports/review.ips", IPS)
     put(mac, "unifiedlog.ndjson", UNIFIED)
     put(mac, "private/var/db/dslocal/nodes/Default/users/Creek.plist", account)
+    put(linux, ".Trash-42/info/renamed.trashinfo",
+        b"[Trash Info]\r\nPath=docs/a%20b.txt\nDeletionDate=2024-11-03T01:15:00\nExtra=OMIT_TOKEN\n")
     put(linux, "etc/timezone", b"Asia/Kathmandu\n")
     put(linux, "etc/hostname", b"# OMIT_TOKEN\r\nlab-node.example\r\n")
     put(mac, "Library/Preferences/SystemConfiguration/NetworkInterfaces.plist", plistlib.dumps({
