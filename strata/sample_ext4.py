@@ -78,6 +78,21 @@ def image(*, payload=AUTH, name=b"auth.log", directory=None, sidecar=None):
     return data
 
 
+def symlink(target=b"../example.service", *, name=b"example.service", directory=b"etc/systemd/system/default.target.wants"):
+    """One allocated link with exact target bytes, never a host filesystem link."""
+    data = image(payload=target if len(target) >= 60 else b"", name=name, directory=directory)
+    inode = BLOCK*4 + 10*256
+    pack_into("<H", data, inode, 0o120777)
+    pack_into("<I", data, inode+4, len(target))
+    pack_into("<H", data, inode+26, 1)
+    if len(target) < 60:
+        pack_into("<II4x60s", data, inode+28, 0, 0, target)
+        data[BLOCK*2] &= ~(1 << 6)
+    last = 6 + len(directory.split(b"/"))
+    data[BLOCK*last+24+7] = 7
+    return data
+
+
 def byte_name_image():
     """One inode under a non-UTF-8 name and a literal percent spelling."""
     data = image(name=b"\xff.log")

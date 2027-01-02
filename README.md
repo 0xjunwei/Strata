@@ -513,6 +513,21 @@ Choose **Undated only** to check invalid nanoseconds and all-zero creation field
 
 Limits per volume are 100,000 entries, 64 directory levels and 1 GiB of directory and selected file data. Each directory is limited to 16 MiB and each selected file to 64 MiB. Synthetic tests cover raw volumes, MBR, GPT and a single raw ZIP member. The 0.24.0 candidate packages do not include these development readers.
 
+### Review ext4 symbolic links
+
+Import a supported ext4 image into a new case. Choose **Activity → ext4 symbolic links (Linux)** in either timeline. Each directory entry pointing to a symbolic link adds one undated observation. Its inode clocks remain separate. Open **Symbolic link** and **Target bytes** to check the original target, encoding, byte count, SHA-256 and zero-based byte offset within the selected volume.
+
+In **Combined timeline → Investigation → Linux · ext4 symbolic links**, leave the field empty or enter the exact link path. Expand a row and choose **Filter by target SHA-256** to compare the stored bytes across cases. Identical relative targets can refer to different files in different directories. STRATA never follows the links. A link in a systemd dependency directory cannot establish activation or execution.
+
+```sh
+python -m strata trace ./volume.sqlite --mode ext4-links --format json
+python -m strata trace ./volume.sqlite --mode ext4-links --value /etc/systemd/system/default.target.wants/example.service --format csv
+```
+
+- The target hash covers exactly the recorded bytes, excluding slack. The source hash covers the volume. Check **Target display** before comparing spellings. In **Percent-escaped bytes**, each `%HH` is one byte. In **Literal UTF-8**, a percent sign is literal. Use the hex field to distinguish them.
+- The reader accepts Linux [fast symbolic links](https://docs.kernel.org/filesystems/ext4/ifork.html) of 1–59 bytes in `i_block` and longer targets shorter than one filesystem block in a single initialized extent. It checks the block bitmap for extent data. Allocation alone cannot establish exclusive block ownership.
+- Unsupported layouts including external attribute blocks, encrypted or inline data, ambiguous directory entries, escaped paths and invalid targets retain a reason for omission. The target read budget is 8 MiB per volume. Review coverage for warnings. Local reports and exports can include sensitive targets. Target text, hex and hashes stay out of AI previews.
+
 ### Compare ext4 and APFS ownership
 
 For an overview, open **Combined timeline → Investigation → Disk · UID inventory by volume**. Leave the decimal UID blank for all stored owners or enter a number such as `42`. The inventory counts distinct allocated inodes within each case and disk source. Repeated clocks and hard links increase the clock count, while each inode counts once. APFS directory entry clocks are excluded. The inventory is undated. UTC bounds only apply to the separate clock reviews below.

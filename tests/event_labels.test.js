@@ -179,7 +179,8 @@ test("Review discovery searches only grouped catalog metadata and retains filter
     const matches = choices.choiceFilter(query);
     return entries.filter(r => matches(r.group, r.label, r.id, r.keywords)).map(r => r.id);
   };
-  assert.equal(entries.length, 66);
+  assert.equal(entries.length, 67);
+  assert.deepEqual(find("ext4 symlink"), ["ext4-links"]);
   assert.deepEqual(find("4688 pslist"), ["windows-process-clocks"]);
   assert.deepEqual(find("ips pslist"), ["macos-process-starts"]);
   assert.deepEqual(find("psscan visibility"), ["windows-processes"]);
@@ -361,6 +362,9 @@ test("Cron rows keep the spool filename separate from the configured user field"
 });
 
 test("ext4 clocks show whole seconds and unresolved status without interpreting case markup", () => {
+  assert.deepEqual([...page.ext4ClockContext({"Link status":"Stored","Target form":"Relative",
+    "Target display":"Percent-escaped bytes","Stored target":"<x>"})],["Relative target","Escaped target","&lt;x&gt;"]);
+  assert.deepEqual([...page.ext4ClockContext({"Link status":"Target contains NUL","Stored target":"OMIT"})],["Target omitted"]);
   assert.equal(page.ext4ClockContext({Precision:"seconds"}).join(""),"Whole seconds");
   assert.equal(page.ext4ClockContext({Precision:"nanoseconds"}).length,0);
   assert.deepEqual([...page.ext4ClockContext({"Path display":"Percent-escaped bytes",
